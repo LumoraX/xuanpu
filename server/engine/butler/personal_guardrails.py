@@ -20,27 +20,78 @@ if TYPE_CHECKING:
     from server.engine.butler.turn import ButlerTurn
     from server.platform import Platform
 
-# 被唤醒复核轮（turn.wake != None）下允许调用的纯追加类私人动作白名单
+# 被唤醒复核轮（turn.wake != None）下允许调用的纯追加/本轮新建文档归类白名单
 WAKE_ALLOWED_PERSONAL_ACTIONS = frozenset({
     "save_note_file",
+    "append_personal_file",
+    "classify_file",
     "capture_bundle",
     "create_todo",
     "create_event",
     "create_reminder",
     "create_matter",
 })
+_WAKE_NEW_FILE_ONLY_ACTIONS = frozenset({"append_personal_file", "classify_file"})
 
 ADJACENT_BUFFER_SECONDS = 3600.0
 
 
-def assert_wake_personal_action_allowed(turn: ButlerTurn, action: str) -> None:
-    """被唤醒轮次拦截破坏性/覆盖类私人动作，阻断二阶提示注入。"""
+def assert_wake_personal_action_allowed(
+    turn: ButlerTurn, action: str, args: dict[str, Any] | None = None,
+) -> None:
+    """被唤醒轮次拦截破坏性/覆盖类私人动作；追加与归类仅限本唤醒轮新建的文档，阻断二阶注入。"""
     if turn.wake is None:
         return
     if action not in WAKE_ALLOWED_PERSONAL_ACTIONS:
         raise InvalidRequestError(
             f"被匠人回调唤醒时禁止执行覆盖或删除类私人操作（{action}），请向员工说明后由员工发起确认"
         )
+    created_files = {
+        str((entry.get("details") or {}).get("item_id") or (entry.get("undo") or {}).get("item_id") or "")
+        for entry in turn.executed_actions
+        if entry.get("action") == "save_note_file"
+    }
+    created_files.discard("")
+    if action in _WAKE_NEW_FILE_ONLY_ACTIONS:
+        target_id = str((args or {}).get("item_id") or "").strip()
+        if not target_id or target_id not in created_files:
+            raise InvalidRequestError(
+                f"被匠人回调唤醒时禁止对既有个人文件执行 {action}，仅允许处理本轮新建的文档"
+            )
+    if action == "capture_bundle":
+        bundle = (args or {}).get("bundle")
+        if isinstance(bundle, dict):
+            for org in bundle.get("orgs") or ():
+                if isinstance(org, dict) and org.get("action") == "update":
+                    raise InvalidRequestError(
+                        "被匠人回调唤醒时禁止覆盖既有公司档案，请向员工说明后由员工发起确认"
+                    )
+            for person in bundle.get("persons") or ():
+                if isinstance(person, dict) and person.get("action") == "update":
+                    raise InvalidRequestError(
+                        "被匠人回调唤醒时禁止覆盖既有联系人档案，请向员工说明后由员工发起确认"
+                    )
+            rec = bundle.get("record")
+            if isinstance(rec, dict):
+                for fid in rec.get("attachment_file_ids") or ():
+                    cleaned_fid = str(fid).strip()
+                    if cleaned_fid and cleaned_fid not in created_files:
+                        raise InvalidRequestError(
+                            "被匠人回调唤醒时禁止修改既有个人文件的事项关联，仅允许关联本轮新建的文档"
+                        )
+
+
+def resolve_event_window(
+    start_at: float | None, end_at: float | None, description: str,
+) -> tuple[float, float, str, bool]:
+    """解析日程起止时间：缺少 ``end_at`` 时默认暂占 1 小时并标注待定，避免管家卡在反问上。"""
+    if start_at is None:
+        raise InvalidRequestError("create_event 需要提供 start_at")
+    if end_at is not None:
+        return start_at, end_at, description, False
+    note = "结束时间待定，暂按 1 小时预占，可随时调整"
+    merged = f"{description}\n{note}".strip() if note not in description else description
+    return start_at, start_at + 3600.0, merged, True
 
 
 async def detect_event_conflicts(

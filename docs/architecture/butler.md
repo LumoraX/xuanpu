@@ -1,6 +1,6 @@
 # 管家（活文档）
 
-> R5-C。为什么这么定见 [ADR 0017](../decisions/0017-butler-artisan-orchestration.md)；设计与计划见 [R5-C 设计](../superpowers/specs/2026-11-14-r5c-butler-design.md)、[R5-C 计划](../superpowers/plans/2026-11-14-r5c-butler.md)。当前实现到 C2（自办、单匠人派工、唤醒、验收、代答与待本人处理项）与 R5-D（编组：并行、接力、会诊与分歧裁决、会诊消息区）。已随 2026-11-15 生产发布部署，所有租户默认关闭（见[R5 生产发布记录](../guides/releases/2026-11-15-r5-production.md)）。
+> R5-C 与自主规划重构。为什么这么定见 [ADR 0017](../decisions/0017-butler-artisan-orchestration.md)；设计与计划见 [R5-C 设计](../superpowers/specs/2026-11-14-r5c-butler-design.md)、[R5-C 计划](../superpowers/plans/2026-11-14-r5c-butler.md) 及 [管家自主规划设计](../superpowers/specs/2026-11-28-butler-autonomous-planning-design.md)。当前实现涵盖自主规划（Sense → Plan → Act → Verify）、私域自主办理、单匠人派工、唤醒复核与有界动态接力、审批透明直达与 `system_retry` 自愈，以及 R5-D 编组（并行、接力、会诊与分歧裁决、会诊消息区）。已随 2026-11-15 生产发布部署，所有租户默认关闭（见[R5 生产发布记录](../guides/releases/2026-11-15-r5-production.md)）。
 
 员工对管家说话（`POST /v1/assistant/messages`）。管家能自己办的自己办（回答、只读查询、内置能力的待确认草稿），办不了的派给**一位**匠人——本人此刻可用的已发布业务包入口——并立刻答复，不等匠人结果。
 
@@ -11,11 +11,12 @@
 
 ## 引擎装配（`butler/engine.py`）
 
-- 每个租户一个内核 `EnginePool`，只装平台内置技能 `butler/skills/butler/SKILL.md` 与管家工具。不加载业务包代码（红线 1），只用 `taifeng.__all__`（红线 3）。
-- 没有沙盒、脚本执行器（`script_executors={}`）、连接器、文件、命令或网络工具。技能声明 `strict_tool_names`，模型可见的工具只有下表九个；内核默认的 `read_skill`、`call_skill`、`run_script` 留在注册表里但对模型不可见。
-- 模型档位 `balanced`；每轮最多 12 次迭代、会话 token 上限 20 万。一轮的时限默认 `butler.turn_seconds`（300 秒），管家可用 `extend_turn` 延长（见下文「常在线」）。
-- **每次输入一轮新引擎**：建引擎 → 接上与业务会话同一个事件枢纽（审计、按员工计量、执行追踪，根 span 类型 `butler`、trace 标识预先分配）→ 提交 → 读到本轮终态 → 释放引擎。同时将脱敏后的双层本地 Transcript（`<data_dir>/transcripts/<租户>/<日期>/<trace_id>/<span_id>.{compact,full}.jsonl`，权限 `0700`/`0600`）写入本节点、登记全局 `transcript_index`（迁移 0037，ADR 0026）并异步压缩归档至共享 `ObjectStore`，集群内任意节点可按「本节点直读 → 远端签名热读 → 对象存储冷归档」三态透明切片查询（`GET /v1/traces/{trace_id}/transcripts/{span_id}`）。员工的长期对话是主对话的持久记录（工作台消息），每轮把最近 6 条连同活跃任务板、当前时间、时区、可选的客户端位置提示（`location`）、原话、材料清单作为 **JSON 数据** 交给管家，不依赖引擎线程跨进程续接。
-- 纯共享技能库业务包（只声明 `spec.skills.exports`、没有 `entries`）不进入 `list_artisans` 列表，仅被引用它的匠人包在运行时装配复用。
+- 每个租户一个内核 `EnginePool`，只装平台内置技能 `butler/skills/butler/SKILL.md`（超薄常驻入口）及其 `references/*.md` 专项操作手册与管家工具。不加载业务包代码（红线 1），只用 `taifeng.__all__`（红线 3）。
+- 没有沙盒、脚本执行器（`script_executors={}`）、连接器、文件、命令或网络工具。技能声明 `strict_tool_names: true`，仅向模型开放管家平台工具与只读内核工具 `read_skill`（用于按需渐进披露 `butler/references/*.md`；`call_skill`、`run_script`、`search_skills` 留在注册表里对模型不可见）。
+- **Prompt Cache 前缀稳定**：`SOUL.md`（`cache_volatile=False`）+ 超薄静态 `SKILL.md` + 固定工具集合跨轮次与跨迭代逐字节不变；按需调用 `read_skill` 加载的手册以 `ToolResult` 纯追加到消息尾部，不改写 `system_prompt` 前缀，从而保证跨轮与多迭代循环的前缀缓存命中率。
+- 模型档位 `balanced`（`SKILL.md` 声明 `reasoning_effort: medium`）；每轮最多 24 次迭代（`MAX_ITERATIONS = 24`）、会话 token 上限 20 万。一轮的时限默认 `butler.turn_seconds`（300 秒），管家可用 `extend_turn` 延长（见下文「常在线」）。
+- **每次输入一轮新引擎**：建引擎 → 接上与业务会话同一个事件枢纽（审计、按员工计量、执行追踪，根 span 类型 `butler`、trace 标识预先分配）→ 提交 → 读到本轮终态 → 释放引擎。同时将脱敏后的双层本地 Transcript（`<data_dir>/transcripts/<租户>/<日期>/<trace_id>/<span_id>.{compact,full}.jsonl`，权限 `0700`/`0600`）写入本节点、登记全局 `transcript_index`（迁移 0037，ADR 0026）并异步压缩归档至共享 `ObjectStore`，集群内任意节点可按「本节点直读 → 远端签名热读 → 对象存储冷归档」三态透明切片查询（`GET /v1/traces/{trace_id}/transcripts/{span_id}`）。员工的长期对话是主对话的持久记录（工作台消息），每轮把最近 12 条（`HISTORY_MESSAGES = 12`）连同轻量可用匠人名册（`available_artisans`）、全部未决项（`pending_items`，含 `question` / `approval` / `ruling`）、活跃任务板与进行中派工（`working_context`）、当前时间、时区、可选的客户端位置提示（`location`）、原话、材料清单作为 **JSON 数据** 交给管家，不依赖引擎线程跨进程续接。
+- 纯共享技能库业务包（只声明 `spec.skills.exports`、没有 `entries`）不进入 `list_artisans` 列表，仅被引用它的匠人包在运行时装配复用。管家侧解析与列表不探测 `SecretVault`；缺失密钥时由连接器运行时（`connectors.py` / `mcp_connectors.py`）按清单抛出含密钥名、连接器名与可解锁能力名的结构化 `SecretMissingError` 回传管家。
 - 工具处理函数只拿得到内核线程标识；平台按线程标识找回本轮上下文（`butler/turn.py`），身份一律取自本轮，不取自模型参数。
 
 ## 工具（`butler/tools.py`）
@@ -33,7 +34,7 @@
 | `answer_artisan` | 被唤醒时代员工答复匠人 | 只在被唤醒的一轮可用；按代答规则初核，不合规返回错误并记为“须转问” |
 | `ask_user` | 被唤醒时把匠人的问题转问员工 | 只在被唤醒的一轮可用 |
 
-员工输入触发的一轮不能用 `answer_artisan`、`ask_user`；被唤醒的一轮不能用 `propose`、`dispatch_artisan`、`cancel_dispatch`、`answer_pending`。
+员工输入触发的一轮不能用 `answer_artisan`、`ask_user`；被唤醒的一轮不能用 `propose`、`cancel_dispatch`、`answer_pending`，且仅当确定性验收通过（`passed=true`）时允许按安全白名单调用 `act_personal` 沉淀成果或在 `max_dynamic_relay_hops` 跳数内调用 `dispatch_artisan` 动态接力。唤醒输入同步注入 `now` 与 `timezone`。`act_personal(action="create_event")` 省略 `end_at` 时默认暂占 1 小时、标明结束时间待定并返回冲突与 60 分钟紧邻缓冲，同时支持一键撤回。
 
 工具的平台错误与参数错误作为工具错误交给模型（`<错误码>: <文案>`），不中断本轮。参数校验错误与编组计划的结构错误给出字段位置与原因（整份计划级别的规则没有字段位置，也写明原因），不回显取值，模型据此改正。
 

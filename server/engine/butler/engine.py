@@ -39,7 +39,7 @@ SKILLS_DIR = Path(__file__).parent / "skills"
 SOUL_PATH = SKILLS_DIR / "butler" / "SOUL.md"
 SKILL_ID = "butler"
 MODEL_TIER = "balanced"
-MAX_ITERATIONS = 12
+MAX_ITERATIONS = 24
 MAX_SESSION_TOKENS = 200_000
 
 
@@ -264,6 +264,7 @@ class ButlerEngines:
 
 
 _TOOL_STEP_LABELS = {
+    "read_skill": "正在查阅专项操作手册…",
     "read_personal": "正在查询个人档案与工作台记录…",
     "act_personal": "正在为你整理并办理私人事务…",
     "propose": "正在整理待确认卡片…",

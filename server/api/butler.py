@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
 from server.api.localization import request_locale
 from server.core.errors import NotFoundError
+from server.engine.butler.approval_summary import load_pending_approval_details
 from server.engine.butler.grant_converger import (
     MAX_BUDGET_TOKENS,
     MIN_BUDGET_TOKENS,
@@ -57,6 +58,15 @@ class PendingAnswerBody(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     request_id: str = Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_.:-]+$")
     text: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+
+
+class PendingDecideBody(BaseModel):
+    """员工对审批类待处理项的直接同意或拒绝。"""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    request_id: str = Field(min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_.:-]+$")
+    decision: Literal["approve", "reject"]
+    reason: str = Field(default="", max_length=500)
 
 
 class ConvergeGrantBody(BaseModel):
@@ -122,9 +132,21 @@ def butler_router(platform: Platform) -> APIRouter:
                            for a in found]}
 
     @router.get("/v1/assistant/pending")
-    async def pending(who: Caller) -> dict[str, Any]:
-        """本人仍待处理的项（不含已答复、已解决与代答记录）。"""
-        return {"items": [view(i) for i in await platform.butler.pending.list(who)]}
+    async def pending(request: Request, who: Caller) -> dict[str, Any]:
+        """本人仍待处理的项（审批项附带结构化待确认操作与参数详情）。"""
+        locale = request_locale(request)
+        items = await platform.butler.pending.list(who)
+        enriched = []
+        for item in items:
+            details = (
+                await load_pending_approval_details(
+                    platform, who, item.host, item.host_ref, locale=locale,
+                )
+                if item.kind == "approval" and item.state == "open"
+                else None
+            )
+            enriched.append(view(item, approval_details=details))
+        return {"items": enriched}
 
     @router.get("/v1/assistant/task-boards")
     async def task_boards(who: Caller, active_only: bool = False, limit: int = 20) -> dict[str, Any]:
@@ -250,6 +272,18 @@ def butler_router(platform: Platform) -> APIRouter:
     async def answer(pending_id: str, body: PendingAnswerBody, who: Caller) -> dict[str, Any]:
         """答复一个问题项；同一请求标识重试回原结果。"""
         item = await platform.butler.pending.answer(who, pending_id, body.text, body.request_id)
+        return view(item)
+
+    @router.post("/v1/assistant/pending/{pending_id}/decide")
+    async def decide(pending_id: str, body: PendingDecideBody, who: Caller) -> dict[str, Any]:
+        """本人直接批准或拒绝审批类待处理项，并驱动匠人续跑或中止。"""
+        item = await platform.butler.pending.decide(
+            who,
+            pending_id,
+            approved=body.decision == "approve",
+            request_id=body.request_id,
+            reason=body.reason,
+        )
         return view(item)
 
     @router.get("/v1/assistant/actions/{request_id}")

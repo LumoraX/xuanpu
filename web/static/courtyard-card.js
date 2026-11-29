@@ -132,6 +132,7 @@
   const lookup = state => ({
     dispatch: id => state.dispatch.get(id),
     group: id => state.group.get(id),
+    summary: id => (state.progress && state.progress.summaries ? state.progress.summaries.get(id) || null : null),
     reply: () => (globalThis.entry && entry.replies && state.progress && state.progress.traceId
       ? entry.replies.get(state.progress.traceId) || ""
       : ""),
@@ -241,7 +242,15 @@
       body.appendChild(chips);
     }
     if (item.answer) body.appendChild(el("p", "你的答复：" + item.answer, "cy-quote"));
-    if (item.open && item.pending && typeof openPending === "function") body.appendChild(button("去处理", () => openPending(item.pending), "primary"));
+    if (item.approval_details && typeof renderApprovalDetailsBlock === "function") {
+      const detNode = renderApprovalDetailsBlock(item.approval_details);
+      if (detNode) body.appendChild(detNode);
+    }
+    if (item.open && item.pending && typeof openPending === "function") {
+      const actRow = el("div", null, "approval-actions");
+      actRow.appendChild(button("去处理", () => openPending(item.pending), "primary"));
+      body.appendChild(actRow);
+    }
     if (item.tool && item.type === "step") {
       const more = el("details", null, "cy-raw"), key = item.tool + "@" + item.at;
       // 每帧会重画经过：记住本人展开过的「细节」
@@ -303,5 +312,9 @@
     return [...recent.filter(working), ...recent.filter(s => !working(s) && !model.finished(s.prev))];
   }
 
-  globalThis.Courtyard.card = { supported, mount, update, select, busyStates };
+  function refreshStory(progress) {
+    if (progress && progress.court) renderStory(progress.court);
+  }
+
+  globalThis.Courtyard.card = { supported, mount, update, select, busyStates, refreshStory };
 })();

@@ -8,8 +8,9 @@
   const stage = { scene: null, focus: null, played: new WeakMap(), roster: [], rosterLoaded: false, caption: null,
     drawer: null, toggle: null, action: null, themeButtons: [], openPendingId: null, expanded: false, looks: null, log: [],
     replyBox: null, replyTitle: null, replyBody: null, replyExpand: null, replyExpanded: false, replies: new Map(), steps: new Map(), latestReply: "",
-    hub: null, hubTab: "outcome", hubBody: null, hubTabs: null, hubNoteIdx: 0, hubAudit: null,
-    worldData: { notes: [], todos: [], events: [], reminders: [], people: [], orgs: [], matters: [], files: [], folders: [] },
+    hub: null, hubTab: "outcome", hubPending: null, hubBody: null, hubTabs: null, hubNoteIdx: 0, hubAudit: null,
+    resolvedPendingIds: new Set(),
+    worldData: { notes: [], todos: [], events: [], reminders: [], people: [], orgs: [], matters: [], files: [], folders: [], pending: [] },
     worldCounts: { openTodos: 0, activeReminders: 0 },
     // 舞台皮肤：画布容器、皮肤与视图控件、交给场景的世界数据（换皮肤时原样补给新场景）
     host: null, rosterItems: [], worldPatch: {}, skinBox: null, notice: null, unsubSkin: null, openShelf: null, options: null };
@@ -197,7 +198,12 @@
       actions.append(bdBtn);
     }
     stage.openShelf = openShelf;
-    stage.action = button("去处理", () => { if (stage.openPendingId && typeof openPending === "function") openPending(stage.openPendingId); }, "primary cy-stage-action hidden");
+    stage.action = button("查看确认内容", () => {
+      if (stage.hubPending && !stage.hubPending.classList.contains("hidden") && stage.hubPending.scrollIntoView) {
+        stage.hubPending.scrollIntoView({ block: "nearest" });
+      }
+      if (stage.openPendingId && typeof openPending === "function") openPending(stage.openPendingId);
+    }, "primary cy-stage-action hidden");
     stage.toggle = button("展开进展", () => setExpanded(!stage.expanded), "cy-stage-toggle hidden");
     stage.toggle.setAttribute("aria-expanded", "false");
     actions.append(stage.action, stage.toggle);
@@ -365,8 +371,9 @@
       drawer: null, toggle: null, action: null, themeButtons: [], openPendingId: null, expanded: false,
       replyBox: null, replyTitle: null, replyBody: null, replyExpand: null, replyExpanded: false,
       replies: new Map(), steps: new Map(), latestReply: "",
-      hub: null, hubTab: "outcome", hubBody: null, hubTabs: null, hubNoteIdx: 0, hubAudit: null,
-      worldData: { notes: [], todos: [], events: [], reminders: [], people: [], orgs: [], matters: [], files: [], folders: [] },
+      hub: null, hubTab: "outcome", hubPending: null, hubBody: null, hubTabs: null, hubNoteIdx: 0, hubAudit: null,
+      resolvedPendingIds: new Set(),
+      worldData: { notes: [], todos: [], events: [], reminders: [], people: [], orgs: [], matters: [], files: [], folders: [], pending: [] },
       worldCounts: { openTodos: 0, activeReminders: 0 },
       host: null, rosterItems: [], worldPatch: {}, skinBox: null, notice: null, unsubSkin: null, openShelf: null, options: null });
     if (globalThis.XuanpuStage && typeof XuanpuStage.forget === "function") XuanpuStage.forget();
@@ -397,13 +404,95 @@
   function buildMainHub() {
     const hub = el("section", null, "cy-hub");
     hub.setAttribute("aria-label", "主界面成果与编排看板");
+    stage.hubPending = el("div", null, "cy-pending-wrap hidden");
     const head = el("div", null, "cy-hub-head");
     stage.hubTabs = el("div", null, "cy-hub-tabs");
     head.append(stage.hubTabs);
     stage.hubBody = el("div", null, "cy-hub-body");
-    hub.append(head, stage.hubBody);
+    hub.append(stage.hubPending, head, stage.hubBody);
     renderMainHub();
     return hub;
+  }
+
+  function markPendingResolved(item, outcome) {
+    if (!item || !item.pending_id) return;
+    stage.resolvedPendingIds.add(item.pending_id);
+    stage.worldData.pending = (stage.worldData.pending || []).filter(p => p && p.pending_id !== item.pending_id);
+    if (stage.focus && stage.focus.dispatch instanceof Map) {
+      for (const detail of stage.focus.dispatch.values()) {
+        if (!detail || !Array.isArray(detail.items)) continue;
+        for (const sub of detail.items) {
+          if (sub && sub.pending_id === item.pending_id) {
+            sub.state = outcome === "answered" ? "answered" : "resolved";
+          }
+        }
+      }
+    }
+  }
+
+  function renderHubPending() {
+    if (!stage.hubPending) return;
+    const byId = new Map();
+    for (const item of stage.worldData.pending || []) {
+      if (item && item.pending_id && !stage.resolvedPendingIds.has(item.pending_id) &&
+          (item.state === "open" || item.state === "forwarding")) {
+        byId.set(item.pending_id, item);
+      }
+    }
+    if (stage.focus && C().model) {
+      for (const item of C().model.openItems(stage.focus.prev || [], stage.focus.details())) {
+        if (!item || !item.pending_id || stage.resolvedPendingIds.has(item.pending_id)) continue;
+        const prev = byId.get(item.pending_id);
+        const prevHas = Boolean(prev && Array.isArray(prev.approval_details) && prev.approval_details.length);
+        const nextHas = Boolean(Array.isArray(item.approval_details) && item.approval_details.length);
+        if (!prev || (!prevHas && nextHas)) byId.set(item.pending_id, item);
+      }
+    }
+    const items = [...byId.values()];
+    if (!items.length) {
+      stage.hubPending.classList.add("hidden");
+      stage.hubPending.replaceChildren();
+      return;
+    }
+    stage.hubPending.classList.remove("hidden");
+    const existing = new Map();
+    for (const child of [...stage.hubPending.children]) {
+      const pid = child && child.dataset ? child.dataset.pendingId : null;
+      if (pid && byId.has(pid)) existing.set(pid, child);
+      else child.remove();
+    }
+    for (const item of items) {
+      const hasDetails = Array.isArray(item.approval_details) && item.approval_details.length > 0 ? "1" : "0";
+      const prevNode = existing.get(item.pending_id);
+      if (prevNode) {
+        const busy = prevNode.dataset.busy === "1";
+        const ta = typeof prevNode.querySelector === "function" ? prevNode.querySelector("textarea") : null;
+        const hasDraft = Boolean(ta && ta.value);
+        // 已有卡片且无新增详情，或正在输入/提交中：原地保留 DOM，避免打断用户输入与按钮状态
+        if (busy || hasDraft || prevNode.dataset.hasDetails === hasDetails) continue;
+      }
+      const box = el("div", null, "cy-pending-card");
+      box.dataset.pendingId = item.pending_id;
+      box.dataset.hasDetails = hasDetails;
+      const head = el("div", null, "cy-pending-head");
+      const badge = item.kind === "approval" ? "需要你确认" : item.kind === "ruling" ? "需要你裁决" : "需要你答复";
+      head.append(el("span", badge, "cy-pending-badge"), el("strong", item.question, "cy-pending-q"));
+      box.append(head);
+      if (typeof renderPendingActionControls === "function") {
+        renderPendingActionControls(item, box, {
+          compact: true,
+          onResolved: (outcome) => {
+            markPendingResolved(item, outcome);
+            if (stage.focus) describe(stage.focus);
+            refreshWorld().catch(() => {});
+          },
+        });
+      } else if (typeof openPending === "function") {
+        box.append(button("查看确认详情", () => openPending(item.pending_id), "primary"));
+      }
+      if (prevNode) prevNode.remove();
+      stage.hubPending.appendChild(box);
+    }
   }
 
   function setHubTab(tab) {
@@ -446,6 +535,7 @@
 
   function renderMainHub() {
     if (!stage.hub || !stage.hubTabs || !stage.hubBody) return;
+    renderHubPending();
     const wd = stage.worldData;
     const spans = stage.focus && Array.isArray(stage.focus.prev) ? stage.focus.prev : [];
     const running = spans.length > 0 && C().model && !C().model.finished(spans);
@@ -724,7 +814,7 @@
   async function refreshWorld() {
     if (!stage.scene || typeof stage.scene.setWorld !== "function") return;
     const epoch = entry.epoch;
-    const [todosRes, eventsRes, remRes, peopleRes, orgsRes, mattersRes, notesRes, filesRes, foldersRes] = await Promise.all([
+    const [todosRes, eventsRes, remRes, peopleRes, orgsRes, mattersRes, notesRes, filesRes, foldersRes, pendingRes] = await Promise.all([
       entryApi("GET", "/v1/workspace/items?kind=todo").catch(() => ({ items: [] })),
       entryApi("GET", "/v1/workspace/items?kind=event").catch(() => ({ items: [] })),
       entryApi("GET", "/v1/reminders?status=active").catch(() => ({ items: [] })),
@@ -734,6 +824,7 @@
       entryApi("GET", "/v1/people/notes?limit=6").catch(() => ({ items: [] })),
       entryApi("GET", "/v1/workspace/items?kind=file").catch(() => ({ items: [] })),
       entryApi("GET", "/v1/workspace/items?kind=folder").catch(() => ({ items: [] })),
+      entryApi("GET", "/v1/assistant/pending").catch(() => ({ items: [] })),
     ]);
     if (isStale(epoch) || !stage.scene || typeof stage.scene.setWorld !== "function") return;
     const rawTodos = (todosRes.items || []).filter(i => i && !i.trashed_at);
@@ -766,6 +857,7 @@
       matters: rawMatters,
       files: rawFiles,
       folders: rawFolders,
+      pending: (pendingRes && pendingRes.items) || [],
     };
     const matters = rawMatters.slice(0, 12).map(m => {
       const d = m.data || {};
@@ -895,7 +987,7 @@
       const open = C().model.openItems(spans, details).find(i => i.pending_id);
       if (open && typeof openPending === "function") {
         stage.openPendingId = open.pending_id;
-        stage.action.textContent = open.kind === "approval" ? "去盖章" : open.kind === "ruling" ? "去裁决" : "去回复";
+        stage.action.textContent = open.kind === "approval" ? "查看并确认" : open.kind === "ruling" ? "去裁决" : "去回复";
         stage.action.classList.remove("hidden");
       } else {
         stage.openPendingId = null;
@@ -911,7 +1003,7 @@
   function isExpanded() { return stage.expanded; }
 
   globalThis.Courtyard = globalThis.Courtyard || {};
-  globalThis.Courtyard.stage = { mount, mounted, focus, update, select, restyle, setTheme, setReply, setStep, stepOf, refreshWorld, setHubTab, isFocus, hasFocus,
+  globalThis.Courtyard.stage = { mount, mounted, focus, update, select, restyle, setTheme, setReply, setStep, stepOf, refreshWorld, setHubTab, renderHub: renderMainHub, isFocus, hasFocus,
     feed, remountScene,
     setExpanded, isExpanded, recent: () => stage.log.slice(),
     // 测试用：交还焦点不等待

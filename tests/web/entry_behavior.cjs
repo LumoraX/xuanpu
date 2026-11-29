@@ -1353,6 +1353,83 @@ async function outcomeShowcaseAndDagFlow(dir) {
   assert.ok(!wb.classList.contains("hidden") && wb.textContent.includes("分批开具发票"), "点击后应在右侧分屏工作台展示文档全文");
 }
 
+async function dagAuditSummariesAndDirectApprovalDecide(dir) {
+  let decidedPayload = null;
+  const spans = [
+    { span_id: "ex.b1", parent_span_id: null, kind: "butler", name: "butler", state: "waiting_children", started_at: "2026-11-28T10:00:00Z" },
+    { span_id: "dp.1", parent_span_id: "ex.b1", kind: "dispatch", name: "web-research/deep-research", state: "waiting_input", started_at: "2026-11-28T10:00:01Z" },
+    { span_id: "tl.s1", parent_span_id: "dp.1", kind: "tool", name: "api__web__searchWeb", state: "completed", started_at: "2026-11-28T10:00:02Z", ended_at: "2026-11-28T10:00:03Z" },
+    { span_id: "tl.s2", parent_span_id: "dp.1", kind: "tool", name: "call_skill", state: "running", started_at: "2026-11-28T10:00:04Z" },
+  ];
+  const h = harness(base({
+    "GET /v1/dashboard": () => ({
+      json: {
+        blocks: [
+          { key: "today", status: "ok", count: 0, items: [] },
+          { key: "waiting", status: "ok", count: 1, items: [{ kind: "approval", ref: "pnd_apr_1", title: "待确认操作" }] },
+          { key: "unread", status: "ok", count: 0, items: [] },
+        ],
+      },
+    }),
+    "POST /v1/assistant/messages": () => ({ json: { mode: "butler", state: "done", message: "已派联网调研匠人。", trace_id: "trc_dag_1" } }),
+    "GET /v1/traces/trc_dag_1/events": () => ({ stream: sse([["snapshot", { title: "butler", active: true, spans }], ["end", {}]]) }),
+    "GET /v1/traces/trc_dag_1/audit-summaries": () => ({
+      json: {
+        trace_id: "trc_dag_1",
+        summaries: {
+          "tl.s1": { label: "联网搜索", params: "搜「赵玲 金融」" },
+          "tl.s2": { label: "调用 · 网页搜索", params: "「壁仞科技工商信息」" },
+        },
+      },
+    }),
+    "GET /v1/assistant/pending": () => ({
+      json: {
+        items: [{
+          pending_id: "pnd_apr_1",
+          dispatch_id: "dsp_1",
+          kind: "approval",
+          state: "open",
+          question: "「工单匠人」准备执行「更新工单」（id: T-9），需要你确认后继续。",
+          approval_details: [{
+            request_id: "req_1",
+            reason: "tool_approval",
+            reason_label: "外部操作确认",
+            kind: "tool",
+            target: "mcp__crm__update_ticket",
+            display_name: "更新工单",
+            summary: "id: T-9",
+            arguments: { id: "T-9", status: "closed" },
+          }],
+        }],
+      },
+    }),
+    "POST /v1/assistant/pending/pnd_apr_1/decide": call => {
+      decidedPayload = call.body;
+      return { json: { pending_id: "pnd_apr_1", state: "resolved" } };
+    },
+  }));
+  load(h, dir); await flush();
+  h.nodes("message").value = "查一下赵玲";
+  h.nodes("composer").listeners.submit({ preventDefault() {} });
+  await flush(); await flush();
+  const transcript = h.nodes("transcript");
+  assert.ok(transcript.textContent.includes("联网搜索") && transcript.textContent.includes("搜「赵玲 金融」"), "DAG 节点应直接展示可读工具名与搜索词");
+  assert.ok(transcript.textContent.includes("调用 · 网页搜索") && transcript.textContent.includes("壁仞科技工商信息"), "call_skill 应展示具体子技能名与参数");
+
+  // 点击等我处理摘要打开审批卡，展示参数详情并支持一键同意执行
+  const waitBtn = byText(h.nodes("overview"), "button", "待确认操作")[0];
+  assert.ok(waitBtn);
+  waitBtn.listeners.click();
+  await flush();
+  assert.ok(transcript.textContent.includes("更新工单") && transcript.textContent.includes("外部操作确认"), "审批卡应展示具体操作名与详情");
+  const approveBtn = byText(transcript, "button", "同意执行")[0];
+  assert.ok(approveBtn, "审批卡应提供直接同意执行按钮");
+  approveBtn.listeners.click();
+  await flush();
+  assert.ok(decidedPayload && decidedPayload.decision === "approve", "点击同意执行应调用 /decide 接口");
+  assert.ok(transcript.textContent.includes("已同意执行"), "同意后应更新状态文案");
+}
+
 async function passwordSetupHashRedirectsToWorkspace(dir) {
   const h = harness(base());
   h.context.location.hash = "#password_setup=tok_setup_1";
@@ -1395,5 +1472,6 @@ async function passwordSetupHashRedirectsToWorkspace(dir) {
   await frontendPluginHostBridgeAndRichRenderers(dir);
   await chatAttachmentsPreviewAndDownload(dir);
   await outcomeShowcaseAndDagFlow(dir);
+  await dagAuditSummariesAndDirectApprovalDecide(dir);
   console.log("entry behavior passed");
 })().catch(error => { console.error(error); process.exit(1); });

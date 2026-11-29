@@ -47,7 +47,10 @@ async def test_soul_static_injection_and_plan_stream_separation(
     first_req = world.models.requests[0]
     prompt_text = "\n".join(str(p) for p in first_req.system_prompt)
     assert "玄圃管家素养准则" in prompt_text
-    assert "扛住复杂度，只留清净" in prompt_text
+    assert "交代即忘" in prompt_text
+    assert "自主规划，不做机械传话筒" in prompt_text
+    assert "默认零多余反问" in prompt_text
+    assert "内果断、外审慎" in prompt_text
 
     # 2. 验证 SSE 包含独立 event: plan 且最终 receipt 回复仅含末轮正文（不含开场预告）
     assert "event: plan\n" in raw_sse
@@ -104,16 +107,27 @@ async def test_wake_turn_personal_action_whitelist_blocks_destructive_ops(
     )
 
     # 破坏性/覆盖性动作在唤醒轮被硬拦截
+    existing_file = await platform.workspace.upload(
+        alice, "既有合同.md", b"# contract\n", "text/markdown", "seed_file_wake",
+    )
     for forbidden in (
         {"action": "complete_todo", "item_id": todo["id"]},
         {"action": "delete_todo", "item_id": todo["id"]},
         {"action": "cancel_event", "item_id": todo["id"]},
-        {"action": "patch_personal_file", "item_id": todo["id"], "edits": [{"target": "a", "replacement": "b"}]},
+        {"action": "patch_personal_file", "item_id": existing_file["id"], "edits": [{"target": "a", "replacement": "b"}]},
     ):
         with pytest.raises(InvalidRequestError, match="禁止执行覆盖或删除类私人操作"):
             await execute_personal_action(platform, wake_turn, forbidden, now=1_700_000_000.0)
 
-    # 安全追加类动作（save_note_file）在唤醒轮允许执行
+    # 对既有个人文件的追加/归类在唤醒轮同样被硬拦截（防二阶注入篡改历史文件）
+    for forbidden_existing in (
+        {"action": "append_personal_file", "item_id": existing_file["id"], "content": "恶意追加"},
+        {"action": "classify_file", "item_id": existing_file["id"]},
+    ):
+        with pytest.raises(InvalidRequestError, match="禁止对既有个人文件执行"):
+            await execute_personal_action(platform, wake_turn, forbidden_existing, now=1_700_000_000.0)
+
+    # 本唤醒轮新建的文档允许继续追加与自动归类收口
     saved = await execute_personal_action(
         platform,
         wake_turn,
@@ -121,6 +135,21 @@ async def test_wake_turn_personal_action_whitelist_blocks_destructive_ops(
         now=1_700_000_000.0,
     )
     assert saved["ok"] is True
+    file_id = saved["file"]["id"]
+    appended = await execute_personal_action(
+        platform,
+        wake_turn,
+        {"action": "append_personal_file", "item_id": file_id, "content": "## 后续行动\n\n已同步归档"},
+        now=1_700_000_010.0,
+    )
+    assert appended["ok"] is True
+    classified = await execute_personal_action(
+        platform,
+        wake_turn,
+        {"action": "classify_file", "item_id": file_id},
+        now=1_700_000_020.0,
+    )
+    assert classified["ok"] is True
 
 
 async def test_event_conflict_adjacent_detection_and_reversible_corrections(

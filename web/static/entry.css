@@ -576,13 +576,24 @@ body.workbench-open #workbench-overlay .wb-body { max-height: none; flex: 1; }
 .exec-dag { display: flex; align-items: stretch; gap: 6px; overflow-x: auto; padding: 8px 4px; margin: 4px 0; }
 .exec-dag-stage { display: flex; flex-direction: column; gap: 5px; justify-content: center; flex-shrink: 0; }
 .exec-dag-arrow { display: flex; align-items: center; color: #94a3b8; font-size: 14px; font-weight: 700; flex-shrink: 0; user-select: none; }
-.exec-dag-node { display: flex; flex-direction: column; gap: 2px; min-width: 118px; max-width: 180px; padding: 6px 9px; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; font-size: 12px; text-align: left; cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease; }
+.exec-dag-node { display: flex; flex-direction: column; gap: 3px; min-width: 132px; max-width: 224px; padding: 7px 10px; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; font-size: 12px; text-align: left; cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease; }
 .exec-dag-node:hover { border-color: #3b82f6; box-shadow: 0 2px 6px rgba(59, 130, 246, .14); }
 .exec-dag-node.running { border-color: #2563eb; background: #eff6ff; }
 .exec-dag-node.completed { border-color: #86efac; background: #f0fdf4; }
 .exec-dag-node.failed { border-color: #fca5a5; background: #fef2f2; }
 .exec-dag-node-head { display: flex; align-items: center; gap: 5px; font-weight: 600; color: #0f172a; }
+.exec-dag-node-params { font-size: 11px; color: #1d4ed8; background: rgba(37, 99, 235, .07); border-radius: 5px; padding: 2px 6px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .exec-dag-node-sub { font-size: 11px; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.approval-detail-list { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.approval-detail-item { padding: 8px 10px; border-radius: 8px; background: #f8fafc; border: 1px solid #cbd5e1; display: flex; flex-direction: column; gap: 4px; }
+.approval-detail-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.approval-reason-badge { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: #fef3c7; color: #92400e; }
+.approval-reason-badge.retry { background: #fee2e2; color: #991b1b; }
+.approval-detail-title { font-size: 13px; color: #0f172a; }
+.approval-detail-summary { font-size: 12px; color: #334155; line-height: 1.45; }
+.approval-args-box { margin-top: 2px; font-size: 12px; }
+.approval-args-box summary { cursor: pointer; color: #1d4ed8; font-weight: 500; }
+.approval-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
 .progress-inline-flow { margin-top: 6px; width: 100%; }
 .live-trace-recap { margin-bottom: 8px; padding: 6px 10px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 12px; color: #475569; }
 .live-trace-recap summary { cursor: pointer; font-weight: 500; color: #334155; }

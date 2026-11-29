@@ -194,6 +194,7 @@ class TaskRegistry:
             return True
 
     async def _settle(self, task: WorkTaskRecord, status: str, error_code: str, *,
+                      error_message: str | None = None,
                       lease: AttemptLease | None = None) -> None:
         """内部收尾不要求被停用员工重新授权，也不会执行任何业务写入。"""
         from .execution_context import current_execution
@@ -201,7 +202,7 @@ class TaskRegistry:
         binding = current_execution.get()
         owned = lease or (binding.lease if binding is not None else None)
         await self.store.settle_lifecycle(task.tenant_id, task.user_id, task.task_id,
-            status, at=self.now(), error_code=error_code,
+            status, at=self.now(), error_code=error_code, error_message=error_message,
             expected_owner=owned.owner if owned else (task.process_owner if task.recovery_policy_version == 2 else None),
             expected_attempt=owned.attempt_no if owned else (task.attempt_no if task.recovery_policy_version == 2 else None),
             expected_epoch=owned.epoch if owned else None)

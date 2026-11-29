@@ -510,28 +510,109 @@ function workTaskCard(taskId) {
   return node;
 }
 
-// 匠人提问的答复卡：原话转给匠人；审批类问题只提示去待确认处理。
-function answerCard(item) {
-  const node = card(item.kind === "approval" ? "等你审批" : "匠人在问你");
-  node.appendChild(el("p", item.question));
-  if (item.kind === "approval") {
-    node.appendChild(el("p", "请在待确认里处理这项审批。", "meta"));
-    return node;
+// 渲染审批项的具体操作名与脱敏参数，供对话审批卡与小院顶部待确认横幅共用。
+function renderApprovalDetailsBlock(details) {
+  if (!Array.isArray(details) || !details.length) return null;
+  const wrap = el("div", null, "approval-detail-list");
+  for (const d of details) {
+    const box = el("div", null, "approval-detail-item");
+    const head = el("div", null, "approval-detail-head");
+    head.append(
+      el("span", d.reason_label || (d.kind === "system_retry" ? "服务异常重试" : "操作确认"), "approval-reason-badge" + (d.kind === "system_retry" ? " retry" : "")),
+      el("strong", d.display_name || d.target || "待确认操作", "approval-detail-title")
+    );
+    if (d.target && d.target !== d.display_name) head.append(el("span", d.target, "meta"));
+    box.append(head);
+    if (d.summary) box.append(el("div", d.summary, "approval-detail-summary"));
+    if (d.arguments !== null && d.arguments !== undefined && d.arguments !== "") {
+      const det = el("details", null, "approval-args-box");
+      det.append(el("summary", "查看完整参数"));
+      const txt = typeof d.arguments === "string" ? d.arguments : JSON.stringify(d.arguments, null, 2);
+      det.append(el("pre", txt, "span-code"));
+      box.append(det);
+    }
+    wrap.append(box);
   }
-  const input = el("textarea"), status = el("p", "", "meta"), id = requestId();
-  input.rows = 2;
+  return wrap;
+}
+
+// 为审批/提问/裁决项构建可直接查看详情与就地处理的控件（对话卡与小院横幅共用）。
+function renderPendingActionControls(item, container, options = {}) {
+  const details = Array.isArray(item.approval_details) ? item.approval_details : [];
+  const detailsNode = renderApprovalDetailsBlock(details);
+  if (detailsNode) container.appendChild(detailsNode);
+  const status = el("p", "", "meta");
+  if (item.kind === "approval") {
+    const isRetry = details.length > 0 && details.every(d => d.kind === "system_retry");
+    const row = el("div", null, "approval-actions");
+    const reqIds = { approve: requestId(), reject: requestId() };
+    const decide = async (decision) => {
+      const epoch = entry.epoch;
+      approveBtn.disabled = true;
+      rejectBtn.disabled = true;
+      if (container && container.dataset) container.dataset.busy = "1";
+      status.textContent = decision === "approve" ? "正在提交确认…" : "正在提交拒绝…";
+      try {
+        await entryApi("POST", "/v1/assistant/pending/" + encodeURIComponent(item.pending_id) + "/decide",
+          { json: { request_id: reqIds[decision], decision } });
+        if (isStale(epoch)) return;
+        row.remove();
+        status.textContent = decision === "approve"
+          ? (isRetry ? "已触发重试，匠人继续执行中…" : "已同意执行，匠人继续处理中…")
+          : (isRetry ? "已中止本次异常任务" : "已拒绝这项操作");
+        if (typeof refreshOverview === "function") refreshOverview().catch(report);
+        if (typeof options.onResolved === "function") options.onResolved(decision);
+      } catch (error) {
+        if (isStale(epoch)) return;
+        if (container && container.dataset) delete container.dataset.busy;
+        approveBtn.disabled = false;
+        rejectBtn.disabled = false;
+        status.textContent = (error && error.message) || "处理失败";
+      }
+    };
+    const approveBtn = button(isRetry ? "立即重试" : "同意执行", () => decide("approve"), "primary");
+    const rejectBtn = button(isRetry ? "中止任务" : "拒绝", () => decide("reject"));
+    row.append(approveBtn, rejectBtn);
+    container.append(row, status);
+    return;
+  }
+  const input = el("textarea");
+  input.rows = options.compact ? 1 : 2;
+  input.placeholder = "输入你的答复，原话转给匠人…";
+  const id = requestId();
   const send = button("答复", async () => {
     const epoch = entry.epoch;
     send.disabled = true;
+    if (container && container.dataset) container.dataset.busy = "1";
     try {
       await entryApi("POST", "/v1/assistant/pending/" + encodeURIComponent(item.pending_id) + "/answer",
         { json: { request_id: id, text: input.value } });
-      if (!isStale(epoch)) { status.textContent = "已转达"; send.remove(); refreshOverview().catch(report); }
+      if (!isStale(epoch)) {
+        status.textContent = "已转达";
+        send.remove();
+        input.remove();
+        if (typeof refreshOverview === "function") refreshOverview().catch(report);
+        if (typeof options.onResolved === "function") options.onResolved("answered");
+      }
     } catch (error) {
-      if (!isStale(epoch)) { send.disabled = false; status.textContent = error.message; }
+      if (!isStale(epoch)) {
+        if (container && container.dataset) delete container.dataset.busy;
+        send.disabled = false;
+        status.textContent = error.message;
+      }
     }
   }, "primary");
-  node.append(input, send, status);
+  const row = el("div", null, "approval-actions");
+  row.append(send);
+  container.append(input, row, status);
+}
+
+// 匠人提问/审批卡：直接展示确认内容与参数详情，支持就地同意/拒绝或原话答复。
+function answerCard(item) {
+  const title = item.kind === "approval" ? "等你确认" : item.kind === "ruling" ? "等你裁决" : "匠人在问你";
+  const node = card(title);
+  node.appendChild(el("p", item.question));
+  renderPendingActionControls(item, node);
   return node;
 }
 

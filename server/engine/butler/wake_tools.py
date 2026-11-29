@@ -77,6 +77,7 @@ class WakeTools:
                 f"不能代答（{verdict.reason}）：只能逐字使用员工说过的事实，"
                 "涉及授权、金额、对外发送、审批的必须转问员工。请改用 ask_user。")
         wake.answer = (answer, source)
+        wake.question = None
         return taifeng.ToolResult.ok(_json({"registered": True}))
 
     async def ask_user(self, turn: ButlerTurn, args: dict[str, Any], _call: str) -> taifeng.ToolResult:
@@ -86,5 +87,6 @@ class WakeTools:
         question = str(args["question"]).strip()
         if not question or len(question) > QUESTION_MAX:
             raise InvalidRequestError(f"问题须为 1–{QUESTION_MAX} 个字符")
+        wake.answer = None
         wake.question = question
         return taifeng.ToolResult.ok(_json({"registered": True}))

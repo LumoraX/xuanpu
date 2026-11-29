@@ -214,6 +214,7 @@ class WorkTaskStore:
 
     async def settle_lifecycle(
         self, tenant: str, user: str, task_id: str, status: str, *, at: float, error_code: str,
+        error_message: str | None = None,
         expected_owner: str | None = None, expected_attempt: int | None = None, expected_epoch: int | None = None,
     ) -> WorkTaskRecord:
         """停用或进程关闭仍以同员工锁结算，只能进入终态，不发起新业务。"""
@@ -234,8 +235,11 @@ class WorkTaskStore:
             if current.status in TERMINAL:
                 return current
             target = 'outcome_unknown' if current.unverified_write else status
+            changes: dict[str, Any] = {'error_code': error_code}
+            if error_message is not None:
+                changes['error_message'] = error_message[:1024]
             updated = advance(current, target, expected_version=current.state_version,
-                at=max(at, current.updated_at), error_code=error_code)
+                at=max(at, current.updated_at), **changes)
             save_record(state, updated, 'lifecycle_settled')
             return updated
 

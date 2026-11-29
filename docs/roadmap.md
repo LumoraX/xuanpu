@@ -367,6 +367,7 @@ R5 设计里「暂不做」的五项（共享任务板、持久目标、外部 a
 - **已完成**：`server/engine/butler/skills/butler/SOUL.md` 注入；`personal_guardrails.py`、`personal_actions.py`（快照与软回收）；`session_queue.py`；`multimodal.py`；`proactive_briefing.py`；`hybrid_recall.py`；`topic_watch.py`；`grant_converger.py`。
 - **遗留**：外源事实分级（`as_of`、`verified=false`）未实现；编组综合仍是模板拼接；双层交付缺验收徽章与原文溯源卡；滚动摘要未确认；M3 信息时效衰减（过期且多次未理会的提醒转低优折叠）未做；R5 的 22 条派工回归已有基线，但扩充的素养回归集未建、未跑，度量（一次交代闭环率、盲区拦截率、过度主动率、首字与简单查询 P95）未建；内核默认并发仍为 1（平台显式传值）。
 - **出处**：[计划](superpowers/plans/2026-11-26-butler-soul-and-evolution-plan.md)；ADR 0017、0020、0024。
+- **后续**：[管家深度重构与自主规划](superpowers/specs/2026-11-28-butler-autonomous-planning-design.md)（2026-11-28 设计，`e8b8ae1` 已实施）：重写 SOUL.md 与 SKILL.md（入口 SKILL 加 4 份按需披露手册），去掉旧分流提示词冲突，迭代上限 24、历史 12 条，开局带匠人名册与待审批项，连接器缺密钥结构化反馈，审批与唤醒状态机加固。没有验收记录，未上线。
 
 ### 管家运行时、造匠与跨节点可观测（ADR 0024–0026）
 

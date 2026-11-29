@@ -62,7 +62,7 @@ if TYPE_CHECKING:
     from server.platform import Platform
 
 logger = logging.getLogger(__name__)
-HISTORY_MESSAGES = 6
+HISTORY_MESSAGES = 12
 
 
 class ClientLocation(BaseModel):
@@ -214,11 +214,14 @@ class ButlerService:
         if body.mode == "interrupt_merge":
             merge = await self.session_queue.interrupt_and_prepare_merge(
                 user_key, body.request_id, body.text)
-        elif (
-            self._platform.butler_config.serialize_user_turns
+        use_queue = (
+            merge is None
             and self.session_queue.active_slot(user_key) is not None
-            and f"{who.tenant_id}:{who.user_id}:{body.request_id}" not in self._running
-        ):
+            and (body.mode in ("queue", "interrupt_merge")
+                 or self._platform.butler_config.serialize_user_turns)
+            and f"{user_key}:{body.request_id}" not in self._running
+        )
+        if use_queue:
             # SSE 入口与 JSON 入口保持一致：同员工前轮进行中时先落盘原文并按 FIFO 入队
             await self._platform.workspace.append_message(
                 who, "user", body.text, body.request_id + ":user",
@@ -493,8 +496,13 @@ class ButlerService:
                                                          latest=True, private_only=True)
         history = [{"role": m["role"], "text": m["text"][-2000:]} for m in recent
                    if m["request_id"] != body.request_id + ":user"][-HISTORY_MESSAGES:]
+        all_pending = await self.pending.list(who)
         questions = [{"pending_id": i.pending_id, "question": i.question}
-                     for i in await self.pending.list(who) if i.kind == "question"]
+                     for i in all_pending if i.kind == "question"]
+        pending_items = [
+            {"pending_id": i.pending_id, "kind": i.kind, "question": i.question}
+            for i in all_pending
+        ]
         settings = await self._platform.workspace.settings(who)
         raw_skills = await self._platform.workspace.list(who, kind="skill")
         skills = [
@@ -505,6 +513,21 @@ class ButlerService:
             for s in raw_skills
             if s["data"].get("enabled", True)
         ][:8]
+        from spec.localization import display_name_for
+
+        artisans_brief: list[dict[str, Any]] = []
+        try:
+            for a in await self._platform.artisans.available(who):
+                artisans_brief.append({
+                    "package": a.ref.package,
+                    "entry": a.ref.entry,
+                    "name": display_name_for(a.display_name, "zh-CN") or a.ref.package,
+                    "entry_name": display_name_for(a.entry_display_name, "zh-CN") or a.ref.entry,
+                    "description": a.description[:240],
+                    "accepts_materials": a.host == "task",
+                })
+        except PlatformError:
+            artisans_brief = []
         owner = owner_of(who)
         active_boards = await self._platform.store.task_board_store.list_active(owner, limit=5)
         recent_dispatches = await self._platform.dispatches.list_recent(owner, limit=5)
@@ -526,8 +549,9 @@ class ButlerService:
                 "auto_execute_personal": bool(settings.get("auto_execute_personal", True)),
                 "skills": skills,
             },
+            "available_artisans": artisans_brief,
             "working_context": working_context,
-            "history": history, "pending_questions": questions,
+            "history": history, "pending_questions": questions, "pending_items": pending_items,
             "materials": [f.model_dump() for f in body.input_files],
             "text": merge.merged_text if merge is not None else body.text,
         }

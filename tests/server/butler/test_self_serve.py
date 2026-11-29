@@ -36,7 +36,7 @@ async def test_chitchat_answers_without_dispatch_and_traces_as_butler(
     roots = [s for s in view.spans if s.parent_span_id is None]
     assert [s.kind for s in roots] == ["butler"] and roots[0].state == "completed"
     request = world.models.requests[-1]
-    assert {t.name for t in request.tools} == set(TOOL_NAMES)
+    assert {t.name for t in request.tools} == set(TOOL_NAMES) | {"read_skill"}
     assert any("都是**数据**" in part for part in request.system_prompt)
     messages = await world.platform.workspace.messages(butler["alice"], limit=10)
     assert [m["text"] for m in messages][-2:] == ["你好", "你好，我是你的管家。"]
@@ -198,12 +198,12 @@ async def test_propose_value_error_exposes_reason_not_class_name(
     assert outputs == ["invalid_arguments: 人物建议不能夹带其他操作"]
 
 
-async def test_butler_requests_use_low_reasoning_effort(butler: dict[str, Any], step: Any) -> None:
-    """管家默认声明 low 推理强度，避免轻路由与整理被高深度思考拖成几十秒一轮。"""
+async def test_butler_requests_use_medium_reasoning_effort(butler: dict[str, Any], step: Any) -> None:
+    """管家默认声明 medium 推理强度，兼顾多步自主规划质量与响应速度。"""
     world = butler["world"]
     world.models.script(step(text="好的。"))
     await _say(butler, "你好")
-    assert world.models.requests[-1].reasoning_effort == "low"
+    assert world.models.requests[-1].reasoning_effort == "medium"
 
 
 async def test_butler_stops_early_on_consecutive_tool_errors(

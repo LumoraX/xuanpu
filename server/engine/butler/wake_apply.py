@@ -8,14 +8,21 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
+from server.core.errors import PlatformError
 from server.core.ids import new_id
+from server.engine.butler.approval_summary import build_retry_resolutions, is_system_retry_only
 from server.engine.butler.models import FINISHED_STATES
 from server.engine.butler.pending import owner_of
 from server.engine.butler.wake_models import PendingItem
+from server.engine.runtime.session_history import pending_suspension
+from server.engine.runtime.sessions import Turn
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -60,6 +67,9 @@ class WakeEffects:
     async def apply(self, who: Principal, event: ButlerEvent, dispatch: DispatchRecord,
                     decision: WakeDecision) -> None:
         """按决定执行。"""
+        if decision.action == "auto_retry" and decision.end_reason == "already_settled":
+            # 过期/跨轮旧事件严格空操作，绝不能误核销新轮次仍打开的审批项
+            return
         owner = owner_of(who)
         if decision.action != "await_approval":
             # 宿主已经继续或结束：此前等审批的项随之解决
@@ -70,6 +80,8 @@ class WakeEffects:
             await self._forward(who, event, dispatch, decision)
         elif decision.action == "ask_user":
             await self._ask(who, event, dispatch, decision)
+        elif decision.action == "auto_retry":
+            await self._auto_retry(who, event, dispatch, decision)
         else:
             await self._await_approval(who, event, dispatch, decision)
 
@@ -109,10 +121,16 @@ class WakeEffects:
         if item.state != "answered":
             await self._pending.forward(who, item, decision.answer, decision.source,
                                         request_id=f"butler:{event.event_id}:proxy")
+        route_meta: dict[str, Any] | None = None
+        if decision.executed_actions:
+            route_meta = {
+                "request_id": f"butler:{event.event_id}:proxy",
+                "executed_actions": list(decision.executed_actions),
+            }
         text = (f"「{_name(dispatch)}」问：{_excerpt(decision.artisan_text)}\n"
                 f"我已按你说过的原话代为答复：{decision.answer}（出处：{_source(decision)}）。")
         await self._message(who, event, "proxy", text, dispatch,
-                            {"source": decision.source.model_dump()})
+                            {"source": decision.source.model_dump()}, route=route_meta)
 
     async def _ask(self, who: Principal, event: ButlerEvent, dispatch: DispatchRecord,
                    decision: WakeDecision) -> None:
@@ -120,13 +138,67 @@ class WakeEffects:
         question = decision.question or _excerpt(decision.artisan_text) or "匠人需要你补充信息。"
         item = await self._open_item(dispatch, f"ask:{event.event_id}", "question", question)
         await self._move(owner_of(who), dispatch.dispatch_id, "asking")
+        route_meta: dict[str, Any] | None = None
+        if decision.executed_actions:
+            route_meta = {
+                "request_id": f"butler:{event.event_id}:ask",
+                "executed_actions": list(decision.executed_actions),
+            }
         await self._message(who, event, "ask", f"「{_name(dispatch)}」需要你回答：{question}",
-                            dispatch, {"pending_id": item.pending_id})
+                            dispatch, {"pending_id": item.pending_id}, route=route_meta)
+
+    async def _auto_retry(
+        self, who: Principal, event: ButlerEvent, dispatch: DispatchRecord, decision: WakeDecision,
+    ) -> None:
+        """平台自动处理内核 ``system_retry``：重试上限内自动续跑，超限则中止并干净结算派工。"""
+        if decision.end_reason == "already_settled":
+            return
+        if dispatch.host != "session" or dispatch.host_ref is None:
+            return
+        suspension = await pending_suspension(
+            self._platform.store, dispatch.tenant_id, dispatch.host_ref,
+        )
+        aborting = decision.end_reason == "system_retry_abort"
+        if is_system_retry_only(suspension.requests):
+            action: Literal["retry", "abort"] = "abort" if aborting else "retry"
+            resolutions = build_retry_resolutions(suspension.requests, action=action)
+            if resolutions:
+                logger.info("派工 %s 命中内核 system_retry，平台自动执行 %s", dispatch.dispatch_id, action)
+                try:
+                    result = await self._platform.sessions.resume(who, dispatch.host_ref, resolutions)
+                    if isinstance(result, Turn):
+                        self._pending.drain_turn(result, dispatch.tenant_id, dispatch.dispatch_id)
+                except PlatformError:
+                    if not aborting:
+                        raise
+                    logger.warning("派工 %s 自动中止 system_retry 时会话已无需恢复", dispatch.dispatch_id)
+        if not aborting:
+            return
+        # 内核对 aborted 挂起不写 turn_text，必须在此显式结算派工并通知员工/编组，避免永久停留在 running
+        owner = owner_of(who)
+        await self._pending.resolve_for_dispatch(owner, dispatch.dispatch_id, kinds=("question", "approval"))
+        reason_text = "上游模型服务持续异常，多次自动重试后已中止。"
+        if dispatch.group_id is not None:
+            if self._groups is None:
+                raise RuntimeError("编组成员的唤醒需要编组执行器")
+            await self._groups.record_result(owner, dispatch, passed=False, summary=reason_text)
+            await self._move(owner, dispatch.dispatch_id, "failed", end_reason="system_retry_abort")
+            return
+        await self._move(owner, dispatch.dispatch_id, "failed", end_reason="system_retry_abort")
+        await self._message(
+            who,
+            event,
+            "deliver",
+            f"「{_name(dispatch)}」遇到上游模型服务持续异常，多次自动重试后已中止。请稍后重试或换一种方式处理。",
+            dispatch,
+            {"passed": False, "end_reason": "system_retry_abort"},
+        )
+        await self._move(owner, dispatch.dispatch_id, "delivered")
 
     async def _await_approval(self, who: Principal, event: ButlerEvent, dispatch: DispatchRecord,
                               decision: WakeDecision) -> None:
-        """宿主等本人审批：建审批项（不代答），派工进入 asking，提示员工去待确认处理。"""
-        question = f"「{_name(dispatch)}」有一项操作需要你确认，请在待确认里处理。"
+        """宿主等本人审批：建审批项（不代答），派工进入 asking，并展示具体待确认操作。"""
+        question = decision.question or f"「{_name(dispatch)}」有一项操作需要你确认，请在待确认里处理。"
         item = await self._open_item(dispatch, f"approval:{event.key}", "approval", question)
         await self._move(owner_of(who), dispatch.dispatch_id, "asking")
         await self._message(who, event, "approval", question, dispatch,
@@ -178,12 +250,12 @@ def _name(dispatch: DispatchRecord) -> str:
     return dispatch.artisan.display_name or dispatch.artisan.package
 
 
-_FENCED_JSON_RE = re.compile(r"```(?:json)?\s*\{[\s\S]*?\}\s*```", re.IGNORECASE)
+_FENCED_JSON_RE = re.compile(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", re.IGNORECASE)
 
 
 def _strip_leading_json_objects(text: str) -> str:
     """去掉匠人误透出在开头或行间的原始 JSON 对象，仅保留面向终端用户的自然语言。"""
-    cleaned = _FENCED_JSON_RE.sub("", text).strip()
+    cleaned = _FENCED_JSON_RE.sub(r"\1", text).strip()
     decoder = json.JSONDecoder()
     parts: list[str] = []
     idx = 0

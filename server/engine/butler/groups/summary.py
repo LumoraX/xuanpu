@@ -22,6 +22,8 @@ _REASONS = {
     "member_unavailable": "这位匠人对你已不可用",
     "budget_exceeded": "超出本次请求的预算",
     "invalid_member": "成员设置不合规",
+    "secret_missing": "缺少所需连接器密钥",
+    "system_retry_abort": "上游服务异常重试超限已中止",
     "start_failed": "没能启动",
     "group_cancelled": "编组已取消，未启动",
 }

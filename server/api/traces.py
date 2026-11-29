@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -19,8 +20,10 @@ from server.api.auth import (  # noqa: TC001 —— FastAPI 运行时解析依�
 from server.api.trace_events import trace_frames
 from server.core.controlplane.models import AuditQuery
 from server.core.errors import InvalidRequestError, NotFoundError
+from server.engine.tracing.events import span_key
 from server.engine.tracing.models import TraceOwner
 from server.engine.tracing.store import PAGE_DEFAULT, PAGE_MAX
+from server.engine.tracing.tool_summary import friendly_tool_name, summarize_tool_call
 from server.engine.tracing.views import trace_view, tree_view
 from server.engine.tracing.waterfall import waterfall
 
@@ -32,29 +35,47 @@ if TYPE_CHECKING:
 _AUDIT_OUTPUT_LIMIT = 4000
 
 
+def _stringify_arguments(raw_args: Any) -> str | None:
+    """将审计中的工具入参（字符串或字典）规范为 JSON/字符串。"""
+    if isinstance(raw_args, str):
+        return raw_args if raw_args.strip() else None
+    if isinstance(raw_args, dict):
+        return json.dumps(raw_args, ensure_ascii=False)
+    return None
+
+
 async def _lookup_tool_audit(
     platform: Platform, me: TraceOwner, span: SpanRecord
 ) -> dict[str, Any]:
-    """按本人归属与时间窗口从审计日志反查单个工具节点的入参与输出。"""
-    call_id = span.span_id.removeprefix("tl.") if span.kind == "tool" and span.span_id.startswith("tl.") else None
+    """按本人归属与时间窗口从审计日志反查单个工具节点的入参与输出（兼容哈希 call_id）。"""
+    is_tool = span.kind == "tool" and span.span_id.startswith("tl.")
+    call_id: str | None = span.span_id.removeprefix("tl.") if is_tool else None
     arguments: str | None = None
     output: str | None = None
     is_error: bool | None = None
     duration_ms: int | None = None
-    if call_id is not None:
+    if is_tool:
         since = span.started_at.timestamp() - 5.0
         end_ts = span.ended_at.timestamp() if span.ended_at is not None else span.started_at.timestamp() + 300.0
         for event_kind in ("tool_call_started", "tool_call_completed", "web_search_completed"):
             records = await platform.store.query_audit(
                 me.tenant_id,
-                AuditQuery(user_id=me.user_id, kind=event_kind, since=since, until=end_ts + 5.0, limit=200),
+                AuditQuery(
+                    user_id=me.user_id,
+                    source="engine",
+                    kind=event_kind,
+                    since=since,
+                    until=end_ts + 5.0,
+                    limit=200,
+                ),
             )
             for rec in records:
-                if rec.data.get("call_id") != call_id:
+                rec_call = rec.data.get("call_id")
+                if not isinstance(rec_call, str) or not rec_call or span_key("tl", rec_call) != span.span_id:
                     continue
+                call_id = rec_call
                 if event_kind == "tool_call_started" and arguments is None:
-                    raw_args = rec.data.get("arguments")
-                    arguments = raw_args if isinstance(raw_args, str) else None
+                    arguments = _stringify_arguments(rec.data.get("arguments"))
                 elif event_kind == "tool_call_completed":
                     raw_out = rec.data.get("output")
                     if isinstance(raw_out, str):
@@ -86,6 +107,70 @@ async def _lookup_tool_audit(
         "is_error": is_error,
         "duration_ms": duration_ms,
     }
+
+
+async def _lookup_trace_summaries(
+    platform: Platform, me: TraceOwner, spans: tuple[SpanRecord, ...],
+) -> dict[str, dict[str, str]]:
+    """一次查询审计日志，为整条 trace 的工具/技能节点生成可读中文名与脱敏参数摘要。"""
+    if not spans:
+        return {}
+    tool_spans: dict[str, SpanRecord] = {
+        span.span_id: span
+        for span in spans
+        if span.kind == "tool" and span.span_id.startswith("tl.")
+    }
+    raw_args: dict[str, str] = {}
+    if tool_spans:
+        since = min(s.started_at.timestamp() for s in tool_spans.values()) - 5.0
+        until = max(
+            s.ended_at.timestamp() if s.ended_at is not None else s.started_at.timestamp() + 300.0
+            for s in tool_spans.values()
+        ) + 5.0
+        for event_kind in ("tool_call_started", "web_search_started", "web_search_completed"):
+            after_id = 0
+            for _page in range(3):
+                records = await platform.store.query_audit(
+                    me.tenant_id,
+                    AuditQuery(
+                        user_id=me.user_id,
+                        source="engine",
+                        kind=event_kind,
+                        since=since,
+                        until=until,
+                        after_id=after_id,
+                        limit=500,
+                    ),
+                )
+                for rec in records:
+                    call_id = rec.data.get("call_id")
+                    if not isinstance(call_id, str) or not call_id:
+                        continue
+                    sid = span_key("tl", call_id)
+                    if sid not in tool_spans or sid in raw_args:
+                        continue
+                    if event_kind == "tool_call_started":
+                        val = _stringify_arguments(rec.data.get("arguments"))
+                        if val is not None:
+                            raw_args[sid] = val
+                    else:
+                        query = rec.data.get("query")
+                        if isinstance(query, str) and query.strip():
+                            raw_args[sid] = query
+                if len(records) < 500 or len(raw_args) >= len(tool_spans):
+                    break
+                after_id = records[-1].audit_id
+    summaries: dict[str, dict[str, str]] = {}
+    for span in spans:
+        if span.kind == "tool":
+            summaries[span.span_id] = summarize_tool_call(span.name, raw_args.get(span.span_id))
+        elif span.kind in ("artisan", "dispatch"):
+            pkg = span.name.split("/")[0] if span.kind == "dispatch" else span.name
+            label = friendly_tool_name(pkg)
+            if span.kind == "dispatch":
+                label = f"匠人 · {label}" if not label.endswith("匠人") else label
+            summaries[span.span_id] = {"label": label, "params": ""}
+    return summaries
 
 
 def traces_router(platform: Platform) -> APIRouter:
@@ -120,6 +205,16 @@ def traces_router(platform: Platform) -> APIRouter:
         """按开始时间排列的瀑布行；运行中的行没有时长。"""
         view = await store.get(await owner(who), trace_id)
         return {**trace_view(view.trace), "rows": [asdict(row) for row in waterfall(view)]}
+
+    @router.get("/v1/traces/{trace_id}/audit-summaries")
+    async def audit_summaries(trace_id: str, who: Caller) -> dict[str, Any]:
+        """批量返回整条 trace 各节点的中文显示名与脱敏关键参数摘要（供 DAG 卡片直接展示）。"""
+        me = await owner(who)
+        view = await store.get(me, trace_id)
+        return {
+            "trace_id": trace_id,
+            "summaries": await _lookup_trace_summaries(platform, me, view.spans),
+        }
 
     @router.get("/v1/traces/{trace_id}/spans/{span_id}/audit")
     async def span_audit(trace_id: str, span_id: str, who: Caller) -> dict[str, Any]:
