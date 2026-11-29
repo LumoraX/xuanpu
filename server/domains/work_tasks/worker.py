@@ -13,6 +13,7 @@ from server.core.errors import (
     NotFoundError,
     PermissionDeniedError,
     QuotaExceededError,
+    SecretMissingError,
 )
 from server.domains.work_tasks.execution_context import ExecutionBinding, current_execution
 from server.domains.work_tasks.execution_models import AttemptLease, ExecutionGrant
@@ -219,6 +220,12 @@ class DurableWorker:
             target, reason = 'settled', 'write_outcome_unverified'
         elif current.frozen_staging:
             target, reason = 'blocked', 'staging_unverified'
+        elif isinstance(error, SecretMissingError):
+            await registry._settle(
+                task, 'failed', 'secret_missing',
+                error_message=error.message[:1000], lease=lease,
+            )
+            target, reason = 'settled', 'secret_missing'
         elif isinstance(error, (InvalidRequestError, NotFoundError)):
             await registry._settle(task, 'failed', 'source_or_output_invalid', lease=lease)
             target, reason = 'settled', 'source_or_output_invalid'

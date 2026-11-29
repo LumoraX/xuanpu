@@ -46,6 +46,7 @@ class HostSnapshot:
     result_text: str = ""
     outputs: tuple[tuple[str, bool], ...] = field(default=())
     pending_confirmations: int = 0
+    submission_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,7 @@ async def task_snapshot(platform: Platform, who: Principal, task_id: str) -> Hos
                                                       artifact.revision)))
     return HostSnapshot(
         host="task", terminal=task.status in TASK_TERMINAL, outcome=task.status,
-        result_text=task.result_summary[:TEXT_MAX], outputs=tuple(outputs),
+        result_text=(task.result_summary or task.error_message or "")[:TEXT_MAX], outputs=tuple(outputs),
         pending_confirmations=len(task.pending))
 
 
@@ -109,7 +110,10 @@ async def session_round(
     terminal = [r for r in records
                 if r.data.get("operation_terminal") is True and r.kind in _ENDING_KINDS]
     if not terminal:
-        return HostSnapshot(host="session", terminal=False, outcome="running", result_text=text)
+        return HostSnapshot(
+            host="session", terminal=False, outcome="running",
+            result_text=text, submission_id=submission_id or None,
+        )
     last = terminal[-1]
     outcome = operation_outcome(last.kind, last.data)
     pending = len(last.data.get("pending") or []) if outcome in ("suspended", "outcome_unknown") else 0
@@ -117,4 +121,5 @@ async def session_round(
         pending = 1
     return HostSnapshot(host="session", terminal=outcome not in ("suspended",),
                         outcome=outcome, result_text=text[:TEXT_MAX],
-                        pending_confirmations=pending)
+                        pending_confirmations=pending,
+                        submission_id=submission_id or None)

@@ -20,7 +20,7 @@ EventKind = Literal["finished", "asked"]
 PendingKind = Literal["question", "approval", "proxied", "ruling"]
 PendingState = Literal["open", "forwarding", "answered", "resolved", "cancelled"]
 SourceKind = Literal["setting", "conversation", "employee"]
-WakeAction = Literal["deliver", "forward", "ask_user", "await_approval"]
+WakeAction = Literal["deliver", "forward", "ask_user", "await_approval", "auto_retry"]
 OPEN_PENDING: frozenset[str] = frozenset({"open", "forwarding"})
 
 _ID = re.compile(r"^[A-Za-z0-9_.:@/-]{1,200}$")

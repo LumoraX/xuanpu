@@ -8,6 +8,7 @@
   const PLACE = { cabinet: "档案柜", books: "书架", computer: "电脑", tv: "看板", bed: "小床", bench: "工作台" };
   // 管家自己的工具 → 它用自己的话怎么说；派工与编组由派工 span 表达，这里不重复
   const BUTLER_SAYS = {
+    read_skill: "我翻了下专项操作手册。",
     list_artisans: "我翻了名册，看看谁能办。", answer_artisan: "匠人问的事你说过，我照你的原话答了。",
     rate_divergence: "我比对了几位匠人的结论。", propose: "我拟了一份草稿，等你确认。",
     act_personal: "我直接替你把这件事整理并办好了。",
@@ -18,6 +19,7 @@
     update_task_board: "我更新了这次任务的编排进度。", diagnose_trace: "我排查了执行记录。", forge_artisan: "我在造匠工作坊里处理匠人。",
   };
   const BUTLER_TOOL_BUBBLES = {
+    read_skill: "正在查阅专项操作手册…",
     read_personal: "正在查询个人档案与工作台记录…",
     act_personal: "正在为你整理并办理私人事务…",
     propose: "正在整理待确认卡片…",
@@ -39,7 +41,7 @@
     forge_artisan: "正在造匠工作坊处理匠人…",
   };
   const THINKING_STEP = "正在理解你的请求…";
-  const BUTLER_PROPS = { list_artisans: "book", answer_artisan: "phone", rate_divergence: "magnifier", propose: "quill", act_personal: "quill", read_personal: "book", check_dispatch: "folder", check_group: "folder", update_task_board: "sticky", diagnose_trace: "magnifier", forge_artisan: "wrench" };
+  const BUTLER_PROPS = { read_skill: "book", list_artisans: "book", answer_artisan: "phone", rate_divergence: "magnifier", propose: "quill", act_personal: "quill", read_personal: "book", check_dispatch: "folder", check_group: "folder", update_task_board: "sticky", diagnose_trace: "magnifier", forge_artisan: "wrench" };
   const BOARD_HINT_RE = /待办|日程|提醒|看板|todo|event|reminder|schedule/i;
   const ARCHIVE_HINT_RE = /派工|编组|审批|交接|报销|财务|文件|纪要|归类|文档|dispatch|group|approval|file|classify|save_note/i;
 
@@ -60,7 +62,7 @@
       if (BOARD_HINT_RE.test(h)) return { station: "tv", prop: "quill", itemKey: "sticky" };
       return { station: "books", prop: "quill", itemKey: "contacts" };
     }
-    if (n === "list_artisans") return { station: "books", prop: "book", itemKey: "roster" };
+    if (n === "list_artisans" || n === "read_skill") return { station: "books", prop: "book", itemKey: "roster" };
     if (n === "check_dispatch" || n === "check_group") return { station: "cabinet", prop: "folder", itemKey: "folder" };
     if (n === "rate_divergence") return { station: "cabinet", prop: "magnifier", itemKey: "folder" };
     if (n === "answer_artisan" || n === "answer_pending") return { station: null, prop: "phone", itemKey: null };
@@ -378,9 +380,14 @@
         if (BUTLER_SAYS[span.name]) items.push({ at, who: "butler", type: "say", text: BUTLER_SAYS[span.name], tool: span.name });
       } else if ((span.kind === "tool" || span.kind === "wait") && who) {
         const station = span.kind === "wait" ? "bed" : stationFor(span.name), done = TERMINAL.has(span.state);
+        const sum = details && typeof details.summary === "function" ? details.summary(span.span_id) : null;
+        const shownName = (sum && sum.label) || span.name;
+        const paramNote = sum && sum.params ? "：" + sum.params : "";
         items.push({
           at, who, type: "step", place: station, tool: span.name, said: Boolean(span.say),
-          text: span.say || (station === "bed" ? "我在等「" + span.name + "」的结果。" : "我在" + PLACE[station] + "用了「" + span.name + "」。"),
+          text: span.say || (station === "bed"
+            ? "我在等「" + shownName + "」的结果" + paramNote + "。"
+            : "我在" + PLACE[station] + "用了「" + shownName + "」" + paramNote + "。"),
           running: !done, failed: span.state === "failed", ms: done ? ms(span.ended_at) - at : null,
         });
       } else if (span.kind === "butler" && !span.parent_span_id && span !== rootOf(spans)) {
@@ -405,7 +412,12 @@
   function fromItem(item, pkg) {
     const at = ms(item.created_at);
     if (item.kind === "proxied") return { at, who: "butler", to: pkg, type: "answer", text: item.answer || "", quote: item.source_quote };
-    if (item.kind === "approval") return { at, who: pkg, type: "seal", text: item.question, open: item.state === "open", pending: item.pending_id };
+    if (item.kind === "approval") {
+      return {
+        at, who: pkg, type: "seal", text: item.question, open: item.state === "open",
+        pending: item.pending_id, approval_details: item.approval_details || null,
+      };
+    }
     if (item.kind === "ruling") {
       const open = item.state === "open" || item.state === "forwarding";
       return { at, who: "butler", type: "ruling", text: open ? "几位匠人的结论分歧大，这事我不能替你定，请你裁决。" : "你已经裁决过了。",

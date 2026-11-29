@@ -28,7 +28,12 @@ from typing import TYPE_CHECKING, Any
 import taifeng
 
 from server.core.audit import digest_arguments
-from server.core.errors import PackageInvalidError, PlatformError, RuntimeUnavailableError
+from server.core.errors import (
+    PackageInvalidError,
+    PlatformError,
+    RuntimeUnavailableError,
+    SecretMissingError,
+)
 from server.engine.runtime.call_context import bind_call_context
 from server.engine.runtime.connector_process import ObservingExecutor
 from server.engine.runtime.gate_audit import CANCELLED, ConnectorToolInfo, gate_call_data
@@ -39,6 +44,7 @@ from server.engine.runtime.http_api import (
 )
 from server.engine.runtime.mcp_connectors import (
     StdioRun,
+    format_missing_secret_error,
     open_mcp,
     stdio_environment,
     truncate,
@@ -141,6 +147,7 @@ class ConnectorGate:
         audit: AuditLog,
         submissions: SubmissionIndex,
         timeout_seconds: float,
+        spec: ConnectorSpec | None = None,
         invoke_context: Callable[[dict[str,Any],taifeng.ToolContext],Awaitable[tuple[str,bool]]] | None = None,
     ) -> None:
         """绑定一个工具。"""
@@ -148,6 +155,7 @@ class ConnectorGate:
 
         self._task_execution = current_execution.get()
         self._read_receipts: set[str] = set()
+        self._spec = spec
         self._invoke_context=invoke_context
         self._invoke = invoke
         self._info = info
@@ -362,8 +370,29 @@ class ConnectorGate:
                 ctx, digest, decision="allowed", started=started, is_error=True, detail=str(exc)
             )
             return self._error(f"connector_error: {exc}", "connector_error", ctx, digest)
+        except SecretMissingError as exc:
+            # 调用途中缺少密钥（或密钥刚被删除）：按连接器清单补充连接器名与解锁能力提示。
+            # 密钥在发请求前即缺失，未产生外部写副作用；无持久任务写入屏障时直接返回结构化错误，
+            # 避免对 write/external 工具误升级为 TOOL_OUTCOME_UNKNOWN 并丢失引导文案。
+            formatted = (
+                format_missing_secret_error(exc, self._spec)
+                if self._spec is not None
+                else exc
+            )
+            await self._record(
+                ctx,
+                digest,
+                decision="allowed",
+                started=started,
+                is_error=True,
+                detail=formatted.code,
+            )
+            message = f"{formatted.code}: {formatted.message}"
+            if effect_store is None:
+                return taifeng.ToolResult.error(message, reason=formatted.code)
+            return self._error(message, formatted.code, ctx, digest)
         except PlatformError as exc:
-            # 调用途中平台侧出了问题（比如密钥刚被删掉）：记下来，告诉模型这次调用没成
+            # 调用途中平台侧出了问题：记下来，告诉模型这次调用没成
             await self._record(
                 ctx, digest, decision="allowed", started=started, is_error=True, detail=exc.code
             )
@@ -461,14 +490,17 @@ class ConnectorSet:
                 起不来、连不上，或没有提供清单里声明的工具。
             PackageInvalidError: OpenAPI 文档读不出来，或 stdio 连接器要设置动态链接器变量。
         """
-        if spec.transport == "http":
-            found = await self._start_http(spec, package_root)
-        else:
-            if spec.transport == "remote":
-                tools = await self._start_remote(spec)
+        try:
+            if spec.transport == "http":
+                found = await self._start_http(spec, package_root)
             else:
-                tools = await self._start_stdio(spec, str(package_root))
-            found = [_pending_mcp(spec, tool) for tool in tools]
+                if spec.transport == "remote":
+                    tools = await self._start_remote(spec)
+                else:
+                    tools = await self._start_stdio(spec, str(package_root))
+                found = [_pending_mcp(spec, tool) for tool in tools]
+        except SecretMissingError as exc:
+            raise format_missing_secret_error(exc, spec) from exc
         self._pending.extend(found)
         self._catalog.update((item.full_name, item.info) for item in found)
         return {item.full_name: item.effect for item in found}
@@ -636,6 +668,7 @@ class ConnectorSet:
                 audit=self._audit,
                 submissions=self._submissions,
                 timeout_seconds=timeout,
+                spec=item.spec,
             )
             tools.append(
                 ConnectorTool(

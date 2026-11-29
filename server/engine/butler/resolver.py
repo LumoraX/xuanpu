@@ -56,7 +56,7 @@ class CatalogArtisanResolver:
         self.admission: CapabilityAdmission | None = None
 
     async def available(self, who: Principal) -> tuple[Artisan, ...]:
-        """逐个生效包读入口说明；不启动运行时或连接器。"""
+        """逐个生效包读入口说明；不启动运行时或连接器，不探测密钥库。"""
         tenant, _ = await self._workspace.require_employee(who)
         records = await self._packages.list_versions(tenant)
         found: list[Artisan] = []
@@ -121,7 +121,16 @@ class CatalogArtisanResolver:
         scanned = {s.skill_id: s for s in await asyncio.to_thread(scan_skills, package.skills_dir)}
         record = package.record
         host = self._host(tenant, package)
-        connectors = tuple(c.name for c in package.manifest.spec.connectors)
+        conn_names = [c.name for c in package.manifest.spec.connectors]
+        for use in package.manifest.spec.skills.uses:
+            try:
+                lib = await self._packages.resolve(tenant, use.package, use.version)
+            except NotFoundError:
+                continue
+            for conn in lib.manifest.spec.connectors:
+                if conn.name not in conn_names:
+                    conn_names.append(conn.name)
+        connectors = tuple(conn_names)
         sandbox = package.manifest.spec.policy.sandbox
         found = []
         for entry in entries:

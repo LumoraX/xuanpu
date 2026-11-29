@@ -23,10 +23,16 @@ from server.core.errors import NotFoundError
 from server.core.ids import new_id
 from server.core.tenancy import Principal
 from server.domains.work_tasks.models import TERMINAL as TASK_TERMINAL
+from server.engine.butler.approval_summary import (
+    format_approval_question,
+    is_system_retry_only,
+    load_pending_approval_details,
+)
 from server.engine.butler.inspector import inspect, session_round, task_snapshot
 from server.engine.butler.trace_link import dispatch_span
 from server.engine.butler.wake_bus import ConditionalTimerRegistry, WakeSignal
 from server.engine.butler.wake_models import ButlerEvent, WakeDecision
+from server.engine.runtime.session_history import pending_suspension
 from server.engine.tracing.models import TraceOwner
 from server.engine.tracing.narration import without_narration
 
@@ -43,6 +49,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 _ROUND_PREFIX = "round:"
+MAX_SYSTEM_RETRIES = 2
 
 
 def principal(tenant_id: str, user_id: str) -> Principal:
@@ -271,7 +278,7 @@ class Wakeup:
                                                await self._decide(who, event, dispatch))).decision
             assert decision is not None
             await self._effects.apply(who, event, dispatch, decision)
-            if decision.action == "deliver":
+            if decision.action == "deliver" or decision.end_reason == "system_retry_abort":
                 self._timers.cancel(f"dispatch:{event.dispatch_id}")
         await store.ack(event.tenant_id, event.event_id, self._at())
 
@@ -279,11 +286,12 @@ class Wakeup:
                       ) -> WakeDecision:
         """读宿主、确定性验收、（可选）管家复核，得出决定。"""
         if event.kind == "asked":
-            return WakeDecision(action="await_approval")
+            question = await self._approval_question(who, dispatch)
+            return WakeDecision(action="await_approval", question=question)
         snapshot = await self._snapshot(who, event, dispatch)
         snapshot = replace(snapshot, result_text=await self._result_only(dispatch, snapshot.result_text))
         if snapshot.outcome == "suspended":
-            return WakeDecision(action="await_approval", artisan_text=snapshot.result_text or None)
+            return await self._decide_suspended(who, event, dispatch, snapshot)
         result = inspect(snapshot)
         base = WakeDecision(action="deliver", passed=result.passed, checks=result.checks,
                             artisan_text=snapshot.result_text or None,
@@ -292,6 +300,108 @@ class Wakeup:
             return base
         can_answer = snapshot.host == "session" and snapshot.outcome == "completed"
         return await self._reviewer.review(who, event, dispatch, base, can_answer=can_answer)
+
+    async def _decide_suspended(
+        self, who: Principal, event: ButlerEvent, dispatch: DispatchRecord, snapshot: HostSnapshot,
+    ) -> WakeDecision:
+        """区分内核瞬时重试（``system_retry``）、已过期/跨轮挂起与真实人工审批。"""
+        if dispatch.host == "session" and dispatch.host_ref is not None:
+            if event.key.startswith(_ROUND_PREFIX):
+                audit_id = int(event.key.removeprefix(_ROUND_PREFIX))
+                newer = await self._platform.store.query_audit(
+                    event.tenant_id,
+                    AuditQuery(
+                        session_id=dispatch.host_ref,
+                        kind="turn_text",
+                        after_id=audit_id,
+                        limit=1,
+                    ),
+                )
+                if newer:
+                    return WakeDecision(action="auto_retry", end_reason="already_settled")
+            suspension = await pending_suspension(
+                self._platform.store, event.tenant_id, dispatch.host_ref,
+            )
+            if not suspension.requests:
+                if await self._round_suspension_expired(event.tenant_id, dispatch.host_ref, snapshot.submission_id):
+                    return WakeDecision(
+                        action="deliver",
+                        passed=False,
+                        checks={
+                            "terminal": False,
+                            "succeeded": False,
+                            "outputs": bool(snapshot.result_text.strip()),
+                            "no_pending": False,
+                            "no_unknown": True,
+                        },
+                        artisan_text=snapshot.result_text or None,
+                        final_state="failed",
+                        end_reason="suspension_expired",
+                    )
+                return WakeDecision(action="auto_retry", end_reason="already_settled")
+            if is_system_retry_only(suspension.requests):
+                owner = TraceOwner(tenant_id=dispatch.tenant_id, user_id=dispatch.user_id)
+                prior = await self._platform.store.wake_store.events_for_dispatch(
+                    owner, dispatch.dispatch_id,
+                )
+                retries = sum(
+                    1 for item in prior
+                    if item.decision is not None
+                    and item.decision.action == "auto_retry"
+                    and item.decision.end_reason == "system_retry"
+                )
+                reason = "system_retry" if retries < MAX_SYSTEM_RETRIES else "system_retry_abort"
+                return WakeDecision(action="auto_retry", end_reason=reason)
+        question = await self._approval_question(who, dispatch)
+        return WakeDecision(
+            action="await_approval",
+            question=question,
+            artisan_text=snapshot.result_text or None,
+        )
+
+    async def _round_suspension_expired(
+        self, tenant_id: str, session_id: str, submission_id: str | None,
+    ) -> bool:
+        """按本轮 submission_id 精确核对挂起是否因过期结束，避免误命中更早轮次的过期记录。"""
+        if not submission_id:
+            return False
+        suspended = await self._platform.store.query_audit(
+            tenant_id,
+            AuditQuery(
+                session_id=session_id,
+                submission_id=submission_id,
+                source="engine",
+                kind="turn_suspended",
+                limit=10,
+            ),
+        )
+        if not suspended:
+            return False
+        target = suspended[-1]
+        record_id = target.data.get("record_id")
+        expired = await self._platform.store.query_audit(
+            tenant_id,
+            AuditQuery(
+                session_id=session_id,
+                source="engine",
+                kind="suspension_expired",
+                after_id=target.audit_id,
+                limit=20,
+            ),
+        )
+        if record_id is not None:
+            return any(rec.data.get("record_id") == record_id for rec in expired)
+        return bool(expired)
+
+    async def _approval_question(self, who: Principal, dispatch: DispatchRecord) -> str:
+        """读取宿主当前待确认项的具体操作与脱敏参数，生成清晰提示。"""
+        artisan_name = dispatch.artisan.display_name or dispatch.artisan.package
+        if dispatch.host_ref is None:
+            return format_approval_question(artisan_name, ())
+        details = await load_pending_approval_details(
+            self._platform, who, dispatch.host, dispatch.host_ref,
+        )
+        return format_approval_question(artisan_name, details)
 
     async def _result_only(self, dispatch: DispatchRecord, text: str) -> str:
         """去掉匠人回复里已作为旁白讲过的话（R7）；读不到执行记录时如实保留原文并记日志。"""

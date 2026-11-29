@@ -23,6 +23,7 @@ from server.core.errors import (
     NotFoundError,
     PermissionDeniedError,
     PlatformError,
+    SecretMissingError,
 )
 from server.core.ids import new_id
 from server.core.tenancy import Principal
@@ -341,14 +342,22 @@ class GroupRunner:
         brief = member.brief
         if record.plan.steps[record.step].mode == "relay" and index > 0:
             brief = await self._relay_brief(owner, record, index)
-        dispatch_id, outcome, reason = await self._start_member(
+        dispatch_id, outcome, reason, summary = await self._start_member_detail(
             record, index, brief, f"grp:{record.group_id}:{record.step}:{index}")
         return MemberRun(step=record.step, index=index, dispatch_id=dispatch_id, outcome=outcome,
-                         end_reason=reason)
+                         end_reason=reason, summary=summary)
 
     async def _start_member(self, record: GroupRecord, index: int, brief: str, request_id: str,
                             ) -> tuple[str | None, MemberOutcome | None, str | None]:
-        """以本人身份派工；匠人对本人不可用（撤权）只拒这一次，返回 (派工, 立即结果, 原因)。"""
+        """以本人身份派工（兼容三元组回调）；返回 (派工, 立即结果, 原因)。"""
+        dispatch_id, outcome, reason, _summary = await self._start_member_detail(
+            record, index, brief, request_id)
+        return dispatch_id, outcome, reason
+
+    async def _start_member_detail(
+        self, record: GroupRecord, index: int, brief: str, request_id: str,
+    ) -> tuple[str | None, MemberOutcome | None, str | None, str | None]:
+        """以本人身份派工；保留缺密钥结构化提示供汇总展示，返回 (派工, 立即结果, 原因, 摘要)。"""
         owner = TraceOwner(tenant_id=record.tenant_id, user_id=record.user_id)
         member = record.plan.steps[record.step].members[index]
         ctx = LaunchContext(who=employee(owner), owner=owner, trace_id=record.trace_id,
@@ -359,17 +368,19 @@ class GroupRunner:
                 ctx, package=member.package, entry=member.entry, instruction=brief,
                 materials=member.materials, group_id=record.group_id)
         except (NotFoundError, PermissionDeniedError):
-            return None, "failed", "member_unavailable"
+            return None, "failed", "member_unavailable", None
         except ButlerBudgetError:
-            return None, "failed", "budget_exceeded"
+            return None, "failed", "budget_exceeded", None
+        except SecretMissingError as exc:
+            return None, "failed", "secret_missing", exc.message[:SUMMARY_MAX]
         except InvalidRequestError:
-            return None, "failed", "invalid_member"
+            return None, "failed", "invalid_member", None
         except PlatformError:
             started = await self._by_request(owner, record.trace_id, request_id)
             if started is None:
-                return None, "failed", "start_failed"
-            return started.dispatch_id, None, None
-        return dispatch.dispatch_id, None, None
+                return None, "failed", "start_failed", None
+            return started.dispatch_id, None, None, None
+        return dispatch.dispatch_id, None, None, None
 
     async def _relay_brief(self, owner: TraceOwner, record: GroupRecord, index: int) -> str:
         """接力：下一成员拿到前一成员的成果引用、不可变过程产物摘要与污点提示（服务端复核）。"""

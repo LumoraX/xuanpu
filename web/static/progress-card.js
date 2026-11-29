@@ -23,6 +23,25 @@ const TOOL_DISPLAY_NAMES = {
   answer_pending: "转交员工答复",
   answer_artisan: "代答匠人",
   rate_divergence: "会诊分歧比对",
+  cancel_dispatch: "取消派工",
+  cancel_group: "取消编组",
+  ask_user: "向员工提问",
+  search_skills: "查找可用技能",
+  call_skill: "调用子技能",
+  read_skill: "读取技能指南",
+  run_script: "执行沙盒脚本",
+  await_skills: "等待子技能返回",
+  join_skill: "汇聚子技能结果",
+  web_search: "联网搜索",
+  api__web__searchWeb: "联网搜索",
+  api__web__fetchWebpage: "抓取网页正文",
+  "deep-research": "深度调研",
+  "web-search": "网页搜索",
+  "web-fetch": "网页精读",
+  "web-research": "联网调研匠人",
+  "doc-analyst": "文档与数据分析匠人",
+  "travel-planner": "出行规划匠人",
+  analyze: "文档深度分析",
 };
 const MAX_FOLLOWED = 3;
 
@@ -54,7 +73,7 @@ function createProgress(traceId, options = {}) {
   const fall = el("div", null, "waterfall hidden"), row = el("div", null, "row");
   // focus：刚发出的请求，常驻小院立刻跟上它
   const progress = { traceId, node, following: false, spans: new Map(), header: null, wantsFocus: Boolean(options.focus),
-    waitStart: Boolean(options.focus), audits: new Map() };
+    waitStart: Boolean(options.focus), audits: new Map(), summaries: new Map(), summaryKey: "", summaryFetching: false, summaryDirty: false };
   const toggleTree = button("展开执行树", () => {
     tree.classList.toggle("hidden");
     toggleTree.textContent = tree.classList.contains("hidden") ? "展开执行树" : "收起执行树";
@@ -65,6 +84,15 @@ function createProgress(traceId, options = {}) {
     progress.following = true;
     followTrace(traceId, progress, frame => {
       renderProgress(progress, summary, tree, flowBox);
+      fetchAuditSummaries(progress, () => {
+        renderProgress(progress, summary, tree, flowBox);
+        if (court && Courtyard.card && typeof Courtyard.card.refreshStory === "function") {
+          Courtyard.card.refreshStory(progress);
+        }
+        if (globalThis.Courtyard && Courtyard.stage && typeof Courtyard.stage.renderHub === "function") {
+          Courtyard.stage.renderHub();
+        }
+      });
       if (court) Courtyard.card.update(progress, frame);
     });
   };
@@ -167,11 +195,70 @@ function fmtSpanDuration(span) {
   return ms < 1000 ? ms + "ms" : (ms / 1000).toFixed(1) + "s";
 }
 
-function spanLabel(span) {
+function friendlyRawName(raw) {
+  const name = String(raw || "").trim();
+  if (!name) return "";
+  if (TOOL_DISPLAY_NAMES[name]) return TOOL_DISPLAY_NAMES[name];
+  if (name.startsWith("api__") || name.startsWith("mcp__")) {
+    const parts = name.split("__").filter(Boolean);
+    if (parts.length >= 3) {
+      if (parts[1] === "web" && /search/i.test(parts[2])) return "联网搜索";
+      if (parts[1] === "web" && /fetch/i.test(parts[2])) return "抓取网页正文";
+      return parts[1] + " · " + parts[2];
+    }
+  }
+  return name;
+}
+
+function spanLabel(span, summary) {
+  if (summary && summary.label) return summary.label;
   if (span.kind === "butler") return "管家主控";
-  if (span.kind === "dispatch") return "匠人 · " + String(span.name || "").split("/")[0];
+  if (span.kind === "dispatch") {
+    const pkg = String(span.name || "").split("/")[0];
+    const mapped = TOOL_DISPLAY_NAMES[pkg] || pkg;
+    return mapped.endsWith("匠人") ? mapped : "匠人 · " + mapped;
+  }
   if (span.kind === "group") return "编组协作";
-  return TOOL_DISPLAY_NAMES[span.name] || span.name || KIND_NAMES[span.kind] || "步骤";
+  return friendlyRawName(span.name) || KIND_NAMES[span.kind] || "步骤";
+}
+
+function spanParams(span, summary) {
+  if (summary && summary.params) return summary.params;
+  return span && span.say ? String(span.say).trim() : "";
+}
+
+async function fetchAuditSummaries(progress, onLoaded) {
+  if (!progress || !progress.traceId || typeof entryApi !== "function") return;
+  const toolSpans = [...progress.spans.values()].filter(s => s.kind === "tool");
+  if (!toolSpans.length) return;
+  // 按 (span_id, state) 构造缓存键：工具从 running 进入 completed/failed 时再拉一次，避开 0.5s 审计刷盘竞态
+  const key = toolSpans.map(s => s.span_id + ":" + (s.state || "")).sort().join(",");
+  if (progress.summaryFetching) {
+    if (progress.summaryKey !== key) progress.summaryDirty = true;
+    return;
+  }
+  if (progress.summaryKey === key) return;
+  progress.summaryFetching = true;
+  const epoch = entry.epoch;
+  try {
+    const body = await entryApi("GET", "/v1/traces/" + encodeURIComponent(progress.traceId) + "/audit-summaries");
+    if (isStale(epoch)) return;
+    progress.summaryKey = key;
+    const map = body && body.summaries ? body.summaries : {};
+    for (const [sid, val] of Object.entries(map)) {
+      if (val && typeof val === "object") progress.summaries.set(sid, val);
+    }
+    if (typeof onLoaded === "function") onLoaded();
+  } catch {
+    // 摘要接口不可用或离线回放时静默降级为本地名称映射，不打断主流程
+    progress.summaryKey = key;
+  } finally {
+    progress.summaryFetching = false;
+    if (progress.summaryDirty && !isStale(epoch)) {
+      progress.summaryDirty = false;
+      fetchAuditSummaries(progress, onLoaded);
+    }
+  }
 }
 
 // 将扁平的执行 span 按时间波次聚合成 DAG 编排图（并行调用落入同一纵列，串行波次用箭头连接）。
@@ -202,16 +289,21 @@ function renderExecutionDag(progress, spans, tree, onNodeSelect) {
     if (idx > 0) dag.appendChild(el("div", "→", "exec-dag-arrow"));
     const col = el("div", null, "exec-dag-stage");
     for (const sp of stageSpans) {
+      const sum = progress && progress.summaries ? progress.summaries.get(sp.span_id) : null;
+      const title = spanLabel(sp, sum);
+      const params = spanParams(sp, sum);
       const icon = sp.state === "completed" ? "✓" : sp.state === "failed" ? "✕" : sp.state === "cancelled" ? "⊘" : "▸";
       const stCls = sp.state === "completed" ? "completed" : sp.state === "failed" ? "failed" : "running";
       const nodeBtn = el("button", null, "exec-dag-node " + stCls);
       nodeBtn.type = "button";
-      nodeBtn.title = "点击查看执行详情";
+      nodeBtn.title = [title, params, sp.name && sp.name !== title ? "原始标识：" + sp.name : "", "点击查看执行详情"].filter(Boolean).join("\n");
       const head = el("div", null, "exec-dag-node-head");
-      head.append(el("span", icon), el("span", spanLabel(sp)));
+      head.append(el("span", icon), el("span", title));
+      nodeBtn.append(head);
+      if (params) nodeBtn.append(el("div", params, "exec-dag-node-params"));
       const dur = fmtSpanDuration(sp);
       const subText = [STATE_NAMES[sp.state] || sp.state, dur].filter(Boolean).join(" · ");
-      nodeBtn.append(head, el("div", subText, "exec-dag-node-sub"));
+      nodeBtn.append(el("div", subText, "exec-dag-node-sub"));
       nodeBtn.addEventListener("click", () => {
         if (typeof onNodeSelect === "function") {
           onNodeSelect(sp);
@@ -321,7 +413,11 @@ function spanTree(progress, spans, parent, seen) {
     if (!isChild || seen.has(span.span_id)) continue;
     seen.add(span.span_id);
     const item = el("li");
-    const head = el("span", (KIND_NAMES[span.kind] || span.kind) + " · " + span.name + " · " +
+    const sum = progress && progress.summaries ? progress.summaries.get(span.span_id) : null;
+    const shownName = span.kind === "tool" ? spanLabel(span, sum) : span.name;
+    const params = spanParams(span, sum);
+    const head = el("span", (KIND_NAMES[span.kind] || span.kind) + " · " + shownName +
+      (params ? "（" + params + "）" : "") + " · " +
       (STATE_NAMES[span.state] || span.state) + (span.incomplete ? " · 记录不完整" : ""));
     item.append(head);
     if (span.kind === "tool") {
@@ -331,7 +427,7 @@ function spanTree(progress, spans, parent, seen) {
         const treeEl = ev.currentTarget.closest(".tree");
         toggleSpanAudit(progress, span, treeEl);
       }, "span-audit-btn");
-      item.append(" ", btn);
+      item.append(el("span", " "), btn);
       if (isOpen) item.append(renderAuditDetailBox(auditState));
     }
     item.appendChild(spanTree(progress, spans, span.span_id, seen));

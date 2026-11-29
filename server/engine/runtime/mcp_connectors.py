@@ -23,9 +23,15 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import taifeng
 
-from server.core.errors import PackageInvalidError, PlatformError, RuntimeUnavailableError
+from server.core.errors import (
+    PackageInvalidError,
+    PlatformError,
+    RuntimeUnavailableError,
+    SecretMissingError,
+)
 from server.core.redaction import head, redact, tail
 from server.engine.runtime.http_api import ConnectorCallError
+from spec.localization import display_name_for
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -204,6 +210,23 @@ async def open_mcp(
     return found
 
 
+def format_missing_secret_error(
+    exc: SecretMissingError, spec: ConnectorSpec,
+) -> SecretMissingError:
+    """按连接器清单构造含密钥名、所属连接器与可解锁能力名的结构化缺失密钥反馈。"""
+    marker = f"（连接器 {spec.name}）"
+    if marker in exc.message:
+        return exc
+    unlocks = [
+        display_name_for(tool.display_name, "zh-CN") or tool.name
+        for tool in spec.tools
+    ]
+    unlock_note = f"（配置后可解锁：{'、'.join(unlocks[:6])}）" if unlocks else ""
+    return SecretMissingError(
+        f"{exc.message}{marker}{unlock_note}；可在工作台配置该密钥后获得完整能力。"
+    )
+
+
 async def stdio_environment(
     spec: ConnectorSpec, *, base_env: Mapping[str, str], tenant_id: str, vault: SecretVault
 ) -> tuple[dict[str, str], tuple[str, ...]]:
@@ -226,7 +249,10 @@ async def stdio_environment(
     secrets: list[str] = []
     for name, item in spec.env.items():
         if item.secret is not None:
-            env[name] = await vault.get(tenant_id, item.secret)
+            try:
+                env[name] = await vault.get(tenant_id, item.secret)
+            except SecretMissingError as exc:
+                raise format_missing_secret_error(exc, spec) from exc
             secrets.append(env[name])
         else:
             assert item.value is not None
@@ -345,6 +371,7 @@ __all__ = [
     "McpTool",
     "StdioRun",
     "described",
+    "format_missing_secret_error",
     "open_mcp",
     "render_result",
     "render_text",

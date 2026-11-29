@@ -28,6 +28,7 @@ from server.engine.butler.personal_guardrails import (
     build_note_file_details,
     detect_event_conflicts,
     merge_personal_people,
+    resolve_event_window,
     trash_personal_item,
     undo_bundle_profile_updates,
     undo_people_unmerge,
@@ -98,7 +99,7 @@ async def execute_personal_action(
             "员工当前关闭了「私人事务自主办理」，请改用 propose 生成待确认草稿交由员工确认"
         )
     action = str(args.get("action") or "").strip()
-    assert_wake_personal_action_allowed(turn, action)
+    assert_wake_personal_action_allowed(turn, action, args)
     req_id = turn.action_request_id()
     action_id = new_id("act")
     tz = str(args.get("timezone") or turn.timezone or "Asia/Shanghai")
@@ -254,32 +255,26 @@ async def execute_personal_action(
 
     if action == "create_event":
         title = _require_text(args.get("title"), "title")
-        start_at = parse_timestamp(args.get("start_at"), tz)
-        end_at = parse_timestamp(args.get("end_at"), tz)
-        if start_at is None or end_at is None:
-            raise InvalidRequestError("create_event 需要提供 start_at 与 end_at")
+        s_at, e_at, desc, provisional = resolve_event_window(
+            parse_timestamp(args.get("start_at"), tz),
+            parse_timestamp(args.get("end_at"), tz),
+            str(args.get("description") or ""),
+        )
         data = {
-            "title": title,
-            "description": str(args.get("description") or ""),
-            "start_at": start_at,
-            "end_at": end_at,
-            "timezone": tz,
-            "matter_id": _opt_text(args.get("matter_id")),
+            "title": title, "description": desc, "start_at": s_at, "end_at": e_at,
+            "timezone": tz, "matter_id": _opt_text(args.get("matter_id")),
         }
         saved = await platform.workspace.create(who, "event", data, req_id)
         schedule_check = await detect_event_conflicts(
-            platform, who, start_at=start_at, end_at=end_at, exclude_id=saved["id"],
+            platform, who, start_at=s_at, end_at=e_at, exclude_id=saved["id"],
         )
         entry = {
-            "action_id": action_id,
-            "action": action,
-            "title": "已安排日程",
-            "summary": title,
-            "undoable": True,
-            "undo": {"kind": "workspace_trash", "item_id": saved["id"]},
+            "action_id": action_id, "action": action, "title": "已安排日程", "summary": title,
+            "undoable": True, "undo": {"kind": "workspace_trash", "item_id": saved["id"]},
         }
         turn.executed_actions.append(entry)
-        return {"ok": True, "action_id": action_id, "item": saved, **schedule_check}
+        return {"ok": True, "action_id": action_id, "item": saved,
+                "end_time_provisional": provisional, **schedule_check}
 
     if action == "update_event":
         item_id = _require_text(args.get("item_id"), "item_id")

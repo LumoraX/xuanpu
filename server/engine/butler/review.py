@@ -10,14 +10,19 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import TYPE_CHECKING
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 from server.core.errors import NotFoundError, PlatformError
 from server.engine.butler.budget import ButlerBudgetError, TraceUsage, check_butler_turn
+from server.engine.butler.engine import TurnTimeout
 from server.engine.butler.limits import budget_config
 from server.engine.butler.proxy import check_proxy
+from server.engine.butler.task_board import board_view
 from server.engine.butler.turn import ButlerTurn, WakeContext
 from server.engine.tracing.models import TERMINAL_STATES
+from spec.localization import display_name_for
 
 if TYPE_CHECKING:
     from server.core.tenancy import Principal
@@ -54,40 +59,97 @@ class Reviewer:
                            can_answer=can_answer, passed=base.passed, corpus=corpus)
         settings = await self._platform.workspace.settings(who)
         auto_personal = bool(settings.get("auto_execute_personal", True))
+        raw_tz = str(settings.get("timezone") or "Asia/Shanghai")
+        try:
+            tz_info = ZoneInfo(raw_tz)
+            tz_name = raw_tz
+        except (KeyError, ValueError):
+            tz_name = "Asia/Shanghai"
+            tz_info = ZoneInfo(tz_name)
+        personal = {
+            "assistant_name": str(settings.get("assistant_name") or "玄圃助手"),
+            "user_title": str(settings.get("user_title") or ""),
+            "style": str(settings.get("style") or "简洁、清晰"),
+            "auto_execute_personal": auto_personal,
+        }
+        active_boards = await self._platform.store.task_board_store.list_active(owner, limit=5)
+        trace_dispatches = await self._platform.dispatches.list_for_trace(owner, dispatch.trace_id)
+        working_context: dict[str, Any] = {
+            "task_boards": [board_view(b) for b in active_boards],
+            "active_dispatches": [
+                {
+                    "dispatch_id": d.dispatch_id,
+                    "artisan": d.artisan.package,
+                    "entry": d.artisan.entry,
+                    "state": d.state,
+                }
+                for d in trace_dispatches
+                if d.active and d.dispatch_id != dispatch.dispatch_id
+            ],
+        }
+        artisans_brief: list[dict[str, Any]] = []
+        try:
+            for a in await self._platform.artisans.available(who):
+                artisans_brief.append({
+                    "package": a.ref.package,
+                    "entry": a.ref.entry,
+                    "name": display_name_for(a.display_name, "zh-CN") or a.ref.package,
+                    "entry_name": display_name_for(a.entry_display_name, "zh-CN") or a.ref.entry,
+                    "description": a.description[:240],
+                    "accepts_materials": a.host == "task",
+                })
+        except PlatformError:
+            artisans_brief = []
         turn = ButlerTurn(who=who, request_id=f"wake-{event.event_id}", trace_id=dispatch.trace_id,
-                          timezone=str(settings["timezone"]), wake=wake)
+                          timezone=tz_name, wake=wake)
+        now_iso = datetime.fromtimestamp(self._platform._now(), tz_info).isoformat()
         try:
             reply = await self._engines.run(
-                turn, self._payload(dispatch, base, wake, corpus, auto_personal=auto_personal)
+                turn,
+                self._payload(
+                    dispatch,
+                    base,
+                    wake,
+                    corpus,
+                    auto_personal=auto_personal,
+                    now_iso=now_iso,
+                    timezone=tz_name,
+                    personal=personal,
+                    working_context=working_context,
+                    available_artisans=artisans_brief,
+                ),
             )
-        except PlatformError as exc:
-            logger.info("管家复核不可用（%s）", exc.code)
+        except (PlatformError, TurnTimeout) as exc:
+            reason = exc.code if isinstance(exc, PlatformError) else "turn_timeout"
+            logger.info("管家复核不可用或超时（%s）", reason)
+            if turn.executed_actions:
+                return base.model_copy(update={"executed_actions": list(turn.executed_actions)})
             return base
         return self._decide(base, wake, reply, executed_actions=turn.executed_actions)
 
     def _decide(self, base: WakeDecision, wake: WakeContext, reply: str, *,
                 executed_actions: list[dict[str, object]] | None = None) -> WakeDecision:
-        """把这一轮的登记折成决定；代答再核一次出处。"""
+        """把这一轮的登记折成决定；代答再核一次出处，同时保留已执行私域动作供一键撤回。"""
         review = reply.strip()[:REVIEW_MAX] or None
+        extra_actions: dict[str, object] = (
+            {"executed_actions": list(executed_actions)} if executed_actions else {}
+        )
         if wake.answer is not None and wake.can_answer:
             answer, source = wake.answer
             verdict = check_proxy(wake.artisan_text, answer, source, wake.corpus)
             if verdict.allowed:
                 return base.model_copy(update={"action": "forward", "answer": answer,
-                                               "source": source, "review": review})
+                                               "source": source, "review": review, **extra_actions})
             return base.model_copy(update={"action": "ask_user", "review": review,
-                                           "question": wake.artisan_text[:2000] or None})
+                                           "question": wake.artisan_text[:2000] or None, **extra_actions})
         if wake.question is not None and wake.can_answer:
             return base.model_copy(update={"action": "ask_user", "question": wake.question,
-                                           "review": review})
+                                           "review": review, **extra_actions})
         if wake.proxy_rejected and wake.can_answer:
             # 匠人在提问、管家又不能代答：原样转问员工，不能当作结果交付
             return base.model_copy(update={"action": "ask_user", "review": review,
-                                           "question": wake.artisan_text[:2000] or None})
-        updates: dict[str, object] = {"review": review}
-        if executed_actions:
-            updates["executed_actions"] = list(executed_actions)
-        return base.model_copy(update=updates)
+                                           "question": wake.artisan_text[:2000] or None, **extra_actions})
+        return base.model_copy(update={"review": review, **extra_actions})
 
     async def corpus(self, who: Principal, dispatch: DispatchRecord) -> dict[str, str]:
         """代答可用的出处原文：本人设置、本次请求原话与本人此前对这次派工的答复。"""
@@ -100,11 +162,23 @@ class Reviewer:
             setting += "\n" + user.display_name
         base = dispatch.request_id.rsplit(":d", 1)[0]
         original = await p.workspace.find_message(who, base + ":user")
-        said = [str(original["text"])] if original is not None else []
         owner = TraceOwnerOf.of(dispatch)
+        if original is None and base.startswith("wake-"):
+            # 动态接力跳（wake-<event_id>:d1）回溯同 trace 最初由员工触发的根请求原话
+            for prior in await p.dispatches.list_for_trace(owner, dispatch.trace_id):
+                root_base = prior.request_id.rsplit(":d", 1)[0]
+                if not root_base.startswith("wake-") and not root_base.startswith("grp:"):
+                    original = await p.workspace.find_message(who, root_base + ":user")
+                    if original is not None:
+                        break
+        said = [str(original["text"])] if original is not None else []
         for item in await p.store.wake_store.list_pending(owner, open_only=False,
                                                           dispatch_id=dispatch.dispatch_id):
-            if item.answer_source is not None and item.answer_source.kind == "employee":
+            if (
+                item.kind == "question"
+                and item.answer_source is not None
+                and item.answer_source.kind == "employee"
+            ):
                 said.append(item.answer or "")
         return {"setting": setting, "conversation": "\n".join(said)}
 
@@ -113,16 +187,42 @@ class Reviewer:
         return await trace_usage(self._platform, owner, dispatch.trace_id)
 
     @staticmethod
-    def _payload(dispatch: DispatchRecord, base: WakeDecision, wake: WakeContext,
-                 corpus: dict[str, str], *, auto_personal: bool = True) -> str:
-        """被唤醒的一轮的输入：全部是数据。"""
-        return json.dumps({
-            "purpose": "artisan_round_finished", "artisan": dispatch.artisan.package,
-            "instruction": dispatch.instruction, "artisan_reply": wake.artisan_text[:4000],
-            "checks": base.checks, "passed": base.passed, "can_answer": wake.can_answer,
+    def _payload(
+        dispatch: DispatchRecord,
+        base: WakeDecision,
+        wake: WakeContext,
+        corpus: dict[str, str],
+        *,
+        auto_personal: bool = True,
+        now_iso: str = "",
+        timezone: str = "Asia/Shanghai",
+        personal: dict[str, Any] | None = None,
+        working_context: dict[str, Any] | None = None,
+        available_artisans: list[dict[str, Any]] | None = None,
+    ) -> str:
+        """被唤醒的一轮的输入：全部是数据（含活跃任务板、可用匠人名册与本人偏好，防跨轮失忆）。"""
+        data: dict[str, Any] = {
+            "purpose": "artisan_round_finished",
+            "now": now_iso,
+            "timezone": timezone,
+            "artisan": dispatch.artisan.package,
+            "instruction": dispatch.instruction,
+            "artisan_reply": wake.artisan_text[:4000],
+            "checks": base.checks,
+            "passed": base.passed,
+            "can_answer": wake.can_answer,
             "auto_execute_personal": auto_personal,
             "employee_said": corpus.get("conversation", "")[:4000],
-        }, ensure_ascii=False)
+        }
+        if personal is not None:
+            data["personal"] = personal
+        if dispatch.group_id is not None:
+            data["group_id"] = dispatch.group_id
+        if working_context is not None:
+            data["working_context"] = working_context
+        if available_artisans is not None:
+            data["available_artisans"] = available_artisans
+        return json.dumps(data, ensure_ascii=False)
 
 
 async def trace_usage(platform: Platform, owner: TraceOwner, trace_id: str) -> TraceUsage:
