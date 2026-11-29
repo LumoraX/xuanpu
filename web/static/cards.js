@@ -470,7 +470,7 @@ function listRow(kind, item, reload) {
   const data = item.data || {};
   row.appendChild(el("span", (data.title || data.name || "") + " "));
   if (kind === "todo" && data.status === "open") {
-    row.appendChild(button("标记完成", mutate("PUT", "/v1/workspace/items/" + encodeURIComponent(item.id),
+    row.appendChild(button("标记完成", mutate("PATCH", "/v1/workspace/items/" + encodeURIComponent(item.id),
       { data: { ...data, status: "done" }, version: item.version }, reload)));
   }
   if (kind === "event") row.appendChild(el("span", when(data.start_at), "meta"));

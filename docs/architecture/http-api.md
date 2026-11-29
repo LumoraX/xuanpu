@@ -939,7 +939,8 @@ xuanpu_connector_calls_total{decision="allowed",transport="http"} 1.0
 | GET /items | kind、trashed、search 可选，返回 items；只返回本人 |
 | POST /items | kind、data、request_id；支持 folder/file/matter/todo/event/skill；file仅创建HTTPS引用 |
 | GET /items/{id} | 本人记录 |
-| PUT /items/{id} | data部分更新与version；过期版本409 |
+| PATCH /items/{id} | data部分更新与version：只合并本次带上的字段；过期版本409 |
+| PUT /items/{id} | 已弃用的兼容入口，行为与 PATCH 相同；新客户端用 PATCH |
 | DELETE /items/{id}?version= | 移入回收站，文件夹递归；不删除正本 |
 | POST /items/{id}/restore?version= | 恢复同一批回收，冲突整体回滚 |
 | POST /files?name=&parent_id=&request_id= | 原始字节上传，Content-Type为类型；20MiB上限 |

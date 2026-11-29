@@ -77,9 +77,14 @@ def workspace_router(platform: Platform) -> APIRouter:
         """读取单条本人记录。"""
         return await service.get(who, item_id)
 
-    @router.put("/items/{item_id}")
+    @router.patch("/items/{item_id}")
     async def update_item(item_id: str, body: UpdateBody, who: Caller) -> dict[str, Any]:
-        """修改记录并检查版本。"""
+        """部分修改记录并检查版本：只改本次带上的字段，没带的保持原值。"""
+        return await service.update(who, item_id, body.data, body.version)
+
+    @router.put("/items/{item_id}", deprecated=True)
+    async def update_item_put(item_id: str, body: UpdateBody, who: Caller) -> dict[str, Any]:
+        """旧客户端的兼容入口，语义与 PATCH 相同（同样只合并带上的字段）；新代码用 PATCH。"""
         return await service.update(who, item_id, body.data, body.version)
 
     @router.delete("/items/{item_id}")

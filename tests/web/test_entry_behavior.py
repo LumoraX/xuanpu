@@ -68,3 +68,25 @@ def test_entry_only_uses_original_endpoints() -> None:
         "/v1/people", "/v1/people/orgs", "/v1/people/notes", "/v1/people/graph", "/v1/people/import", "/v1/people/google",
         "/v1/me/knowledge", "/v1/me/work-memory",
     }, paths
+
+
+def test_workspace_item_writes_use_served_methods() -> None:
+    """前端改单条工作台记录用的方法，服务端必须真有这条路由（小院勾待办曾发 PATCH 而服务端只有 PUT）。"""
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "server" / "api" / "workspace.py").read_text(encoding="utf-8")
+    served = {m.upper() for m in re.findall(r"@router\.(\w+)\(\"/items/\{item_id\}", source)}
+    used: set[tuple[str, str]] = set()
+    for script in static_dir().rglob("*.js"):
+        if "vendor" in script.parts:
+            continue
+        text = script.read_text(encoding="utf-8")
+        # 两种写法：字符串拼接 "/v1/workspace/items/" + id，与模板字符串 `${workspaceBase}/items/${id}`
+        patterns = (
+            r'"(GET|POST|PUT|PATCH|DELETE)",\s*"/v1/workspace/items/"\s*\+',
+            r'"(GET|POST|PUT|PATCH|DELETE)",\s*`\$\{workspaceBase\}/items/\$\{',
+        )
+        for pattern in patterns:
+            used.update((script.name, method) for method in re.findall(pattern, text))
+    assert {name for name, _ in used} >= {"workspace.js", "workspace-forms.js", "courtyard-stage.js"}, sorted(used)
+    assert {m for _, m in used} <= served, sorted(used)
+    assert all(m != "PUT" for _, m in used), "新代码用 PATCH；PUT 只留给旧客户端"

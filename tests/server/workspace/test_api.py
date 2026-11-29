@@ -95,6 +95,27 @@ async def test_http_crud_owner_and_machine_isolation(api):
     ).json()["version"] == 3
 
 
+async def test_http_item_patch_merges_and_put_alias(api):
+    """PATCH 只改带上的字段并检查版本；旧的 PUT 入口行为相同；越权与无 CSRF 被拒。"""
+    client = api.client
+    body = {"kind": "todo", "data": {"title": "回电话"}, "request_id": "patch"}
+    item = (await client.post("/v1/workspace/items", json=body, headers=headers(api))).json()
+    path = f"/v1/workspace/items/{item['id']}"
+    change = {"data": {"status": "done"}, "version": item["version"]}
+    assert (await client.patch(path, json=change, headers=api.users["usr_a"])).status_code == 403
+    assert (await client.patch(path, json=change, headers=headers(api, "usr_b"))).status_code == 404
+    done = await client.patch(path, json=change, headers=headers(api))
+    assert done.status_code == 200, done.text
+    assert done.json()["data"]["title"] == "回电话"
+    assert done.json()["data"]["status"] == "done"
+    assert (await client.patch(path, json=change, headers=headers(api))).status_code == 409
+    reopened = await client.put(
+        path, json={"data": {"status": "open"}, "version": done.json()["version"]}, headers=headers(api)
+    )
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["data"] == {**done.json()["data"], "status": "open"}
+
+
 async def test_http_upload_versions_and_safe_download(api):
     """上传正本、版本读回和浏览器强制附件响应。"""
     created = await api.client.post(
