@@ -178,7 +178,7 @@ async function toggleTodoItem(item) {
   const nextStatus = boardIsDone(item) ? "open" : "done";
   const nextData = { ...(item.data || {}), status: nextStatus };
   try {
-    await entryApi("PUT", "/v1/workspace/items/" + encodeURIComponent(item.id), {
+    await entryApi("PATCH", "/v1/workspace/items/" + encodeURIComponent(item.id), {
       json: { data: nextData, version: item.version },
     });
     if (isStale(epoch)) return;

@@ -172,7 +172,7 @@ async function listCardUsesVersion(dir) {
   const h = harness(base({
     "POST /v1/assistant/messages": () => ({ json: { mode: "butler", message: "你的待办", open_workspace: "todo" } }),
     "GET /v1/workspace/items": () => ({ json: { items: done ? [] : [todo] } }),
-    "PUT /v1/workspace/items/ws_1": () => { done = true; return { json: {} }; },
+    "PATCH /v1/workspace/items/ws_1": () => { done = true; return { json: {} }; },
   }));
   load(h, dir); await flush();
   h.nodes("message").value = "我的待办";
@@ -180,7 +180,7 @@ async function listCardUsesVersion(dir) {
   await flush();
   const transcript = h.nodes("transcript");
   byText(transcript, "button", "标记完成")[0].listeners.click({ target: element("button") }); await flush();
-  const put = h.calls.find(c => c.method === "PUT");
+  const put = h.calls.find(c => c.method === "PATCH");
   assert.deepEqual(put.body, { data: { title: "周报", status: "done" }, version: 3 });
   assert.ok(transcript.textContent.includes("暂无记录"));
 }
@@ -719,7 +719,7 @@ async function boardDrawerTodosAndQuickAdd(dir) {
       if (call.url.includes("kind=todo")) return { json: { items: todos.slice() } };
       return { json: { items: [] } };
     },
-    "PUT /v1/workspace/items/ws_t1": call => {
+    "PATCH /v1/workspace/items/ws_t1": call => {
       todos[0] = { ...todos[0], version: 2, data: call.body.data };
       return { json: todos[0] };
     },
@@ -743,8 +743,8 @@ async function boardDrawerTodosAndQuickAdd(dir) {
   assert.ok(checkBtn);
   checkBtn.listeners.click();
   await flush();
-  const putCall = h.calls.find(c => c.method === "PUT" && c.url === "/v1/workspace/items/ws_t1");
-  assert.ok(putCall && putCall.body.data.status === "done" && putCall.body.version === 1, "勾选待办应带版本号写回 done");
+  const patchCall = h.calls.find(c => c.method === "PATCH" && c.url === "/v1/workspace/items/ws_t1");
+  assert.ok(patchCall && patchCall.body.data.status === "done" && patchCall.body.version === 1, "勾选待办应带版本号写回 done");
   // 快速新建待办
   const addForm = all(overlay, n => n.tag === "form" && String(n.className).includes("bd-add-bar"))[0];
   const titleInput = all(addForm, n => n.tag === "input")[0];

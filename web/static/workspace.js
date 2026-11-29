@@ -138,7 +138,7 @@ async function workspaceMutation(work,success="已保存") {
     throw error;
   }
 }
-function patchWorkspaceItem(item,data) { return workspaceMutation(()=>api("PUT",`${workspaceBase}/items/${item.id}`,{json:{data,version:item.version}})); }
+function patchWorkspaceItem(item,data) { return workspaceMutation(()=>api("PATCH",`${workspaceBase}/items/${item.id}`,{json:{data,version:item.version}})); }
 function trashWorkspaceItem(item) {
   if(!confirm(`将“${item.data.title || item.data.name}”移入回收站？${item.kind==="folder"?"文件夹内的内容也会移入，可在回收站恢复。":""}`))return;
   return workspaceMutation(()=>api("DELETE",`${workspaceBase}/items/${item.id}?version=${item.version}`),"已移入回收站");

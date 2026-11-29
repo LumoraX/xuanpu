@@ -71,7 +71,7 @@ async function editWorkspaceRecord(kind,item=null) {
   $("workspace-toolbar").replaceChildren(wsButton("返回列表",refreshWorkspace));
   $("workspace-feedback").textContent="";$("workspace-content").textContent="正在准备表单…";
   const form=await recordForm(kind,item, data=>workspaceMutation(()=>item?.id?
-    api("PUT",`${workspaceBase}/items/${item.id}`,{json:{data,version:item.version}}):
+    api("PATCH",`${workspaceBase}/items/${item.id}`,{json:{data,version:item.version}}):
     api("POST",workspaceBase+"/items",{json:{kind,data,request_id:requestId}})),refreshWorkspace);
   if(workspaceCurrent(generation,epoch))$("workspace-content").replaceChildren(form);
 }
