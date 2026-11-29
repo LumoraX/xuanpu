@@ -152,6 +152,23 @@ spec:
 
 不写 `expect` 的用例只检查这一轮是否正常完成。
 
+### `spec.ui`（可选）
+
+随业务包同版本发布的前端插件（[ADR 0027](../decisions/0027-self-evolving-microkernel-and-plugin-architecture.md)）。资源放在包内 `dir` 目录，由 `GET /v1/plugins/ui/{package}/{version}/{path}` 以严格沙盒 CSP 托管。
+
+| 字段 | 约束 | 说明 |
+| --- | --- | --- |
+| `dir` | 包内相对路径，默认 `ui` | 资源目录 |
+| `plugins[].id` | 必填，命名规则同包名，包内不能重复 | |
+| `plugins[].title` | 必填，1–80 字 | 给员工看的名字 |
+| `plugins[].slot` | `header-pill`、`message-renderer`、`aux-tab`（默认）、`artifact-viewer`、`stage-skin` | 挂在哪里；`stage-skin` 是入口页上画管家与匠人的那块舞台（[ADR 0028](../decisions/0028-stage-skin-slot.md)） |
+| `plugins[].mode` | `declarative` 或 `sandbox_iframe`（默认） | `stage-skin` 只能是 `sandbox_iframe` |
+| `plugins[].entry` | `dir` 内相对路径，默认 `index.html` | 入口页面，必须存在 |
+| `plugins[].mimeTypes` | 字符串数组，不能重复 | `artifact-viewer` 按它匹配产物 |
+| `plugins[].bridgePermissions` | `artifact.read`、`collection.read`、`collection.write`、`workspace.propose`、`stage.observe`、`stage.audit`，不能重复 | 插件能经宿主做的事。`stage-skin` 必须有 `stage.observe`（收到执行事实）；`stage.audit`（看某一步的入参与返回）要连同 `stage.observe` 一起声明；这两个只能给 `stage-skin` |
+
+校验时会扫描 `dir` 下的 HTML、JS、CSS、SVG：单个文件不超过 512 KB；不得出现 `document.cookie`、`window.top`、`window.parent.document`、`eval(`、`new Function(`、外链 `<script src="http…">`，也不得自己发请求（`fetch`、`XMLHttpRequest`、`WebSocket`）——一切经宿主的 postMessage。舞台皮肤怎么写见 [写一个舞台皮肤](../guides/writing-stage-skins.md)。
+
 ### 密钥名
 
 `env` 里的 `secret` 与 `auth.secret` 写的是密钥名，命名规则同包名。取值由租户管理员经 `PUT /v1/secrets/<名字>` 存进平台。

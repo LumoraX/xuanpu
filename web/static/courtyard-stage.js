@@ -10,7 +10,9 @@
     replyBox: null, replyTitle: null, replyBody: null, replyExpand: null, replyExpanded: false, replies: new Map(), steps: new Map(), latestReply: "",
     hub: null, hubTab: "outcome", hubBody: null, hubTabs: null, hubNoteIdx: 0, hubAudit: null,
     worldData: { notes: [], todos: [], events: [], reminders: [], people: [], orgs: [], matters: [], files: [], folders: [] },
-    worldCounts: { openTodos: 0, activeReminders: 0 } };
+    worldCounts: { openTodos: 0, activeReminders: 0 },
+    // 舞台皮肤：画布容器、皮肤与视图控件、交给场景的世界数据（换皮肤时原样补给新场景）
+    host: null, rosterItems: [], worldPatch: {}, skinBox: null, notice: null, unsubSkin: null, openShelf: null, options: null };
   // 最近演了什么（排查用）：每帧一条，记焦点、帧类型、是对齐终态还是出节拍
   function note(entry) { stage.log.push({ at: Date.now(), ...entry }); if (stage.log.length > 80) stage.log.shift(); }
   const IDLE = "管家在管家台待命。点击书架看资料、点击看板管待办，或直接说一句话。";
@@ -67,17 +69,24 @@
     return active;
   }
 
+  // 当前皮肤自己的变体（小院的「小院 / 四合院 / 故宫」）；没有皮肤宿主时沿用小院的主题表
+  function skinVariants() {
+    const S = globalThis.XuanpuStage;
+    if (S && typeof S.variants === "function" && S.activeId()) return S.variants();
+    const sceneMod = C().scene;
+    if (!sceneMod || !Array.isArray(sceneMod.THEME_ORDER) || !sceneMod.THEMES) return [];
+    return sceneMod.THEME_ORDER.filter(id => sceneMod.THEMES[id]).map(id => ({ id, label: sceneMod.THEMES[id].label }));
+  }
+
   function buildThemeSwitcher(actions) {
     stage.themeButtons = [];
-    const sceneMod = C().scene;
-    if (!sceneMod || !Array.isArray(sceneMod.THEME_ORDER) || !sceneMod.THEMES) return;
+    const variants = stage.scene && typeof stage.scene.setTheme === "function" ? skinVariants() : [];
+    if (!variants.length) return;
     const group = el("div", null, "cy-themes");
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", "场景风格");
-    for (const id of sceneMod.THEME_ORDER) {
-      const theme = sceneMod.THEMES[id];
-      if (!theme) continue;
-      const btn = button(theme.label, () => setTheme(id), "cy-theme-btn");
+    for (const { id, label } of variants) {
+      const btn = button(label, () => setTheme(id), "cy-theme-btn");
       btn.setAttribute("aria-pressed", "false");
       btn.dataset.theme = id;
       group.append(btn);
@@ -139,6 +148,7 @@
       const curSpans = focus.prev || [];
       if (!curSpans.length || model.finished(curSpans) || curSpans.some(s => s.kind === "dispatch" && !model.TERMINAL.has(s.state))) return;
       stage.scene.settle(model.poses(curSpans, focus.details()));
+      pushFeed();
     };
     if (typeof stage.scene.idle === "function") stage.scene.idle().then(apply);
     else apply();
@@ -153,6 +163,7 @@
     const focusedTrace = stage.focus && stage.focus.progress ? stage.focus.progress.traceId : null;
     if (!focusedTrace || !traceId || focusedTrace === traceId) {
       renderReplyCard(cleaned, options);
+      if (!options.streaming) pushFeed();
       if (stage.focus && stage.scene && !options.streaming) {
         const spans = stage.focus.prev || [];
         if (C().model && C().model.finished(spans)) {
@@ -166,10 +177,14 @@
   function mount(container, options = {}) {
     if (mounted() || !container || typeof document.createElementNS !== "function") return false;
     stage.looks = options.looks || (() => C().art.loadLooks());
+    stage.options = options;
     const box = el("div", null, "courtyard cy-stage-wrap"), host = el("div", null, "cy-stage");
     const bar = el("div", null, "cy-stage-bar"), actions = el("div", null, "cy-stage-actions");
+    stage.host = host;
     stage.caption = el("p", IDLE, "cy-caption");
-    buildThemeSwitcher(actions);
+    stage.skinBox = el("div", null, "cy-skin-controls");
+    stage.notice = el("p", "", "cy-skin-notice hidden");
+    actions.append(stage.skinBox);
     const openShelf = typeof openBookshelfDrawer === "function" ? openBookshelfDrawer : (typeof openContactsDrawer === "function" ? openContactsDrawer : null);
     if (openShelf) {
       const abBtn = button("书架", () => openShelf({ tab: "people" }).catch(report), "cy-stage-shortcut");
@@ -181,11 +196,12 @@
       bdBtn.title = "打开看板（待办、日程与提醒）";
       actions.append(bdBtn);
     }
+    stage.openShelf = openShelf;
     stage.action = button("去处理", () => { if (stage.openPendingId && typeof openPending === "function") openPending(stage.openPendingId); }, "primary cy-stage-action hidden");
     stage.toggle = button("展开进展", () => setExpanded(!stage.expanded), "cy-stage-toggle hidden");
     stage.toggle.setAttribute("aria-expanded", "false");
     actions.append(stage.action, stage.toggle);
-    bar.append(stage.caption, actions);
+    bar.append(stage.caption, actions, stage.notice);
     // 持久展示管家最后说出的对话内容，不随动画结束而消失
     stage.replyBox = el("section", null, "cy-reply-card hidden");
     stage.replyBox.setAttribute("aria-label", "管家最新回话");
@@ -203,7 +219,25 @@
     stage.hub = buildMainHub();
     box.append(host, bar, stage.replyBox, stage.hub, stage.drawer);
     container.replaceChildren(box);
-    stage.scene = C().scene.create(host, {
+    stage.scene = makeScene(host);
+    buildSkinControls();
+    stage.scene.cast([]);
+    stage.scene.settle({});
+    entry.cleanups.add(unmount);
+    const S = globalThis.XuanpuStage;
+    if (S && typeof S.onChange === "function") {
+      stage.unsubSkin = S.onChange(reason => { if (reason === "mode") { buildSkinControls(); pushFeed(); } else remountScene(); });
+      S.load().catch(() => {});
+    }
+    loadRoster();
+    refreshWorld().catch(() => {});
+    return true;
+  }
+
+  // 场景交给皮肤画：宿主只给事实与回调。没有皮肤宿主（例如单测）时直接用小院
+  function sceneContext() {
+    const options = stage.options || {};
+    return {
       look: key => C().art.resolveLook(stage.looks(), key),
       onSelect: key => {
         if (!stage.focus) return;
@@ -211,26 +245,121 @@
         setExpanded(true);
       },
       onStationClick: key => {
-        if (key === "books" && openShelf) {
-          openShelf({ tab: "people" }).catch(report);
-        } else if (key === "tv" && typeof openBoardDrawer === "function") {
-          const defaultTab = stage.worldCounts.openTodos === 0 && stage.worldCounts.activeReminders > 0 ? "reminders" : "todos";
-          openBoardDrawer({ tab: defaultTab }).catch(report);
-        } else if (key === "cabinet" && openShelf) {
-          openShelf({ tab: "matters" }).catch(report);
-        }
+        if (key === "books") openFromSkin("people");
+        else if (key === "tv") openFromSkin(stage.worldCounts.openTodos === 0 && stage.worldCounts.activeReminders > 0 ? "reminders" : "todos");
+        else if (key === "cabinet") openFromSkin("matters");
       },
-    });
-    if (typeof stage.scene.theme === "function") syncThemeButtons(stage.scene.theme());
-    stage.scene.cast([]);
-    stage.scene.settle({});
-    entry.cleanups.add(unmount);
-    loadRoster();
-    refreshWorld().catch(() => {});
-    return true;
+      open: openFromSkin,
+    };
+  }
+
+  function openFromSkin(target) {
+    const t = String(target || ""), shelf = stage.openShelf;
+    if (t.startsWith("pending:")) { if (typeof openPending === "function") openPending(t.slice(8)); return; }
+    if ((t === "people" || t === "matters" || t === "files") && shelf) shelf({ tab: t }).catch(report);
+    else if ((t === "todos" || t === "reminders") && typeof openBoardDrawer === "function") openBoardDrawer({ tab: t }).catch(report);
+  }
+
+  function makeScene(host) {
+    const S = globalThis.XuanpuStage;
+    if (S && typeof S.createScene === "function") {
+      const scene = S.createScene(host, sceneContext());
+      if (scene) return scene;
+    }
+    return C().scene.create(host, sceneContext());
+  }
+
+  // 皮肤与视图：选哪个画法（多于一个时才显示）、天眼开关、当前皮肤自己的变体
+  function buildSkinControls() {
+    if (!stage.skinBox) return;
+    const S = globalThis.XuanpuStage;
+    stage.skinBox.replaceChildren();
+    if (S) {
+      const list = S.skins();
+      if (list.length > 1) {
+        const pick = el("select", null, "cy-skin-select");
+        pick.setAttribute("aria-label", "画面");
+        pick.title = "换一种画法看管家和匠人";
+        for (const item of list) {
+          const opt = el("option", item.title + (item.available ? "" : "（这台设备不支持）"));
+          opt.value = item.id;
+          if (!item.available) opt.disabled = true;
+          pick.append(opt);
+        }
+        pick.value = S.activeId() || S.chosen();
+        pick.addEventListener("change", () => S.choose(pick.value));
+        stage.skinBox.append(pick);
+      }
+      const dev = S.mode() === "dev";
+      const eye = button(dev ? "天眼 · 开" : "天眼", () => S.setMode(dev ? "normal" : "dev"), "cy-eye-btn" + (dev ? " on" : ""));
+      eye.setAttribute("aria-pressed", String(dev));
+      eye.title = dev ? "回到只看结果的普通视图" : "看每一步：谁在什么时候做了什么，可以回放";
+      stage.skinBox.append(eye);
+    }
+    buildThemeSwitcher(stage.skinBox);
+    if (stage.scene && typeof stage.scene.theme === "function") syncThemeButtons(stage.scene.theme());
+    if (stage.notice) {
+      const text = S && typeof S.notice === "function" ? S.notice() : "";
+      stage.notice.textContent = text;
+      stage.notice.classList.toggle("hidden", !text);
+    }
+  }
+
+  // 换了皮肤：卸下旧场景，挂上新场景，把此刻的事实原样补给它
+  function remountScene() {
+    if (!mounted() || !stage.host) return;
+    try { stage.scene.destroy(); } catch (error) { console.error("旧皮肤卸载出错", error); }
+    stage.host.replaceChildren();
+    stage.scene = makeScene(stage.host);
+    const spans = stage.focus ? stage.focus.prev || [] : [];
+    stage.scene.cast(castFor(spans));
+    if (typeof stage.scene.setWorld === "function") stage.scene.setWorld(stage.worldPatch);
+    stage.scene.settle(stage.focus ? C().model.poses(spans, stage.focus.details()) : {});
+    if (stage.focus) stage.scene.select(stage.focus.sel);
+    stage.played = new WeakMap();
+    if (stage.focus) stage.played.set(stage.focus, spans);
+    buildSkinControls();
+    pushFeed();
+  }
+
+  function setWorldPatch(patch) {
+    stage.worldPatch = { ...stage.worldPatch, ...patch };
+    if (stage.scene && typeof stage.scene.setWorld === "function") stage.scene.setWorld(patch);
+  }
+
+  // 给要自己算的皮肤（例如天眼的时间线）的完整事实：只有本人这次请求的记录
+  function feed() {
+    const S = globalThis.XuanpuStage, model = C().model, f = stage.focus;
+    const spans = f && Array.isArray(f.prev) ? f.prev : [];
+    const details = f ? f.details() : { dispatch: () => undefined, group: () => undefined, reply: () => "", step: () => "" };
+    const dispatches = {}, groups = {};
+    for (const s of spans) {
+      if (s.kind === "dispatch" && s.ref && details.dispatch(s.ref)) dispatches[s.ref] = details.dispatch(s.ref);
+      if (s.kind === "group" && s.ref && details.group(s.ref)) groups[s.ref] = details.group(s.ref);
+    }
+    const traceId = f && f.progress ? f.progress.traceId : null;
+    const header = f && f.progress ? f.progress.header || {} : {};
+    return {
+      version: 1,
+      mode: S && typeof S.mode === "function" ? S.mode() : "normal",
+      trace: traceId ? { trace_id: traceId, title: header.title || "", active: spans.length > 0 && !model.finished(spans) } : null,
+      spans: spans.map(s => ({ ...s })),
+      dispatches, groups,
+      roster: stage.rosterItems.map(i => ({ ...i })),
+      summary: spans.length ? model.summary(spans, Date.now(), details) : null,
+      open_items: spans.length ? model.openItems(spans, details).map(i => ({ pending_id: i.pending_id || null, kind: i.kind, question: i.question || "" })) : [],
+      reply: (traceId && stage.replies.get(traceId)) || stage.latestReply || "",
+      step: stepOf(traceId),
+    };
+  }
+
+  function pushFeed() {
+    if (!mounted() || typeof stage.scene.setFeed !== "function") return;
+    try { stage.scene.setFeed(feed()); } catch (error) { console.error("皮肤处理事实出错", error); }
   }
 
   function unmount() {
+    if (stage.unsubSkin) stage.unsubSkin();
     if (stage.scene) stage.scene.destroy();
     Object.assign(stage, { scene: null, focus: null, played: new WeakMap(), roster: [], rosterLoaded: false, caption: null,
       drawer: null, toggle: null, action: null, themeButtons: [], openPendingId: null, expanded: false,
@@ -238,7 +367,9 @@
       replies: new Map(), steps: new Map(), latestReply: "",
       hub: null, hubTab: "outcome", hubBody: null, hubTabs: null, hubNoteIdx: 0, hubAudit: null,
       worldData: { notes: [], todos: [], events: [], reminders: [], people: [], orgs: [], matters: [], files: [], folders: [] },
-      worldCounts: { openTodos: 0, activeReminders: 0 } });
+      worldCounts: { openTodos: 0, activeReminders: 0 },
+      host: null, rosterItems: [], worldPatch: {}, skinBox: null, notice: null, unsubSkin: null, openShelf: null, options: null });
+    if (globalThis.XuanpuStage && typeof XuanpuStage.forget === "function") XuanpuStage.forget();
   }
 
   function fmtHubTime(ts) {
@@ -636,7 +767,12 @@
       files: rawFiles,
       folders: rawFolders,
     };
-    stage.scene.setWorld({ todos, events, reminders, booksCount });
+    const matters = rawMatters.slice(0, 12).map(m => {
+      const d = m.data || {};
+      return { id: m.id, title: d.title || d.name || "项目", status: d.status || "", due_at: d.due_at || null };
+    });
+    const notes = rawNotes.slice(0, 4).map(n => ({ title: n.title || "", summary: n.summary || "", occurred_at: n.occurred_at || null }));
+    setWorldPatch({ todos, events, reminders, booksCount, matters, notes, filesCount: rawFiles.length });
     renderMainHub();
   }
 
@@ -648,14 +784,16 @@
       const items = body.items || [];
       C().art.setNames(items);
       stage.roster = [...new Set(items.map(i => i.package))];
+      stage.rosterItems = items.map(i => ({ package: i.package, name: i.name || i.package, description: i.description || "" }));
       stage.rosterLoaded = true;
       stage.scene.cast(stage.roster);
       stage.scene.restyle();
-      if (typeof stage.scene.setWorld === "function") stage.scene.setWorld({ artisans: items });
+      setWorldPatch({ artisans: items });
       if (!stage.focus) {
         stage.scene.settle({});
         renderIdleCaption();
       }
+      pushFeed();
     } catch (error) {
       stage.rosterLoaded = true;
       if (!stage.focus) renderIdleCaption();
@@ -691,6 +829,7 @@
     describe(state);
     syncFocusedReply();
     renderMainHub();
+    pushFeed();
   }
 
   // 卡片每处理完一帧交过来；不是焦点的卡片不演（员工点「在小院里看」才切过来）。
@@ -724,6 +863,7 @@
     }
     renderMainHub();
     describe(state);
+    pushFeed();
     handBack(state, next, details);
   }
 
@@ -772,6 +912,7 @@
 
   globalThis.Courtyard = globalThis.Courtyard || {};
   globalThis.Courtyard.stage = { mount, mounted, focus, update, select, restyle, setTheme, setReply, setStep, stepOf, refreshWorld, setHubTab, isFocus, hasFocus,
+    feed, remountScene,
     setExpanded, isExpanded, recent: () => stage.log.slice(),
     // 测试用：交还焦点不等待
     immediate: on => { stage.immediate = Boolean(on); } };

@@ -6,6 +6,7 @@
 | 内容 | 是什么 | 在哪篇文档里用到 |
 | --- | --- | --- |
 | [`support-desk/`](support-desk/) | 最小教学样例业务包：客服工单助手（1 个入口 skill、1 个子 skill、1 个 HTTP 连接器、1 个沙盒脚本、2 个评测用例） | [快速上手](../docs/guides/quickstart.md)、[编写业务包](../docs/guides/writing-packages.md) |
+| [`stage-skin-demo/`](stage-skin-demo/) | 舞台皮肤样例业务包：随包发布一张「值班看板」，在入口页舞台的「画面」里可选（沙盒 iframe + postMessage） | [写一个舞台皮肤](../docs/guides/writing-stage-skins.md) |
 | [`office-review/`](office-review/) | R4-E 可复制能力样板：业务包 `package/`、外部交付描述 `delivery.json`、评测套件与确定性构建脚本 | [能力登记与安装预检](../docs/guides/capability-delivery.md) |
 | [`ticket-api/server.py`](ticket-api/server.py) | 本地工单接口替身：给 `support-desk` 的 HTTP 连接器当被调用方 | [快速上手](../docs/guides/quickstart.md) |
 | [`demo-office-api/server.py`](demo-office-api/server.py) | 本地办公系统替身：给订单、报销匠人提供离线演示接口 | [管家架构](../docs/architecture/butler.md) |

@@ -4,7 +4,7 @@
 "use strict";
 
 (function initXuanpuPluginHost() {
-  const VALID_SLOTS = new Set(["header-pill", "message-renderer", "aux-tab", "artifact-viewer"]);
+  const VALID_SLOTS = new Set(["header-pill", "message-renderer", "aux-tab", "artifact-viewer", "stage-skin"]);
   const registry = new Map();
   const mountedFrames = new Map();
   let bridgeListenerBound = false;
@@ -32,6 +32,8 @@
       match: typeof def.match === "function" ? def.match : null,
       render: typeof def.render === "function" ? def.render : null,
       onUnmount: typeof def.onUnmount === "function" ? def.onUnmount : null,
+      // 舞台皮肤（stage-skin）：内置皮肤带 { create(host, ctx), supported?(), variants? }；iframe 皮肤为空
+      skin: def.skin && typeof def.skin === "object" ? def.skin : null,
       mountedNodes: new Set(),
     };
   }
@@ -265,6 +267,7 @@
       registered.push(item.plugin_id);
     }
     renderHeaderPills();
+    if (globalThis.XuanpuStage && typeof globalThis.XuanpuStage.pluginsChanged === "function") globalThis.XuanpuStage.pluginsChanged();
     if (typeof workbenchState !== "undefined" && workbenchState.open && typeof renderWorkbenchDrawer === "function") {
       renderWorkbenchDrawer();
     }
