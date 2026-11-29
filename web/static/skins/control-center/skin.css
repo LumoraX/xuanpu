@@ -1,0 +1,135 @@
+/* 控制中心皮肤：只作用在 .cc-root 里面（以及挂上它时舞台容器的尺寸） */
+.cy-stage.cc-on { line-height: normal; background: #02050a; border-color: #1d3a4d; }
+.stage .cy-stage.cc-on { flex: 0 0 60%; max-height: 64vh; min-height: 320px; }
+@media (min-width: 1100px) { .stage .cy-stage.cc-on ~ .cy-hub { flex: 1 1 40%; min-height: 160px; } }
+
+.cc-root { --ui: "DIN Alternate", "Bahnschrift", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif; --num: "DIN Alternate", "Bahnschrift", ui-monospace, Menlo, monospace;
+  position: relative; width: 100%; aspect-ratio: 16 / 9; min-height: 300px; display: flex; flex-direction: column; font-family: var(--ui); color: #e8f6ff; background: #02050a; }
+.stage .cy-stage.cc-on .cc-root { aspect-ratio: auto; height: 100%; }
+.cc-root .hidden { display: none !important; }
+.cc-view { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.cc-css3d, .cc-gl, .cc-tags { position: absolute; inset: 0; }
+.cc-css3d { z-index: 0; } .cc-css3d > div { position: absolute; inset: 0; }
+.cc-gl { z-index: 1; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+.cc-gl.hot { cursor: pointer; }
+.cc-tags { z-index: 2; pointer-events: none; overflow: hidden; }
+.cc-hud { position: absolute; z-index: 3; }
+.cc-loading { position: absolute; inset: 0; display: grid; place-items: center; color: #8fb6cc; font: 600 13px var(--ui, system-ui); letter-spacing: .3em; background: #02050a; z-index: 5; }
+
+/* 左上标题、右上图标、右下缩放 */
+.cc-tl { left: 14px; top: 10px; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; pointer-events: none; }
+.cc-tl h2 { margin: 0; font-size: 14px; letter-spacing: .34em; color: #bff4ff; font-weight: 700; text-shadow: 0 0 14px rgba(94, 230, 255, .5); }
+.cc-tl p { margin: 0; font-size: 12.5px; color: #9fc3d6; font-family: var(--num); }
+.cc-tr { right: 12px; top: 8px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.cc-zoom { right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 4px; }
+.cc-ib { width: 32px; height: 30px; border: 1px solid #23435a; background: rgba(6, 14, 22, .82); border-radius: 8px; display: grid; place-items: center; padding: 0; color: #bfe9ff; font-size: 16px; line-height: 1; cursor: pointer; backdrop-filter: blur(6px); }
+.cc-ib svg { width: 18px; height: 18px; stroke: #bfe9ff; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.cc-ib:hover, .cc-chip:hover { border-color: #5ee6ff; }
+.cc-chip { height: 30px; border: 1px solid #23435a; background: rgba(6, 14, 22, .82); color: #e6f6ff; border-radius: 8px; padding: 0 10px; font: 600 12.5px var(--ui); cursor: pointer; }
+
+/* 机器人头顶的小标签 */
+.cc-tag { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 12.5px; line-height: 1; padding: 5px 10px 5px 8px; border-radius: 999px; background: rgba(4, 12, 20, .86); border: 1px solid var(--c); color: #eaf6ff; display: flex; align-items: center; gap: 6px; box-shadow: 0 0 14px color-mix(in srgb, var(--c) 35%, transparent); }
+.cc-tag i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); box-shadow: 0 0 8px var(--c); flex: none; }
+.cc-tag b { color: var(--c); font-weight: 700; }
+.cc-tag em { font-style: normal; font-family: var(--num); color: #9fc3d6; font-weight: 600; }
+.cc-tag.need { background: #d8432c; border-color: #ffd9b0; color: #fff; font-weight: 700; box-shadow: 0 0 22px rgba(255, 90, 60, .7); }
+.cc-tag.need b { color: #fff; } .cc-tag.need i { background: #fff; box-shadow: none; }
+.cc-tag.rest { opacity: .55; }
+
+/* 大屏上的块：网页元素放进三维里 */
+.cc-root .wp { box-sizing: border-box; position: relative; color: #e8f6ff; font-family: var(--ui); font-weight: 500; background: linear-gradient(180deg, #081420, #030a11); border-radius: 3px; padding: 22px 26px 24px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; box-shadow: inset 0 0 90px rgba(94, 230, 255, .06); }
+.cc-root .wp * { box-sizing: border-box; }
+.cc-root .wp::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(150, 215, 255, .026) 0 1px, transparent 1px 4px); }
+.cc-root .wp > header { display: flex; align-items: baseline; gap: 14px; flex: none; }
+.cc-root .wp > header b { font-size: 28px; letter-spacing: .34em; font-weight: 700; color: #bff4ff; text-shadow: 0 0 14px rgba(94, 230, 255, .55); }
+.cc-root .wp > header span { margin-left: auto; font: 600 26px var(--num); color: #7fa9c4; letter-spacing: .08em; }
+.cc-root .wp [data-act] { cursor: pointer; }
+.cc-root .wp .hero { flex: none; border-radius: 14px; padding: 16px 26px; display: flex; flex-direction: column; justify-content: center; gap: 6px; border: 1px solid rgba(94, 230, 255, .5); background: linear-gradient(120deg, rgba(94, 230, 255, .16), rgba(94, 230, 255, .03)); }
+.cc-root .wp .hero.need { border-color: rgba(255, 128, 100, .95); background: linear-gradient(120deg, rgba(255, 90, 60, .34), rgba(255, 90, 60, .07)); box-shadow: 0 0 44px rgba(255, 90, 60, .28), inset 0 0 44px rgba(255, 90, 60, .12); animation: cc-need 2.4s ease-in-out infinite; }
+.cc-root .wp .hero.done { border-color: rgba(255, 210, 122, .7); background: linear-gradient(120deg, rgba(255, 210, 122, .16), rgba(255, 210, 122, .03)); }
+@keyframes cc-need { 50% { box-shadow: 0 0 70px rgba(255, 90, 60, .5), inset 0 0 44px rgba(255, 90, 60, .2); } }
+.cc-root .wp .hero .k { font-size: 23px; font-weight: 700; letter-spacing: .32em; color: #8fe9ff; } .cc-root .wp .hero.need .k { color: #ffb9a8; }
+.cc-root .wp .hero h1 { margin: 0; font-size: 54px; line-height: 1.12; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-root .wp .hero p { margin: 0; font-size: 26px; color: #a9cde0; } .cc-root .wp .hero.need p { color: #ffd9cf; }
+.cc-root .wp .hero .row { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.cc-root .wp .chipw { font-size: 23px; font-weight: 600; border: 1px solid currentColor; border-radius: 999px; padding: 1px 16px; color: #a9cde0; }
+.cc-root .wp .go { margin-left: auto; font-size: 30px; font-weight: 700; letter-spacing: .1em; background: #ff6a4d; color: #1a0703; border-radius: 12px; padding: 8px 30px; box-shadow: 0 0 26px rgba(255, 106, 77, .65); }
+.cc-root .wp .duo { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.cc-root .wp .cardw { position: relative; overflow: hidden; border: 1px solid rgba(95, 220, 175, .55); border-radius: 14px; padding: 12px 22px 16px; background: linear-gradient(160deg, rgba(95, 220, 175, .15), rgba(95, 220, 175, .02)); display: flex; flex-direction: column; justify-content: center; gap: 5px; }
+.cc-root .wp .cardw > * { flex: none; }
+.cc-root .wp .cardw .k { font-size: 21px; font-weight: 700; letter-spacing: .28em; color: #7ff0c8; display: flex; align-items: center; }
+.cc-root .wp .cardw .k i { margin-left: auto; font: 700 32px var(--num); font-style: normal; letter-spacing: .04em; color: #c8ffe9; }
+.cc-root .wp .cardw h2 { margin: 0; font-size: 34px; font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-root .wp .cardw p { margin: 0; font-size: 24px; color: #9fc3b8; display: flex; align-items: center; gap: 10px; white-space: nowrap; overflow: hidden; }
+.cc-root .wp u { width: 13px; height: 13px; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px var(--c); flex: none; text-decoration: none; }
+.cc-root .wp .cardw::before { content: ""; position: absolute; left: 0; bottom: 0; height: 4px; width: 38%; background: linear-gradient(90deg, transparent, #7ff0c8, transparent); animation: cc-run 1.8s linear infinite; }
+@keyframes cc-run { from { transform: translateX(-100%); } to { transform: translateX(270%); } }
+.cc-root .wp .foot { display: flex; gap: 14px; flex: none; }
+.cc-root .wp .cnt { flex: 1; border: 1px solid rgba(140, 190, 230, .3); border-radius: 12px; padding: 6px 18px; display: flex; align-items: baseline; gap: 12px; font-size: 24px; color: #9fb8cc; background: rgba(140, 190, 230, .05); }
+.cc-root .wp .cnt b { font: 700 40px var(--num); color: #e8f6ff; line-height: 1.15; } .cc-root .wp .cnt.bad b { color: #ff9f8a; }
+.cc-root .wp .next .t { font: 700 104px var(--num); line-height: .95; color: #9fd8ff; text-shadow: 0 0 22px rgba(120, 200, 255, .5); }
+.cc-root .wp .next h2 { margin: 6px 0 0; font-size: 40px; font-weight: 700; } .cc-root .wp .next p { margin: 2px 0 0; font-size: 25px; color: #7fa9c4; }
+.cc-root .wp .li { display: flex; align-items: baseline; gap: 14px; font-size: 26px; border-top: 1px solid rgba(140, 190, 230, .2); padding-top: 12px; white-space: nowrap; overflow: hidden; flex: none; }
+.cc-root .wp .li b { font: 700 30px var(--num); color: #9fd8ff; flex: none; min-width: 78px; }
+.cc-root .wp .li span { overflow: hidden; text-overflow: ellipsis; }
+.cc-root .wp .li em { margin-left: auto; font-style: normal; color: #7fa9c4; font-size: 22px; flex: none; font-family: var(--num); }
+.cc-root .wp .li u { align-self: center; } .cc-root .wp .li.bad span { color: #ff9f8a; }
+.cc-root .wp .pj { flex: none; border-top: 1px solid rgba(140, 190, 230, .2); padding-top: 10px; }
+.cc-root .wp .pj h3 { margin: 0; font-size: 30px; font-weight: 700; display: flex; align-items: baseline; gap: 12px; white-space: nowrap; overflow: hidden; }
+.cc-root .wp .pj h3 i { margin-left: auto; font: 600 22px var(--ui); font-style: normal; color: #ffd27a; }
+.cc-root .wp .bign { font: 700 120px var(--num); line-height: 1; color: #ffb37a; text-shadow: 0 0 24px rgba(255, 160, 90, .45); }
+.cc-root .wp .bign + p { margin: 0; font-size: 24px; color: #7fa9c4; }
+.cc-root .wp .empty { font-size: 26px; color: #7fa9c4; padding-top: 10px; }
+.cc-root .wp.half { padding: 16px 22px; gap: 8px; } .cc-root .wp.half > header b { font-size: 22px; }
+.cc-root .wp.half .next .t { font-size: 72px; } .cc-root .wp.half .next h2 { font-size: 30px; } .cc-root .wp.half .hero h1 { font-size: 34px; white-space: normal; }
+.cc-root .wp.half .li { font-size: 22px; padding-top: 6px; } .cc-root .wp.half .bign { font-size: 84px; }
+.cc-root .wp.side .hero h1 { font-size: 38px; white-space: normal; } .cc-root .wp.side .cardw h2 { font-size: 28px; }
+
+/* 右侧面板：看一个角色、布置大屏 */
+.cc-sheet { position: absolute; z-index: 4; top: 46px; right: 12px; bottom: 12px; width: min(340px, 46%); overflow-y: auto; background: rgba(5, 13, 21, .94); border: 1px solid #2f6f86; border-radius: 12px; padding: 12px 14px; font-size: 13px; color: #dbeefa; backdrop-filter: blur(8px); box-shadow: 0 0 40px rgba(0, 0, 0, .5); }
+.cc-sheet header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.cc-sheet header b { font-size: 15px; letter-spacing: .12em; color: #bff4ff; font-family: var(--num); }
+.cc-close { margin-left: auto; border: 1px solid #2f6f86; background: transparent; color: #bfe9ff; border-radius: 8px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+.cc-sub { margin: 0 0 8px; color: #8fb0c4; font-size: 12px; }
+.cc-empty { color: #8fb0c4; }
+.cc-now { border: 1px solid #ffd27a; background: rgba(255, 210, 122, .08); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.cc-now b { font-family: var(--num); } .cc-now span { color: #c9b98f; font-size: 12px; }
+.cc-now.bad { border-color: #ff8a7a; background: rgba(255, 90, 60, .1); }
+.cc-kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0 0 8px; font-family: var(--num); font-size: 12.5px; }
+.cc-kv dt { color: #8fb0c4; } .cc-kv dd { margin: 0; overflow-wrap: anywhere; }
+.cc-sheet h4 { margin: 10px 0 4px; font-size: 12px; color: #8fb0c4; font-weight: 600; }
+.cc-sheet blockquote { margin: 0; border-left: 3px solid #ffd27a; padding: 4px 8px; background: rgba(255, 255, 255, .03); }
+.cc-sheet pre { margin: 0; max-height: 140px; overflow: auto; white-space: pre-wrap; word-break: break-all; background: #02070c; border: 1px solid #1d3a4d; border-radius: 6px; padding: 6px 8px; font: 11.5px/1.45 ui-monospace, Menlo, monospace; color: #cfe8f5; }
+.cc-hist { list-style: none; margin: 0; padding: 0; font-family: var(--num); font-size: 12px; }
+.cc-hist li { display: flex; gap: 8px; padding: 4px 6px; border-radius: 6px; cursor: default; }
+.cc-root.dev .cc-hist li { cursor: pointer; } .cc-hist li:hover { background: rgba(94, 230, 255, .08); }
+.cc-hist li.on { background: rgba(94, 230, 255, .14); } .cc-hist li em { margin-left: auto; font-style: normal; color: #8fb0c4; }
+.cc-btn { margin-top: 8px; border: 1px solid #5ee6ff; background: rgba(94, 230, 255, .1); color: #bff4ff; border-radius: 8px; padding: 5px 12px; font-size: 12.5px; cursor: pointer; }
+.cc-cfg { display: flex; align-items: center; gap: 8px; background: rgba(255, 255, 255, .03); border: 1px solid #1d3a4d; border-radius: 9px; padding: 7px 9px; margin-bottom: 6px; }
+.cc-cfg.off { opacity: .55; } .cc-cfg .g { flex: 1; min-width: 0; } .cc-cfg .t { font-weight: 600; } .cc-cfg .s { font-size: 11.5px; color: #8fb0c4; }
+.cc-sw { flex: none; width: 34px; height: 20px; border-radius: 999px; border: 1px solid #2a4658; background: #1a2330; position: relative; padding: 0; cursor: pointer; }
+.cc-sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #6b7a8c; transition: left .2s; }
+.cc-sw.on { background: #12404a; border-color: #5ee6ff; } .cc-sw.on::after { left: 16px; background: #5ee6ff; }
+.cc-mini { flex: none; border: 1px solid #2a4658; background: #061019; color: #bfe9ff; border-radius: 6px; width: 24px; height: 24px; padding: 0; font-size: 12px; cursor: pointer; }
+.cc-badge { flex: none; font-size: 11px; font-weight: 700; color: #ffd27a; border: 1px solid #ffd27a; border-radius: 999px; padding: 0 7px; }
+
+/* 天眼回放条 */
+.cc-replay { flex: none; border-top: 1px solid #1d3a4d; background: #040a11; padding: 8px 12px 6px; font-family: var(--num); }
+.cc-rctl { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cc-tb { border: 1px solid #2a4658; background: #061019; color: #cfe8f5; border-radius: 8px; height: 26px; min-width: 32px; padding: 0 8px; font-size: 12.5px; cursor: pointer; }
+.cc-tb.big { border-color: #5ee6ff; color: #5ee6ff; } .cc-tb.on { border-color: #5fe0b6; color: #5fe0b6; }
+.cc-clock { font-size: 17px; font-weight: 700; color: #ffd27a; margin: 0 6px; letter-spacing: .04em; }
+.cc-note { margin-left: auto; font-size: 11.5px; color: #6f8ea2; font-family: var(--ui); }
+.cc-lanes { position: relative; margin-top: 6px; cursor: ew-resize; user-select: none; }
+.cc-lane { display: flex; align-items: center; height: 16px; }
+.cc-lname { flex: none; width: 96px; text-align: left; background: none; border: 0; color: #9fc3d6; font: 600 11.5px var(--ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 6px 0 0; cursor: pointer; }
+.cc-lname::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 2px; background: var(--c); margin-right: 5px; }
+.cc-track { position: relative; flex: 1; height: 9px; }
+.cc-span { position: absolute; top: 1px; height: 7px; border-radius: 3px; background: var(--c); box-shadow: 0 0 6px color-mix(in srgb, var(--c) 50%, transparent); }
+.cc-span.base { top: 3px; height: 3px; opacity: .25; box-shadow: none; }
+.cc-span.wait { opacity: .45; background: repeating-linear-gradient(90deg, var(--c) 0 3px, transparent 3px 6px); }
+.cc-span.err { background: #ff5a4a; box-shadow: 0 0 6px #ff5a4a; }
+.cc-head { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #ffd27a; box-shadow: 0 0 8px #ffd27a; pointer-events: none; }
+.cc-ticks { display: flex; justify-content: space-between; margin: 3px 0 0 96px; font-size: 10.5px; color: #557489; }
+
+@media (prefers-reduced-motion: reduce) { .cc-root .wp .hero.need, .cc-root .wp .cardw::before { animation: none; } }

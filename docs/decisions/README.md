@@ -29,3 +29,4 @@
 | [0024](0024-event-driven-wakeup-and-task-board.md) | 事件驱动唤醒、跨轮任务板与同会话顺序执行 | Accepted（修订 0020 决策 1 的同会话并发语义，补充 0017 唤醒与跨轮状态机制；已实现） |
 | [0025](0025-artisan-forge-and-versioned-releases.md) | 管家造匠、三层修改边界与 L1/L2/L3 不可变发布节点 | Accepted（细化补充 0017 决策 4/9：沙盒造匠、控制面强类型代码 Tool、三层版本化发版与回退；已实现） |
 | [0026](0026-local-transcript-and-cross-node-diagnosis.md) | 本地双层 Transcript 完整保留与跨节点透明检索 | Accepted（补充 0017 决策 5 与 0023，提供脱敏本地现场留存、跨节点热读/冷归档与自排查底座；已实现） |
+| [0028](0028-stage-skin-slot.md) | 舞台皮肤 —— 「管家和匠人在做什么」的画法是插件，普通视图与天眼由本人切换 | Accepted（补充 0023 决策 5 与 0027 的前端插槽；已实现） |

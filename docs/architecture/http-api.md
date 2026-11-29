@@ -946,8 +946,8 @@ xuanpu_connector_calls_total{decision="allowed",transport="http"} 1.0
 | PUT /files/{id}/content?version=&request_id= | 增加内容版本；id和名称不变 |
 | GET /files/{id}/content?revision= | 当前或指定历史版本，安全下载响应 |
 | GET /files/{id}/versions | 返回 items，含revision、size、mime_type、created_at |
-| GET /settings | 本人助手偏好，初始版本1 |
-| PUT /settings | 保存本人偏好，须携带version |
+| GET /settings | 本人助手偏好，初始版本1；含舞台皮肤的 `stage_skin`（皮肤插件 ID，空为小院）、`stage_mode`（`normal` / `dev` 天眼）、`stage_prefs`（每个皮肤一份设置，≤ 4 KB，最多 32 份） |
+| PUT /settings | 保存本人偏好，须携带version；只合并本次带上的字段，没带的保持原值 |
 | GET /summary | counts、used_bytes、quota_bytes、max_file_bytes |
 | GET /messages?after_id=&before_id=&limit=&latest=&matter_id= | 主对话历史；默认100、上限100，latest选择最近窗口，before_id为排他上界，用于向前分页；客户端不能伪造助手消息 |
 
@@ -1142,7 +1142,7 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | POST /v1/assistant/actions/{request_id}/{action_id}/undo | 无 | 一键幂等撤回本轮管家自主办理的某项个人操作（支持待办/日程/提醒/文件局部编辑/回收恢复），仅本人可用 |
 | GET /v1/plugins | 无 | 列出后端微内核已挂载插件清单及实时健康探活状态（ADR 0027） |
 | POST /v1/plugins/{plugin_id}/unmount | 无 | 租户或平台管理员运行时干净卸载（Clean Unmounting）指定非内核后端插件 |
-| GET /v1/plugins/ui | 无 | 返回本租户生效的 L2 内置前端插件与 L1 匠人同包 `ui/` 插件清单及权限声明 |
+| GET /v1/plugins/ui | 无 | 返回本租户生效的 L2 内置前端插件与 L1 匠人同包 `ui/` 插件清单及权限声明；槽位含 `stage-skin`（舞台皮肤，[ADR 0028](../decisions/0028-stage-skin-slot.md)） |
 | GET /v1/plugins/ui/{package}/{version}/{asset_path} | 无 | 以严格沙盒 CSP（禁用网络与越权）托管不可变 L1 前端插件静态资源 |
 | POST /v1/plugins/bridge/rpc | plugin_id、method、params | Web 主壳代理沙盒 iframe 发起的白名单 RPC 网关（服务端权威校验 `bridgePermissions`） |
 | GET/POST/PUT/DELETE /v1/plugins/ext/{plugin_id}/{subpath} | 视插件路由而定 | 动态分派至已挂载后端插件路由（支持热插拔与卸载后即时 404） |

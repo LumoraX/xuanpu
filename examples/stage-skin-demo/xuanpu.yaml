@@ -1,0 +1,36 @@
+# 样例业务包：自带一个舞台皮肤（「值班看板」）。
+# 皮肤怎么写见 docs/guides/writing-stage-skins.md；协议见 docs/superpowers/specs/2026-11-28-stage-skins-design.md。
+apiVersion: xuanpu/v1
+kind: Package
+metadata:
+  name: stage-skin-demo
+  version: 1.0.0
+  description: 演示怎样随业务包发布一个舞台皮肤：用一张值班看板画管家和匠人此刻在做什么
+  displayName:
+    zh-CN: 值班看板皮肤
+    en-US: Duty Board Skin
+spec:
+  skills:
+    entries: [hello]
+  model:
+    tier: fast
+  policy:
+    approval: standard
+  evals:
+    - name: mentions-skin
+      entry: hello
+      input: 你好
+      expect:
+        contains: ["值班看板"]
+        maxTokens: 2000
+  ui:
+    dir: ui
+    plugins:
+      - id: duty-board
+        title: 值班看板
+        slot: stage-skin              # 舞台皮肤：入口页上画管家和匠人的那一块
+        mode: sandbox_iframe          # 只能跑在沙盒 iframe 里
+        entry: duty-board/index.html
+        bridgePermissions:
+          - stage.observe             # 必须：收到执行事实
+          - stage.audit               # 可选：天眼里看某一步的入参与返回

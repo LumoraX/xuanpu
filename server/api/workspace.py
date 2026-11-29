@@ -149,8 +149,9 @@ def workspace_router(platform: Platform) -> APIRouter:
     @router.put("/settings")
     async def update_settings(body: SettingsBody, who: Caller) -> dict[str, Any]:
         """保存助手偏好并校验版本。"""
+        # 只合并本次带上的字段：旧客户端不认识的新字段（如舞台皮肤）不会被默认值覆盖
         return await service.update_settings(
-            who, body.model_dump(exclude={"version"}), body.version
+            who, body.model_dump(exclude={"version"}, exclude_unset=True), body.version
         )
 
     @router.get("/summary")

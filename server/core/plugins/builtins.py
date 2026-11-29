@@ -85,6 +85,23 @@ BUILTIN_UI_PLUGINS: tuple[UiPluginDescriptor, ...] = (
         source_layer="L2_builtin",
         version="1.0.0",
     ),
+    # 舞台皮肤：入口页上管家与匠人在做什么的两种内置画法（web/static/stage-skins.js）
+    UiPluginDescriptor(
+        plugin_id="builtin:courtyard",
+        title="小院",
+        slot="stage-skin",
+        mode="declarative",
+        source_layer="L2_builtin",
+        version="1.0.0",
+    ),
+    UiPluginDescriptor(
+        plugin_id="builtin:control-center",
+        title="控制中心",
+        slot="stage-skin",
+        mode="declarative",
+        source_layer="L2_builtin",
+        version="1.0.0",
+    ),
 )
 
 

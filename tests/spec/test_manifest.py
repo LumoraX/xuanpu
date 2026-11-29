@@ -462,3 +462,27 @@ def test_display_names_support_locales(samples: Any) -> None:
     manifest = parse_manifest(yaml.safe_dump(data, allow_unicode=True))
     assert manifest.metadata.display_name["zh-CN"] == "工单助手"
     assert manifest.spec.connectors[0].tools[0].display_name["en-US"] == "Search Customer"
+
+
+def test_stage_skin_ui_plugin_rules(samples: Any) -> None:
+    """舞台皮肤只能是沙盒 iframe、必须声明 stage.observe；舞台权限只给舞台皮肤。"""
+    from spec import UiPluginSpec
+
+    ok = UiPluginSpec.model_validate(
+        {"id": "my-stage", "title": "我的舞台", "slot": "stage-skin", "mode": "sandbox_iframe", "bridgePermissions": ["stage.observe", "stage.audit"]}
+    )
+    assert ok.slot == "stage-skin" and ok.bridge_permissions == ("stage.observe", "stage.audit")
+    bad = [
+        {"slot": "stage-skin", "mode": "declarative", "bridgePermissions": ["stage.observe"]},
+        {"slot": "stage-skin", "mode": "sandbox_iframe", "bridgePermissions": []},
+        {"slot": "stage-skin", "mode": "sandbox_iframe", "bridgePermissions": ["stage.audit"]},
+        {"slot": "aux-tab", "mode": "sandbox_iframe", "bridgePermissions": ["stage.observe"]},
+    ]
+    for extra in bad:
+        with pytest.raises(ValidationError):
+            UiPluginSpec.model_validate({"id": "x", "title": "x", **extra})
+    # 整份清单里也能声明
+    data = yaml.safe_load(samples.manifest)
+    data["spec"]["ui"] = {"plugins": [{"id": "my-stage", "title": "我的舞台", "slot": "stage-skin", "bridgePermissions": ["stage.observe"]}]}
+    manifest = parse_manifest(yaml.safe_dump(data, allow_unicode=True))
+    assert manifest.spec.ui is not None and manifest.spec.ui.plugins[0].slot == "stage-skin"
