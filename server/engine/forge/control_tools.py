@@ -258,7 +258,9 @@ def forge_register_ui_plugin(
     *,
     plugin_id: str,
     title: str,
-    slot: Literal["header-pill", "message-renderer", "aux-tab", "artifact-viewer"] = "aux-tab",
+    slot: Literal[
+        "header-pill", "message-renderer", "aux-tab", "artifact-viewer", "stage-skin"
+    ] = "aux-tab",
     mode: Literal["declarative", "sandbox_iframe"] = "sandbox_iframe",
     entry: str | None = None,
     mime_types: tuple[str, ...] = (),

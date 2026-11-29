@@ -29,6 +29,9 @@ Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 Timestamp = Annotated[float, Field(ge=0, le=253402300799, allow_inf_nan=False)]
 KINDS = ("folder", "file", "matter", "todo", "event", "skill")
 MAX_FILE_BYTES = 20 * 1024 * 1024
+MAX_STAGE_SKINS = 32
+MAX_STAGE_PREFS_BYTES = 4096
+STAGE_SKIN_ID = re.compile(r"[A-Za-z0-9:._-]{1,200}")
 QUOTA_BYTES = 1024 * 1024 * 1024
 
 
@@ -174,6 +177,23 @@ class SettingsData(StrictModel):
     auto_execute_personal: bool = True
     proactive_checks: ProactiveChecksSettings = Field(default_factory=ProactiveChecksSettings)
     proactive_channels: list[Literal["inbox", "feishu"]] = Field(default_factory=default_channels)
+    # 舞台皮肤：选哪个画法（空为默认小院）、普通还是天眼视图、各皮肤自己的设置
+    stage_skin: str | None = Field(default=None, min_length=1, max_length=200, pattern=r"^[A-Za-z0-9:._-]+$")
+    stage_mode: Literal["normal", "dev"] = "normal"
+    stage_prefs: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+    @field_validator("stage_prefs")
+    @classmethod
+    def bounded_stage_prefs(cls, value: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        """每个皮肤一份小设置：最多 32 个皮肤，每份序列化后不超过 4 KB。"""
+        if len(value) > MAX_STAGE_SKINS:
+            raise ValueError("皮肤设置太多")
+        for key, prefs in value.items():
+            if not STAGE_SKIN_ID.fullmatch(key):
+                raise ValueError("皮肤标识无效")
+            if len(json.dumps(prefs, ensure_ascii=False).encode()) > MAX_STAGE_PREFS_BYTES:
+                raise ValueError("单个皮肤的设置不能超过 4 KB")
+        return value
 
     @field_validator("proactive_channels")
     @classmethod

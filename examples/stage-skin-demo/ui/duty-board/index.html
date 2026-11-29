@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>值班看板</title>
+<!--
+  一个舞台皮肤样例：把「管家和匠人此刻在做什么」画成一张值班看板。
+  它跑在 sandbox="allow-scripts" 的 iframe 里，拿不到登录态，也不能自己请求接口；
+  宿主用 postMessage 把事实推过来（{type:"xuanpu:stage", op, data}），
+  它用 postMessage 告诉宿主用户点了什么（{type:"xuanpu:stage_intent", intent, ...}）。
+  协议：docs/superpowers/specs/2026-11-28-stage-skins-design.md；写法：docs/guides/writing-stage-skins.md
+-->
+<style>
+  :root { color-scheme: light dark; --bg: #f6f5f0; --fg: #1c2024; --muted: #66707a; --line: #e4e2da; --card: #fff; --accent: #236b58; --need: #c53030; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #131618; --fg: #e8eae6; --muted: #98a2ad; --line: #2a3037; --card: #1b1f23; --accent: #52b79a; --need: #f07171; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, "PingFang SC", sans-serif; }
+  .head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+  .head h1 { margin: 0; font-size: 16px; }
+  .head span { color: var(--muted); font-size: 12px; }
+  .need { display: none; border: 1px solid var(--need); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+  .need.on { display: flex; align-items: center; gap: 10px; }
+  .need b { color: var(--need); } .need p { margin: 0; flex: 1; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 999px; padding: 3px 12px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .board { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .who { border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 8px 10px; cursor: pointer; min-height: 74px; }
+  .who.busy { border-color: var(--accent); } .who.ask { border-color: var(--need); } .who.sel { outline: 2px solid var(--accent); }
+  .who b { display: block; } .who small { color: var(--muted); }
+  .who .what { margin-top: 4px; font-size: 13px; }
+  .log { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; font-size: 12.5px; color: var(--muted); }
+  .log li { margin: 2px 0; } .log code { color: var(--fg); }
+</style>
+</head>
+<body>
+  <div class="head"><h1>值班看板</h1><span id="sum">等宿主连上…</span></div>
+  <div class="need" id="need"><b>等你</b><p id="needText"></p><button class="primary" id="needGo">去处理</button></div>
+  <div class="board" id="board"></div>
+  <ul class="log" id="log"></ul>
+<script>
+"use strict";
+(function () {
+  // 宿主交来的状态：角色、姿态（谁在哪、在干什么）、世界数据、完整事实、视图
+  const S = { cast: [], poses: {}, world: {}, feed: null, mode: "normal", selected: null, names: {} };
+  const WHERE = { books: "资料", computer: "外联", cabinet: "卷宗", bench: "工坊", tv: "看板", bed: "休息" };
+  const $ = id => document.getElementById(id);
+  const send = msg => parent.postMessage(Object.assign({ type: "xuanpu:stage_intent" }, msg), "*");
+
+  function what(key) {
+    const p = S.poses[key] || {};
+    if (p.pose === "asking" || p.red) return { text: p.bubble || "等你", cls: "ask" };
+    if (p.at === "station" && p.station !== "bed") return { text: (p.bubble || "在" + (WHERE[p.station] || "干活")), cls: "busy" };
+    if (p.at === "table") return { text: p.bubble || "在指挥台", cls: "ask" };
+    if (p.face === "dizzy") return { text: "没办成", cls: "ask" };
+    return { text: key === "butler" ? (p.bubble || "在管家台") : "待命", cls: "" };
+  }
+
+  function render() {
+    const board = $("board");
+    board.replaceChildren();
+    for (const key of S.cast) {
+      const w = what(key), card = document.createElement("div");
+      card.className = "who " + w.cls + (S.selected === key ? " sel" : "");
+      const name = document.createElement("b");
+      name.textContent = key === "butler" ? "管家" : S.names[key] || key;
+      const pkg = document.createElement("small");
+      pkg.textContent = key === "butler" ? "butler" : key;
+      const line = document.createElement("div");
+      line.className = "what";
+      line.textContent = w.text;
+      card.append(name, pkg, line);
+      card.addEventListener("click", () => { S.selected = key; send({ intent: "select", key }); render(); });
+      board.append(card);
+    }
+    const f = S.feed, open = f && f.open_items && f.open_items[0];
+    $("need").classList.toggle("on", Boolean(open));
+    if (open) { $("needText").textContent = open.question || "有件事等你定"; $("needGo").onclick = () => send({ intent: "open", target: open.pending_id ? "pending:" + open.pending_id : "todos" }); }
+    $("sum").textContent = f && f.summary ? "这件事" + f.summary.state : "待命 · " + ((S.world.todos || []).filter(t => !t.done).length) + " 条待办";
+    // 天眼：列出最近的工具调用；普通视图只列旁白
+    const log = $("log");
+    log.replaceChildren();
+    const steps = f ? f.spans.filter(s => s.kind === "tool").slice(-6).reverse() : [];
+    for (const s of steps) {
+      const li = document.createElement("li");
+      if (S.mode === "dev") { const c = document.createElement("code"); c.textContent = s.name; li.append(c, " · " + s.state); }
+      else if (s.say) li.textContent = s.say;
+      else continue;
+      log.append(li);
+    }
+  }
+
+  window.addEventListener("message", ev => {
+    const m = ev.data || {};
+    if (m.type !== "xuanpu:stage") return;
+    if (m.op === "init") S.mode = m.data.mode;
+    else if (m.op === "cast") S.cast = m.data;
+    else if (m.op === "settle") S.poses = m.data;
+    else if (m.op === "world") { S.world = m.data; for (const a of m.data.artisans || []) S.names[a.package] = a.name || a.package; }
+    else if (m.op === "feed") S.feed = m.data;
+    else if (m.op === "mode") S.mode = m.data;
+    else if (m.op === "select") S.selected = m.data;
+    else if (m.op === "play") { send({ intent: "idle" }); return; }   // 这个皮肤不播动画：直接告诉宿主播完了
+    render();
+  });
+  send({ intent: "ready" });
+})();
+</script>
+</body>
+</html>

@@ -345,7 +345,7 @@ def _check_ui(root: Path, manifest: PackageManifest, findings: _Findings) -> Non
             continue
         if path.suffix.lower() not in (".html", ".htm", ".js", ".mjs", ".css", ".svg"):
             continue
-        rel = path.relative_to(root).as_posix()
+        rel = path.relative_to(root.resolve()).as_posix()   # ui_root 已解析成绝对路径，包根也要解析，相对路径传进来才不出错
         try:
             content = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:

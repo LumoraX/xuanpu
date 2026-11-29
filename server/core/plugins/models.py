@@ -9,7 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 PluginTrustLevel = Literal["in_process_verified", "isolated_worker"]
 PluginState = Literal["registered", "mounted", "draining", "unmounted", "failed"]
-UiSlotKind = Literal["header-pill", "message-renderer", "aux-tab", "artifact-viewer"]
+UiSlotKind = Literal[
+    "header-pill", "message-renderer", "aux-tab", "artifact-viewer", "stage-skin",
+]
 UiPluginMode = Literal["declarative", "sandbox_iframe"]
 
 

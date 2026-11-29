@@ -481,10 +481,11 @@ class EvalCase(_Strict):
     expect: EvalExpectation = EvalExpectation()
 
 
-UiSlot = Literal["header-pill", "message-renderer", "aux-tab", "artifact-viewer"]
+UiSlot = Literal["header-pill", "message-renderer", "aux-tab", "artifact-viewer", "stage-skin"]
 UiMode = Literal["declarative", "sandbox_iframe"]
 UiBridgePermission = Literal[
     "artifact.read", "collection.read", "collection.write", "workspace.propose",
+    "stage.observe", "stage.audit",
 ]
 
 
@@ -508,6 +509,17 @@ class UiPluginSpec(_Strict):
             raise ValueError("ui.plugins.bridgePermissions 里有重复权限")
         if len(set(self.mime_types)) != len(self.mime_types):
             raise ValueError("ui.plugins.mimeTypes 里有重复 MIME 类型")
+        # 舞台皮肤只能跑在沙盒 iframe 里，且必须声明要看执行事实（stage.observe）
+        if self.slot == "stage-skin":
+            if self.mode != "sandbox_iframe":
+                raise ValueError("stage-skin 插件只能是 sandbox_iframe")
+            if "stage.observe" not in self.bridge_permissions:
+                raise ValueError("stage-skin 插件必须声明 stage.observe")
+        stage_perms = {"stage.observe", "stage.audit"} & set(self.bridge_permissions)
+        if stage_perms and self.slot != "stage-skin":
+            raise ValueError("stage.observe、stage.audit 只能给 stage-skin 插件")
+        if "stage.audit" in self.bridge_permissions and "stage.observe" not in self.bridge_permissions:
+            raise ValueError("声明 stage.audit 时也要声明 stage.observe")
         return self
 
 

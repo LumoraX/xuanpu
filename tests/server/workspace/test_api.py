@@ -352,3 +352,39 @@ async def test_real_upload_signed_finance_and_worker_download(api, finance_bridg
         assert any(path == '/v1/integration-gateway/identity' and user == 'usr_a' for path, user, _ in seen)
     finally:
         await client.close()
+
+
+async def test_http_stage_skin_settings_merge_and_bounds(api):
+    """舞台皮肤的三个字段跟着本人走；只带部分字段保存时，别的字段（含旧客户端不认识的新字段）保持不变。"""
+    client = api.client
+    first = (await client.get("/v1/workspace/settings", headers=api.users["usr_a"])).json()
+    assert first["stage_skin"] is None and first["stage_mode"] == "normal" and first["stage_prefs"] == {}
+    saved = await client.put(
+        "/v1/workspace/settings",
+        json={"stage_skin": "builtin:control-center", "stage_mode": "dev", "stage_prefs": {"builtin:control-center": {"wall": {"normal": [["tasks", 1]]}}}, "version": first["version"]},
+        headers=headers(api),
+    )
+    assert saved.status_code == 200, saved.text
+    # 旧客户端（例如自主办理开关）只带自己的字段：舞台设置不能被默认值覆盖
+    toggled = await client.put(
+        "/v1/workspace/settings", json={"auto_execute_personal": False, "version": saved.json()["version"]}, headers=headers(api)
+    )
+    assert toggled.status_code == 200, toggled.text
+    body = toggled.json()
+    assert body["auto_execute_personal"] is False
+    assert body["stage_skin"] == "builtin:control-center" and body["stage_mode"] == "dev"
+    assert body["stage_prefs"]["builtin:control-center"]["wall"]["normal"] == [["tasks", 1]]
+    assert body["assistant_name"] == first["assistant_name"]
+    # 另一位员工看不到
+    other = (await client.get("/v1/workspace/settings", headers=api.users["usr_b"])).json()
+    assert other["stage_skin"] is None and other["stage_prefs"] == {}
+    version = body["version"]
+    for bad in (
+        {"stage_mode": "god"},
+        {"stage_skin": "a b"},
+        {"stage_prefs": {"bad id!": {}}},
+        {"stage_prefs": {"builtin:courtyard": {"blob": "x" * 5000}}},
+        {"stage_prefs": {f"skin{i}": {} for i in range(33)}},
+    ):
+        resp = await client.put("/v1/workspace/settings", json={**bad, "version": version}, headers=headers(api))
+        assert resp.status_code == 400, (bad, resp.text)
