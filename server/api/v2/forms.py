@@ -3,7 +3,10 @@
 - ``GET /v2/forms?locale=``：全部命令的表单，按 ``spec/forms/v1.schema.json`` 的形状；
 - ``POST /v2/commands/{name}``：执行一条命令，返回 ``CommandResult``。请求体通常是 JSON 对象；
   命令的表单里有 ``file`` 字段时也收 ``multipart/form-data``：文件先存进组合根里 ``Storage`` 的
-  ``BlobStore``（调用者主人名下），再以 ``BlobRef`` 交给处理函数；大小上限见 ``_body``；
+  ``BlobStore``（调用者主人名下，key 在 ``uploads/`` 下），再以 ``BlobRef`` 交给处理函数；大小上限
+  见 ``_body``。JSON 请求体里的文件字段只能引用 ``uploads/`` 下的 key，否则 400；
+- ``Idempotency-Key`` 请求头原样交给闸门（R0：同一个键上一次结果不明时拒绝），不对已完成的命令
+  去重——同一个键再发一次，命令会再执行一次；
 - ``GET /v2/queries/{name}``：执行一条查询，查询串就是参数。
 
 命令与查询都经组合根里的 ``CommandBus`` 端口找；权限、闸门、留痕都在它的 ``dispatch`` 里，这里只做
@@ -20,7 +23,7 @@ import anyio
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.encoders import jsonable_encoder
 
-from server.api.v2._body import json_payload, multipart_payload
+from server.api.v2._body import check_json_file_refs, json_payload, multipart_payload
 from server.api.v2.deps import require_scope
 from server.kernel.commands import CommandBus, CommandNotFound
 from server.kernel.scope import Scope
@@ -83,6 +86,7 @@ def router(composer: Composer) -> APIRouter:
                                                   stored=stored)
             else:
                 payload = await json_payload(request)
+                check_json_file_refs(payload, kinds)
             result = await commands.dispatch(
                 scope, name, payload, idempotency_key=request.headers.get("Idempotency-Key"))
         except BaseException:

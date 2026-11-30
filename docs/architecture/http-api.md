@@ -1290,7 +1290,7 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | 方法与路径 | 说明 |
 | --- | --- |
 | `GET /v2/forms?locale=` | 全部登记命令的表单：`{"forms": [...]}`，每份合 `spec/forms/v1.schema.json`，按命令名排序。`locale` 默认 `zh`，支持 `zh`、`en`（`zh-CN` 之类归到主语言），别的 400 |
-| `POST /v2/commands/{name}` | 执行一条命令（经组合根里的命令总线找）。请求体是 JSON 对象（可以没有，按空对象算），至多 1 MiB；命令的表单里有 `file` 字段时也收 `multipart/form-data`：文件字段各给正好一个文件（单个至多 25 MiB，一次至多 8 个，整个请求体至多 201 MiB），先存进主人名下的对象存储，再以 `BlobRef`（`key`、`size`、`content_type`）交给处理函数；其余字段是文本，多选字段可重复给。可带 `Idempotency-Key` 请求头，原样交给闸门。没登记的命令 404（`command_not_found`） |
+| `POST /v2/commands/{name}` | 执行一条命令（经组合根里的命令总线找）。请求体是 JSON 对象（可以没有，按空对象算），至多 1 MiB；命令的表单里有 `file` 字段时也收 `multipart/form-data`：文件字段各给正好一个文件（单个至多 25 MiB，一次至多 8 个，整个请求体至多 201 MiB），先存进主人名下的对象存储，再以 `BlobRef`（`key`、`size`、`content_type`）交给处理函数；其余字段是文本，多选字段可重复给。JSON 请求体里也可以直接给文件字段（`{"key", "size", "content_type"}`），但 `key` 必须在 `uploads/` 下（即调用者自己经本接口上传过的文件），否则 400（`invalid_request`）。可带 `Idempotency-Key` 请求头（语义见下）。没登记的命令 404（`command_not_found`） |
 | `GET /v2/queries/{name}` | 执行一条查询，查询串就是参数（同名参数取最后一个），返回 `{"data": …}`。参数不合法 400，没登记的查询 404（`command_not_found`） |
 
 请求体超过上限返回 413（`payload_too_large`）：`Content-Length` 已经超了就不读请求体；没写或写小了，读到超过上限的那一刻停下；上限以内的数据可能由 Starlette 暂存到临时文件，流式上限保证不会无界地落盘。multipart 请求体坏了、文件超过 8 个返回 400（`invalid_request`）。
@@ -1301,5 +1301,7 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 {"ok": true, "data": {}, "undo": {"undo_id": "undo_…", "expires_at": "2026-12-31T09:00:00Z"},
  "decision_id": "dec_…", "reason": null}
 ```
+
+**`Idempotency-Key` 的语义**：它只原样进 `GateRequest.idempotency_key`，闸门只按判定表 R0 用它——同一个键上一次的结果不明（`unknown`）、还在等主人看时，这一次拒绝。接口与命令总线**不对已完成的命令去重**：同一个键再发一次、上一次已经办成，命令会再执行一次（第一版没有回放上一次响应的存储）。要「不重复执行」的命令，由处理函数自己按 `CommandContext.idempotency_key` 判断。
 
 入参不合法、被闸门拦下或停在闸门前时 `ok` 为 `false`，`reason` 是给主人看的一句话（不回显入参），过了闸门判定的带 `decision_id`。没办成时这次上传的文件一律删掉——包括停在闸门前等主人定的：第一版没有「批准后接着执行原请求」的路径，主人批准后要重新提交。权限、闸门、留痕都在命令总线的 `dispatch` 里做一次，接口只做翻译。

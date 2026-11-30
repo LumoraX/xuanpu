@@ -92,6 +92,27 @@ async def json_payload(request: Request) -> dict[str, Any]:
     return data
 
 
+UPLOADS_PREFIX = "uploads/"
+"""经 ``/v2`` 上传的文件在主人 ``BlobStore`` 里的 key 前缀。"""
+
+
+def check_json_file_refs(payload: dict[str, Any], kinds: dict[str, str]) -> None:
+    """JSON 请求体里的文件字段只能引用调用者自己上传过的文件：key 要在 ``uploads/`` 下。
+
+    ``BlobStore`` 按主人隔离，所以 key 只会在调用者名下解析；这里再挡住指向主人名下其他对象
+    （别的线存的文件、导出包）的引用，以及带 ``..`` 段或空段的 key。值不是对象的交给入参校验去拒。
+    不合规则报 400（``InvalidRequestError``）。
+    """
+    for name, kind in kinds.items():
+        value = payload.get(name)
+        if kind != "file" or not isinstance(value, dict):
+            continue
+        key = value.get("key")
+        if not (isinstance(key, str) and key.startswith(UPLOADS_PREFIX)
+                and all(part not in ("", ".", "..") for part in key.split("/"))):
+            raise InvalidRequestError(f"字段 {name} 的文件引用只能指向你上传的文件（{UPLOADS_PREFIX}…）")
+
+
 async def multipart_payload(request: Request, kinds: dict[str, str], *, scope: Scope,
                             storage: Storage, stored: list[BlobRef]) -> dict[str, Any]:
     """``multipart/form-data`` 请求体：文件字段存成 ``BlobRef``，其余字段原样是字符串。
@@ -119,7 +140,7 @@ async def _store_upload(storage: Storage, scope: Scope, upload: UploadFile) -> B
         raise PayloadTooLarge(f"文件 {upload.filename} 超过 {MAX_UPLOAD_BYTES} 字节")
     # 没写类型的文件部分按 RFC 7578 是未知二进制
     content_type = upload.content_type or "application/octet-stream"
-    return await storage.blobs.put(scope, f"uploads/{new_id('upl')}", data,
+    return await storage.blobs.put(scope, f"{UPLOADS_PREFIX}{new_id('upl')}", data,
                                    content_type=content_type, label=OWNER_LABEL)
 
 
