@@ -105,10 +105,6 @@ class SqlitePluginCollectionBackend:
                 raise NotFoundError("插件集合记录不存在")
         return True
 
-    async def erase_tenant(self, tenant_id: str) -> None:
-        """删掉一个租户的全部记录。"""
-        async with self._db.write() as tx:
-            await tx.execute("DELETE FROM xp_plugin_collection WHERE tenant_id = ?", (tenant_id,))
 
 
 def _built(key: tuple[str, str, str, str], record_id: str, data: dict[str, Any], version: int,

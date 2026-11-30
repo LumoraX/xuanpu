@@ -111,10 +111,6 @@ class SqliteReceiptStore:
                 "AND (state = 'rejected' OR (state = 'claimed' AND submission_id IS NULL))",
                 (tenant, operation))
 
-    async def erase_tenant(self, tenant_id: str) -> None:
-        """删掉一个租户的全部回执。"""
-        async with self._db.write() as tx:
-            await tx.execute("DELETE FROM xp_operation_receipt WHERE tenant_id = ?", (tenant_id,))
 
 
 __all__ = ["SqliteReceiptStore"]

@@ -93,10 +93,6 @@ class SqliteTranscriptIndexStore:
                 (updated.model_dump_json(), tenant_id, span_id))
         return updated
 
-    async def erase_tenant(self, tenant_id: str) -> None:
-        """删掉一个租户的全部索引。"""
-        async with self._db.write() as tx:
-            await tx.execute("DELETE FROM xp_transcript_index WHERE tenant_id = ?", (tenant_id,))
 
 
 __all__ = ["SqliteTranscriptIndexStore"]

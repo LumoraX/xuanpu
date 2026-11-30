@@ -120,21 +120,26 @@ class SqliteSpanStore:
         flag = None if active is None else int(active)
         where = "tenant_id = ? AND user_id = ? AND (? IS NULL OR active = ?)"
         args: list[object] = [owner.tenant_id, owner.user_id, flag, flag]
-        totals = list(await self._db.reader.execute_fetchall(
-            f"SELECT count(*) FROM xp_trace WHERE {where}", args))  # noqa: S608
         page_where = where
         if cursor is not None:
             stamp, after_id = decode_cursor(cursor)
             page_where += " AND (created_at, trace_id) < (?, ?)"
             args += [stamp.timestamp(), after_id]
+        # 总数与本页在同一条语句里（同一个读快照）；c 恒有一行，页为空时 record 为 NULL
         rows = list(await self._db.reader.execute_fetchall(
-            f"SELECT record FROM xp_trace WHERE {page_where} "  # noqa: S608
-            "ORDER BY created_at DESC, trace_id DESC LIMIT ?", [*args, limit + 1]))
+            f"SELECT t.record AS record, c.total AS total FROM "  # noqa: S608
+            f"(SELECT count(*) AS total FROM xp_trace WHERE {where}) c LEFT JOIN "
+            f"(SELECT record, created_at, trace_id FROM xp_trace WHERE {page_where} "
+            "ORDER BY created_at DESC, trace_id DESC LIMIT ?) t ON 1 = 1 "
+            "ORDER BY t.created_at DESC, t.trace_id DESC",
+            [*args[:4], *args, limit + 1]))
+        total = int(rows[0]["total"])
+        rows = [r for r in rows if r["record"] is not None]
         items = tuple(TraceRecord.model_validate_json(r["record"]) for r in rows[:limit])
         next_cursor = None
         if len(rows) > limit:
             next_cursor = encode_cursor(items[-1].created_at, items[-1].trace_id)
-        return TracePage(items=items, next_cursor=next_cursor, total=int(totals[0][0]))
+        return TracePage(items=items, next_cursor=next_cursor, total=total)
 
     async def purge(self, tenant_id: str, *, before: datetime, batch: int = 500) -> int:
         """按批删除过期 trace 及其 span，返回删除条数。"""
@@ -151,12 +156,6 @@ class SqliteSpanStore:
                 "DELETE FROM xp_trace WHERE tenant_id = ? "
                 "AND trace_id IN (SELECT value FROM json_each(?))", (tenant_id, ids))
             return deleted.rowcount
-
-    async def erase_tenant(self, tenant_id: str) -> None:
-        """删掉一个租户的全部 trace 与 span。"""
-        async with self._db.write() as tx:
-            await tx.execute("DELETE FROM xp_trace_span WHERE tenant_id = ?", (tenant_id,))
-            await tx.execute("DELETE FROM xp_trace WHERE tenant_id = ?", (tenant_id,))
 
     @staticmethod
     async def _owned(tx: ActiveTx, owner: TraceOwner, trace_id: str) -> TraceRecord:

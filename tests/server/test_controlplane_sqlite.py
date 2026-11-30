@@ -378,7 +378,7 @@ async def _kernel_sub_rows(store: SqliteControlPlane, tenant: str) -> dict[str, 
     # 追踪：一条 trace、两条事实；起止时间带非 UTC 时区，读回要与写入完全相等
     zone = timezone(timedelta(hours=8))
     owner = TraceOwner(tenant_id=tenant, user_id="usr_a")
-    start = datetime(2026, 11, 30, 9, 0, tzinfo=zone)
+    start = datetime(2026, 11, 30, 9, 0, 0, 123456, tzinfo=zone)
     await store.trace_store.open_trace(owner, trace_id=f"trc_{tenant}", origin="user",
                                        title="查工单", at=start)
     await store.trace_store.apply(owner, f"trc_{tenant}", [
@@ -389,7 +389,7 @@ async def _kernel_sub_rows(store: SqliteControlPlane, tenant: str) -> dict[str, 
     index = TranscriptIndexRecord(
         tenant_id=tenant, span_id="sp_1", trace_id=f"trc_{tenant}", user_id="usr_a", kind="butler",
         node_id="n1", local_relpath="a/b.jsonl", status="failed",
-        created_at=datetime(2026, 11, 30, 1, 0, tzinfo=UTC))
+        created_at=datetime(2026, 11, 30, 9, 0, 0, 654321, tzinfo=zone))
     await store.transcript_store.upsert(index)
     await store.plugin_collection_store.put_item(
         tenant_id=tenant, plugin_id="notes", user_id="usr_a", collection="c", record_id="r1",
@@ -425,7 +425,13 @@ async def test_kernel_substores_are_sqlite_and_survive_reopen(tmp_path: Path) ->
     second = await SqliteControlPlane.open(path)
     try:
         owner = TraceOwner(tenant_id="acme", user_id="usr_a")
-        assert await second.trace_store.get(owner, "trc_acme") == before["trace"]
+        view = await second.trace_store.get(owner, "trc_acme")
+        assert view == before["trace"]
+        # 偏移与微秒都要原样往返：只比较相等会放过「换算成 UTC 后仍相等」的情况
+        assert view.trace.created_at.isoformat() == "2026-11-30T09:00:00.123456+08:00"
+        assert view.spans[0].started_at.isoformat() == "2026-11-30T09:00:00.123456+08:00"
+        reread = await second.transcript_store.get("acme", "sp_1")
+        assert reread.created_at.isoformat() == "2026-11-30T09:00:00.654321+08:00"
         assert await second.transcript_store.get("acme", "sp_1") == before["index"]
         assert await second.plugin_collection_store.get_item(
             "acme", "notes", "usr_a", "c", "r1") == before["item"]
@@ -436,3 +442,21 @@ async def test_kernel_substores_are_sqlite_and_survive_reopen(tmp_path: Path) ->
         assert len(await second.query_audit("acme", AuditQuery(kind="approval.applied"))) == 1
     finally:
         await second.close()
+
+
+async def test_trace_list_pages_with_consistent_total(control: SqliteControlPlane) -> None:
+    """分页列表：总数在过滤后、分页前；游标翻页不重不漏；空页也带着总数。"""
+    await control.create_tenant(Tenant(tenant_id="acme", name="A", created_at=1.0))
+    owner = TraceOwner(tenant_id="acme", user_id="usr_a")
+    base = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
+    for n in range(5):
+        await control.trace_store.open_trace(owner, trace_id=f"trc_{n}", origin="user",
+                                             title="t", at=base + timedelta(seconds=n))
+    first = await control.trace_store.list(owner, limit=2)
+    second = await control.trace_store.list(owner, limit=2, cursor=first.next_cursor)
+    last = await control.trace_store.list(owner, limit=2, cursor=second.next_cursor)
+    ids = [t.trace_id for page in (first, second, last) for t in page.items]
+    assert ids == ["trc_4", "trc_3", "trc_2", "trc_1", "trc_0"]
+    assert (first.total, second.total, last.total, last.next_cursor) == (5, 5, 5, None)
+    empty = await control.trace_store.list(owner, active=True)
+    assert (empty.items, empty.total) == ((), 0)
