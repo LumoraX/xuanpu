@@ -19,6 +19,7 @@
 
 - 技能分类与标识：location / map-poi / map-route 为 geo，weather 为 environment，departure-window 为 planning，web-search / web-fetch 为 web
 - 高德 OpenAPI 的 8 个只读 operation，联网 OpenAPI 的 searchWeb / fetchWebpage（POST，连接器声明 read）
-- `calc_departure.py` 的缓冲规则：方式缓冲 驾车 10、专车 15；天气缓冲 小雨 10、暴雨 20；安全余量 10；
-  其余数值以真目录为准，若不同需同步调整测试里的期望值
+- `calc_departure.py` 的缓冲规则：样本里的脚本按测试期望反推，**只用来让技能的脚本声明与端到端沙盒链路跑通，不自证数值**。
+  缓冲规则本身由 `test_departure_window_script_calculates_exact_buffers` 校验，它标了 `external_repo`，
+  只对真目录 `../lumorax-catalog` 里的脚本运行，目录不存在时跳过；样本里的数值与真脚本不同时，以真目录为准
 - 匠人对技能库与密钥的依赖顺序：travel-planner 依赖 common-skills、web-skills，密钥 amap-key、deepseek-api-key
