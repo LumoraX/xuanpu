@@ -61,6 +61,7 @@
 2026-11-30 写成。第一版拆成能并行的几波：第 0 波两条线（绿基线、契约与并行底座）是唯一的前置；第 1 波 14 条线全部并行，只经冻结的契约互相依赖；第 2 波集成上线。上面的阶段 1–5 中第一版用得到的部分，都落在这些线里；阶段 6–8 在第 4 波。
 
 - 总设计稿：[第一个版本总设计稿](superpowers/specs/2026-11-30-v1-program.md)；执行计划：[第一个版本执行计划](superpowers/plans/2026-11-30-v1-execution.md)（含进度表）
+- W0b 状态：契约已实现，待并入 `v1/integration`（底座说明见[架构总览](architecture/README.md#第一版底座)）
 - 第 0 波：[W0a 绿基线](superpowers/specs/2026-11-30-w0-green-baseline.md)（[计划](superpowers/plans/2026-11-30-w0-green-baseline.md)）· [W0b 契约与并行底座](superpowers/specs/2026-11-30-w0-contracts.md)（[计划](superpowers/plans/2026-11-30-w0-contracts.md)）
 - 第一版各线（实施计划在各线开工时写，写好后链接在这里）：
   - [L1 主人与账号](superpowers/specs/2026-11-30-v1-l01-owner.md)

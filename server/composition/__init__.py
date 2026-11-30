@@ -119,7 +119,7 @@ class Composer(_Resolver):
         self._check_unclaimed(port_type)
         self._ports[port_type] = impl
 
-    def require(self, port_type: type[Any]) -> Lazy[Any]:
+    def require[T](self, port_type: type[T]) -> Lazy[T]:
         """声明要用一个端口，交回延迟取的 ``Lazy``；``compose_all`` 收尾时检查有没有人交出实现。"""
         self._required[port_type] = None
         return Lazy(self, port_type)
@@ -282,7 +282,9 @@ class Composer(_Resolver):
 
     def _needs(self) -> None:
         """按已登记的内容补上收尾要用的端口。"""
-        if (self._commands or self._queries or self.enabled) and CommandBus not in self._ports:
+        promised = {r.provides for r in self._resources if r.provides is not None}
+        has_bus = CommandBus in self._ports or CommandBus in promised
+        if (self._commands or self._queries or self.enabled) and not has_bus:
             self.require(Gate)
         if self._events:
             self.require(EventHandlerRegistry)

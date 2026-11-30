@@ -1243,7 +1243,7 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `POST /v2/commands/{name}` | 执行一条命令（经组合根里的命令总线找）。请求体是 JSON 对象（可以没有，按空对象算），至多 1 MiB；命令的表单里有 `file` 字段时也收 `multipart/form-data`：文件字段各给正好一个文件（单个至多 25 MiB，一次至多 8 个，整个请求体至多 201 MiB），先存进主人名下的对象存储，再以 `BlobRef`（`key`、`size`、`content_type`）交给处理函数；其余字段是文本，多选字段可重复给。可带 `Idempotency-Key` 请求头，原样交给闸门。没登记的命令 404（`command_not_found`） |
 | `GET /v2/queries/{name}` | 执行一条查询，查询串就是参数（同名参数取最后一个），返回 `{"data": …}`。参数不合法 400，没登记的查询 404（`command_not_found`） |
 
-请求体超过上限返回 413（`payload_too_large`）：`Content-Length` 已经超了就不读请求体；没写或写小了，读到超过上限的那一刻停下，不会先把数据落盘。multipart 请求体坏了、文件超过 8 个返回 400（`invalid_request`）。
+请求体超过上限返回 413（`payload_too_large`）：`Content-Length` 已经超了就不读请求体；没写或写小了，读到超过上限的那一刻停下；上限以内的数据可能由 Starlette 暂存到临时文件，流式上限保证不会无界地落盘。multipart 请求体坏了、文件超过 8 个返回 400（`invalid_request`）。
 
 `POST /v2/commands/{name}` 办成与没办成都是 200，响应体是 `CommandResult`：
 

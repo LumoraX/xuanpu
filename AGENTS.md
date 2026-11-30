@@ -62,8 +62,8 @@
 git submodule update --init                                        # external/ 下的 taifeng 内核与适配包
 uv sync --all-extras
 uv run pytest                                                      # 全量测试
-uv run ruff check --select F,S108,I,TC server web cli spec sdk finance tests  # 门禁 lint
-uv run mypy server web cli spec sdk finance                        # 门禁类型检查（strict）
+uv run ruff check --select F,S108,I,TC server web cli spec sdk finance tests plugins evals  # 门禁 lint
+uv run mypy server web cli spec sdk finance plugins evals                        # 门禁类型检查（strict）
 ```
 
 ## 完成定义

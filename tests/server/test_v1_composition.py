@@ -421,3 +421,29 @@ def test_v2_route_modules_are_discovered() -> None:
     """/v2 的路由模块按文件名自动发现，辅助模块 deps 不算。"""
     assert "server.api.v2.forms" in server.api.v2.route_modules()
     assert "server.api.v2.deps" not in server.api.v2.route_modules()
+
+
+def test_resource_promised_command_bus_needs_no_gate() -> None:
+    """命令总线由资源承诺时，登记了查询也不再要求 Gate。"""
+    from contextlib import asynccontextmanager
+
+    from pydantic import BaseModel
+
+    from server.kernel.commands import CommandBus, QuerySpec
+    from server.kernel.gate.ports import Gate
+
+    async def handler(scope: Any, model: Any) -> Any:
+        """占位处理函数。"""
+        return {}
+
+    @asynccontextmanager
+    async def open_bus(config: ServerConfig) -> AsyncIterator[Any]:
+        """占位资源，测试里不会真的打开。"""
+        yield None
+
+    composer = Composer(V1Config())
+    composer.add_resource("bus", open_bus, provides=CommandBus)
+    composer.register_query(QuerySpec(name="probe.q", params_model=BaseModel,
+                                      handler=handler))
+    composer.finish()
+    assert Gate not in composer.ports()

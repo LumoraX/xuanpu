@@ -63,8 +63,7 @@ class Lazy[T]:
     """延迟取的端口：``require`` 交回它，处理函数、``on_ready`` 与工作者里再 ``get()``。
 
     这样组合模块不必在意文件名顺序：先调的线也能拿到后调的线（或异步资源）交出的实现。
-    端口常是 ``Protocol``，mypy 不许把它当 ``type[T]`` 传，所以 ``require`` 交回 ``Lazy[Any]``，
-    调用方给变量写上标注：``storage: Lazy[Storage] = composer.require(Storage)``。
+    ``require`` 按端口类型交回 ``Lazy[T]``（pyproject 关掉了 mypy 的 type-abstract，Protocol 可直接传）。
     """
 
     def __init__(self, resolver: _Resolver, port_type: type[Any]) -> None:

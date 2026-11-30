@@ -24,6 +24,21 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 
 第一版（`product_v1`，W0b 起）的并行底座：组合根 `server/composition/`（各线一个同步的 `compose(composer)`，`compose_all` 按文件名顺序调用，缺端口拒绝启动；`require` 交回延迟取的 `Lazy`，要异步打开的连接池等用 `add_resource` 登记，应用启动时依次打开资源、补接线、调 `on_ready`、启动工作者，停机倒序收回）、按线分段的配置 `server/kernel/config_sections/`（`ServerConfig.v1`）、`/v2` 路由自动发现（`server/api/v2/`，开关关着时一律 404，见[第一版接口](http-api.md#第一版接口-v2)）、命令行子命令自动发现（`cli/commands/`）、控制面后端登记表（`server/kernel/storage/controlplane/backends/`，现登记 `memory`、`postgres`；驱动在打开函数里导入，一个后端模块导入失败不影响别的）。开关 `v1.enabled` 默认关，关着时平台行为与以前一样。
 
+## 第一版底座
+
+第一版（`product_v1`）的契约与并行底座由 W0b 落地，设计见 [W0b 契约与并行底座](../superpowers/specs/2026-11-30-w0-contracts.md)，执行状态见[路线图](../roadmap.md)。已有的东西：
+
+- 作用域与数据标签：每次读写带 `Scope`（主人、隔间、执行者），数据按标签放行；
+- 存储端口 `Storage` 与三种实现（内存、SQLite、Postgres），事件、对象与向量检索共用同一套端口；
+- 事件与事件总线：事件信封、读取器、订阅与处理器登记处，处理器按名字登记、至少一次投递；
+- 调度端口 `Scheduler`，以及可拨动的假时钟；
+- 命令总线与声明式表单：每个命令都带表单，手动与对话共用同一条路径与同样的闸门、留痕；
+- 跨线端口与假实现：闸门、模型、通知、密钥库等端口及 `tests/fakes/` 里的假实现，各线只依赖端口；
+- 各上下文的 `api.py` 协议：线之间只经协议往来；
+- 体验层的 JSON Schema：对话、卡片与表单的数据形状；
+- 组合根 `server/composition/`、`/v2` 路由与开关 `v1.enabled`（见上文与[第一版接口](http-api.md#第一版接口-v2)）；
+- 边界报告：`scripts/ci/boundaries.sh` 用 import-linter 报告跨上下文 import 与反向依赖，先只报告并记基线（见[边界报告](boundaries.md)）。
+
 ## 现状
 
 第一版加上 P0 底座升级（[ADR 0035](../decisions/0035-gates-labels-and-records.md) 决策 1）与 P1 用户身份：业务包规范、平台服务（控制面 + 运行时 + HTTP 接口 + 评测运行器）、命令行、Python 客户端、控制台五个包可用。
