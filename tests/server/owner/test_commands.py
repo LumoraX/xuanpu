@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -24,6 +23,8 @@ from tests.fakes.scheduler import FakeClock
 from tests.fakes.scope import scope_for
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from server.kernel.owner.directory_memory import MemoryOwnerDirectory
     from server.kernel.storage.memory import MemoryStorage
     from tests.server.owner.conftest import AccountsFactory, AdjustableClock

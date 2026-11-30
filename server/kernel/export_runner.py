@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -31,7 +32,7 @@ from server.kernel.storage.ports import BlobRef, NotFound
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
-    from server.kernel.export import Exportable, LegacyImportable
+    from server.kernel.export import Exportable, LegacyImportable, LegacyLink
     from server.kernel.owner.directory import OwnerDirectory
     from server.kernel.owner.identity.store import IdentityStore
     from server.kernel.scope import Scope, ScopeIssuer
@@ -142,6 +143,7 @@ class ExportRunner:
         self._retention = retention
         self._interval = interval
         self._wake = anyio.Event()
+        self._request_locks: dict[str, asyncio.Lock] = {}
 
     def wake(self) -> None:
         """叫醒 ``run_forever``：有新的导出或注销要做。"""
@@ -150,7 +152,17 @@ class ExportRunner:
     # ---- 导出 ----
 
     async def request(self, scope: Scope) -> str:
-        """要一次导出；已有 ``queued``/``running`` 的回那个号，否则新建。"""
+        """要一次导出；已有 ``queued``/``running`` 的回那个号，否则新建。
+
+        「同时只有一个」靠按主人的进程内 ``asyncio.Lock`` 保证（检查与新建在同一把锁里）；
+        第一版单进程部署，够用；多进程要换成存储层的条件写入。
+        """
+        lock = self._request_locks.setdefault(scope.owner_id, asyncio.Lock())
+        async with lock:
+            return await self._request_locked(scope)
+
+    async def _request_locked(self, scope: Scope) -> str:
+        """持锁时的检查与新建。"""
         active = await self._storage.documents.query(
             scope, EXPORT_COLLECTION, where={"status": {"$in": _ACTIVE}}, limit=1)
         if active.items:
@@ -265,11 +277,14 @@ class ExportRunner:
     # ---- 注销 ----
 
     async def start_erasure(self, scope: Scope) -> None:
-        """开始注销：记事件、主人置 ``erasing``、会话全删，叫醒工作者。"""
-        async with self._storage.unit_of_work(scope) as uow:
-            uow.events.append("owner.ErasureStarted", {}, label=OWNER_LABEL)
+        """开始注销：先置 ``erasing`` 并删全部会话，再记事件（重复调用不重复记），叫醒工作者。"""
+        owner = await self._directory.get_owner(scope.owner_id)
+        first = owner is None or owner.status != "erasing"
         await self._directory.set_status(scope.owner_id, "erasing")
         await self._directory.delete_sessions(scope.owner_id)
+        if first:
+            async with self._storage.unit_of_work(scope) as uow:
+                uow.events.append("owner.ErasureStarted", {}, label=OWNER_LABEL)
         self.wake()
 
     def _erasure_order(self) -> list[Exportable]:
@@ -309,7 +324,7 @@ class ExportRunner:
         return lambda: exp.erase(scope)
 
     @staticmethod
-    def _legacy_eraser(imp: LegacyImportable, links: list[Any]) -> Callable[[], Any]:
+    def _legacy_eraser(imp: LegacyImportable, links: list[LegacyLink]) -> Callable[[], Any]:
         """一个旧数据导入者对这位主人每条对应的删除动作。"""
         async def run() -> None:
             """逐条对应删旧数据。"""

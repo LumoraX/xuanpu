@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Literal
@@ -320,3 +321,22 @@ async def test_start_erasure_kills_sessions(env_factory: Any, directory: MemoryO
     await env.runner.start_erasure(await env.scope())
     assert await directory.session(env.token_hash, clock.now) is None
     assert await directory.sessions(env.owner_id, clock.now) == []
+
+
+async def test_concurrent_requests_make_one_export(env_factory: Any) -> None:
+    """并发 5 次 request 只得一个号、只有一份导出文档。"""
+    env: Env = await env_factory([RecordingExportable("p")])
+    scope = await env.scope()
+    ids = await asyncio.gather(*(env.runner.request(scope) for _ in range(5)))
+    assert len(set(ids)) == 1
+    assert len(await env.runner.list_exports(scope)) == 1
+
+
+async def test_start_erasure_twice_records_one_event(env_factory: Any) -> None:
+    """重复 start_erasure 只记一条 ErasureStarted。"""
+    env: Env = await env_factory([RecordingExportable("p")])
+    scope = await env.scope()
+    await env.runner.start_erasure(scope)
+    await env.runner.start_erasure(scope)
+    events = await env.storage.read(scope, after_seq=0, limit=100)  # type: ignore[attr-defined]
+    assert [e.type for e in events].count("owner.ErasureStarted") == 1
