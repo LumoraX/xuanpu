@@ -32,6 +32,7 @@ from spec.validate import is_safe_relative
 
 if TYPE_CHECKING:
     from server.kernel.owner.tenancy import Principal
+    from server.kernel.plugins.host import PluginTransition
     from server.platform import Platform
 
 logger = logging.getLogger(__name__)
@@ -115,16 +116,16 @@ async def _resolve_bridge_permissions(
     raise NotFoundError(f"前端插件未注册或未生效：{body.plugin_id}")
 
 
-async def _audit_plugin_op(  # noqa: PLR0913 —— 留痕字段逐项给出
-    platform: Platform, who: Principal, kind: str, plugin_id: str, before: str, after: str,
+async def _audit_plugin_op(
+    platform: Platform, who: Principal, kind: str, plugin_id: str, moved: PluginTransition,
 ) -> None:
-    """进程级插件挂卸记一条控制面留痕：谁、哪个插件、前后状态，记在平台作用域下。"""
-    await platform.audit.control(
-        who,
-        PLATFORM_AUDIT_SCOPE,
-        kind,
-        {"plugin_id": plugin_id, "before": before, "after": after},
-    )
+    """进程级插件挂卸记一条控制面留痕：谁、哪个插件、前后状态（失败时带原因），记在平台作用域下。"""
+    data: dict[str, Any] = {
+        "plugin_id": plugin_id, "before": moved.before, "after": moved.record.state,
+    }
+    if moved.error is not None:
+        data["error"] = str(moved.error)[:500]
+    await platform.audit.control(who, PLATFORM_AUDIT_SCOPE, kind, data)
 
 
 def plugins_router(platform: Platform) -> APIRouter:
@@ -147,21 +148,30 @@ def plugins_router(platform: Platform) -> APIRouter:
 
     @router.post("/v1/plugins/{plugin_id}/unmount")
     async def unmount_backend_plugin(plugin_id: str, who: Caller) -> dict[str, Any]:
-        """平台管理员运行时干净卸载指定非内核后端插件（对所有租户生效），并留痕。"""
+        """平台管理员运行时干净卸载指定非内核后端插件（对所有租户生效），并留痕。
+
+        不在 ``mounted`` 的插件（``failed``、``registered``）直接记为 ``unmounted``：这是重试挂载
+        失败插件的途径，先卸再 ``mount``。
+        """
         who.require_platform_admin()
-        before = platform.plugins.record(plugin_id).state
-        rec = await platform.plugins.unmount(plugin_id)
-        await _audit_plugin_op(platform, who, "plugin_unmounted", plugin_id, before, rec.state)
-        return rec.model_dump(mode="json")
+        moved = await platform.plugins.unmount_transition(plugin_id)
+        await _audit_plugin_op(platform, who, "plugin_unmounted", plugin_id, moved)
+        return moved.record.model_dump(mode="json")
 
     @router.post("/v1/plugins/{plugin_id}/mount")
     async def mount_backend_plugin(plugin_id: str, who: Caller) -> dict[str, Any]:
-        """平台管理员把已卸载的后端插件不重启挂回（已挂载的原样返回），并留痕。"""
+        """平台管理员把已卸载的后端插件不重启挂回（已挂载的原样返回），并留痕。
+
+        只挂 ``unmounted`` 的插件，其他状态 409；``failed`` 的先 ``unmount`` 再挂。挂载失败也记一条
+        ``plugin_mount_failed`` 留痕，然后原样上抛。
+        """
         who.require_platform_admin()
-        before = platform.plugins.record(plugin_id).state
-        rec = await platform.plugins.remount(plugin_id)
-        await _audit_plugin_op(platform, who, "plugin_mounted", plugin_id, before, rec.state)
-        return rec.model_dump(mode="json")
+        moved = await platform.plugins.remount_transition(plugin_id)
+        if moved.error is not None:
+            await _audit_plugin_op(platform, who, "plugin_mount_failed", plugin_id, moved)
+            raise moved.error
+        await _audit_plugin_op(platform, who, "plugin_mounted", plugin_id, moved)
+        return moved.record.model_dump(mode="json")
 
     @router.get("/v1/plugins/ui")
     async def list_ui_plugins(who: Caller) -> dict[str, Any]:

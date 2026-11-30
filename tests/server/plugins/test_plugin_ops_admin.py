@@ -49,29 +49,49 @@ async def _audit(world: Any, kind: str) -> list[Any]:
     )
 
 
-class _BrokenPlugin:
-    """挂载必然失败的测试插件，用来造出 ``failed`` 状态。"""
+class _FlakyPlugin:
+    """挂载成败可控的测试插件：``fail_next`` 为真时下一次挂载抛错，用来造出 ``failed`` 状态。"""
 
-    manifest = BackendPluginManifest(
-        plugin_id="broken-ext",
-        version="0.0.1",
-        display_name="坏插件",
-        description="挂载时抛错",
-        trust_level="in_process_verified",
-    )
+    def __init__(self, *, fail_next: bool) -> None:
+        """设定下一次挂载是否失败。"""
+        self.manifest = BackendPluginManifest(
+            plugin_id="flaky-ext",
+            version="0.0.1",
+            display_name="时好时坏的插件",
+            description="挂载成败由测试控制",
+            trust_level="in_process_verified",
+        )
+        self.fail_next = fail_next
 
     async def mount(self, ctx: PluginContext) -> None:
-        """挂载即失败。"""
-        _ = ctx
-        raise RuntimeError("故意失败")
+        """按 ``fail_next`` 失败，或注册一条路由。"""
+        if self.fail_next:
+            raise RuntimeError("故意失败")
+        ctx.add_route("GET", "ping", self._ping)
+
+    async def _ping(self, who: Principal, _subpath: str, _payload: dict[str, Any]) -> dict[str, Any]:
+        """探活路由。"""
+        _ = who
+        return {"pong": True}
 
     async def health(self) -> PluginHealth:
-        """永远不健康。"""
-        return PluginHealth(ok=False, detail="broken", checked_at=datetime.now(UTC))
+        """总是健康。"""
+        return PluginHealth(ok=True, detail="ok", checked_at=datetime.now(UTC))
 
     async def unmount(self, *, drain_timeout: float = 15.0) -> None:
         """无私有资源。"""
         _ = drain_timeout
+
+
+async def _failed_flaky(world: Any) -> _FlakyPlugin:
+    """登记一个挂载失败、处于 ``failed`` 状态的插件。"""
+    plugin = _FlakyPlugin(fail_next=True)
+    host = world.platform.plugins
+    host.register(plugin)
+    with pytest.raises(RuntimeError):
+        await host.mount("flaky-ext")
+    assert _state(world, "flaky-ext") == "failed"
+    return plugin
 
 
 async def test_tenant_admin_cannot_unmount(world: Any, http: httpx.AsyncClient) -> None:
@@ -125,14 +145,50 @@ async def test_mount_only_remounts_unmounted_plugins(
     assert after.mounted_at == before.mounted_at
     assert after.routes == before.routes
 
-    host = world.platform.plugins
-    host.register(_BrokenPlugin())
-    with pytest.raises(RuntimeError):
-        await host.mount("broken-ext")
-    assert _state(world, "broken-ext") == "failed"
-    resp = await http.post("/v1/plugins/broken-ext/mount", headers=root)
+    await _failed_flaky(world)
+    resp = await http.post("/v1/plugins/flaky-ext/mount", headers=root)
     assert resp.status_code == 409, resp.text
-    assert _state(world, "broken-ext") == "failed"
+    assert _state(world, "flaky-ext") == "failed"
 
     resp = await http.post("/v1/plugins/no-such/mount", headers=root)
     assert resp.status_code == 404, resp.text
+
+
+async def test_failed_plugin_retries_via_unmount_then_mount(
+    world: Any, http: httpx.AsyncClient,
+) -> None:
+    """挂载失败的插件：平台管理员先卸成 unmounted，再 mount 就能重试挂上。"""
+    root = _bearer(world.root_key)
+    plugin = await _failed_flaky(world)
+    plugin.fail_next = False
+
+    resp = await http.post("/v1/plugins/flaky-ext/unmount", headers=root)
+    assert resp.status_code == 200 and resp.json()["state"] == "unmounted", resp.text
+    resp = await http.post("/v1/plugins/flaky-ext/mount", headers=root)
+    assert resp.status_code == 200 and resp.json()["state"] == "mounted", resp.text
+
+    [unmounted] = await _audit(world, "plugin_unmounted")
+    assert unmounted.data == {"plugin_id": "flaky-ext", "before": "failed", "after": "unmounted"}
+
+
+async def test_failed_remount_is_audited_and_raised(world: Any) -> None:
+    """挂回时插件挂载抛错：记一条 plugin_mount_failed（含原因），错误照常上抛给调用方。"""
+    plugin = _FlakyPlugin(fail_next=False)
+    host = world.platform.plugins
+    host.register(plugin)
+    await host.mount("flaky-ext")
+    await host.unmount("flaky-ext")
+    plugin.fail_next = True
+
+    app = create_app(world.platform)
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post("/v1/plugins/flaky-ext/mount", headers=_bearer(world.root_key))
+    assert resp.status_code == 500, resp.text
+    assert _state(world, "flaky-ext") == "failed"
+
+    [failed] = await _audit(world, "plugin_mount_failed")
+    assert failed.data == {
+        "plugin_id": "flaky-ext", "before": "unmounted", "after": "failed", "error": "故意失败",
+    }
+    assert await _audit(world, "plugin_mounted") == []

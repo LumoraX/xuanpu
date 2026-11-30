@@ -5,7 +5,8 @@
 - ``unmount(plugin_id)`` 保证：停止接新请求 → 取消并等待插件专属后台任务 →
   注销全部路由/工具/事件监听器 → 执行清理回调，绝不残留僵尸引用；
 - ``hot_swap(new_plugin)`` 实现零重启升级，新版本挂载失败自动回滚保留旧版本；
-- ``remount(plugin_id)`` 把卸掉的插件不重启挂回。宿主是进程级的，对所有租户生效，所以
+- ``remount(plugin_id)`` 把卸掉的插件不重启挂回；``*_transition`` 版本同时报告持锁时取的
+  前状态，供留痕。宿主是进程级的，对所有租户生效，所以
   对外的挂卸接口只给平台管理员，留痕记在 ``PLATFORM_AUDIT_SCOPE`` 下。
 """
 
@@ -180,6 +181,19 @@ class PluginContext:
         self._cleanups.clear()
 
 
+@dataclass(frozen=True)
+class PluginTransition:
+    """一次进程级挂卸的结果：持锁时取的前状态、操作后的快照，以及挂载失败时的原异常。
+
+    ``error`` 不为空表示挂载失败（``record.state`` 为 ``failed``）；拿到它的调用方留痕后必须
+    原样上抛，不得吞掉。
+    """
+
+    before: PluginState
+    record: PluginRecord
+    error: Exception | None = None
+
+
 @dataclass
 class _MountedEntry:
     """宿主内部维护的单个已登记插件运行槽。"""
@@ -222,10 +236,18 @@ class PluginHost:
             return await self._mount_entry(plugin_id, entry)
 
     async def remount(self, plugin_id: str) -> PluginRecord:
-        """把卸掉的插件不重启挂回。
+        """把卸掉的插件不重启挂回，规则见 ``remount_transition``；挂载失败原样上抛。"""
+        transition = await self.remount_transition(plugin_id)
+        if transition.error is not None:
+            raise transition.error
+        return transition.record
+
+    async def remount_transition(self, plugin_id: str) -> PluginTransition:
+        """把卸掉的插件不重启挂回，并报告持锁时取的前状态。
 
         ``mounted`` 原样返回（不会重复挂第二份路由）；``unmounted`` 重新挂载；其他状态
-        （``registered`` 等启动挂载、``failed`` 要先查原因、``draining`` 正在卸）不归这个入口管。
+        （``registered`` 等启动挂载、``failed`` 要先 ``unmount`` 再挂、``draining`` 正在卸）
+        不归这个入口管。挂载本身抛错时不在这里上抛，而是放进 ``error`` 交给调用方留痕后上抛。
 
         Raises:
             NotFoundError: 插件不存在。
@@ -233,11 +255,18 @@ class PluginHost:
         """
         async with self._lock:
             entry = self._entry(plugin_id)
-            if entry.state == "mounted":
-                return self._record_of(entry)
-            if entry.state != "unmounted":
-                raise ConflictError(f"插件 {plugin_id!r} 处于 {entry.state} 状态，只能挂回已卸载的插件")
-            return await self._mount_entry(plugin_id, entry)
+            before = entry.state
+            if before == "mounted":
+                return PluginTransition(before, self._record_of(entry))
+            if before != "unmounted":
+                raise ConflictError(
+                    f"插件 {plugin_id!r} 处于 {before} 状态，只能挂回已卸载的插件"
+                )
+            try:
+                record = await self._mount_entry(plugin_id, entry)
+            except Exception as exc:
+                return PluginTransition(before, self._record_of(entry), exc)
+            return PluginTransition(before, record)
 
     def record(self, plugin_id: str) -> PluginRecord:
         """返回单个插件的运行态快照。
@@ -281,12 +310,28 @@ class PluginHost:
         return mounted
 
     async def unmount(self, plugin_id: str, *, drain_timeout: float = 15.0) -> PluginRecord:
-        """干净卸载指定插件：排空任务、注销全部路由/工具/监听器并释放私有资源。"""
+        """干净卸载指定插件，规则见 ``unmount_transition``。"""
+        transition = await self.unmount_transition(plugin_id, drain_timeout=drain_timeout)
+        return transition.record
+
+    async def unmount_transition(
+        self, plugin_id: str, *, drain_timeout: float = 15.0,
+    ) -> PluginTransition:
+        """干净卸载指定插件，并报告持锁时取的前状态。
+
+        ``mounted`` 的插件排空任务、注销全部路由/工具/监听器并释放私有资源；不在 ``mounted``
+        的（``registered``、``failed`` 等）直接记为 ``unmounted``。后者是平台管理员重试挂载失败
+        插件的途径：先卸成 ``unmounted``，再经 ``remount`` 挂回。
+
+        Raises:
+            NotFoundError: 插件不存在。
+        """
         async with self._lock:
             entry = self._entry(plugin_id)
-            if entry.state != "mounted":
+            before = entry.state
+            if before != "mounted":
                 entry.state = "unmounted"
-                return self._record_of(entry)
+                return PluginTransition(before, self._record_of(entry))
             entry.state = "draining"
             try:
                 await entry.plugin.unmount(drain_timeout=drain_timeout)
@@ -296,7 +341,7 @@ class PluginHost:
                 await entry.ctx._teardown(drain_timeout=drain_timeout)
                 entry.ctx = None
             entry.state = "unmounted"
-            return self._record_of(entry)
+            return PluginTransition(before, self._record_of(entry))
 
     async def hot_swap(self, new_plugin: BackendPlugin, *, drain_timeout: float = 15.0) -> PluginRecord:
         """零重启热替换同 ID 插件：新版本挂载失败则自动保留旧版本在线，不中断服务。"""
