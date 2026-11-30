@@ -151,3 +151,14 @@ async def test_diagnose_trace_admin_cannot_read_others(world: Any) -> None:
 
     with pytest.raises(PermissionDeniedError):
         await run_diagnose_trace(platform, _turn(world.admin), {"op": "list_failed"})
+
+
+async def test_diagnose_trace_rejects_unknown_read_mode(world: Any) -> None:
+    """``read_transcript`` 的 ``mode`` 写错就报错，不悄悄退回 compact。"""
+    from server.kernel.errors import InvalidRequestError
+
+    await _seed(world)
+    with pytest.raises(InvalidRequestError, match="无效的读取模式"):
+        await run_diagnose_trace(
+            world.platform, _turn(_BOB), {"op": "read_transcript", "span_id": _SPAN, "mode": "raw"},
+        )

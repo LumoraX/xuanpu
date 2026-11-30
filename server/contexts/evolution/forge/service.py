@@ -71,6 +71,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
 def verify_bidirectional_compatibility(package_dir: Path) -> bool:
     """L2 构造器双向契约回归检查：确认当前构造器能无损解析、校验并规范化回写存量业务包。"""
     manifest = load_manifest(package_dir / MANIFEST_FILENAME)

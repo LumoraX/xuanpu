@@ -14,6 +14,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from server.kernel.config_sections.baseline import BUILTIN_PLUGIN_DEFAULTS
+from server.kernel.errors import PermissionDeniedError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -26,6 +27,20 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # 旧版 IM 外推写在 ``<data_dir>/secrets/`` 下的进程级签名密钥与写入中途留下的临时文件
+RESERVED_SECRET_NAMES: frozenset[str] = frozenset({"im-outreach-hmac"})
+"""内置插件自管的租户密钥名：只由插件自己生成，租户接口不许写或删（改了就能伪造卡片回调）。"""
+
+
+def refuse_reserved_secret(name: str) -> None:
+    """租户经接口写、删密钥前调用：保留名一律拒绝。
+
+    Raises:
+        PermissionDeniedError: ``name`` 是平台自管的保留名。
+    """
+    if name in RESERVED_SECRET_NAMES:
+        raise PermissionDeniedError(f"密钥 {name!r} 由平台自管，不能经接口写入或删除")
+
+
 _LEGACY_SIGNING_KEY_FILES = ("im_outreach_hmac.key", "im_outreach_hmac.tmp")
 
 
@@ -108,4 +123,9 @@ def register_builtin_plugins(
     return tuple(registered)
 
 
-__all__ = ["purge_legacy_signing_key", "register_builtin_plugins"]
+__all__ = [
+    "RESERVED_SECRET_NAMES",
+    "purge_legacy_signing_key",
+    "refuse_reserved_secret",
+    "register_builtin_plugins",
+]

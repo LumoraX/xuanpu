@@ -1211,17 +1211,17 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 
 | 方法与路径 | 请求 | 返回 |
 | --- | --- | --- |
-| POST /v1/forge/drafts | `name`、`description`、`entry`、`version` 等 | 在隔离草稿区创建新匠人包骨架，返回 `draft_id` 与初始清单 |
+| POST /v1/forge/drafts | `package_name`、`description`，可选 `entry`（默认 `main`）、`display_name` | 在隔离草稿区创建新匠人包骨架，返回 `draft_id` 与初始清单 |
 | POST /v1/forge/drafts/checkout | `package_name`、`version` | 从已发布不可变包检出基线创建迭代草稿（附 `built_by` 血缘） |
 | POST /v1/forge/drafts/{draft_id}/control | `op`（`add_entry`/`remove_entry`/`set_policy`/`set_connector_tools`/`upsert_eval`/`bump_version`）及强类型参数 | 经确定性代码 Tool 原子更新草稿 `xuanpu.yaml` 并校验不变量 |
 | POST /v1/forge/drafts/{draft_id}/content | `path`、`edits` / `content` | 经 `taifeng.make_apply_patch_tool` + `PreToolUseHook`/`PostToolUseHook` 安全编辑 `skills/` 或 `tests/` 并返回 Unified Diff 与静态告警 |
 | GET /v1/forge/drafts/{draft_id}/diff | 无 | 查看草稿相对基线的 Unified Diff 与清单权限变更摘要 |
 | POST /v1/forge/drafts/{draft_id}/gates | 无 | 依次执行 L1 静态校验、L2、L3 评测声明检查，前一级不过就停，没跑的级别返回 `null` |
-| POST /v1/forge/drafts/{draft_id}/review | `approved`、`notes` | 审核登记（要求 L1/L2/L3 全绿方可批准；作者本人不能批准自己的草稿，403） |
+| POST /v1/forge/drafts/{draft_id}/review | `summary`、`approved` | 审核登记（要求 L1/L2/L3 全绿方可批准；作者本人不能批准自己的草稿，403） |
 | POST /v1/forge/drafts/{draft_id}/publish | 无 | 一律 403「造匠发布要经进化流水线」 |
-| GET /v1/releases/{layer}/{target_name} | 无 | 查询指定层级（`artisan`/`forge`/`kernel`）与目标的追加式发布节点历史 |
+| GET /v1/releases/{layer}/{target_name} | 无 | 租户管理员查询指定层级（`artisan`/`forge`/`kernel`）与目标的追加式发布节点历史 |
 | POST /v1/releases/artisan/{package_name}/rollback | `to_release_id`、`mode` | 先查管理员与目标节点（不存在 404，已吊销 409）、再做活性核验，然后追加新发布节点指回历史代次并激活；激活失败时把新节点置为吊销、原生效节点恢复生效 |
-| POST /v1/releases/{layer}/{target_name}/disable | `mode`（`retire`/`revoke`）、`reason` | 优雅排空或紧急熔断目标发布节点并触发 Clean Unmounting 钩子 |
+| POST /v1/releases/{layer}/{target_name}/disable | 查询参数 `revoke`（默认 `true`：紧急熔断；`false`：退役） | 租户管理员停用当前生效节点并触发 Clean Unmounting 钩子 |
 
 ### 本地完整 Transcript 与跨节点透明诊断（ADR 0026）
 
@@ -1231,7 +1231,7 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | --- | --- | --- |
 | GET /v1/traces/{trace_id}/transcripts | 无 | 列出该 trace 下全部 span 的本地/跨节点脱敏 Transcript 元数据索引 |
 | GET /v1/traces/{trace_id}/transcripts/{span_id} | `mode=compact\|full`、`start_line`、`end_line` | 按行号切片返回紧凑版或完整脱敏 Transcript 行与来源标记（`local`/`remote_node`/`object_store`） |
-| GET /v1/diagnostics/failed-transcripts | `limit`、`status` | 检索近期失败/超时/取消的 Transcript 索引供排障与自诊断使用 |
+| GET /v1/diagnostics/failed-transcripts | `limit`（1–100，默认 20） | 检索近期失败/超时/取消的 Transcript 索引供排障与自诊断使用 |
 | GET /internal/nodes/local/transcripts/{span_id} | `mode`、`start_line`、`end_line`（需 `X-Xuanpu-Node-Ticket` 短期 HMAC 签名票据） | 集群节点间内部只读热代理接口，读取尚未归档的本机热盘 Transcript |
 
 匠人结束或提问后，管家的交付、转问、代答说明写进员工主对话（助手消息，`request_id` 为 `butler:<事件>:<deliver|ask|proxy|approval>`，元数据 `butler` 含 `trace_id`、`dispatch_id`、`event`，交付另含 `passed`、`checks`、`review_label`）。

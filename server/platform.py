@@ -84,6 +84,7 @@ from server.kernel.owner.tenancy import (
     verify_root_key,
     verify_secret,
 )
+from server.kernel.plugins.builtin_registry import refuse_reserved_secret
 from server.kernel.plugins.packages import PackageRegistry
 from server.kernel.quota import QuotaGuard
 from server.kernel.runtime.assembler import (
@@ -762,14 +763,16 @@ class Platform:
     # --- 密钥 ---
 
     async def put_secret(self, principal: Principal, name: str, value: str) -> None:
-        """写入或覆盖一条密钥。审计里只记名字。"""
+        """写入或覆盖一条密钥。审计里只记名字；平台自管的保留名（如 IM 回调签名密钥）不许经这里改。"""
         tenant_id = principal.require_tenant_admin()
+        refuse_reserved_secret(name)
         await self.vault.put(tenant_id, name, value, actor=principal.actor)
         await self.audit.control(principal, tenant_id, "secret_written", {"name": name})
 
     async def delete_secret(self, principal: Principal, name: str) -> bool:
-        """删除一条密钥。"""
+        """删除一条密钥；平台自管的保留名不许经这里删。"""
         tenant_id = principal.require_tenant_admin()
+        refuse_reserved_secret(name)
         deleted = await self.vault.delete(tenant_id, name)
         if deleted:
             await self.audit.control(principal, tenant_id, "secret_deleted", {"name": name})

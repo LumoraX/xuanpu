@@ -246,3 +246,16 @@ async def test_echoed_card_in_receipt_is_dropped(world: Any) -> None:
     stored = await world.platform.plugins.collections.get(who, PLUGIN, "deliveries", sent["card_id"])
     assert "card" not in stored.data["receipt"]
     assert "signature" not in str(sent) and "signature" not in str(stored.data)
+
+
+async def test_signing_secret_name_reserved_for_tenant_api(world: Any) -> None:
+    """租户管理员不能经密钥接口写或删 IM 签名密钥：改了它就能伪造「暂不关注」回调。"""
+    from server.kernel.errors import PermissionDeniedError
+    from server.kernel.plugins.builtin_registry import RESERVED_SECRET_NAMES
+
+    assert SIGNING_SECRET_NAME in RESERVED_SECRET_NAMES
+    with pytest.raises(PermissionDeniedError, match="由平台自管"):
+        await world.platform.put_secret(world.admin, SIGNING_SECRET_NAME, "attacker-chosen")
+    with pytest.raises(PermissionDeniedError, match="由平台自管"):
+        await world.platform.delete_secret(world.admin, SIGNING_SECRET_NAME)
+    assert SIGNING_SECRET_NAME not in await world.platform.vault.names("acme")

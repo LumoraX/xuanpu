@@ -83,7 +83,11 @@ async def _read_own_transcript(
     rec = await platform.store.transcript_store.get(tenant, span_id)
     if rec.user_id != user_id:
         raise NotFoundError(f"未找到可访问的 Transcript：{span_id}")
-    mode: Literal["compact", "full"] = "full" if str(args.get("mode") or "compact") == "full" else "compact"
+    raw_mode = args.get("mode") or "compact"
+    if raw_mode not in ("compact", "full"):
+        # 写错的模式报错，不悄悄退回 compact
+        raise InvalidRequestError(f"无效的读取模式：{raw_mode}（只认 compact、full）")
+    mode: Literal["compact", "full"] = "full" if raw_mode == "full" else "compact"
     start_line = max(1, int(args.get("start_line") or 1))
     end_raw = args.get("end_line")
     end_line = int(end_raw) if end_raw is not None else start_line + 79
@@ -263,7 +267,6 @@ async def _forge_publish(platform: Platform, who: Principal, args: dict[str, Any
     return {"draft": draft.model_dump(mode="json"), "release": node.model_dump(mode="json")}
 
 
-
 def _release_mode(
     args: dict[str, Any], *, default: Literal["retired", "revoked"],
 ) -> Literal["retired", "revoked"]:
@@ -276,6 +279,8 @@ def _release_mode(
     if raw == "revoked":
         return "revoked"
     raise InvalidRequestError(f"无效的发布节点模式：{raw}（只认 retired、revoked）")
+
+
 async def _forge_list_releases(platform: Platform, who: Principal, args: dict[str, Any]) -> dict[str, Any]:
     """查询某层某目标的发布历史。"""
     layer = _release_layer(args)

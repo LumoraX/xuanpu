@@ -340,7 +340,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 `builtin_plugins` 的默认值：`custom-records`、`topic-watch`、`proactive-briefing`、`people-graph`、`doc-taxonomy` 开；`browser-sandbox`、`im-outreach` 关。
 
 - `browser-sandbox` 在服务进程里启动 Chromium，违背 [ADR 0034](../decisions/0034-unified-plugins.md) 第 2 条（外来代码不进内核进程），它的「批准」还可以被调用方自己填。只在试点确实要用时由运维打开，并清楚这是在等第 4 波把它移出进程。
-- `im-outreach` 第一版没有真实的飞书、企业微信发送器：打开它而没有注入发送器时挂载被拒，**平台启动失败**。它的卡片不再带批准、驳回按钮（拍板只在玄圃里做），回调签名密钥按租户存在保管库（名字 `im-outreach-hmac`）；数据目录下旧的 `secrets/im_outreach_hmac.key` 在每次启动时删除，以前发出的卡片只剩「查看」。
+- `im-outreach` 第一版没有真实的飞书、企业微信发送器：打开它而没有注入发送器时挂载被拒，**平台启动失败**。它的卡片不再带批准、驳回按钮（拍板只在玄圃里做），回调签名密钥按租户存在保管库（名字 `im-outreach-hmac`，平台自管，租户的密钥接口写、删它都会被拒）；数据目录下旧的 `secrets/im_outreach_hmac.key` 在每次启动时删除，以前发出的卡片只剩「查看」。
 
 示例（打开浏览器插件，其余不变）：
 
