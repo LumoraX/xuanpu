@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Protocol
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from server.kernel.commands import CommandResult
     from server.kernel.scope import Actor, Scope
 
 
@@ -45,6 +46,7 @@ class GovernanceApi(Protocol):
         """新的在前（按 ``at``、``id`` 倒序）列留痕；``after`` 是上一页最后一条的 id，不认识抛 NotFoundError。"""
         ...
 
-    async def undo(self, scope: Scope, undo_id: str) -> None:
-        """撤回一件做过的事。"""
+    async def undo(self, scope: Scope, undo_id: str) -> CommandResult:
+        """撤回一件做过的事，交回反向命令的结果（与 ``UndoRegistry.undo`` 一样）；
+        不认识的 ``undo_id`` 抛 ``NotFoundError``。"""
         ...

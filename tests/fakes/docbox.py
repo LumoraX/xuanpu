@@ -31,9 +31,16 @@ class DocBox:
         doc = await self._storage.documents.get(scope, self._collection, id)
         return None if doc is None else _decode(doc.body["blob"])
 
-    async def put(self, scope: Scope, id: str, value: Any, *, label: Label = OWNER_LABEL) -> None:
-        """新建或覆盖一个。"""
+    async def label(self, scope: Scope, id: str) -> Label | None:
+        """一个的标签；不存在（或属于别的主人）返回 None。"""
+        doc = await self._storage.documents.get(scope, self._collection, id)
+        return None if doc is None else doc.label
+
+    async def put(self, scope: Scope, id: str, value: Any, *, label: Label | None = None) -> None:
+        """新建或覆盖一个；不给 ``label`` 时新建用主人标签、覆盖沿用原来的标签。"""
         current = await self._storage.documents.get(scope, self._collection, id)
+        if label is None:
+            label = OWNER_LABEL if current is None else current.label
         body = {"blob": _encode(value)}
         async with self._storage.unit_of_work(scope) as uow:
             await uow.documents.put(scope, self._collection, id, body, label=label,

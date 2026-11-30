@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from server.kernel.commands import CommandResult
 from server.kernel.errors import ConflictError, NotFoundError
 from server.kernel.storage.memory import MemoryStorage
 from tests.fakes.docbox import DocBox
@@ -50,14 +51,15 @@ class FakeGovernance:
             items = items[ids.index(after) + 1:]
         return items[:limit]
 
-    async def undo(self, scope: Scope, undo_id: str) -> None:
-        """撤回；不认识的 undo_id 抛 NotFoundError，撤过的抛 ConflictError。"""
+    async def undo(self, scope: Scope, undo_id: str) -> CommandResult:
+        """撤回，交回 ``ok=True`` 的结果；不认识的 undo_id 抛 NotFoundError，撤过的抛 ConflictError。"""
         items: list[Record] = await self._records.all(scope)
         if all(r.undo_id != undo_id for r in items):
             raise NotFoundError(f"没有可撤回的 {undo_id}")
         if await self._undone.get(scope, undo_id) is not None:
             raise ConflictError(f"{undo_id} 已撤回过")
         await self._undone.put(scope, undo_id, True)
+        return CommandResult(ok=True, data={"undo_id": undo_id})
 
     async def undone(self, scope: Scope) -> set[str]:
         """测试用：已撤回的 undo_id。"""

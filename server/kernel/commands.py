@@ -4,8 +4,21 @@
 ``GateRequest`` → 闸门不放行就返回 ``ok=False`` 与理由（处理函数不调）→ 放行才调处理函数，
 做完用 ``Gate.record`` 记结果。
 
+处理函数收三个参数：作用域、校验过的入参、``CommandContext``（这次调用的标签、来源、闸门判定号与
+幂等键）。新记录要按标签打 ``trust``（R3：含外部内容的新建标 ``external``、待核实），所以处理函数
+必须看得到来源。
+
+留痕的结果：
+
+- 处理函数正常返回 ``CommandResult``：``ok`` 记 ``done``，否则记 ``failed``；
+- 处理函数抛异常记 ``failed``；但对外、钱、审批、承诺这四类动作可能已经发出去了，记 ``unknown``；
+- 被取消、或返回的不是 ``CommandResult``：做到哪一步不清楚，记 ``unknown``（后者再抛 ``TypeError``）；
+- 主人自己地盘里的新建、修改、删除成功了却没交回撤回句柄（``CommandSpec.undoable`` 为真时）：
+  记 ``failed`` 并抛 ``UndoMissing``——产品目标要求这类改动都能撤回，漏了是程序员的错。
+
 出错的分法：
-- 程序员的错（命令没登记、主人本人却说来源不是主人、非主人没传 ``origin``）直接抛异常；
+- 程序员的错（命令没登记、主人本人却说来源不是主人、非主人没传 ``origin``、处理函数交回的东西不对）
+  直接抛异常；
 - 主人或管家给的入参不合法，返回 ``ok=False`` 与一句理由，不过闸、不调处理函数；理由里不回显入参。
 
 查询只读主人自己的数据，不过闸；参数不合法抛 ``InvalidRequestError``。
@@ -35,6 +48,7 @@ from server.kernel.models.ports import UsagePurpose
 from server.kernel.scope import (
     EXTERNAL_LABEL,
     OWNER_LABEL,
+    Label,  # noqa: TC001 —— get_type_hints 运行时解析
     Scope,  # noqa: TC001 —— get_type_hints 运行时解析
 )
 
@@ -43,11 +57,11 @@ if TYPE_CHECKING:
 
     from server.kernel.forms import RenderedForm
     from server.kernel.gate.ports import Gate
-    from server.kernel.scope import Label
 
 __all__ = [
     "Change",
     "CommandBus",
+    "CommandContext",
     "CommandNotFound",
     "CommandResult",
     "CommandSpec",
@@ -55,10 +69,21 @@ __all__ = [
     "InMemoryCommandBus",
     "Protected",
     "QuerySpec",
+    "UndoMissing",
 ]
 
 _NEEDS_PURPOSE = frozenset({EffectClass.MODEL_CALL, EffectClass.SEARCH})
 """这两种效应要带用途，闸门据此问预算（R7）。"""
+
+_READ_ONLY = frozenset({EffectClass.READ_EXTERNAL, EffectClass.MODEL_CALL, EffectClass.SEARCH})
+"""只读不改的效应：``change`` 只能是 ``none``（不然 R1 会把它们当成改动去拒）。"""
+
+_MAYBE_SENT = frozenset({EffectClass.OUTWARD, EffectClass.MONEY, EffectClass.APPROVAL,
+                         EffectClass.COMMITMENT})
+"""处理函数抛错时可能已经发出去的效应：结果记 ``unknown``，不记 ``failed``。"""
+
+_UNDOABLE_CHANGES = frozenset({"create", "modify", "delete"})
+"""主人自己地盘里这几类改动成功后必须交回撤回句柄。"""
 
 _CHANGES: tuple[str, ...] = get_args(Change)
 _PROTECTED: frozenset[str] = frozenset(get_args(Protected))
@@ -76,6 +101,27 @@ class FormMissing(PlatformError):
     """命令没带表单：「更多」里必须能手动做完（红线 8），所以登记失败。"""
 
     code = "form_missing"
+
+
+class UndoMissing(RuntimeError):  # noqa: N818 —— 与 FormMissing 同一套命名
+    """主人自己地盘里的改动成功了却没交回撤回句柄：处理函数写漏了，是程序员的错。"""
+
+
+@dataclass(frozen=True)
+class CommandContext:
+    """一次命令调用的来历，交给处理函数（第三个参数）。
+
+    Attributes:
+        labels: 这次用到的数据的标签（与交给闸门的 ``input_labels`` 相同）；新记录据此打 ``trust``。
+        origin: 来源（与交给闸门的相同）。
+        decision_id: 闸门的判定号；处理函数要回执、要对上留痕时用它。
+        idempotency_key: 调用方给的幂等键；没给为 None。
+    """
+
+    labels: tuple[Label, ...]
+    origin: Origin
+    decision_id: str
+    idempotency_key: str | None
 
 
 @dataclass(frozen=True)
@@ -104,7 +150,8 @@ class CommandSpec:
     Attributes:
         name: ``<上下文>.<动词>``。
         input_model: 入参模型。
-        handler: 处理函数，收到的是校验过的入参模型实例。
+        handler: 处理函数 ``handler(scope, input, ctx)``：作用域、校验过的入参模型实例、
+            ``CommandContext``。
         form: 「更多」里的手动兜底；没有就登记失败。
         effect: 效应类别，见第 7.1 节。
         title: ``{"zh": ..., "en": ...}``。
@@ -113,11 +160,13 @@ class CommandSpec:
         target: 固定的目标；只有 ``"self"``（发给主人自己）。与 ``target_field`` 二选一。
         target_field: 入参里哪个字段是目标（如收件人）；分发时取校验后的值转成字符串。
         purpose: 用途；``effect`` 是 ``MODEL_CALL``、``SEARCH`` 时必填。
+        undoable: 为真（缺省）时，``OWNER_DOMAIN`` 的新建、修改、删除成功后必须交回撤回句柄；
+            有意不可撤回的命令（如「忘掉」一条记忆、撤回用的反向命令）写 ``False``。
     """
 
     name: str
     input_model: type[BaseModel]
-    handler: Callable[[Scope, BaseModel], Awaitable[CommandResult]]
+    handler: Callable[[Scope, BaseModel, CommandContext], Awaitable[CommandResult]]
     form: FormSpec
     effect: EffectClass
     title: dict[str, str]
@@ -126,6 +175,7 @@ class CommandSpec:
     target: Literal["self"] | None = None
     target_field: str | None = None
     purpose: UsagePurpose | None = None
+    undoable: bool = True
 
 
 @dataclass(frozen=True)
@@ -188,6 +238,11 @@ def _check_spec(spec: CommandSpec) -> None:
         raise ValueError(f"命令 {spec.name} 的 title 缺 {'、'.join(missing)}")
     if spec.change not in _CHANGES or not spec.touches <= _PROTECTED:
         raise ValueError(f"命令 {spec.name} 的 change 或 touches 不合法")
+    if spec.effect in _READ_ONLY and spec.change != "none":
+        raise ValueError(f"命令 {spec.name} 的 effect 是 {spec.effect}，只读不改，"
+                         f"change 必须写 'none'（现在是 {spec.change!r}）")
+    if not isinstance(spec.undoable, bool):
+        raise ValueError(f"命令 {spec.name} 的 undoable 要是布尔值")
     _check_target_and_purpose(spec)
     _check_form_matches_model(spec)
 
@@ -257,6 +312,12 @@ def _provenance(scope: Scope, labels: Sequence[Label] | None,
     return origin, tuple(labels) if labels else (EXTERNAL_LABEL,)
 
 
+def _needs_undo(spec: CommandSpec) -> bool:
+    """这条命令成功后是否必须交回撤回句柄：主人地盘里的新建、修改、删除，且没声明不可撤回。"""
+    return (spec.undoable and spec.effect is EffectClass.OWNER_DOMAIN
+            and spec.change in _UNDOABLE_CHANGES)
+
+
 def _target_of(spec: CommandSpec, model: BaseModel) -> str | None:
     """目标：声明的常量，或入参里目标字段校验后的值（转成字符串）；都没声明就是 None。"""
     if spec.target_field is None:
@@ -324,23 +385,38 @@ class InMemoryCommandBus:
             # deny 与 confirm 都不动手：带上判定号与理由，等主人看
             return CommandResult(ok=False, data={}, decision_id=decision.decision_id,
                                  reason=decision.reason)
-        return await self._run(spec, scope, model, decision.decision_id)
+        context = CommandContext(labels=resolved_labels, origin=resolved_origin,
+                                 decision_id=decision.decision_id,
+                                 idempotency_key=idempotency_key)
+        return await self._run(spec, scope, model, context)
 
     async def _run(self, spec: CommandSpec, scope: Scope, model: BaseModel,
-                   decision_id: str) -> CommandResult:
-        """调处理函数并留痕：成败记 done/failed，被取消时结果不明记 unknown。"""
+                   context: CommandContext) -> CommandResult:
+        """调处理函数并按模块文档的规则留痕（done / failed / unknown）。"""
+        decision_id = context.decision_id
         try:
-            result = await spec.handler(scope, model)
+            result: object = await spec.handler(scope, model, context)
         except Exception:
-            await self._gate.record(scope, decision_id, outcome="failed", receipt_ref=None)
+            # 对外、钱、审批、承诺：抛错时可能已经发出去了，结果不明
+            outcome: Literal["done", "failed", "unknown"] = (
+                "unknown" if spec.effect in _MAYBE_SENT else "failed")
+            await self._gate.record(scope, decision_id, outcome=outcome, receipt_ref=None)
             raise
         except BaseException:
             # 被取消：动作做到哪一步不清楚，屏蔽取消把「不明」记下来再往上抛
             with anyio.CancelScope(shield=True):
                 await self._gate.record(scope, decision_id, outcome="unknown", receipt_ref=None)
             raise
-        outcome: Literal["done", "failed"] = "done" if result.ok else "failed"
-        await self._gate.record(scope, decision_id, outcome=outcome, receipt_ref=None)
+        if not isinstance(result, CommandResult):
+            await self._gate.record(scope, decision_id, outcome="unknown", receipt_ref=None)
+            raise TypeError(f"命令 {spec.name} 的处理函数要交回 CommandResult，"
+                            f"却交回了 {type(result).__name__}")
+        if result.ok and result.undo is None and _needs_undo(spec):
+            await self._gate.record(scope, decision_id, outcome="failed", receipt_ref=None)
+            raise UndoMissing(f"命令 {spec.name} 改了主人自己地盘里的东西（{spec.change}），"
+                              "却没交回撤回句柄；有意不可撤回的请在 CommandSpec 里写 undoable=False")
+        await self._gate.record(scope, decision_id, outcome="done" if result.ok else "failed",
+                                receipt_ref=None)
         return result
 
     async def query(self, scope: Scope, name: str, params: Mapping[str, Any]) -> Any:

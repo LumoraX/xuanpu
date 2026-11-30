@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from server.kernel.commands import CommandResult, CommandSpec
+from server.kernel.commands import CommandContext, CommandResult, CommandSpec
 from server.kernel.forms import form_from_model
 from server.kernel.gate.ports import EffectClass
 from server.kernel.storage.ports import Storage
@@ -39,9 +39,9 @@ def compose(composer: Composer) -> None:
         """就绪时资源已经打开，取得到。"""
         EVENTS.append(f"ready:{type(storage.get()).__name__}")
 
-    async def ping(scope: Scope, model: BaseModel) -> CommandResult:
+    async def ping(scope: Scope, model: BaseModel, ctx: CommandContext) -> CommandResult:
         """处理函数里取存储。"""
-        del model
+        del model, ctx
         EVENTS.append("ping")
         found = cast("Storage", storage.get())
         return CommandResult(ok=True, data={"storage": type(found).__name__,

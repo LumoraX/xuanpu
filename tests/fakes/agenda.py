@@ -22,6 +22,7 @@ from server.contexts.agenda.api import (
     Unset,
 )
 from server.kernel.errors import NotFoundError
+from server.kernel.scope import OWNER_LABEL
 from server.kernel.storage.memory import MemoryStorage
 from tests.fakes.docbox import DocBox
 from tests.fakes.owner import FakeOwnerProfiles
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from server.kernel.owner.ports import OwnerProfiles
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
 
 
 def _aware(*values: datetime | None) -> None:
@@ -62,12 +63,21 @@ class FakeAgenda:
         self._ids = count(1)
 
     async def create_todo(self, scope: Scope, title: str, *, due: datetime | None = None,
-                          matter_id: str | None = None, source: str = "owner") -> Todo:
-        """新建待办。"""
+                          matter_id: str | None = None, source: str = "owner",
+                          label: Label = OWNER_LABEL) -> Todo:
+        """新建待办；标签存在文档上。"""
         _aware(due)
         todo = Todo(f"todo_{next(self._ids)}", title, due, "open", matter_id, source)
-        await self._todos.put(scope, todo.id, todo)
+        await self._todos.put(scope, todo.id, todo, label=label)
         return todo
+
+    async def stored_label(self, scope: Scope, ref: str) -> Label | None:
+        """测试用：一条待办、日程或提醒存下时带的标签；没有返回 None。"""
+        for box in (self._todos, self._events, self._reminders):
+            label = await box.label(scope, ref)
+            if label is not None:
+                return label
+        return None
 
     async def _todo(self, scope: Scope, todo_id: str) -> Todo:
         """取待办，没有抛 NotFoundError。"""
@@ -102,14 +112,14 @@ class FakeAgenda:
                 and (due_before is None or (t.due is not None and t.due < due_before))]
 
     async def create_event(self, scope: Scope, title: str, start: datetime, end: datetime, *,
-                           attendees: tuple[str, ...] = (), source: str = "owner"
-                           ) -> CalendarEvent:
-        """新建日程；结束不晚于开始则拒绝。"""
+                           attendees: tuple[str, ...] = (), source: str = "owner",
+                           label: Label = OWNER_LABEL) -> CalendarEvent:
+        """新建日程；结束不晚于开始则拒绝。标签存在文档上。"""
         _aware(start, end)
         if end <= start:
             raise ValueError("日程结束必须晚于开始")
         event = CalendarEvent(f"evt_{next(self._ids)}", title, start, end, attendees, source)
-        await self._events.put(scope, event.id, event)
+        await self._events.put(scope, event.id, event, label=label)
         return event
 
     async def update_event(self, scope: Scope, event_id: str, *, title: str | Unset = UNSET,
@@ -135,11 +145,12 @@ class FakeAgenda:
         return sorted(hits, key=lambda e: (e.start, e.id))
 
     async def set_reminder(self, scope: Scope, at: datetime, text: str, *,
-                           matter_id: str | None = None) -> Reminder:
-        """设提醒，状态 scheduled。"""
+                           matter_id: str | None = None,
+                           label: Label = OWNER_LABEL) -> Reminder:
+        """设提醒，状态 scheduled。标签存在文档上。"""
         _aware(at)
         reminder = Reminder(f"rem_{next(self._ids)}", at, text, matter_id, "scheduled")
-        await self._reminders.put(scope, reminder.id, reminder)
+        await self._reminders.put(scope, reminder.id, reminder, label=label)
         return reminder
 
     async def add_commitment(self, scope: Scope, commitment: CommitmentDue) -> None:

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime  # noqa: TC003 —— Pydantic运行时解析字段类型
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -15,6 +15,7 @@ import pytest
 from pydantic import BaseModel, Field, SecretStr
 
 from server.kernel.commands import (
+    CommandContext,
     CommandNotFound,
     CommandResult,
     CommandSpec,
@@ -23,7 +24,7 @@ from server.kernel.commands import (
     QuerySpec,
 )
 from server.kernel.forms import FormField, FormSpec, form_from_model
-from server.kernel.gate.ports import EffectClass, GateDecision, GateRequest, Origin
+from server.kernel.gate.ports import EffectClass, GateDecision, GateRequest, Origin, UndoHandle
 from server.kernel.models.ports import UsagePurpose
 from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL, Actor, Scope
 from server.kernel.storage.ports import BlobRef  # noqa: TC001 —— Pydantic运行时解析字段类型
@@ -97,12 +98,17 @@ class RecordingGate:
         """第一版用不到。"""
 
 
-def _handler(calls: list[BaseModel]) -> Callable[[Scope, BaseModel], Awaitable[CommandResult]]:
-    """造一个把入参记进 ``calls`` 的处理函数。"""
+UNDO = UndoHandle("und_1", datetime(2026, 12, 31, tzinfo=UTC))
+"""处理函数交回的撤回句柄：主人地盘里的改动成功后都要带。"""
 
-    async def handle(scope: Scope, payload: BaseModel) -> CommandResult:
+
+def _handler(calls: list[BaseModel]) -> Callable[[Scope, BaseModel, CommandContext],
+                                                 Awaitable[CommandResult]]:
+    """造一个把入参记进 ``calls``、交回撤回句柄的处理函数。"""
+
+    async def handle(scope: Scope, payload: BaseModel, ctx: CommandContext) -> CommandResult:
         calls.append(payload)
-        return CommandResult(ok=True, data={"title": getattr(payload, "title", None)})
+        return CommandResult(ok=True, data={"title": getattr(payload, "title", None)}, undo=UNDO)
 
     return handle
 
@@ -330,7 +336,7 @@ async def test_handler_failure_is_recorded() -> None:
     gate = RecordingGate()
     bus = InMemoryCommandBus(gate)
 
-    async def boom(scope: Scope, payload: BaseModel) -> CommandResult:
+    async def boom(scope: Scope, payload: BaseModel, ctx: CommandContext) -> CommandResult:
         raise RuntimeError("坏了")
 
     bus.register(_spec([], handler=boom))
@@ -346,7 +352,7 @@ async def test_cancelled_handler_is_recorded_unknown() -> None:
     gate = RecordingGate()
     bus = InMemoryCommandBus(gate)
 
-    async def hang(scope: Scope, payload: BaseModel) -> CommandResult:
+    async def hang(scope: Scope, payload: BaseModel, ctx: CommandContext) -> CommandResult:
         await anyio.sleep_forever()
         raise AssertionError("不该走到这里")
 
@@ -478,8 +484,8 @@ async def test_owner_domain_has_no_target_unless_declared() -> None:
 @pytest.mark.parametrize(("changes", "match"), [
     ({"target": "self", "target_field": "to"}, "target"),
     ({"target_field": "nope"}, "nope"),
-    ({"effect": EffectClass.MODEL_CALL}, "purpose"),
-    ({"effect": EffectClass.SEARCH}, "purpose"),
+    ({"effect": EffectClass.MODEL_CALL, "change": "none"}, "purpose"),
+    ({"effect": EffectClass.SEARCH, "change": "none"}, "purpose"),
 ])
 def test_register_rejects_bad_target_or_purpose(changes: dict[str, Any], match: str) -> None:
     """目标二选一、目标字段要在入参里、调模型与搜索要带用途。"""
@@ -492,7 +498,8 @@ async def test_purpose_flows_into_gate() -> None:
     """CommandSpec.purpose 原样进 GateRequest。"""
     gate = RecordingGate()
     bus = InMemoryCommandBus(gate)
-    bus.register(_spec([], effect=EffectClass.MODEL_CALL, purpose=UsagePurpose.OWNER_TASK))
+    bus.register(_spec([], effect=EffectClass.MODEL_CALL, purpose=UsagePurpose.OWNER_TASK,
+                       change="none"))
     await bus.dispatch(scope_for("own_a"), "agenda.create_todo", {"title": "x"})
     assert gate.requests[0].purpose is UsagePurpose.OWNER_TASK
 

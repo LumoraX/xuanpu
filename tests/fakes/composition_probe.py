@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from server.kernel.commands import CommandResult, CommandSpec, QuerySpec
+from server.kernel.commands import CommandContext, CommandResult, CommandSpec, QuerySpec
 from server.kernel.forms import form_from_model
 from server.kernel.gate.ports import EffectClass
 from server.kernel.storage.ports import BlobRef, Storage
@@ -52,15 +52,19 @@ class NotesParams(BaseModel):
 
 
 def compose(composer: Composer) -> None:
-    """登记两条探针命令与一条查询。"""
+    """登记两条探针命令与一条查询。
 
-    async def create_note(scope: Scope, model: BaseModel) -> CommandResult:
+    探针只把收到的东西原样交回、不改主人的任何东西，所以如实声明 ``change="none"``
+    （主人地盘里的新建、修改、删除成功后必须交回撤回句柄）。
+    """
+
+    async def create_note(scope: Scope, model: BaseModel, ctx: CommandContext) -> CommandResult:
         """原样交回入参与主人。"""
         note = cast("NoteInput", model)
         return CommandResult(ok=True, data={"owner": scope.owner_id, "text": note.text,
                                             "count": note.count})
 
-    async def attach(scope: Scope, model: BaseModel) -> CommandResult:
+    async def attach(scope: Scope, model: BaseModel, ctx: CommandContext) -> CommandResult:
         """读回存下的文件，交回引用与内容。"""
         item = cast("AttachInput", model)
         storage = cast("Storage", composer.port(Storage))
@@ -77,10 +81,10 @@ def compose(composer: Composer) -> None:
     composer.register_command(CommandSpec(
         name="probe.create_note", input_model=NoteInput, handler=create_note,
         form=form_from_model(NoteInput, section="matters"), effect=EffectClass.OWNER_DOMAIN,
-        title=TITLE, change="create"))
+        title=TITLE, change="none"))
     composer.register_command(CommandSpec(
         name="probe.attach_file", input_model=AttachInput, handler=attach,
         form=form_from_model(AttachInput, section="files"), effect=EffectClass.OWNER_DOMAIN,
-        title=TITLE, change="create"))
+        title=TITLE, change="none"))
     composer.register_query(QuerySpec(name="probe.notes", params_model=NotesParams,
                                       handler=notes))

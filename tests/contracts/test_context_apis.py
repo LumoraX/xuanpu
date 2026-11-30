@@ -1,40 +1,48 @@
-"""各上下文 api 协议的假实现契约测试（规范第 7.7 节）：行为与按主人隔离。"""
+"""各上下文 api 的契约（规范第 7.7 节）：假实现跑各 ``*_suite.py`` 里的契约，另加值类型规则。
+
+各线做出真实现后，在自己的测试里再继承同一个 ``XxxContract``（见规范第 7 节的对照表）。
+"""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 import pytest
 
-from server.contexts.agenda.api import CommitmentDue, Conflict
-from server.contexts.governance.api import PendingDecision, Record
-from server.contexts.memory.api import AssertionDraft, Entity, SubjectRef
-from server.contexts.steward.commission.api import Blocker, CommissionStep
-from server.contexts.workshop.api import ArtisanInfo, JobSpec
-from server.kernel.errors import ConflictError, NotFoundError
-from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL, Actor
+from server.contexts.governance.api import Record
+from server.contexts.memory.api import Entity
+from server.contexts.steward.commission.api import Blocker
+from server.contexts.workshop.api import JobSpec
+from server.kernel.errors import ConflictError
+from server.kernel.scope import EXTERNAL_LABEL
+from tests.contracts.agenda_suite import AgendaContract
+from tests.contracts.commission_suite import CommissionContract
+from tests.contracts.governance_suite import BUTLER, T0, GovernanceContract
+from tests.contracts.memory_suite import MemoryContract, draft
+from tests.contracts.vault_suite import VaultContract
+from tests.contracts.workshop_suite import ARTISAN, WorkshopContract
 from tests.fakes.agenda import FakeAgenda
 from tests.fakes.commission import FakeCommission
 from tests.fakes.governance import FakeGovernance
 from tests.fakes.memory import FakeMemory
-from tests.fakes.owner import FakeOwnerProfiles
 from tests.fakes.scope import scope_for
 from tests.fakes.vault import FakeVault
 from tests.fakes.workshop import FakeWorkshop
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from datetime import datetime
+
+    from server.contexts.agenda.api import AgendaApi, CommitmentDue
+    from server.contexts.governance.api import GovernanceApi, PendingDecision
+    from server.contexts.memory.api import MemoryApi
+    from server.contexts.steward.commission.api import CommissionApi
+    from server.contexts.vault.api import VaultApi
+    from server.contexts.workshop.api import ArtisanInfo, JobId, WorkshopApi
+    from server.kernel.owner.ports import OwnerProfiles
+    from server.kernel.scope import Label, Scope
+
 A = scope_for("own_a")
-B = scope_for("own_b")
-T0 = datetime(2026, 12, 1, 8, 30, tzinfo=UTC)
-
-
-def draft(value: str = "喜欢茶", **kw: object) -> AssertionDraft:
-    """造一份主人亲口说的草稿。"""
-    args: dict[str, object] = {"subject": SubjectRef("self", "我"), "predicate": "prefers",
-                               "value": value, "provenance": "owner_said",
-                               "source_kind": "conversation", "source_ref": None,
-                               "label": OWNER_LABEL}
-    args.update(kw)
-    return AssertionDraft(**args)  # type: ignore[arg-type]
 
 
 # ---- 值类型规则 ----
@@ -58,290 +66,117 @@ def test_external_assertion_only_pending() -> None:
     assert draft(label=EXTERNAL_LABEL, provenance="pending").provenance == "pending"
 
 
-# ---- 记忆 ----
+# ---- 假实现跑契约 ----
 
 
-async def test_fake_memory_forget_removes_value() -> None:
-    """忘掉之后找不到。"""
-    mem = FakeMemory()
-    item = await mem.record(A, draft())
-    assert [a.id for a in await mem.find(A, text="茶")] == [item.id]
-    await mem.forget(A, item.id)
-    assert await mem.find(A, text="茶") == []
+class TestFakeAgenda(AgendaContract):
+    """``FakeAgenda`` 过事务契约。"""
+
+    def make_agenda(self, profiles: OwnerProfiles,
+                    clock: Callable[[], datetime]) -> AgendaApi:
+        """造假事务。"""
+        return FakeAgenda(profiles=profiles, clock=clock)
+
+    async def seed_commitment(self, agenda: AgendaApi, scope: Scope,
+                              commitment: CommitmentDue) -> None:
+        """经测试入口放进承诺。"""
+        assert isinstance(agenda, FakeAgenda)
+        await agenda.add_commitment(scope, commitment)
+
+    async def stored_label(self, agenda: AgendaApi, scope: Scope, ref: str) -> Label | None:
+        """读文档上的标签。"""
+        assert isinstance(agenda, FakeAgenda)
+        return await agenda.stored_label(scope, ref)
 
 
-async def test_fake_memory_correct_and_preferences() -> None:
-    """改正后只剩新值；偏好只含 prefers 开头的自述。"""
-    mem = FakeMemory()
-    item = await mem.record(A, draft())
-    new = await mem.correct(A, item.id, "喜欢咖啡")
-    assert new.revision_id != item.revision_id
-    assert [a.value for a in await mem.preferences(A)] == ["喜欢咖啡"]
+class TestFakeCommission(CommissionContract):
+    """``FakeCommission`` 过委托契约。"""
+
+    def make_commission(self, clock: Callable[[], datetime]) -> CommissionApi:
+        """造假委托。"""
+        return FakeCommission(clock=clock)
 
 
-async def test_fake_memory_isolates_owners() -> None:
-    """主人 B 看不到也改不了主人 A 的记忆与实体。"""
-    mem = FakeMemory()
-    item = await mem.record(A, draft())
-    await mem.add_entity(A, Entity("ent_1", "person", "张三", ("老张",), OWNER_LABEL))
-    assert await mem.find(B) == []
-    assert await mem.entity(B, "ent_1") is None
-    assert [e.id for e in await mem.entities(A, q="老张")] == ["ent_1"]
-    with pytest.raises(NotFoundError):
-        await mem.forget(B, item.id)
+class TestFakeGovernance(GovernanceContract):
+    """``FakeGovernance`` 过治理契约。"""
+
+    def make_governance(self) -> GovernanceApi:
+        """造假治理。"""
+        return FakeGovernance()
+
+    async def seed_record(self, gov: GovernanceApi, scope: Scope, record: Record) -> None:
+        """经测试入口放进留痕。"""
+        assert isinstance(gov, FakeGovernance)
+        await gov.add_record(scope, record)
+
+    async def seed_decision(self, gov: GovernanceApi, scope: Scope,
+                            decision: PendingDecision) -> None:
+        """经测试入口放进待决。"""
+        assert isinstance(gov, FakeGovernance)
+        await gov.add_decision(scope, decision)
+
+    async def undone(self, gov: GovernanceApi, scope: Scope) -> set[str]:
+        """读已撤回的。"""
+        assert isinstance(gov, FakeGovernance)
+        return await gov.undone(scope)
 
 
-# ---- 事务 ----
+async def test_fake_governance_rejects_duplicate_record_and_double_undo() -> None:
+    """假实现的测试入口：重复的留痕 id 拒绝；同一个 undo_id 撤两次拒绝。"""
+    gov = FakeGovernance()
+    await gov.add_record(A, Record("r0", T0, BUTLER, "act", "做了", "u0"))
+    with pytest.raises(ConflictError):
+        await gov.add_record(A, Record("r0", T0, BUTLER, "act", "重复", None))
+    await gov.undo(A, "u0")
+    with pytest.raises(ConflictError):
+        await gov.undo(A, "u0")
 
 
-async def test_fake_agenda_conflicts_reports_tight() -> None:
-    """8:30–8:50 与 9:00 间隔 10 分钟，阈值 30 分钟报 tight。"""
-    ag = FakeAgenda()
-    first = await ag.create_event(A, "晨会", T0, T0 + timedelta(minutes=20))
-    second = await ag.create_event(A, "评审", T0 + timedelta(minutes=30), T0 + timedelta(hours=1))
-    found = await ag.conflicts(A, T0 - timedelta(hours=1), T0 + timedelta(hours=3))
-    assert found == [Conflict("tight", first.id, second.id, gap_minutes=10)]
-    assert await ag.conflicts(A, T0 - timedelta(hours=1), T0 + timedelta(hours=3),
-                              tight_minutes=5) == []
+class TestFakeVault(VaultContract):
+    """``FakeVault`` 过资料库契约。"""
+
+    def make_vault(self) -> VaultApi:
+        """造假资料库。"""
+        return FakeVault()
 
 
-async def test_fake_agenda_conflicts_sweeps_all_pairs() -> None:
-    """长日程与后面每一条都比：A 9-12、B 9:30-10、C 10:30-11 报 A/B、A/C 重叠，B/C 间隔 30 不算紧。"""
-    ag = FakeAgenda()
-    nine = datetime(2026, 12, 1, 9, tzinfo=UTC)
-    # 故意乱序创建
-    c = await ag.create_event(A, "C", nine + timedelta(minutes=90), nine + timedelta(hours=2))
-    a = await ag.create_event(A, "A", nine, nine + timedelta(hours=3))
-    b = await ag.create_event(A, "B", nine + timedelta(minutes=30), nine + timedelta(hours=1))
-    found = await ag.conflicts(A, nine - timedelta(hours=1), nine + timedelta(hours=5))
-    assert found == [Conflict("overlap", a.id, b.id, None), Conflict("overlap", a.id, c.id, None)]
-    wide = await ag.conflicts(A, nine - timedelta(hours=1), nine + timedelta(hours=5),
-                              tight_minutes=31)
-    assert Conflict("tight", b.id, c.id, 30) in wide
+class TestFakeMemory(MemoryContract):
+    """``FakeMemory`` 过记忆契约。"""
+
+    def make_memory(self, clock: Callable[[], datetime]) -> MemoryApi:
+        """造假记忆。"""
+        return FakeMemory(clock=clock)
+
+    async def seed_entity(self, memory: MemoryApi, scope: Scope, entity: Entity) -> None:
+        """经测试入口放进实体。"""
+        assert isinstance(memory, FakeMemory)
+        await memory.add_entity(scope, entity)
 
 
-async def test_fake_agenda_back_to_back_is_tight() -> None:
-    """背靠背（间隔 0）算 tight，gap_minutes 为 0。"""
-    ag = FakeAgenda()
-    one = await ag.create_event(A, "一", T0, T0 + timedelta(hours=1))
-    two = await ag.create_event(A, "二", T0 + timedelta(hours=1), T0 + timedelta(hours=2))
-    assert await ag.conflicts(A, T0, T0 + timedelta(hours=3)) == [
-        Conflict("tight", one.id, two.id, 0)]
+class TestFakeWorkshop(WorkshopContract):
+    """``FakeWorkshop`` 过工坊契约。"""
+
+    def make_workshop(self, artisans: Sequence[ArtisanInfo]) -> WorkshopApi:
+        """造假工坊。"""
+        return FakeWorkshop(artisans=artisans)
+
+    async def finish_job(self, ws: WorkshopApi, scope: Scope, job_id: JobId) -> None:
+        """经测试入口推到 accepted。"""
+        assert isinstance(ws, FakeWorkshop)
+        await ws.set_state(scope, job_id, "accepted", artifact_ids=("art_x",))
 
 
-async def test_fake_agenda_event_crossing_midnight() -> None:
-    """跨午夜的日程在两天的区间里都出现，也能与次日早上的日程冲突。"""
-    ag = FakeAgenda()
-    late = datetime(2026, 12, 1, 23, 30, tzinfo=UTC)
-    night = await ag.create_event(A, "夜班", late, late + timedelta(hours=1))
-    early = await ag.create_event(A, "早会", late + timedelta(minutes=45),
-                                  late + timedelta(hours=2))
-    day2 = datetime(2026, 12, 2, tzinfo=UTC)
-    assert [e.id for e in await ag.list_events(A, day2, day2 + timedelta(days=1))] == [
-        night.id, early.id]
-    assert await ag.conflicts(A, day2, day2 + timedelta(days=1)) == [
-        Conflict("overlap", night.id, early.id, None)]
-
-
-async def test_fake_agenda_today_uses_owner_timezone() -> None:
-    """today 按各主人自己的时区：同一时刻，北京已是 12-01 16:30，纽约还是 12-01 03:30。"""
-    profiles = FakeOwnerProfiles(timezone="Asia/Shanghai")
-    profiles.set("own_b", timezone="America/New_York")
-    ag = FakeAgenda(profiles=profiles, clock=lambda: T0)
-    one = await ag.create_event(A, "甲", T0, T0 + timedelta(hours=1))
-    two = await ag.create_event(A, "乙", T0 + timedelta(minutes=30), T0 + timedelta(hours=2))
-    todo = await ag.create_todo(A, "交报告", due=T0)
-    await ag.add_commitment(A, CommitmentDue("c1", "回电话", T0, "老王"))
-    rem = await ag.set_reminder(A, T0, "吃药", matter_id="m1")
-    summary = await ag.today(A)
-    assert summary.date.isoformat() == "2026-12-01" and summary.timezone == "Asia/Shanghai"
-    assert summary.conflicts == (Conflict("overlap", one.id, two.id, None),)
-    assert [t.id for t in summary.todos_due] == [todo.id]
-    assert [c.id for c in summary.commitments_due] == ["c1"]
-    assert summary.reminders == (rem,) and rem.status == "scheduled"
-    other = await ag.today(B)
-    assert other.timezone == "America/New_York" and other.date.isoformat() == "2026-12-01"
-    assert other.events == ()
-    assert (await ag.complete_todo(A, todo.id)).status == "done"
-
-
-async def test_fake_agenda_update_unset_vs_none() -> None:
-    """update_todo：UNSET 不动，None 清空截止时间。"""
-    ag = FakeAgenda()
-    todo = await ag.create_todo(A, "写周报", due=T0, matter_id="m1")
-    same = await ag.update_todo(A, todo.id, title="写月报")
-    assert (same.title, same.due, same.matter_id) == ("写月报", T0, "m1")
-    cleared = await ag.update_todo(A, todo.id, due=None)
-    assert cleared.due is None and cleared.matter_id == "m1"
-
-
-async def test_fake_agenda_rejects_naive_datetimes() -> None:
-    """不带时区的时间一律拒绝。"""
-    ag = FakeAgenda()
-    naive = datetime(2026, 12, 1, 9)
-    with pytest.raises(ValueError, match="时区"):
-        await ag.create_todo(A, "x", due=naive)
-    with pytest.raises(ValueError, match="时区"):
-        await ag.create_event(A, "x", naive, naive + timedelta(hours=1))
-    with pytest.raises(ValueError, match="时区"):
-        await ag.set_reminder(A, naive, "x")
-
-
-async def test_fake_agenda_isolates_owners() -> None:
-    """主人 B 看不到主人 A 的待办与日程。"""
-    ag = FakeAgenda()
-    await ag.create_todo(A, "甲")
-    await ag.create_event(A, "乙", T0, T0 + timedelta(hours=1))
-    assert await ag.list_todos(B) == []
-    assert await ag.list_events(B, T0 - timedelta(days=1), T0 + timedelta(days=1)) == []
-
-
-# ---- 工坊 ----
-
-ARTISAN = ArtisanInfo("art_1", "文书", "写作", ("text",), ("doc",), "1")
-
-
-async def test_fake_workshop_dispatch_records_spec_and_drives_state() -> None:
-    """派工记下 JobSpec；测试推动状态；终态不能取消。"""
+async def test_fake_workshop_records_spec() -> None:
+    """假实现的测试入口：取回当初派出去的 JobSpec，推状态时带上成果。"""
     ws = FakeWorkshop(artisans=[ARTISAN])
     spec = JobSpec("art_1", "写周报", expected=("doc",))
     job = await ws.dispatch(A, spec)
-    assert (await ws.status(A, job)).state == "queued"
     assert await ws.spec_of(A, job) == spec
     await ws.set_state(A, job, "accepted", artifact_ids=("art_x",))
     assert (await ws.status(A, job)).artifact_ids == ("art_x",)
-    with pytest.raises(Exception, match="不能取消"):
-        await ws.cancel(A, job)
-    with pytest.raises(NotFoundError):
-        await ws.dispatch(A, JobSpec("nobody", "x"))
 
 
-async def test_fake_workshop_isolates_owners() -> None:
-    """主人 B 查不到主人 A 的派工。"""
-    ws = FakeWorkshop(artisans=[ARTISAN])
-    job = await ws.dispatch(A, JobSpec("art_1", "x"))
-    with pytest.raises(NotFoundError):
-        await ws.status(B, job)
-    assert await ws.artisans(B) == [ARTISAN]
-
-
-# ---- 资料库 ----
-
-
-async def test_vault_store_with_file_id_adds_version() -> None:
-    """给 file_id 加新版本，不给就新建；旧版本仍可取。"""
-    vault = FakeVault()
-    v1 = await vault.store(A, "a.txt", b"one", "text/plain", label=OWNER_LABEL, matter_id="m1")
-    v2 = await vault.store(A, "a.txt", b"three", "text/plain", label=OWNER_LABEL, file_id=v1.id)
-    other = await vault.store(A, "b.txt", b"x", "text/plain", label=OWNER_LABEL)
-    assert (v1.version, v2.version, v2.id, other.id != v1.id) == (1, 2, v1.id, True)
-    assert [r.version for r in await vault.versions(A, v1.id)] == [1, 2]
-    assert (await vault.get(A, v1.id)).data == b"three"
-    assert (await vault.get(A, v1.id, version=1)).ref.version == 1
-    assert [r.id for r in await vault.list(A, "m1")] == [v1.id]
-
-
-async def test_fake_vault_isolates_owners() -> None:
-    """主人 B 取不到主人 A 的文件，也不能给它加版本。"""
-    vault = FakeVault()
-    ref = await vault.store(A, "a", b"x", "text/plain", label=OWNER_LABEL)
-    assert await vault.list(B) == []
-    with pytest.raises(NotFoundError):
-        await vault.get(B, ref.id)
-    with pytest.raises(NotFoundError):
-        await vault.store(B, "a", b"y", "text/plain", label=OWNER_LABEL, file_id=ref.id)
-
-
-# ---- 委托 ----
-
-
-async def test_commission_get_and_open_list() -> None:
-    """get 取得到；收口后不在 open_commissions 里；卡住再前进会解开。"""
-    cm = FakeCommission()
-    one = await cm.open(A, "订机票", source_message_id="msg_1")
-    two = await cm.open(A, "写周报", source_message_id="msg_2")
-    assert one.state == "opened" and await cm.get(A, "nope") is None
-    assert (await cm.advance(A, one.id, CommissionStep("dispatched", "已派"))).state == "dispatched"
-    blocked = await cm.block(A, one.id, Blocker("缺证件", ("改天",), "护照号"))
-    assert blocked.state == "blocked" and blocked.blocker is not None
-    resumed = await cm.advance(A, one.id, CommissionStep("progress", "补上了"))
-    assert resumed.state == "dispatched" and resumed.blocker is None
-    await cm.close(A, one.id, "已订")
-    assert [c.id for c in await cm.open_commissions(A)] == [two.id]
-    assert (await cm.get(A, one.id)) is not None
-
-
-async def test_commission_transition_table() -> None:
-    """转换表每一行：合法的走得通，不合法的抛 ConflictError，closed 是终态。"""
-    cm = FakeCommission()
-    disp, prog, acc = (CommissionStep(k, "步") for k in ("dispatched", "progress", "accepted"))
-    blocker = Blocker("缺证件", ("改天",), "护照号")
-
-    c1 = await cm.open(A, "x", source_message_id="m")
-    with pytest.raises(ConflictError):  # opened 不能直接 accepted
-        await cm.advance(A, c1.id, acc)
-    assert (await cm.advance(A, c1.id, prog)).state == "opened"  # progress 保持状态
-    assert (await cm.advance(A, c1.id, disp)).state == "dispatched"
-    with pytest.raises(ConflictError):  # dispatched 不能再 dispatched
-        await cm.advance(A, c1.id, disp)
-    assert (await cm.block(A, c1.id, blocker)).state == "blocked"
-    with pytest.raises(ConflictError):  # blocked 不能再 block，也不能 accepted
-        await cm.block(A, c1.id, blocker)
-    with pytest.raises(ConflictError):
-        await cm.advance(A, c1.id, acc)
-    unblocked = await cm.advance(A, c1.id, disp)  # blocked → dispatched，清卡点
-    assert unblocked.state == "dispatched" and unblocked.blocker is None
-    assert (await cm.advance(A, c1.id, acc)).state == "accepted"
-    with pytest.raises(ConflictError):  # accepted 不能卡住
-        await cm.block(A, c1.id, blocker)
-    assert (await cm.close(A, c1.id, "完成")).state == "closed"
-    for op in (cm.advance(A, c1.id, prog), cm.block(A, c1.id, blocker), cm.close(A, c1.id, "再")):
-        with pytest.raises(ConflictError):
-            await op
-
-    c2 = await cm.open(A, "y", source_message_id="m")  # opened 可直接 block 与 close
-    assert (await cm.block(A, c2.id, blocker)).state == "blocked"
-    assert (await cm.advance(A, c2.id, prog)).state == "dispatched"
-    assert (await cm.close(A, c2.id, "弃")).state == "closed"
-
-
-async def test_fake_commission_isolates_owners() -> None:
-    """主人 B 取不到也推不动主人 A 的委托。"""
-    cm = FakeCommission()
-    one = await cm.open(A, "x", source_message_id="m")
-    assert await cm.get(B, one.id) is None and await cm.open_commissions(B) == []
-    with pytest.raises(NotFoundError):
-        await cm.close(B, one.id, "越权")
-
-
-# ---- 治理 ----
-
-
-async def test_fake_governance_records_newest_first_paging_and_undo() -> None:
-    """留痕新的在前（时间相同按 id 倒序）；after 翻页；重复 id、未知 after 与未知 undo_id 拒绝。"""
-    gov = FakeGovernance()
-    actor = Actor("butler", "butler")
-    await gov.add_record(A, Record("r0", T0, actor, "act", "做了", "u0"))
-    await gov.add_record(A, Record("r1", T0 + timedelta(minutes=1), actor, "act", "做了", "u1"))
-    await gov.add_record(A, Record("r2", T0 + timedelta(minutes=1), actor, "act", "做了", "u2"))
-    assert [r.id for r in await gov.records(A, limit=2)] == ["r2", "r1"]
-    assert [r.id for r in await gov.records(A, after="r1")] == ["r0"]
-    with pytest.raises(ConflictError):
-        await gov.add_record(A, Record("r0", T0, actor, "act", "重复", None))
-    with pytest.raises(NotFoundError):
-        await gov.records(A, after="nope")
-    await gov.undo(A, "u1")
-    assert await gov.undone(A) == {"u1"}
-    with pytest.raises(NotFoundError):
-        await gov.undo(A, "nope")
-
-
-async def test_fake_governance_isolates_owners() -> None:
-    """主人 B 看不到主人 A 的待决与留痕，也撤不了。"""
-    gov = FakeGovernance()
-    await gov.add_decision(A, PendingDecision("d1", "要发邮件", T0, None))
-    await gov.add_record(A, Record("r0", T0, Actor("owner", "own_a"), "act", "做了", "u0"))
-    assert [d.decision_id for d in await gov.pending_decisions(A)] == ["d1"]
-    assert await gov.pending_decisions(B) == [] and await gov.records(B) == []
-    with pytest.raises(NotFoundError):
-        await gov.undo(B, "u0")
+def test_entity_value_type() -> None:
+    """实体是冻结值类型，别名是元组。"""
+    entity = Entity("ent_1", "person", "张三", ("老张",), EXTERNAL_LABEL)
+    assert entity.aliases == ("老张",)

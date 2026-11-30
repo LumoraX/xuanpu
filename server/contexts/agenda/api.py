@@ -5,10 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, Protocol
 
+from server.kernel.scope import OWNER_LABEL
+
 if TYPE_CHECKING:
     from datetime import date, datetime
 
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
 
 
 class Unset:
@@ -104,8 +106,10 @@ class AgendaApi(Protocol):
     """事务的公开入口。"""
 
     async def create_todo(self, scope: Scope, title: str, *, due: datetime | None = None,
-                          matter_id: str | None = None, source: str = "owner") -> Todo:
-        """新建待办。"""
+                          matter_id: str | None = None, source: str = "owner",
+                          label: Label = OWNER_LABEL) -> Todo:
+        """新建待办；``label`` 跟着记录存下（命令处理函数按 ``CommandContext.labels`` 定，
+        含外部内容的新建标 ``trust="external"``、待核实，见规范第 7.1 节 R3）。"""
         ...
 
     async def update_todo(self, scope: Scope, todo_id: str, *, title: str | Unset = UNSET,
@@ -124,9 +128,9 @@ class AgendaApi(Protocol):
         ...
 
     async def create_event(self, scope: Scope, title: str, start: datetime, end: datetime, *,
-                           attendees: tuple[str, ...] = (), source: str = "owner"
-                           ) -> CalendarEvent:
-        """新建日程。"""
+                           attendees: tuple[str, ...] = (), source: str = "owner",
+                           label: Label = OWNER_LABEL) -> CalendarEvent:
+        """新建日程；``label`` 同 ``create_todo``。"""
         ...
 
     async def update_event(self, scope: Scope, event_id: str, *, title: str | Unset = UNSET,
@@ -141,8 +145,9 @@ class AgendaApi(Protocol):
         ...
 
     async def set_reminder(self, scope: Scope, at: datetime, text: str, *,
-                           matter_id: str | None = None) -> Reminder:
-        """设一条提醒。"""
+                           matter_id: str | None = None,
+                           label: Label = OWNER_LABEL) -> Reminder:
+        """设一条提醒；``label`` 同 ``create_todo``。"""
         ...
 
     async def conflicts(self, scope: Scope, start: datetime, end: datetime, *,
