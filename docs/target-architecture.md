@@ -126,7 +126,7 @@ class Label:
 
 | 上下文 | 类型 | 聚合 | 对外发布的事件 | 依赖 |
 | --- | --- | --- | --- | --- |
-| **管家** Steward | 核心 | 委托 Commission（一次交代，直到闭环）、关注 Concern（隐患或遗忘）、查证 Inquiry、禀报 Briefing | `CommissionOpened`、`ConcernRaised`、`InquiryResolved`、`CommissionClosed` | 记忆、事务、工坊、治理 |
+| **管家** Steward | 核心 | 委托 Commission（一次交代，直到闭环）、关注 Concern（隐患或遗忘）、查证 Inquiry、禀报 Briefing | `CommissionOpened`、`ConcernRaised`、`InquiryResolved`、`CommissionClosed` | 记忆、事务、工坊、治理；主人是组织时只读组织 |
 | **记忆** Memory | 核心 | 实体 Entity（人、组织，以及对事项、文件的引用）、断言 Assertion（带出处和状态）、情节 Episode、偏好 Preference | `AssertionRecorded`、`AssertionVerified`、`AssertionRetracted` | 无 |
 | **事务** Agenda | 支撑 | 事项 Matter、待办 Todo、日程 Event、承诺 Commitment、提醒 Reminder | `MatterChanged`、`CommitmentDue`、`EventScheduled` | 记忆（只读引用） |
 | **工坊** Workshop | 核心 | 匠人 Artisan（版本化）、技能 Skill、派工 Job、验收 Acceptance | `JobStarted`、`JobBlocked`、`JobAccepted` | 资料库 |
@@ -135,7 +135,7 @@ class Label:
 | **治理** Governance | 通用 | 策略 Policy、长期授权 Grant、门前确认 Decision、效应回执 Receipt、撤回 Undo | `DecisionRequested`、`DecisionMade` | 无 |
 | **进化** Evolution | 支撑 | 提案 Proposal、候选 Candidate、评测 Evaluation、发布 Release、放量 Rollout | `ReleasePromoted`、`ReleaseRolledBack` | 工坊 |
 | **体验投影** Experience | 支撑 | 只读投影：概览、舞台事件、通知 | — | 订阅所有上下文的事件 |
-| **组织** Organization（只在主人是组织时启用） | 支撑 | 成员 Member、部门 Unit、席位 Seat、组织流程 Procedure | `SeatAssigned`、`MemberJoined`、`MemberLeft` | 工坊（匠人坐席位）、治理 |
+| **组织** Organization（只在主人是组织时启用） | 支撑 | 成员 Member、部门 Unit、席位 Seat、组织流程 Procedure、组织目标 Goal | `SeatAssigned`、`MemberJoined`、`MemberLeft`、`GoalSet`、`GoalRetired` | 工坊（匠人坐席位）、治理 |
 
 关系的规则：
 
@@ -184,7 +184,7 @@ contexts/memory/
 
 - **委托（Commission）是管家的核心聚合。** 主人交代一件事就是一个委托，持久保存，关页不丢。委托下挂意图、计划、派工、关注、查证和主人做过的决定。舞台和概览上看到的「在办」，就是委托的事件。
 - **规划与读外部内容分开。** 这是 CaMeL 的思路。规划的模型只看主人的话和可信数据。读邮件、网页、企业文档的是隔离的解析器，它的输出只能是带 `trust=external` 标签的数据，不能变成指令。闸门检查标签流向，所以一封邮件里藏的指令到不了「对外发送」。
-- **组织的管家用同一条回路，换一套策略。** 它服务组织，不服务某个人：领会组织的委托，派到席位，盯到落点，向管理员禀报。成员不需要跟组织的管家说话，他们的管家会替他们跟它说。
+- **组织的管家用同一条回路，换一套策略。** 它服务组织，不服务某个人：领会管理员交代的委托，按组织目标排先后，派到席位，盯到落点，验收，向管理员禀报。成员不需要跟组织的管家说话，他们的管家会替他们跟它说（见 6.7）。
 
 ## 5. 插件
 
@@ -324,6 +324,15 @@ compat:
 - **第 4 问：连了几家企业时能不能一起用。** 默认隔开，跨隔间要主人当次允许。
 
 现有的组织、交接、组织审批、共享事项、协作这几个领域不另起一个工程，而是成为**组织上下文**：只在主人是组织时启用（第 3 节）。
+
+### 6.7 管理员怎么用组织玄圃
+
+以下于 2026-11-30 拍板（[ADR 0032](decisions/0032-organization-seats-and-federation.md) 第 13 至 16 条）：
+
+- **同一个界面，切到组织。** 不另做管理端。管理员用自己的玄圃账号登录，经互联签名身份进入组织玄圃，在界面顶部从「我」切到组织。切过去之后签发的作用域是 `Scope(owner=组织, compartment="private", actor=这位管理员)`；切换显式，界面一直标明当前主人。不是管理员的成员没有这个入口。
+- **组织的管家从两处收活。** 管理员的话；组织连着的外部系统（飞书、Google 等）发来的事件。事件要不要办、怎么办，由管理员事先开好订阅；事件本身是 `ObservationReceived`，内容带 `trust=external`，只当数据，委托的授权来自那条订阅而不是事件内容；由它引出的对外、钱、审批只能等人定。委托记下来源。之后走同一条回路：领会、拆分、派到席位（成员、匠人、或匠人起草成员复核）、盯到落点、验收、存进组织玄圃、禀报管理员。「更多」里同样能手动做完。
+- **组织目标。** 组织上下文里的 Goal 聚合：同时生效不超过 5 条；字段为目标、理由、期限、负责席位、达成标准（可空）、先后。改目标按改规矩处理，过闸、留痕，发布 `GoalSet`、`GoalRetired`。组织的管家只读引用它来排委托、写禀报、在交代与目标冲突时先指出；成员经目录只看到和自己席位有关的目标。不做打分、排名、考核。
+- **现在只有一位管理员。** 就是创建者，要紧的事都由他定；两个人的组织也是一位管理员加一位成员。多位管理员以后再做，届时意见相左，组织的管家停下来等，不替谁选。
 
 ## 7. 体验层
 
