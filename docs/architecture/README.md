@@ -29,14 +29,14 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 第一版（`product_v1`）的契约与并行底座由 W0b 落地，设计见 [W0b 契约与并行底座](../superpowers/specs/2026-11-30-w0-contracts.md)，执行状态见[路线图](../roadmap.md)。已有的东西：
 
 - 作用域与数据标签：每次读写带 `Scope`（主人、隔间、执行者），数据按标签放行；
-- 存储端口 `Storage` 与三种实现（内存、SQLite、Postgres），事件、对象与向量检索共用同一套端口；
+- 存储端口 `Storage` 与三种实现（内存、SQLite、Postgres），文档、事件、对象与全文检索（`TextIndex`，SQLite 用 FTS5 的 trigram、Postgres 用 `pg_trgm`；没有向量检索）共用同一套端口；第一版开着时由组合模块 `server/composition/core.py` 按配置 `v1.core` 打开，作为 `Storage`、`EventReader`、`OwnerInventory` 交给各线（见[运维手册的 `v1.core`](../guides/operations.md#v1core)）；
 - 事件与事件总线：事件信封、读取器、订阅与处理器登记处，处理器按名字登记、至少一次投递；
 - 调度端口 `Scheduler`，以及可拨动的假时钟；
-- 命令总线与声明式表单：每个命令都带表单，手动与对话共用同一条路径与同样的闸门、留痕；
-- 跨线端口与假实现：闸门、模型、通知、密钥库等端口及 `tests/fakes/` 里的假实现，各线只依赖端口；
+- 命令总线与声明式表单：每个命令都带表单，手动与对话共用同一条路径与同样的闸门、留痕；处理函数收 `(scope, input, ctx)`，`ctx` 是这次调用的标签、来源、判定号与幂等键（`CommandContext`）；主人地盘里的新建、修改、删除成功后必须交回撤回句柄（`undoable=False` 豁免），否则总线记 `failed` 并报错；
+- 跨线端口与假实现：闸门、模型、通知、密钥库等端口及 `tests/fakes/` 里的假实现，各线只依赖端口；每个端口的契约是 `tests/contracts/` 里可复用的 `XxxContract` 类，假实现跑一遍，各线的真实现继承同一个类再跑一遍；
 - 各上下文的 `api.py` 协议：线之间只经协议往来；
 - 体验层的 JSON Schema：对话、卡片与表单的数据形状；
-- 组合根 `server/composition/`、`/v2` 路由与开关 `v1.enabled`（见上文与[第一版接口](http-api.md#第一版接口-v2)）；
+- 组合根 `server/composition/`、`/v2` 路由与开关 `v1.enabled`（见上文与[第一版接口](http-api.md#第一版接口-v2)）；平台已有的五样存储（密钥库、控制面、身份、凭据、对象存储）作为平台端口由应用生命周期交给组合根；各线的迁移集合在组合模块里登记，`xuanpu migrate` 一并执行；`compose_all` 先导入全部 `events.py`，事件类型不靠碰巧的导入顺序登记；
 - 边界报告：`scripts/ci/boundaries.sh` 用 import-linter 报告跨上下文 import 与反向依赖，先只报告并记基线（见[边界报告](boundaries.md)）。
 
 ## 现状
