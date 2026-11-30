@@ -9,8 +9,8 @@ from __future__ import annotations
 import functools
 import os
 import plistlib
-import shlex
 import stat
+import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -231,6 +231,20 @@ def _argv(data_dir: Path) -> list[str]:
             "--host", "127.0.0.1", "--port", "8420"]
 
 
+class Recorder:
+    """假的 ``run``：记下命令，按前缀给定退出码（缺省 0）。"""
+
+    def __init__(self, codes: dict[str, int] | None = None) -> None:
+        """``codes`` 以命令的前两项（如 ``launchctl bootout``）为键。"""
+        self.codes = codes or {}
+        self.calls: list[list[str]] = []
+
+    def __call__(self, cmd: Sequence[str]) -> int:
+        """记下命令，交回退出码。"""
+        self.calls.append(list(cmd))
+        return self.codes.get(" ".join(cmd[:2]), 0)
+
+
 def test_service_units(tmp_path: Path) -> None:
     """launchd 与 systemd 的单元内容，以及装好之后调的命令。"""
     ARGV = _argv(tmp_path / "a b" / ".xuanpu")  # noqa: N806 —— 本用例里当常量用
@@ -244,30 +258,73 @@ def test_service_units(tmp_path: Path) -> None:
 
     unit = render_systemd(ARGV)
     assert "Restart=on-failure" in unit
+    assert "RestartPreventExitStatus=1\n" in unit
     assert "WantedBy=default.target" in unit
-    assert f"ExecStart={shlex.join(ARGV)}\n" in unit
 
-    calls: list[list[str]] = []
-
-    def run(cmd: Sequence[str]) -> None:
-        """记下命令。"""
-        calls.append(list(cmd))
-
+    run = Recorder()
     mac = install_service(ARGV, platform="darwin", home=tmp_path, run=run)
     assert mac == tmp_path / "Library/LaunchAgents/ai.xuanpu.up.plist"
     assert plistlib.loads(mac.read_bytes())["ProgramArguments"] == ARGV
     assert (tmp_path / "a b" / ".xuanpu" / "logs").is_dir()
-    assert calls == [["launchctl", "bootstrap", f"gui/{os.getuid()}", str(mac)]]
+    uid = os.getuid()
+    assert run.calls == [["launchctl", "bootout", f"gui/{uid}/ai.xuanpu.up"],
+                         ["launchctl", "bootstrap", f"gui/{uid}", str(mac)]]
 
-    calls.clear()
+    run = Recorder()
     linux = install_service(ARGV, platform="linux", home=tmp_path, run=run)
     assert linux == tmp_path / ".config/systemd/user/xuanpu.service"
     assert linux.read_text() == unit
-    assert calls == [["systemctl", "--user", "daemon-reload"],
-                     ["systemctl", "--user", "enable", "--now", "xuanpu.service"]]
+    assert run.calls == LINUX_CALLS
 
     with pytest.raises(ValueError, match="win32"):
         install_service(ARGV, platform="win32", home=tmp_path, run=run)
+
+
+LINUX_CALLS = [["systemctl", "--user", "daemon-reload"],
+               ["systemctl", "--user", "enable", "xuanpu.service"],
+               ["systemctl", "--user", "restart", "xuanpu.service"]]
+"""Linux 上装服务调的命令：重载、登记开机自启、重启（单元改了也生效）。"""
+
+
+def test_service_reinstall(tmp_path: Path) -> None:
+    """重装：先卸下已加载的代理（没加载时 launchctl 报 3 或 113，照常往下走），再装上。"""
+    argv = _argv(tmp_path / "d")
+    uid = os.getuid()
+    run = Recorder({"launchctl bootout": 3})
+    path = install_service(argv, platform="darwin", home=tmp_path, run=run)
+    run.codes = {"launchctl bootout": 0}
+    assert install_service(argv, platform="darwin", home=tmp_path, run=run) == path
+    out = ["launchctl", "bootout", f"gui/{uid}/ai.xuanpu.up"]
+    into = ["launchctl", "bootstrap", f"gui/{uid}", str(path)]
+    assert run.calls == [out, into, out, into]
+    old_macos = Recorder({"launchctl bootout": 113})
+    install_service(argv, platform="darwin", home=tmp_path, run=old_macos)
+    assert old_macos.calls[-1][1] == "bootstrap"
+
+    run = Recorder()
+    install_service(argv, platform="linux", home=tmp_path, run=run)
+    install_service(argv, platform="linux", home=tmp_path, run=run)
+    assert run.calls == LINUX_CALLS + LINUX_CALLS
+
+
+@pytest.mark.parametrize("codes", [{"launchctl bootout": 5}, {"launchctl bootstrap": 5}])
+def test_service_command_failure_raises(tmp_path: Path, codes: dict[str, int]) -> None:
+    """卸下时报别的错、装上失败：都抛错，不悄悄当成功。"""
+    with pytest.raises(subprocess.CalledProcessError):
+        install_service(_argv(tmp_path / "d"), platform="darwin", home=tmp_path,
+                        run=Recorder(codes))
+    with pytest.raises(subprocess.CalledProcessError):
+        install_service(_argv(tmp_path / "d"), platform="linux", home=tmp_path,
+                        run=Recorder({"systemctl --user": 1}))
+
+
+def test_systemd_escaping() -> None:
+    """ExecStart 按 systemd 的规则转义：``%`` 写成 ``%%``，``$`` 写成 ``$$``，带空格的加双引号。"""
+    argv = ["/opt/py", "up", "--data-dir", "/home/a b%/x$y", "--host", "127.0.0.1"]
+    unit = render_systemd(argv)
+    assert 'ExecStart=/opt/py up --data-dir "/home/a b%%/x$$y" --host 127.0.0.1\n' in unit
+    quoted = render_systemd(["/opt/py", 'say "hi"\\'])
+    assert 'ExecStart=/opt/py "say \\"hi\\"\\\\"\n' in quoted
 
 
 def test_cmd_up_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -296,6 +353,40 @@ def test_cmd_up_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     assert "--service" not in argv
     assert argv[argv.index("--data-dir") + 1] == str(data_dir)
     assert str(tmp_path / "unit") in out and "重启电脑后会自己起来" in out
+
+
+def test_cmd_up_service_rerun_with_busy_port(tmp_path: Path,
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """服务开着（端口被它占着）时再跑 ``--service``：不查端口，照常重装；别的检查照查。"""
+    data_dir = tmp_path / "x"
+    installed: list[list[str]] = []
+
+    def fake_install(argv: Sequence[str], **_: Any) -> Path:
+        """记下要装的命令。"""
+        installed.append(list(argv))
+        return tmp_path / "unit"
+
+    monkeypatch.setattr(up, "run_checks", functools.partial(
+        _up_checks.run_checks, which=lambda name: f"/usr/bin/{name}", bind=_refuse_bind))
+    monkeypatch.setattr(up, "install_service", fake_install)
+    args = ["up", "--data-dir", str(data_dir), "--service"]
+    assert cli.main.main(args) == 0
+    assert cli.main.main([*args, "--port", "9000"]) == 0
+    assert len(installed) == 2 and installed[1][-1] == "9000"
+    monkeypatch.setattr(up, "run_checks", functools.partial(
+        _up_checks.run_checks, which=lambda _: None, bind=_refuse_bind))
+    assert cli.main.main(args) == 1
+
+
+def test_check_can_skip_port() -> None:
+    """``check_port=False`` 不碰端口。"""
+    def explode(host: str, port: int) -> None:
+        """不该被调到。"""
+        raise AssertionError("不该查端口")
+
+    assert run_checks(host="127.0.0.1", port=8420, platform="linux",
+                      which=lambda name: f"/usr/bin/{name}", bind=explode,
+                      check_port=False) == []
 
 
 # ---- 起服务与找回 ----

@@ -103,7 +103,8 @@ def _check_port(host: str, port: int, bind: Callable[[str, int], None]) -> list[
 
 def run_checks(*, host: str, port: int, platform: str = sys.platform,
                which: Callable[[str], str | None] = shutil.which,
-               bind: Callable[[str, int], None] = _try_bind) -> list[Problem]:
+               bind: Callable[[str, int], None] = _try_bind,
+               check_port: bool = True) -> list[Problem]:
     """跑全部检查，返回没过的项；全过时是空列表。
 
     Args:
@@ -112,6 +113,7 @@ def run_checks(*, host: str, port: int, platform: str = sys.platform,
         platform: 平台名（``sys.platform`` 的取值）。
         which: 按名字找可执行文件，找不到返回 None。
         bind: 试绑端口，绑不上抛 ``OSError``。
+        check_port: 查不查端口；重装开机自启时服务自己正占着端口，不查。
     """
-    return [*_check_python(), *_check_sqlite(), *_check_sandbox(platform, which),
-            *_check_port(host, port, bind)]
+    port_problems = _check_port(host, port, bind) if check_port else []
+    return [*_check_python(), *_check_sqlite(), *_check_sandbox(platform, which), *port_problems]

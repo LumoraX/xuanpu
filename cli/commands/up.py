@@ -72,7 +72,8 @@ def _listen(data_dir: Path, args: argparse.Namespace) -> tuple[str, int]:
     if (data_dir / CONFIG_FILE).exists():
         listen = _load(data_dir).listen
         host, port = listen.host, listen.port
-    return (args.host or host, args.port or port)
+    return (args.host if args.host is not None else host,
+            args.port if args.port is not None else port)
 
 
 def _override(config: ServerConfig, args: argparse.Namespace) -> ServerConfig:
@@ -108,9 +109,10 @@ def _service_argv(config: ServerConfig) -> list[str]:
             "--host", config.listen.host, "--port", str(config.listen.port)]
 
 
-def _run_command(cmd: Sequence[str]) -> None:
-    """执行一条命令，失败抛 ``CalledProcessError``。"""
-    subprocess.run(list(cmd), check=True)  # noqa: S603 —— 命令由本模块拼出，不含外来输入
+def _run_command(cmd: Sequence[str]) -> int:
+    """执行一条命令，交回退出码（失败与否由 ``install_service`` 按命令判断）。"""
+    # 命令由 install_service 拼出，不含外来输入
+    return subprocess.run(list(cmd), check=False).returncode  # noqa: S603
 
 
 def _install(config: ServerConfig) -> int:
@@ -155,7 +157,8 @@ def cmd_up(args: argparse.Namespace) -> int:
     if args.reset_password:
         return _reset(data_dir, args.reset_password)
     host, port = _listen(data_dir, args)
-    problems = run_checks(host=host, port=port)
+    # 重装开机自启时服务自己正占着端口：只查别的
+    problems = run_checks(host=host, port=port, check_port=not args.service)
     if problems:
         _print_problems(problems)
         return 1

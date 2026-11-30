@@ -10,15 +10,13 @@ from __future__ import annotations
 
 import os
 import shlex
+import subprocess
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape
 
-if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
-
-__all__ = ["LAUNCHD_LABEL", "SYSTEMD_UNIT", "install_service", "render_launchd",
-           "render_systemd"]
+__all__ = ["LAUNCHD_LABEL", "LAUNCHD_NOT_LOADED", "SYSTEMD_UNIT", "install_service",
+           "render_launchd", "render_systemd"]
 
 LAUNCHD_LABEL = "ai.xuanpu.up"
 """launchd 用户代理的标签。"""
@@ -53,17 +51,40 @@ def render_launchd(argv: Sequence[str], *, log_dir: Path) -> str:
 """
 
 
+_SYSTEMD_SPECIAL = frozenset(' \t\n"\'\\;')
+"""ExecStart 里要加引号的字符：空白、引号、反斜杠，以及单独成词时是命令分隔符的分号。"""
+
+
+def _systemd_word(arg: str) -> str:
+    """按 systemd 的规则写一个命令行参数。
+
+    ``%`` 是单元文件的占位符前缀，写成 ``%%``；``$`` 会被当成环境变量展开，写成 ``$$``；带空白、
+    引号、反斜杠或分号的（以及空串）放进双引号，里面的 ``\\`` 与 ``"`` 用反斜杠转义。
+    """
+    text = arg.replace("%", "%%").replace("$", "$$")
+    if text and not (_SYSTEMD_SPECIAL & set(text)):
+        return text
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def render_systemd(argv: Sequence[str]) -> str:
-    """systemd 用户单元：随用户会话起，失败重启。"""
+    """systemd 用户单元：随用户会话起，被信号杀掉或意外退出就重启。
+
+    ``RestartPreventExitStatus=1``：``xuanpu up`` 以 1 退出表示它自己发现、自己修不了的问题
+    （检查没过、配置不合法、数据目录半截初始化、组合根缺端口、端口被占），重启只会原样再失败，所以不重启，
+    留给人看 ``journalctl --user -u xuanpu``；被 OOM 或 ``kill -9`` 杀掉的照样重启。
+    """
+    command = " ".join(_systemd_word(arg) for arg in argv)
     return f"""[Unit]
 Description=玄圃（xuanpu）
 After=network-online.target
 
 [Service]
 Type=simple
-ExecStart={shlex.join(argv)}
+ExecStart={command}
 Restart=on-failure
 RestartSec=5
+RestartPreventExitStatus=1
 
 [Install]
 WantedBy=default.target
@@ -78,32 +99,62 @@ def _data_dir_of(argv: Sequence[str]) -> Path:
     return Path(items[items.index("--data-dir") + 1])
 
 
-def install_service(argv: Sequence[str], *, platform: str, home: Path,
-                    run: Callable[[Sequence[str]], None]) -> Path:
-    """写单元文件并交给服务管理器，返回单元文件的路径。
+Run = Callable[[Sequence[str]], int]
+"""执行一条命令、交回退出码的函数。"""
+
+LAUNCHD_NOT_LOADED = frozenset({3, 113})
+"""``launchctl bootout`` 在代理没加载时的退出码：3（No such process）、113（找不到服务，
+旧系统）。"""
+
+
+def _check(run: Run, cmd: Sequence[str], *, tolerated: frozenset[int] = frozenset()) -> None:
+    """执行命令；退出码不是 0 也不在 ``tolerated`` 里就抛 ``CalledProcessError``。"""
+    code = run(cmd)
+    if code != 0 and code not in tolerated:
+        raise subprocess.CalledProcessError(code, list(cmd))
+
+
+def _install_launchd(argv: Sequence[str], *, home: Path, run: Run) -> Path:
+    """先卸下已加载的代理（重装时；没加载就照常往下），写 plist，再装上。"""
+    log_dir = _data_dir_of(argv) / "logs"
+    log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = home / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
+    domain = f"gui/{os.getuid()}"
+    # 只容忍「没加载」这一种失败：别的退出码照样抛
+    _check(run, ["launchctl", "bootout", f"{domain}/{LAUNCHD_LABEL}"],
+           tolerated=LAUNCHD_NOT_LOADED)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_launchd(argv, log_dir=log_dir), encoding="utf-8")
+    _check(run, ["launchctl", "bootstrap", domain, str(path)])
+    return path
+
+
+def _install_systemd(argv: Sequence[str], *, home: Path, run: Run) -> Path:
+    """写单元，重载，登记开机自启，再重启（没在跑就是启动；单元改了也立刻生效）。"""
+    path = home / ".config" / "systemd" / "user" / SYSTEMD_UNIT
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_systemd(argv), encoding="utf-8")
+    _check(run, ["systemctl", "--user", "daemon-reload"])
+    _check(run, ["systemctl", "--user", "enable", SYSTEMD_UNIT])
+    _check(run, ["systemctl", "--user", "restart", SYSTEMD_UNIT])
+    return path
+
+
+def install_service(argv: Sequence[str], *, platform: str, home: Path, run: Run) -> Path:
+    """写单元文件并交给服务管理器，返回单元文件的路径；可以重复跑（改地址、升级之后重装）。
 
     Args:
         argv: 服务要跑的命令（``xuanpu up --data-dir … --host … --port …``，不含 ``--service``）。
         platform: ``sys.platform`` 的取值：``darwin`` 或 ``linux``。
         home: 用户主目录。
-        run: 执行一条命令，失败时抛异常。
+        run: 执行一条命令，交回退出码。
 
     Raises:
         ValueError: 不支持的平台，或命令里没有 ``--data-dir``。
+        subprocess.CalledProcessError: 服务管理器的命令失败（卸下时「没加载」除外）。
     """
     if platform == "darwin":
-        log_dir = _data_dir_of(argv) / "logs"
-        log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path = home / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(render_launchd(argv, log_dir=log_dir), encoding="utf-8")
-        run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(path)])
-        return path
+        return _install_launchd(argv, home=home, run=run)
     if platform.startswith("linux"):
-        path = home / ".config" / "systemd" / "user" / SYSTEMD_UNIT
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(render_systemd(argv), encoding="utf-8")
-        run(["systemctl", "--user", "daemon-reload"])
-        run(["systemctl", "--user", "enable", "--now", SYSTEMD_UNIT])
-        return path
+        return _install_systemd(argv, home=home, run=run)
     raise ValueError(f"{platform} 上不支持装成开机自启：只支持 macOS（launchd）与 Linux（systemd）")

@@ -125,7 +125,7 @@ xuanpu up [--data-dir 路径] [--host 127.0.0.1] [--port 8420] [--public-url URL
 | 选项 | 做什么 |
 | --- | --- |
 | `--check` | 只做第 1 步，不写任何文件；都过了打印「检查通过」，以 `0` 退出 |
-| `--service` | 先确保初始化，再装成开机自启：macOS 写 `~/Library/LaunchAgents/ai.xuanpu.up.plist` 并 `launchctl bootstrap`（日志在 `<数据目录>/logs/`），Linux 写 `~/.config/systemd/user/xuanpu.service` 并 `systemctl --user enable --now`；不前台跑 |
+| `--service` | 先确保初始化，再装成开机自启，不前台跑；可以重复跑（改地址、升级之后重装），这时不查端口（服务自己正占着）。macOS：先 `launchctl bootout` 卸下已加载的（没加载不算错），写 `~/Library/LaunchAgents/ai.xuanpu.up.plist`，再 `launchctl bootstrap`（日志在 `<数据目录>/logs/`）。Linux：写 `~/.config/systemd/user/xuanpu.service`，`systemctl --user daemon-reload`、`enable`、`restart`；以 `1` 退出（检查没过、配置不对等）时不重启，看 `journalctl --user -u xuanpu` |
 | `--reset-password 邮箱` | 本机找回口令：不起 HTTP，打出一条重置链接；数据目录要已初始化 |
 
 在命令行沙盒里（不让监听端口）跑 `--check` 的实际输出：

@@ -115,14 +115,19 @@ def _render_config(data_dir: Path, *, root_key_hash: str, master_key: str, host:
 
 
 def _write_private(path: Path, text: str) -> None:
-    """以 0600 写文件：先写同目录的临时文件，再原子地换上，不留半个文件。"""
+    """以 0600 写文件：先写同目录的临时文件，再原子地换上，不留半个文件。
+
+    上次中途被打断留下的临时文件先删掉（它的权限未必是 0600），再以 ``O_EXCL`` 新建，并在写内容
+    之前 ``fchmod`` 成 0600，不受 umask 影响。
+    """
     tmp = path.with_name(f".{path.name}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), 0o600)
         handle.write(text)
         handle.flush()
         os.fsync(handle.fileno())
-    os.chmod(tmp, 0o600)  # 临时文件早已存在时 os.open 的权限不生效，这里再定一次
     os.replace(tmp, path)
 
 
