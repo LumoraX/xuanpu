@@ -10,7 +10,7 @@
 uv run pytest tests/evals -q
 ```
 
-2026-11-30 本机实测（沙盒里）：`262 passed, 1 skipped`，约 20 秒。跳过的那一项是真实模型用例：
+2026-11-30 本机实测（沙盒里）：`311 passed, 1 skipped`，约 30 秒。跳过的那一项是真实模型用例：
 
 ```text
 SKIPPED [1] tests/evals/real/test_real_model.py: [real_model] 没给 --real-model <评测配置>（私有密钥与模型配置），真实模型用例不跑
