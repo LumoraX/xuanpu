@@ -4,7 +4,7 @@ function fileSize(bytes) { return bytes>=1048576?(bytes/1048576).toFixed(1)+" MB
 function renderFileToolbar(box) {
   const upload=document.createElement("input");upload.type="file";upload.multiple=true;upload.className="hidden";upload.setAttribute("aria-label","上传文件");
   upload.addEventListener("change",()=>uploadWorkspaceFiles(upload.files,{parent:workspace.parent}).catch(fail));
-  box.append(upload,wsButton("上传文件",()=>upload.click(),""),wsButton("新建 Markdown",()=>createMarkdownDocument()),wsButton("新建文件夹",()=>editWorkspaceRecord("folder")),wsButton("关联在线文档",()=>editWorkspaceRecord("file")));
+  box.append(upload,wsButton("上传文件",()=>upload.click(),""),wsButton("新建文件",()=>createTextFile()),wsButton("新建文件夹",()=>editWorkspaceRecord("folder")),wsButton("关联在线文件",()=>editWorkspaceRecord("file")));
   const search=document.createElement("input");search.type="search";search.placeholder="搜索名称、标签";search.setAttribute("aria-label","搜索文件");search.value=workspace.search;
   search.addEventListener("change",()=>{workspace.search=search.value.trim();return refreshWorkspace();});
   box.append(search,wsButton(workspace.trashed?"返回文件":"回收站",()=>{workspace.trashed=!workspace.trashed;workspace.parent=null;return refreshWorkspace();}),wsButton("刷新",refreshWorkspace));
@@ -27,21 +27,21 @@ function workspaceEditableText(item) {
   return ["md","markdown","txt","text"].includes(ext) || mime.startsWith("text/") || mime==="application/markdown";
 }
 
-async function createMarkdownDocument() {
-  const generation=workspace.generation,epoch=conn.epoch,name=prompt("新建 Markdown 文档", "未命名.md");
+async function createTextFile() {
+  const generation=workspace.generation,epoch=conn.epoch,name=prompt("新建文件", "未命名");
   if (!name || !name.trim()) return;
-  const filename=name.trim().toLowerCase().endsWith(".md") ? name.trim() : name.trim()+".md";
+  const filename=name.trim();
   const params=new URLSearchParams({name:filename,request_id:crypto.randomUUID()});
   if(workspace.parent)params.set("parent_id",workspace.parent);
-  const item=await api("POST",workspaceBase+"/files?"+params,{body:new Blob(["# "+filename.replace(/\.md$/i,"")+"\n\n"],{type:"text/markdown"}),headers:{"Content-Type":"text/markdown"}});
+  const item=await api("POST",workspaceBase+"/files?"+params,{body:new Blob([""],{type:"text/plain"}),headers:{"Content-Type":"text/plain"}});
   if(epoch!==conn.epoch || generation!==workspace.generation)return;
   await refreshWorkspaceSummary();
-  await openMarkdownEditor(item);
+  await openTextFileEditor(item);
 }
 
 async function readWorkspaceFileText(item) {
   const response=await fetch(url(workspaceBase+"/files/"+encodeURIComponent(item.id)+"/content"),{...requestOptions(),headers:headers()});
-  if(!response.ok){let message="读取文档失败";try{const body=await response.json();message=body.error?.message || message;}catch{}throw new Error(message);}
+  if(!response.ok){let message="读取文件失败";try{const body=await response.json();message=body.error?.message || message;}catch{}throw new Error(message);}
   return response.text();
 }
 
@@ -78,7 +78,7 @@ function renderPersonAssociationPanel(container,item,text,refresh,getText) {
             try {
               const updated=await api("PUT",workspaceBase+"/files/"+encodeURIComponent(item.id)+"/people",{json:{person_ids:[...new Set([...current,candidate.person_id])],version:item.version}});
               item=updated;refresh(item);action.textContent="已关联";status.textContent="人物关联已固定。";
-            } catch(error){action.disabled=false;status.textContent=error.status===409?"文档已更新，请返回后重新打开。":error.message;}
+            } catch(error){action.disabled=false;status.textContent=error.status===409?"文件已更新，请返回后重新打开。":error.message;}
           });
           row.append(action);
         }
@@ -90,7 +90,7 @@ function renderPersonAssociationPanel(container,item,text,refresh,getText) {
   container.append(title,status,button);
 }
 
-async function openMarkdownEditor(item) {
+async function openTextFileEditor(item) {
   const generation=++workspace.generation,epoch=conn.epoch;
   $("workspace-toolbar").replaceChildren(wsButton("返回文件",refreshWorkspace),wsText("span","正在读取…","status"));
   $("workspace-content").replaceChildren();
@@ -99,7 +99,7 @@ async function openMarkdownEditor(item) {
     if(!workspaceCurrent(generation,epoch))return;
     const box=$("workspace-content"),form=document.createElement("form");form.className="markdown-editor";
     const title=wsText("h3",item.data.name),meta=wsText("p","版本 "+item.data.current_revision+" · 自动保存为新版本","meta");
-    const textarea=document.createElement("textarea");textarea.className="markdown-editor-input";textarea.value=text;textarea.setAttribute("aria-label","Markdown 文档正文");textarea.spellcheck=false;
+    const textarea=document.createElement("textarea");textarea.className="markdown-editor-input";textarea.value=text;textarea.setAttribute("aria-label","文件正文");textarea.spellcheck=false;
     const preview=wsText("div","","markdown-editor-preview");renderPlainMarkdownPreview(preview,text);
     const people=wsText("section","","markdown-person-links");
     const refreshPeople=updated=>{item=updated;renderPersonAssociationPanel(people,item,textarea.value,refreshPeople,()=>textarea.value);};
@@ -112,10 +112,12 @@ async function openMarkdownEditor(item) {
       event.preventDefault();if(save.disabled)return;save.disabled=true;status.textContent="正在保存新版本…";
       try {
         const query=new URLSearchParams({version:String(item.version),request_id:crypto.randomUUID()});
-        const updated=await api("PUT",workspaceBase+"/files/"+encodeURIComponent(item.id)+"/content?"+query,{body:new Blob([textarea.value],{type:"text/markdown"}),headers:{"Content-Type":"text/markdown"}});
+        const mime=String(item.data?.mime_type || "text/plain").toLowerCase();
+        const contentType=mime.startsWith("text/") ? mime : "text/plain";
+        const updated=await api("PUT",workspaceBase+"/files/"+encodeURIComponent(item.id)+"/content?"+query,{body:new Blob([textarea.value],{type:contentType}),headers:{"Content-Type":contentType}});
         if(!workspaceCurrent(generation,epoch))return;
         item=updated;status.textContent="已保存为版本 "+updated.data.current_revision;meta.textContent="版本 "+updated.data.current_revision+" · 自动保存为新版本";await refreshWorkspaceSummary();
-      } catch(error){status.textContent=error.status===409?"文档已被其他操作更新，请返回文件列表后重新打开。":error.message;}
+      } catch(error){status.textContent=error.status===409?"文件已被其他操作更新，请返回文件列表后重新打开。":error.message;}
       finally{save.disabled=false;}
     });
     box.append(form);textarea.focus();
@@ -133,7 +135,7 @@ function renderWorkspaceFiles(items) {
 function workspaceFileCard(item) {
   const data=item.data,card=wsText("article","","workspace-record");card.dataset.fileId=item.id;
   card.append(wsText("h3",(item.kind==="folder"?"▱ ":"▤ ")+data.name));
-  card.append(wsText("p",[item.kind==="folder"?"文件夹":data.source_url?"外部文档链接":fileSize(data.size)+" · 版本 "+data.current_revision,workspaceTime(item.updated_at)].join(" · "),"meta"));
+  card.append(wsText("p",[item.kind==="folder"?"文件夹":data.source_url?"外部文件链接":fileSize(data.size)+" · 版本 "+data.current_revision,workspaceTime(item.updated_at)].join(" · "),"meta"));
   if(data.tags?.length)card.append(wsText("p",data.tags.join(" · "),"meta"));
   const actions=wsText("div","","row");
   if(item.trashed_at)actions.append(wsButton("恢复",()=>workspaceMutation(()=>api("POST",`${workspaceBase}/items/${item.id}/restore?version=${item.version}`))));
@@ -146,10 +148,10 @@ function workspaceFileCard(item) {
         const link=wsText("a","打开原文");link.href=parsed.href;link.target="_blank";link.rel="noopener noreferrer";actions.append(link);
       } catch(error) {
         if(!(error instanceof TypeError))throw error;
-        card.append(wsText("p","文档链接无效，请移入回收站后重新关联有效链接。","status"));
+        card.append(wsText("p","文件链接无效，请移入回收站后重新关联有效链接。","status"));
       }
     } else {
-      if(workspaceEditableText(item))actions.append(wsButton("编辑",()=>openMarkdownEditor(item)));
+      if(workspaceEditableText(item))actions.append(wsButton("编辑文件",()=>openTextFileEditor(item)));
       actions.append(wsButton("下载",()=>downloadWorkspaceFile(item)),wsButton("版本",()=>showFileVersions(item)));
     }
     if(item.kind==="file")actions.append(wsButton(workspace.picking?"选择附件":"加入对话",()=>{stageWorkspaceFile(item);if(workspace.picking)closeWorkspace();}));

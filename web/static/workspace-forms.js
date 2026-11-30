@@ -24,7 +24,7 @@ async function recordForm(kind,item,onSave,onCancel) {
     if(kind==="file") {
       relational("matter_id","关联事项",matters,data.matter_id);
       wsField(form,"tags","标签（用逗号分隔）",(data.tags || []).join("，"));
-      if(!item?.id)wsField(form,"source_url","在线文档链接",data.source_url || "","url",{required:true,maxLength:2048});
+      if(!item?.id)wsField(form,"source_url","在线文件链接",data.source_url || "","url",{required:true,maxLength:2048});
     }
   } else {
     wsField(form,"title","标题",data.title || "","text",{required:true,maxLength:200});

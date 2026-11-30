@@ -157,6 +157,21 @@ async def test_http_upload_versions_and_safe_download(api):
     )
     assert linked.status_code == 200, linked.text
     assert linked.json()["data"]["person_ids"] == [person_id]
+    foreign_person = await api.client.post(
+        "/v1/people",
+        json={"request_id": "foreign-upload-person", "profile": {"name": "外部人物"}},
+        headers=headers(api, "usr_b"),
+    )
+    assert foreign_person.status_code == 201, foreign_person.text
+    rejected = await api.client.put(
+        f"/v1/workspace/files/{item['id']}/people",
+        json={
+            "person_ids": [foreign_person.json()["id"]],
+            "version": linked.json()["version"],
+        },
+        headers=headers(api),
+    )
+    assert rejected.status_code == 400, rejected.text
     unchanged = await api.client.put(
         f"/v1/workspace/files/{item['id']}/content",
         params={"version": linked.json()["version"], "request_id": "md-v2"},

@@ -20,14 +20,14 @@ module.exports=async function workspaceJourney(page,other,out) {
   await page.getByLabel('上传新版本',{exact:true}).setInputFiles({name:'new.txt',mimeType:'text/plain',buffer:Buffer.from('验收附件正文：订单三十单。')});
   await page.locator('.workspace-record').filter({hasText:'版本 2'}).waitFor();
   assert.equal(await page.evaluate(async id=>await (await fetch(`/v1/workspace/files/${id}/content?revision=1`)).text(),file.id),'验收附件正文：订单二十单。');
-  page.once('dialog',dialog=>{assert.equal(dialog.type(),'prompt');dialog.accept('会议.md');});
-  await page.getByRole('button',{name:'新建 Markdown',exact:true}).click();
+  page.once('dialog',dialog=>{assert.equal(dialog.type(),'prompt');dialog.accept('会议');});
+  await page.getByRole('button',{name:'新建文件',exact:true}).click();
   await page.locator('.markdown-editor').waitFor();
-  await page.getByLabel('Markdown 文档正文',{exact:true}).fill('# 会议\n\n王总确认周五前发报价。');
+  await page.getByLabel('文件正文',{exact:true}).fill('# 会议\n\n王总确认周五前发报价。');
   await page.getByRole('button',{name:'保存新版本',exact:true}).click();
   await page.getByText('已保存为版本 2',{exact:true}).waitFor();
   await page.getByRole('button',{name:'返回文件',exact:true}).click();
-  await page.locator('.workspace-record').filter({hasText:'会议.md'}).getByRole('button',{name:'编辑',exact:true}).waitFor();
+  await page.locator('.workspace-record').filter({hasText:'会议'}).getByRole('button',{name:'编辑文件',exact:true}).waitFor();
   await module('matter');await page.getByRole('button',{name:'新建事项',exact:true}).click();
   await page.getByLabel('标题',{exact:true}).fill('周报整理');await page.getByLabel('说明',{exact:true}).fill('把资料和工作放在一起');await save();
   const matter=(await items('matter'))[0];
@@ -121,7 +121,7 @@ module.exports=async function workspaceJourney(page,other,out) {
     await route.fulfill({json:data});
   });
   await module('file');
-  await page.locator('.workspace-record').filter({hasText:'旧链接'}).getByText('文档链接无效，请移入回收站后重新关联有效链接。',{exact:true}).waitFor();
+  await page.locator('.workspace-record').filter({hasText:'旧链接'}).getByText('文件链接无效，请移入回收站后重新关联有效链接。',{exact:true}).waitFor();
   assert(await page.locator('.workspace-record').filter({hasText:'旧链接'}).getByRole('button',{name:'移入回收站',exact:true}).isVisible());
   await page.unroute('**/v1/workspace/items?trashed=false');
   await module('settings');await page.getByLabel('时间显示时区',{exact:true}).fill('Invalid/Timezone');

@@ -110,7 +110,7 @@ async function openWorkspaceFilePreview(itemId, filename, fallbackText = "") {
       headers: { "X-Requested-By": "xuanpu" },
     });
     if (isStale(epoch)) return;
-    if (!resp.ok) throw new Error("读取文档失败（" + resp.status + "）");
+    if (!resp.ok) throw new Error("读取文件失败（" + resp.status + "）");
     const fullText = await resp.text();
     if (isStale(epoch)) return;
     workbenchState.docPreview = {
