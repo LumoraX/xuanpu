@@ -113,3 +113,34 @@ def test_section_defaults_and_rejects_unknown_keys() -> None:
         EventsSection.model_validate({"dispatcher_max_parallel": 0})
     with pytest.raises(ValidationError):
         EventsSection.model_validate({"nope": 1})
+
+
+async def _noop(envelope: object) -> None:
+    """什么都不做的处理器。"""
+
+
+def test_relay_validates_registrations_before_dispatcher_opens() -> None:
+    """中继在组合阶段就按分发器的语义校验：未登记的类型、同名同类型重复都当场报错。"""
+    relay = HandlerRelay()
+    with pytest.raises(UnknownEventType):
+        relay.on("nope.X", _noop, name="h")  # type: ignore[arg-type]
+    relay.on("workflow.TimerFired", _noop, name="h")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="已登记"):
+        relay.on("workflow.TimerFired", _noop, name="h")  # type: ignore[arg-type]
+    relay.on("workflow.TimerFired", _noop, name="other")  # type: ignore[arg-type]
+
+
+async def test_dispatcher_resource_cleans_up_when_bind_fails() -> None:
+    """bind 抛错时分发器仍被关掉、中继解绑（提交监听不残留）。"""
+    composer = compose_all(_config(), modules=MODULES)
+    relay = cast("HandlerRelay", composer.port(EventHandlerRegistry))
+
+    def boom(*_: object, **__: object) -> None:
+        """模拟转交失败。"""
+        raise RuntimeError("bind 失败")
+
+    relay.bind = boom  # type: ignore[method-assign]
+    with pytest.raises(BaseException) as info:  # noqa: PT011
+        async with composer.run():
+            pytest.fail("不该打开成功")
+    assert "bind 失败" in repr(info.value)

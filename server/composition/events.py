@@ -110,25 +110,30 @@ class HandlerRelay:
     """
 
     def __init__(self) -> None:
-        """还没有分发器，登记先攒着。"""
-        self._pending: list[tuple[str, Handler, str]] = []
+        """还没有分发器，登记先攒着；全部登记都记下，重新 ``bind`` 时整批重放。"""
+        self._all: list[tuple[str, Handler, str]] = []
+        self._seen: set[tuple[str, str]] = set()
         self._target: EventHandlerRegistry | None = None
 
     def on(self, type: str, handler: Handler, *, name: str) -> None:
-        """登记处理器：有分发器就转发，没有先记下。"""
-        if self._target is None:
-            self._pending.append((type, handler, name))
-        else:
+        """登记处理器，语义与分发器一致：类型没登记抛 ``UnknownEventType``，同名同类型重复抛
+        ``ValueError``（组合阶段就报，不等分发器打开）；有分发器就同时转发。"""
+        registered(type)
+        if (name, type) in self._seen:
+            raise ValueError(f"处理器 {name!r} 已登记过事件 {type!r}")
+        self._seen.add((name, type))
+        self._all.append((type, handler, name))
+        if self._target is not None:
             self._target.on(type, handler, name=name)
 
     def bind(self, target: EventHandlerRegistry) -> None:
-        """分发器打开了：把攒下的登记按原顺序转交。"""
-        self._target = target
-        for type, handler, name in self._pending:
+        """分发器打开了：把记下的全部登记按原顺序转交；之后的登记直接转发。"""
+        for type, handler, name in self._all:
             target.on(type, handler, name=name)
+        self._target = target
 
     def unbind(self) -> None:
-        """分发器关了：之后的登记不再转发。"""
+        """分发器关了：之后的登记只记下，不再转发。"""
         self._target = None
 
 
@@ -216,10 +221,10 @@ def _add_resources(composer: Composer, section: EventsSection, holder: _Holder,
             page_size=section.dispatcher_page_size, max_parallel=section.dispatcher_max_parallel,
             reconcile_seconds=section.dispatcher_reconcile_seconds,
             tick_seconds=section.scheduler_tick_seconds)
-        d.attach()
-        relay.bind(d)
-        holder.dispatcher = d
         try:
+            d.attach()
+            relay.bind(d)
+            holder.dispatcher = d
             yield d
         finally:
             relay.unbind()
