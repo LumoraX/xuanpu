@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import pytest
 from server.contexts.memory.people.hybrid_recall import hybrid_recall_personal
 from server.contexts.steward.butler.proactive_briefing import AttentionBudgetGate
 from server.contexts.steward.butler.topic_watch import TopicWatchItem, evaluate_watch_signal
+from warden.approval import HumanApproval, candidate_digest
 
 
 def _load_l3_module() -> Any:
@@ -77,6 +79,15 @@ def test_long_term_topic_watch_stays_silent_when_unchanged_and_notifies_on_new_s
     assert not r2.notify and r2.reason == "unchanged_signal"
 
 
+def _approve(platform_commit: str, kernel_commit: str, migration_version: int) -> HumanApproval:
+    """构造与候选版本摘要对得上的人工批准（账本切流必须带批准）。"""
+    return HumanApproval(
+        approver="ops-alice",
+        candidate_digest=candidate_digest(platform_commit, kernel_commit, migration_version),
+        approved_at=datetime.now(UTC),
+    )
+
+
 def test_l3_blue_green_release_promote_probe_and_append_only_rollback(tmp_path: Path) -> None:
     """L3 蓝绿发布流水线验证影子探活、迁移不倒退约束、槽位切换与追加式回退。"""
     mod = _load_l3_module()
@@ -88,6 +99,7 @@ def test_l3_blue_green_release_promote_probe_and_append_only_rollback(tmp_path: 
             platform_commit="aaaa1111",
             kernel_commit="kkkk1111",
             migration_version=39,
+            approval=_approve("aaaa1111", "kkkk1111", 39),
             shadow_health_url="http://127.0.0.1:9999/healthz",
             health_probe=lambda _url: False,
         )
@@ -97,17 +109,29 @@ def test_l3_blue_green_release_promote_probe_and_append_only_rollback(tmp_path: 
         platform_commit="aaaa1111",
         kernel_commit="kkkk1111",
         migration_version=39,
+        approval=_approve("aaaa1111", "kkkk1111", 39),
         shadow_health_url="http://127.0.0.1:8421/healthz",
         health_probe=lambda _url: True,
     )
+    assert r1.approved_by == "ops-alice"
     assert r1.generation == 1 and r1.slot == "blue" and r1.state == "active"
 
     # 迁移序号倒退必须拒绝（Expand-and-Contract 护栏）
     with pytest.raises(ValueError, match="迁移序号不可倒退"):
-        ledger.promote(platform_commit="bbbb2222", kernel_commit="kkkk2222", migration_version=38)
+        ledger.promote(
+            platform_commit="bbbb2222",
+            kernel_commit="kkkk2222",
+            migration_version=38,
+            approval=_approve("bbbb2222", "kkkk2222", 38),
+        )
 
     # R2 发布到 green 槽位，R1 自动 retired
-    r2 = ledger.promote(platform_commit="bbbb2222", kernel_commit="kkkk2222", migration_version=40)
+    r2 = ledger.promote(
+        platform_commit="bbbb2222",
+        kernel_commit="kkkk2222",
+        migration_version=40,
+        approval=_approve("bbbb2222", "kkkk2222", 40),
+    )
     assert r2.generation == 2 and r2.slot == "green" and r2.state == "active"
 
     # 回退到 R1 -> 追加 R3 指向 R1 的 blue 槽位与旧提交，保留 R1/R2 历史记录

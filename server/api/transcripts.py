@@ -1,4 +1,8 @@
-"""跨节点 Transcript 查询与内部节点间热读代理路由（ADR 0026）。"""
+"""跨节点 Transcript 查询与内部节点间热读代理路由（ADR 0026）。
+
+执行现场（模型交互、工具入参与输出）只给本人看（ADR 0030 第 3 条、ADR 0035 第 7 条）：三个对外
+接口一律按调用者本人过滤，租户管理员也只看到自己的；不代表员工的调用（不代员工的 API key、
+根凭据）没有「本人」，一律拒绝。"""
 
 from __future__ import annotations
 
@@ -7,15 +11,28 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Header, Query
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
-from server.kernel.errors import AuthenticationError
+from server.kernel.errors import AuthenticationError, NotFoundError, PermissionDeniedError
 from server.kernel.telemetry.transcripts.models import (
     TranscriptMode,  # noqa: TC001 —— FastAPI 运行时解析
 )
 from server.kernel.telemetry.transcripts.reader import TICKET_HEADER
 
 if TYPE_CHECKING:
+    from server.kernel.owner.tenancy import Principal
     from server.kernel.telemetry.transcripts.models import TranscriptIndexRecord
     from server.platform import Platform
+
+
+def _self_scope(who: Principal) -> tuple[str, str]:
+    """取调用者的租户与本人员工标识；没有员工身份的调用一律拒绝。
+
+    Raises:
+        PermissionDeniedError: 调用者不代表员工（``user_id`` 为空），或没有租户。
+    """
+    tenant = who.require_tenant()
+    if who.user_id is None:
+        raise PermissionDeniedError("执行记录只给本人看，要以员工本人身份调用")
+    return tenant, who.user_id
 
 
 def _index_view(record: TranscriptIndexRecord) -> dict[str, Any]:
@@ -36,14 +53,13 @@ def _index_view(record: TranscriptIndexRecord) -> dict[str, Any]:
 
 
 def transcripts_router(platform: Platform) -> APIRouter:
-    """挂载 Transcript 查询（用户/管理员）与内部跨节点签名只读热代理接口。"""
+    """挂载 Transcript 查询（只给本人）与内部跨节点签名只读热代理接口。"""
     router = APIRouter()
 
     @router.get("/v1/traces/{trace_id}/transcripts")
     async def list_trace_transcripts(trace_id: str, who: Caller) -> dict[str, Any]:
-        """列出一条 trace 下全部跨节点 Transcript 元数据（普通员工只看本人，管理员可查本租户）。"""
-        tenant = who.require_tenant()
-        scoped_user = None if who.role == "tenant_admin" else who.user_id
+        """列出一条 trace 下本人的跨节点 Transcript 元数据（管理员也只看自己的）。"""
+        tenant, scoped_user = _self_scope(who)
         items = await platform.transcripts.list_for_trace(tenant, trace_id, user_id=scoped_user)
         return {"trace_id": trace_id, "items": [_index_view(r) for r in items]}
 
@@ -56,16 +72,13 @@ def transcripts_router(platform: Platform) -> APIRouter:
         start_line: int = Query(default=1, ge=1),
         end_line: int = Query(default=200, ge=1, le=50000),
     ) -> dict[str, Any]:
-        """三态透明切片读取单 span 的 Transcript（本节点直读 → 远端热读 → 对象存储冷归档）。"""
-        tenant = who.require_tenant()
-        scoped_user = None if who.role == "tenant_admin" else who.user_id
+        """三态透明切片读取本人单 span 的 Transcript（本节点直读 → 远端热读 → 对象存储冷归档）。"""
+        tenant, scoped_user = _self_scope(who)
         sliced = await platform.transcripts.read(
             tenant, span_id, user_id=scoped_user, mode=mode,
             start_line=start_line, end_line=end_line,
         )
         if sliced.trace_id != trace_id:
-            from server.kernel.errors import NotFoundError
-
             raise NotFoundError("Transcript 索引不存在")
         return sliced.model_dump(mode="json")
 
@@ -73,9 +86,8 @@ def transcripts_router(platform: Platform) -> APIRouter:
     async def list_failed_transcripts(
         who: Caller, limit: int = Query(default=20, ge=1, le=100),
     ) -> dict[str, Any]:
-        """近期异常 Transcript 列表（供开发者排障与未来玄圃自我排查只读调用）。"""
-        tenant = who.require_tenant()
-        scoped_user = None if who.role == "tenant_admin" else who.user_id
+        """本人近期异常 Transcript 列表（供本人排障与玄圃自我排查只读调用）。"""
+        tenant, scoped_user = _self_scope(who)
         items = await platform.transcripts.list_failed_traces(
             tenant, user_id=scoped_user, limit=limit
         )

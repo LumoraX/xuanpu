@@ -329,7 +329,34 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 
 #### `v1.baseline`
 
-底线修复（L14）：启动时的严格名单检查等。
+底线修复（L14）：第一版先把造匠、能力市场、浏览器插件、IM 外推关掉，进程内插件逐个开关。**这一段管的是旧路径，不论 `v1.enabled` 开没开都生效**；默认值就是第一版的安全状态，不写这一段即可。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `forge_enabled` | `false` | 造匠与发布节点接口（`/v1/forge/**`、`/v1/releases/**`）。关着时全部 404，管家的 `forge_artisan` 回「造匠没有开放」。打开也只给租户管理员，草稿代码不在主机上执行（L2 一律不通过），发布一律拒绝 |
+| `marketplace_enabled` | `false` | 能力市场（`/v1/marketplace/**`）。关着时全部 404 |
+| `builtin_plugins` | 见下 | 进程内置后端插件逐个开关，键是插件 id。只写要改的键，其余取默认；写了不认识的 id 配置校验失败、拒绝启动 |
+
+`builtin_plugins` 的默认值：`custom-records`、`topic-watch`、`proactive-briefing`、`people-graph`、`doc-taxonomy` 开；`browser-sandbox`、`im-outreach` 关。
+
+- `browser-sandbox` 在服务进程里启动 Chromium，违背 [ADR 0034](../decisions/0034-unified-plugins.md) 第 2 条（外来代码不进内核进程），它的「批准」还可以被调用方自己填。只在试点确实要用时由运维打开，并清楚这是在等第 4 波把它移出进程。
+- `im-outreach` 第一版没有真实的飞书、企业微信发送器：打开它而没有注入发送器时挂载被拒，**平台启动失败**。它的卡片不再带批准、驳回按钮（拍板只在玄圃里做），回调签名密钥按租户存在保管库（名字 `im-outreach-hmac`，平台自管，租户的密钥接口写、删它都会被拒）；数据目录下旧的 `secrets/im_outreach_hmac.key` 在每次启动时删除，以前发出的卡片只剩「查看」。
+
+示例（打开浏览器插件，其余不变）：
+
+```yaml
+v1:
+  baseline:
+    builtin_plugins:
+      browser-sandbox: true
+```
+
+与这一段一起生效、但写在别处的两条启动检查：
+
+- `durable_execution`、`task_triggers`、`task_activity` 任一 `enabled: true` 而 `tenant_ids` 为空时拒绝启动，错误里写出是哪个字段（如 `durable_execution.tenant_ids`）。以前空名单表示「全部租户」，第一版不再这样；要开就列出租户。
+- 进程级插件的卸载与重新挂载（`POST /v1/plugins/{id}/unmount`、`/mount`）只给平台管理员（根凭据），留痕记在作用域 `_platform` 下。
+
+> 生产装配（`server/bootstrap.py`）把 `v1.baseline` 传给平台的那一行由协调者加（L14 设计稿第 8 节请求 3）；在那之前生产按上表默认值运行，配置里写的这一段不生效。
 
 ## 初次部署
 
@@ -876,7 +903,7 @@ grant_revoked须重新明确确认；misfire_window_expired是错过记录；sam
 
 验收工具为scripts/acceptance/r2_durable.py（显式credentials/evidence/mode）及r2_effect_server.py（明确私网/回环监听、SQLite持久合成计数）。每次运行使用新证据目录；production模式仍只允许独立r2-acceptance-租户。凭据私有保存，原始模型产物与业务评估分开；关闭测试定义、提醒、用户、key和登录，遵守末位管理员保护，保留证据。
 
-R2配置中的`task_activity.enabled`控制工作动态通知，默认false；`task_activity.tenant_ids`、`task_triggers.tenant_ids`与`durable_execution.tenant_ids`分别限制灰度租户。非空名单须同时满足相关开关的范围，员工请求不能修改名单；空名单仅在管理员显式enabled=true时全量生效。
+R2配置中的`task_activity.enabled`控制工作动态通知，默认false；`task_activity.tenant_ids`、`task_triggers.tenant_ids`与`durable_execution.tenant_ids`分别限制灰度租户。非空名单须同时满足相关开关的范围，员工请求不能修改名单；**`enabled=true`而名单为空时平台拒绝启动**，错误里写出是哪一个字段（如`durable_execution.tenant_ids`）；第一版不再把空名单当作全部租户。
 
 `durable_execution.max_task_tokens`为管理员配置的单项任务累计上限，默认150000，允许1–300000；即使调大也仍同时受员工已确认的grant总额与租户额度限制。请求须在发送前覆盖完整保守上界，不能只按历史平均用量放行。额度不足保存blocked/block_budget，原生查询与取消可用；确认卡展示单项和累计两个限制。
 
@@ -977,9 +1004,29 @@ call_context:
 
 租户私钥每次签发从保险库读取，轮换时接收方先配置新kid公钥再切换签发配置，保留旧公钥至在途短令牌过期。服务签名最长60秒，接收方允许5秒时钟差；运维须保证时钟同步。请求签名绑定实际HTTP报文，工具审批通过后才签发，不可作为财务业务批准。无真实员工会话或不在origin/audience许可表内的调用拒绝，不回退为任意身份。独立财务实例配置见[财务F0指南](finance-f0.md)，轻量报销与人工网关见[财务F1指南](finance-f1.md)。
 
+## 内核蓝绿切流要人工批准（L0）
+
+`warden/` 是 L0 监护根。平台与内核的切流（`python -m warden.l3_blue_green_release promote`，以及 `L0Supervisor.promote_with_watchdog` 与 `evolve_kernel_from_worktree`）都要一份**与候选版本对得上的人工批准**：候选摘要是平台提交、内核提交、迁移号三者的 SHA-256，批准里的摘要必须与之相同，账本节点记下批准人（`approved_by`）。没有批准、摘要对不上、或者没有配置门禁（`gate_runner`）时一律拒绝，账本不变。回退（`rollback`）回到已验证过的节点，不要批准。
+
+命令行切流必须写 `--approved-by`，并在终端里输入候选摘要的前 8 位确认；没有跳过确认的参数。2026-11-30 在 L14 工作树里实际跑的一次（确认码故意输错）：
+
+```text
+$ echo 00000000 | python -m warden.l3_blue_green_release --ledger $TMPDIR/l3demo.json promote --migration 40 --approved-by ops-alice
+候选版本：平台 c63bc36334b4，内核 c63bc36334b4，迁移 40
+候选摘要：a0d8c0e68320fe8086448954b0aa709d58b447221658ff997a718085d0d62d41
+ops-alice，请输入候选摘要前 8 位确认切流：确认码不符，未切流
+$ echo $?
+2
+
+$ python -m warden.l3_blue_green_release --ledger $TMPDIR/l3demo.json promote --migration 40
+python -m warden.l3_blue_green_release promote: error: the following arguments are required: --approved-by
+```
+
+（那个工作树没有初始化 `external/taifeng` 子模块，所以内核提交读到的是平台自己的提交；正式切流前先 `git submodule update --init`。）批准只绑定候选摘要、不看时间：同一个候选在回退之后再切一次，要重新走一遍确认。
+
 ## 能力市场配置（匠人市场 + 通用技能市场）
 
-`marketplace` 默认为空（`catalog_dirs: []`）。配置一个或多个包含 `xuanpu.yaml` 包目录或 `.zip` 归档的目录后，控制台「能力市场」页即可自动区分展示**匠人市场**与 **Skill 市场**，并支持租户管理员按依赖拓扑一键安装。
+第一版里能力市场默认关：先在 `v1.baseline.marketplace_enabled` 打开（见[第一版配置](#v1baseline)），否则 `/v1/marketplace/**` 一律 404。`marketplace` 默认为空（`catalog_dirs: []`）。配置一个或多个包含 `xuanpu.yaml` 包目录或 `.zip` 归档的目录后，控制台「能力市场」页即可自动区分展示**匠人市场**与 **Skill 市场**，并支持租户管理员按依赖拓扑一键安装。
 
 | 配置项 | 含义 |
 | --- | --- |

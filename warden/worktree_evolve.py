@@ -2,6 +2,7 @@
 
 - L3 内核自进化永不原地修改正在运行的主仓库，始终经 ``git worktree add`` 在独立隔离工作树中构造与验证；
 - 采集工作树相对基线的真实变更文件与新增 SQL 迁移，交由 ``L0Supervisor`` 执行防自篡改检查与 Expand-and-Contract 检查；
+- 切流必须带与候选版本对得上的人工批准（``HumanApproval``），并且配置了门禁，原样交给 ``L0Supervisor`` 核对；
 - 蓝绿切流与自动熔断回滚同步原子更新反向代理上游配置（``active_upstream.conf``），确保流量指向与账本一致。
 """
 
@@ -17,6 +18,7 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from warden.approval import HumanApproval
     from warden.supervisor import L0PromotionOutcome, L0Supervisor
 
 
@@ -106,6 +108,7 @@ def evolve_kernel_from_worktree(
     kernel_commit: str,
     migration_version: int,
     upstream_path: Path,
+    approval: HumanApproval | None,
     endpoints: SlotEndpoints | None = None,
     base_ref: str = "HEAD",
     gate_runner: Callable[[], list[str]] | None = None,
@@ -114,7 +117,7 @@ def evolve_kernel_from_worktree(
     health_probe: Callable[[str], bool] | None = None,
     reload_proxy: Callable[[Path], None] | None = None,
 ) -> L0PromotionOutcome:
-    """端到端 L3 内核自进化闭环：采集 Worktree 变更 → L0 门禁与观察窗切流 → 原子同步反代上游（异常自动回切）。"""
+    """端到端 L3 内核自进化闭环：采集 Worktree 变更 → 人工批准与 L0 门禁、观察窗切流 → 原子同步反代上游（异常自动回切）。"""
     ep = endpoints or SlotEndpoints()
     changed, migrations = collect_worktree_changes(worktree_dir, base_ref=base_ref)
     outcome = supervisor.promote_with_watchdog(
@@ -122,6 +125,7 @@ def evolve_kernel_from_worktree(
         kernel_commit=kernel_commit,
         migration_version=migration_version,
         changed_files=changed,
+        approval=approval,
         candidate_migrations=migrations,
         gate_runner=gate_runner,
         shadow_health_url=shadow_health_url,

@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 
 from server.api.app import create_app
+from server.kernel.config_sections.baseline import BaselineSection
 from server.kernel.plugins.marketplace import MarketplaceConfig, MarketplaceService
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
@@ -20,6 +21,8 @@ async def test_marketplace_lists_artisans_and_skill_libraries_with_filters(world
     p.marketplace = MarketplaceService(
         p.packages, p.vault, config=MarketplaceConfig(catalog_dirs=(CATALOG, EXAMPLES))
     )
+    # 市场第一版默认关，路由工厂构造时读开关，所以在 create_app 之前打开
+    p.baseline = BaselineSection(marketplace_enabled=True)
     app = create_app(p)
     headers = {"Authorization": f"Bearer {world.admin_key}", "Accept-Language": "zh-CN"}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://x") as http:
@@ -67,6 +70,8 @@ async def test_marketplace_install_resolves_skill_library_dependency_and_reports
     p.marketplace = MarketplaceService(
         p.packages, p.vault, config=MarketplaceConfig(catalog_dirs=(CATALOG,))
     )
+    # 市场第一版默认关，路由工厂构造时读开关，所以在 create_app 之前打开
+    p.baseline = BaselineSection(marketplace_enabled=True)
     app = create_app(p)
     admin_headers = {"Authorization": f"Bearer {world.admin_key}", "Accept-Language": "zh-CN"}
     member_headers = {"Authorization": f"Bearer {world.member_key}", "Accept-Language": "zh-CN"}
