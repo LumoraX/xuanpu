@@ -12,13 +12,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, time
-from typing import TYPE_CHECKING, Literal, Protocol
+from datetime import time
+from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo
 
 from ulid import ULID
 
 from server.kernel.notify.ports import Notification, NotifyOutcome, NotifySettings
+from tests.fakes.clock import SystemClock
 from tests.fakes.owner import FakeOwnerProfiles
 
 if TYPE_CHECKING:
@@ -26,30 +27,13 @@ if TYPE_CHECKING:
 
     from server.kernel.owner.ports import OwnerProfiles
     from server.kernel.scope import Scope
+    from tests.fakes.clock import Clock
 
 DEFAULT_SETTINGS = NotifySettings(time(8), time(22), time(8), 3)
 """产品目标里的默认：8 点晨报，22 点到 8 点静默，每天 3 条主动提醒。"""
 
 OWNER_COMMISSIONED = frozenset({"result", "decision", "follow_up", "reminder"})
 """带了 ``ref`` 才算主人交代过的 kind：回报、等主人定的事、跟进、主人设的提醒。"""
-
-
-class Clock(Protocol):
-    """能报当前时间的时钟（``FakeClock`` 或 ``SystemClock``）。"""
-
-    @property
-    def now(self) -> datetime:
-        """当前时间（带时区）。"""
-        ...
-
-
-class SystemClock:
-    """真实时钟：没注入 ``FakeClock`` 时用。"""
-
-    @property
-    def now(self) -> datetime:
-        """当前 UTC 时间。"""
-        return datetime.now(UTC)
 
 
 def counts_toward_limit(notification: Notification) -> bool:
