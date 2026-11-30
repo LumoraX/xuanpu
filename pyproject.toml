@@ -121,6 +121,7 @@ markers = [
     "sandbox: 需要能用的本机进程沙盒（macOS sandbox-exec / Linux bwrap）；沙盒套沙盒的环境里会跳过",
     "external_repo: 依赖仓外目录（如 ../lumorax-catalog）；目录不存在时跳过",
     "finance: 财务测试，默认不跑，CI 里单独跑",
+    "real_model: 调真实模型（要私有密钥与配置）；没给配置时由用例自己跳过并写明原因",
 ]
 
 [tool.mypy]

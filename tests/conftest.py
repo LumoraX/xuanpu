@@ -74,7 +74,7 @@ def pytest_configure(config: pytest.Config) -> None:
 def _auto_mark_postgres(item: pytest.Item) -> None:
     """给用到 Postgres 的用例补 ``postgres`` 标记。
 
-    ``postgres_dsn`` 夹具在 tests/server/conftest.py 里，不便改动，所以在这里按夹具名识别：
+    ``postgres_dsn`` 夹具在 tests/support/postgres.py 里（各目录的 conftest 引入，夹具名不变），这里按夹具名识别：
     直接依赖它的用例，以及参数化夹具（``store``、``identity_stores``）里取值为 ``postgres`` 的那一支
     （这些分支用 ``request.getfixturevalue`` 懒取，不会出现在 ``fixturenames`` 里）。
     """

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from server.kernel.storage.memory import MemoryStorage
 from server.kernel.storage.sqlite import SqliteStorage
 from tests.contracts.scheduler_suite import SchedulerContract
@@ -43,8 +45,13 @@ class TestFakeSchedulerSqlite(_FakeSchedulerMixin, SchedulerContract):
         await storage.close()  # type: ignore[attr-defined]
 
 
+@pytest.mark.postgres
 class TestFakeSchedulerPostgres(_FakeSchedulerMixin, SchedulerContract):
-    """Postgres 存储上的假定时器（没有数据库时跳过）。"""
+    """Postgres 存储上的假定时器（没有数据库时跳过）。
+
+    ``postgres_dsn`` 在 ``make_storage`` 里懒取，不在 ``fixturenames`` 里，根 conftest 认不出来，
+    所以这里显式标 ``postgres``：没有数据库时按 ``[postgres]`` 跳过，CI 外部服务任务也能选中它。
+    """
 
     env: PgEnv | None = None
 

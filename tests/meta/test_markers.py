@@ -22,7 +22,7 @@ from tests.probes import (
 def test_markers_registered(pytestconfig: pytest.Config) -> None:
     """所有外部服务标记都在 pyproject 里注册过（避免拼错的标记悄悄失效）。"""
     registered = {m.split(":")[0] for m in pytestconfig.getini("markers")}
-    assert {"postgres", "docker", "local_port", "network", "sandbox", "external_repo", "finance"} <= registered
+    assert {"postgres", "docker", "local_port", "network", "sandbox", "external_repo", "finance", "real_model"} <= registered
 
 
 def test_local_port_probe_is_fast() -> None:
