@@ -58,7 +58,8 @@ class ModelRequest:
         tools: 可用工具的描述。
         web_search: 用模型自带的联网搜索。
         max_output_tokens: 输出上限。
-        input_labels: 用到的数据的标签，原样进 ``GateRequest``；secret 的数据不发给模型。
+        input_labels: 用到的数据的标签，原样进 ``GateRequest``；有 ``sensitivity="secret"`` 的，
+            网关抛 ``SecretInputRefused``，什么都不发。
     """
 
     tier: Literal["fast", "balanced", "deep"]
@@ -196,6 +197,22 @@ class WebSearchUnsupported(ModelError):  # noqa: N818 —— 名字由规范定
 
     code = "web_search_unsupported"
     status = 409
+
+
+class SecretInputRefused(ModelError):  # noqa: N818 —— 与规范里其余错误同一套命名
+    """请求的 ``input_labels`` 里有 ``sensitivity="secret"``：secret 的数据不发给模型。
+
+    网关在过闸、调用之前就拒绝，什么都不发出去，也不记用量。
+    """
+
+    code = "model_secret_input_refused"
+    status = 403
+
+
+def refuse_secret_inputs(request: ModelRequest) -> None:
+    """``input_labels`` 里有 secret 就抛 ``SecretInputRefused``；各网关实现在调用前都先调它。"""
+    if any(label.sensitivity == "secret" for label in request.input_labels):
+        raise SecretInputRefused("这次调用用到了标为 secret 的数据，不能发给模型")
 
 
 class BudgetExceeded(ModelError):  # noqa: N818 —— 名字由规范定

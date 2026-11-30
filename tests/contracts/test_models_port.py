@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import typing
+from dataclasses import replace
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -11,44 +13,45 @@ from server.kernel.models.ports import (
     BudgetExceeded,
     ModelError,
     ModelKeyRejected,
-    ModelNotConfigured,
     ModelProviderUnavailable,
     ModelRequest,
-    ProviderInfo,
     UsagePurpose,
-    WebSearchUnsupported,
 )
-from tests.fakes.models import UNCONFIGURED, FakeBudget, FakeMeter, ScriptedModel, reply
+from tests.contracts.models_suite import ModelGatewayContract, UsageBudgetContract
+from tests.fakes.models import (
+    CONFIGURED,
+    UNCONFIGURED,
+    FakeBudget,
+    FakeMeter,
+    ScriptedModel,
+    reply,
+)
 from tests.fakes.scope import scope_for
+
+if TYPE_CHECKING:
+    from server.kernel.models.ports import BudgetState, ModelGateway, UsageBudget
 
 A = scope_for("own_a")
 ASK = ModelRequest(tier="fast", messages=[{"role": "user", "content": "你好"}])
 
 
-@pytest.mark.parametrize(("state", "stopped"), [
-    ("normal", set()),
-    ("near_cap", {UsagePurpose.PROACTIVE, UsagePurpose.VERIFICATION}),
-    ("over_cap", {UsagePurpose.PROACTIVE, UsagePurpose.VERIFICATION}),
-])
-async def test_budget_admit_by_purpose(state: typing.Any, stopped: set[UsagePurpose]) -> None:
-    """快到上限起只停主动工作与查证；主人交代的事、匠人、引导永远放行。"""
-    budget = FakeBudget(state)
-    assert await budget.state(A) == state
-    for purpose in UsagePurpose:
-        verdict = await budget.admit(A, purpose)
-        assert verdict.allowed is (purpose not in stopped), purpose
-        assert verdict.state == state
-        assert verdict.reason
+class TestFakeBudget(UsageBudgetContract):
+    """``FakeBudget`` 过预算契约。"""
+
+    async def make_budget(self, state: BudgetState) -> UsageBudget:
+        """直接设状态。"""
+        return FakeBudget(state)
 
 
-async def test_provider_unconfigured_does_not_raise() -> None:
-    """没配密钥：``provider()`` 照常返回 ``configured=False``；``complete`` 才抛 ``ModelNotConfigured``。"""
-    model = ScriptedModel([reply("不会到这")], provider_info=UNCONFIGURED)
-    info = await model.provider(A)
-    assert info.configured is False
-    assert info.key_hint is None
-    with pytest.raises(ModelNotConfigured):
-        await model.complete(A, ASK, purpose=UsagePurpose.OWNER_TASK)
+class TestScriptedModel(ModelGatewayContract):
+    """``ScriptedModel`` 过网关契约（脚本留空：这些用例都不该走到服务商）。"""
+
+    def make_gateway(self, budget: UsageBudget, *, configured: bool = True,
+                     web_search: bool = True) -> ModelGateway:
+        """按开关拼服务商信息。"""
+        info = UNCONFIGURED if not configured else replace(CONFIGURED,
+                                                           supports_web_search=web_search)
+        return ScriptedModel(budget=budget, provider_info=info)
 
 
 async def test_scripted_model_replays_and_records() -> None:
@@ -76,19 +79,13 @@ async def test_scripted_model_raises_scripted_errors() -> None:
         await model.complete(A, ASK, purpose=UsagePurpose.OWNER_TASK)
 
 
-async def test_scripted_model_checks_budget_and_web_search() -> None:
-    """预算不放行抛 ``BudgetExceeded(state)``；要联网搜索而服务商不支持抛 ``WebSearchUnsupported``。"""
+async def test_scripted_model_near_cap_still_serves_owner_task() -> None:
+    """快到上限：主动工作被拒，主人交代的事照常回答。"""
     model = ScriptedModel([reply("好")], budget=FakeBudget("near_cap"))
-    with pytest.raises(BudgetExceeded) as caught:
+    with pytest.raises(BudgetExceeded):
         await model.complete(A, ASK, purpose=UsagePurpose.PROACTIVE)
-    assert caught.value.state == "near_cap"
     assert (await model.complete(A, ASK, purpose=UsagePurpose.OWNER_TASK)).text == "好"
-    no_search = ScriptedModel([reply("好")], provider_info=ProviderInfo(
-        configured=True, provider="p", display_name="P", models={"fast": "m"},
-        supports_web_search=False, key_hint="sk-…1234", base_url_host="api.example.com"))
-    with pytest.raises(WebSearchUnsupported):
-        await no_search.complete(A, ModelRequest(tier="fast", messages=[], web_search=True),
-                                 purpose=UsagePurpose.OWNER_TASK)
+    assert [c.purpose for c in model.calls] == [UsagePurpose.OWNER_TASK]
 
 
 async def test_fake_meter_records_search() -> None:

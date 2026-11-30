@@ -16,6 +16,7 @@ from server.kernel.models.ports import (
     Usage,
     UsagePurpose,
     WebSearchUnsupported,
+    refuse_secret_inputs,
 )
 
 if TYPE_CHECKING:
@@ -87,7 +88,8 @@ if TYPE_CHECKING:
 class ScriptedModel:
     """按脚本回放的模型网关：每次 ``complete`` 取脚本里的下一步。
 
-    一步可以是回答、要抛的异常，或按请求算回答的函数。给了 ``budget`` 就先问它，不放行抛
+    一步可以是回答、要抛的异常，或按请求算回答的函数。``input_labels`` 里有 secret 的最先拒绝
+    （``SecretInputRefused``，不问预算、不记调用）。给了 ``budget`` 就先问它，不放行抛
     ``BudgetExceeded``；没配服务商抛 ``ModelNotConfigured``；要联网搜索而服务商不支持抛
     ``WebSearchUnsupported``。脚本用完再调抛 ``AssertionError``（测试写少了）。
     """
@@ -104,6 +106,7 @@ class ScriptedModel:
     async def complete(self, scope: Scope, request: ModelRequest, *, purpose: UsagePurpose,
                        commission_id: str | None = None) -> ModelResponse:
         """按脚本回答一次。"""
+        refuse_secret_inputs(request)
         if not self.info.configured:
             raise ModelNotConfigured("还没配模型密钥")
         if request.web_search and not self.info.supports_web_search:
