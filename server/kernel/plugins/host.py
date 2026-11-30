@@ -4,7 +4,9 @@
   动态 HTTP 路由处理器、管家扩展工具、事件监听器、后台协程任务与清理回调；
 - ``unmount(plugin_id)`` 保证：停止接新请求 → 取消并等待插件专属后台任务 →
   注销全部路由/工具/事件监听器 → 执行清理回调，绝不残留僵尸引用；
-- ``hot_swap(new_plugin)`` 实现零重启升级，新版本挂载失败自动回滚保留旧版本。
+- ``hot_swap(new_plugin)`` 实现零重启升级，新版本挂载失败自动回滚保留旧版本；
+- ``remount(plugin_id)`` 把卸掉的插件不重启挂回。宿主是进程级的，对所有租户生效，所以
+  对外的挂卸接口只给平台管理员，留痕记在 ``PLATFORM_AUDIT_SCOPE`` 下。
 """
 
 from __future__ import annotations
@@ -44,6 +46,10 @@ else:
     CleanupCallback = Any
 
 logger = logging.getLogger(__name__)
+
+# 进程级操作（插件挂卸）的留痕作用域。真实租户标识必须小写字母开头（``validate_tenant_id``），
+# 下划线开头的这个值不会与任何租户相撞。
+PLATFORM_AUDIT_SCOPE = "_platform"
 
 
 @dataclass(frozen=True)
@@ -208,27 +214,62 @@ class PluginHost:
         self._entries[pid] = _MountedEntry(plugin=plugin)
 
     async def mount(self, plugin_id: str) -> PluginRecord:
-        """挂载指定已登记插件；失败时自动回滚清理半挂载资源。"""
+        """挂载指定已登记插件；已挂载的原样返回；失败时自动回滚清理半挂载资源。"""
         async with self._lock:
-            entry = self._entries.get(plugin_id)
-            if entry is None:
-                raise NotFoundError(f"插件不存在：{plugin_id}")
+            entry = self._entry(plugin_id)
             if entry.state == "mounted":
                 return self._record_of(entry)
-            ctx = PluginContext(self, entry.plugin.manifest, self.collections)
-            try:
-                await entry.plugin.mount(ctx)
-            except Exception as exc:
-                await ctx._teardown(drain_timeout=5.0)
-                entry.state = "failed"
-                entry.last_error = str(exc)
-                logger.exception("挂载后端插件 %s 失败", plugin_id)
-                raise
-            entry.ctx = ctx
-            entry.state = "mounted"
-            entry.last_error = None
-            entry.mounted_at = datetime.fromtimestamp(self._now(), UTC)
-            return self._record_of(entry)
+            return await self._mount_entry(plugin_id, entry)
+
+    async def remount(self, plugin_id: str) -> PluginRecord:
+        """把卸掉的插件不重启挂回。
+
+        ``mounted`` 原样返回（不会重复挂第二份路由）；``unmounted`` 重新挂载；其他状态
+        （``registered`` 等启动挂载、``failed`` 要先查原因、``draining`` 正在卸）不归这个入口管。
+
+        Raises:
+            NotFoundError: 插件不存在。
+            ConflictError: 插件不在 ``mounted`` 或 ``unmounted`` 状态。
+        """
+        async with self._lock:
+            entry = self._entry(plugin_id)
+            if entry.state == "mounted":
+                return self._record_of(entry)
+            if entry.state != "unmounted":
+                raise ConflictError(f"插件 {plugin_id!r} 处于 {entry.state} 状态，只能挂回已卸载的插件")
+            return await self._mount_entry(plugin_id, entry)
+
+    def record(self, plugin_id: str) -> PluginRecord:
+        """返回单个插件的运行态快照。
+
+        Raises:
+            NotFoundError: 插件不存在。
+        """
+        return self._record_of(self._entry(plugin_id))
+
+    def _entry(self, plugin_id: str) -> _MountedEntry:
+        """取已登记插件的运行槽；不存在抛 ``NotFoundError``。"""
+        entry = self._entries.get(plugin_id)
+        if entry is None:
+            raise NotFoundError(f"插件不存在：{plugin_id}")
+        return entry
+
+    async def _mount_entry(self, plugin_id: str, entry: _MountedEntry) -> PluginRecord:
+        """在已持锁的前提下挂载一个运行槽；失败回收半挂载资源、记 ``failed`` 后原样上抛。"""
+        ctx = PluginContext(self, entry.plugin.manifest, self.collections)
+        try:
+            await entry.plugin.mount(ctx)
+        except Exception as exc:
+            await ctx._teardown(drain_timeout=5.0)
+            entry.state = "failed"
+            entry.last_error = str(exc)
+            logger.exception("挂载后端插件 %s 失败", plugin_id)
+            raise
+        entry.ctx = ctx
+        entry.state = "mounted"
+        entry.last_error = None
+        entry.mounted_at = datetime.fromtimestamp(self._now(), UTC)
+        return self._record_of(entry)
 
     async def mount_all(self) -> list[PluginRecord]:
         """按登记顺序挂载全部处于 registered 状态的后端插件。"""
@@ -242,9 +283,7 @@ class PluginHost:
     async def unmount(self, plugin_id: str, *, drain_timeout: float = 15.0) -> PluginRecord:
         """干净卸载指定插件：排空任务、注销全部路由/工具/监听器并释放私有资源。"""
         async with self._lock:
-            entry = self._entries.get(plugin_id)
-            if entry is None:
-                raise NotFoundError(f"插件不存在：{plugin_id}")
+            entry = self._entry(plugin_id)
             if entry.state != "mounted":
                 entry.state = "unmounted"
                 return self._record_of(entry)
