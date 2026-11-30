@@ -8,9 +8,9 @@ from typing import Any
 
 import pytest
 
-from server.core.config import ConfigError, parse_config
-from server.domains.identity.config import IdentityConfig, normalize_origin
-from server.domains.identity.service import IdentitySettings
+from server.kernel.config import ConfigError, parse_config
+from server.kernel.owner.identity.config import IdentityConfig, normalize_origin
+from server.kernel.owner.identity.service import IdentitySettings
 
 _BASE: dict[str, Any] = {
     "data_dir": "/var/lib/xuanpu",

@@ -12,9 +12,9 @@ from zoneinfo import ZoneInfo
 import pytest
 from dotenv import dotenv_values
 
-from server.domains.work_tasks.decisions import ToolApprovalDecision
-from server.domains.work_tasks.models import CapabilityTaskInput, WorkTaskInput
-from server.engine.runtime.models import (
+from server.contexts.workshop.work_tasks.decisions import ToolApprovalDecision
+from server.contexts.workshop.work_tasks.models import CapabilityTaskInput, WorkTaskInput
+from server.kernel.models.routing import (
     GatewayConfig,
     GatewayModelClientFactory,
     ModelProfile,

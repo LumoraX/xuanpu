@@ -8,10 +8,10 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析路由标注
-from server.core.controlplane.models import AuditQuery
+from server.kernel.storage.controlplane.models import AuditQuery
 
 if TYPE_CHECKING:
-    from server.core.controlplane.models import AuditRecord
+    from server.kernel.storage.controlplane.models import AuditRecord
     from server.platform import Platform
 
 _FIELDS = {

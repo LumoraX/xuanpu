@@ -7,10 +7,10 @@ from datetime import UTC, datetime
 
 import taifeng
 
-from server.engine.tracing.collector import TraceCollector
-from server.engine.tracing.config import ExecutionTraceConfig
-from server.engine.tracing.events import drafts
-from server.engine.tracing.memory import MemorySpanStore
+from server.kernel.telemetry.tracing.collector import TraceCollector
+from server.kernel.telemetry.tracing.config import ExecutionTraceConfig
+from server.kernel.telemetry.tracing.events import drafts
+from server.kernel.telemetry.tracing.memory import MemorySpanStore
 
 from .helpers import ALICE
 

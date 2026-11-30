@@ -199,7 +199,7 @@ def test_scenario_contract_records_source():
     'tests/finance/fixtures/reference-pack'])
 def test_model_query_argument_distinguishes_category_from_literal(package: str):
     """实际模型参数schema必须给出筛选范围，服务字面和null语义保持。"""
-    from server.engine.runtime.http_api import build_request
+    from server.kernel.connectors.http_api import build_request
     from spec import parse_openapi
 
     api = parse_openapi((ROOT / package / 'apis/finance.yaml').read_text())

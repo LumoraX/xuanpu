@@ -7,15 +7,15 @@ from fastapi import APIRouter, Request
 from pydantic import JsonValue  # noqa: TC002 —— FastAPI响应模型
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI依赖
-from server.core.errors import InvalidRequestError
-from server.domains.approvals import policies
-from server.domains.approvals.decisions import decide
-from server.domains.approvals.schemas import (  # noqa: TC001 —— FastAPI请求模型
+from server.contexts.organization.approvals import policies
+from server.contexts.organization.approvals.decisions import decide
+from server.contexts.organization.approvals.schemas import (  # noqa: TC001 —— FastAPI请求模型
     ApprovalDecisionInput,
     ChangePolicy,
     PolicyInput,
     SubmitApproval,
 )
+from server.kernel.errors import InvalidRequestError
 
 if TYPE_CHECKING:
     from server.platform import Platform

@@ -11,14 +11,14 @@ import pytest
 
 from server.api.app import create_app
 from server.api.auth import caller
-from server.core.errors import ConflictError, NotFoundError
-from server.core.plugins.models import BackendPluginManifest, PluginHealth
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
+from server.kernel.errors import ConflictError, NotFoundError
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
+from server.kernel.plugins.models import BackendPluginManifest, PluginHealth
 from spec import scan_ui_asset_security
 
 if TYPE_CHECKING:
-    from server.core.plugins.host import PluginContext
+    from server.kernel.plugins.host import PluginContext
 
 
 async def _employee_client(world: Any) -> tuple[httpx.AsyncClient, Principal]:

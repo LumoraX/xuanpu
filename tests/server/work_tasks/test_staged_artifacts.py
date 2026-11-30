@@ -5,10 +5,13 @@ import hashlib
 
 import pytest
 
-from server.core.errors import ConflictError
-from server.domains.work_tasks.artifact_staging import ArtifactStaging
-from server.domains.work_tasks.execution_context import ExecutionBinding, current_execution
-from server.domains.work_tasks.models import ArtifactIntent
+from server.contexts.workshop.work_tasks.artifact_staging import ArtifactStaging
+from server.contexts.workshop.work_tasks.execution_context import (
+    ExecutionBinding,
+    current_execution,
+)
+from server.contexts.workshop.work_tasks.models import ArtifactIntent
+from server.kernel.errors import ConflictError
 
 from .test_execution_store import prepared
 

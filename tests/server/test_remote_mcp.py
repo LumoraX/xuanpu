@@ -20,17 +20,17 @@ import taifeng
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from server.core.controlplane import AuditQuery
-from server.core.errors import RuntimeUnavailableError, SecretMissingError
-from server.engine.runtime.connector_process import KernelMcpLogGuard
-from server.engine.runtime.remote_mcp import RemoteRun, VaultAuthTransport
+from server.kernel.connectors.connector_process import KernelMcpLogGuard
+from server.kernel.connectors.remote_mcp import RemoteRun, VaultAuthTransport
+from server.kernel.errors import RuntimeUnavailableError, SecretMissingError
+from server.kernel.storage.controlplane import AuditQuery
 from spec import pack_package
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from pathlib import Path
 
-    from server.engine.runtime import TenantRuntime
+    from server.kernel.runtime import TenantRuntime
 
 TOKEN = "tok-123"
 SESSION = "sess-1"

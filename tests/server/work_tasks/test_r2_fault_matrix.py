@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from server.domains.work_tasks.activity import ActivityConfig
+from server.contexts.workshop.work_tasks.activity import ActivityConfig
 
 from .test_phase_recovery import TABLE_STEPS
 

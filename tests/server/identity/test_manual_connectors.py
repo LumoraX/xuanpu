@@ -11,7 +11,7 @@ import yaml
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from server.core.config import CallContextConfig
+from server.kernel.config import CallContextConfig
 from spec import pack_package, request_fingerprint
 
 PATH = '/v1/integration-actions/support-desk/finance/change'
@@ -19,8 +19,8 @@ PATH = '/v1/integration-actions/support-desk/finance/change'
 
 async def prepare(ident: Any, *, tools: bool = True) -> tuple[Any, list[Any]]:
     """安装真实业务包，用受控传输观察实际报文。"""
-    from server.engine.manual_connectors import ManualConnectorService
-    from server.engine.runtime.call_context import HumanContextSigner
+    from server.kernel.connectors.manual import ManualConnectorService
+    from server.kernel.gate.call_context import HumanContextSigner
 
     platform = ident.world.platform
     key = Ed25519PrivateKey.generate()
@@ -151,7 +151,7 @@ async def test_manual_read_needs_no_confirmation(identity_world: Any) -> None:
 @pytest.mark.parametrize('mode', ['missing-secret', 'wrong-audience', 'disabled-user', 'other-tenant'])
 async def test_manual_current_trust_required(identity_world: Any, mode: str) -> None:
     """当前有效员工、同租户安装、服务密钥和操作员目标受众许可缺一不可。"""
-    from server.domains.identity import UserRecord
+    from server.kernel.owner.identity import UserRecord
     from server.platform import ROOT_PRINCIPAL
 
     async with identity_world() as ident:

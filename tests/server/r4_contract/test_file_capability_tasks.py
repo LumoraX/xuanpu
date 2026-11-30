@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import pytest
 
-from server.core.errors import InvalidRequestError
-from server.core.tenancy import Principal
-from server.domains.work_tasks.models import InputSnapshot
+from server.contexts.workshop.work_tasks.models import InputSnapshot
+from server.kernel.errors import InvalidRequestError
+from server.kernel.owner.tenancy import Principal
 
 from .test_capability_entrypoints import ENTRY, PACKAGE, _assigned
 
@@ -69,7 +69,7 @@ async def test_summary_receipt_only_from_the_registered_entry_script(entry, skil
 
     import taifeng
 
-    from server.domains.work_tasks.runner import TaskRunner
+    from server.contexts.workshop.work_tasks.runner import TaskRunner
 
     saved: list[dict] = []
 

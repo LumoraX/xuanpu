@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from server.core.errors import NotFoundError
-from server.domains.work_tasks.service import WorkTaskService
+from server.contexts.workshop.work_tasks.service import WorkTaskService
+from server.kernel.errors import NotFoundError
 
 from .test_execution_store import prepared
 
@@ -41,7 +41,7 @@ async def test_owner_view_cannot_use_another_users_record(task_env):
 
 async def test_real_tool_pending_id_survives_safe_serialization(task_env):
     """真实批准协议用request_id，隐私白名单不能删掉员工决定所需身份。"""
-    from server.domains.work_tasks.views import serialize
+    from server.contexts.workshop.work_tasks.views import serialize
     task=task_env.record.model_copy(update={'status':'waiting_user','pending':({'request_id':'approval-1',
         'detail':{'scope':'tool_use','target':'private-tool','args':{'secret':'do-not-export'}}},)})
     result=serialize(task,None,[],set())

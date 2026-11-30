@@ -10,11 +10,8 @@ import pytest
 
 from server.api.app import create_app
 from server.api.auth import caller
-from server.core.errors import InvalidRequestError
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
-from server.engine.forge.content_tools import ForgeContentEditor
-from server.engine.forge.control_tools import (
+from server.contexts.evolution.forge.content_tools import ForgeContentEditor
+from server.contexts.evolution.forge.control_tools import (
     forge_add_entry,
     forge_bump_version,
     forge_remove_entry,
@@ -22,8 +19,11 @@ from server.engine.forge.control_tools import (
     forge_set_policy,
     forge_upsert_eval,
 )
-from server.engine.forge.models import FORGE_VERSION, ReleaseNode
-from server.engine.forge.service import verify_bidirectional_compatibility
+from server.contexts.evolution.forge.models import FORGE_VERSION, ReleaseNode
+from server.contexts.evolution.forge.service import verify_bidirectional_compatibility
+from server.kernel.errors import InvalidRequestError
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
 from spec import MANIFEST_FILENAME, PackageManifest, dump_manifest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]

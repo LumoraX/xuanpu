@@ -39,7 +39,7 @@ async def test_native_actions_are_role_and_feature_bound(shared_http, shared_id,
     assert {'edit', 'publish_material', 'manage_members', 'transfer_owner'} <= set(owner['allowed_actions'])
     assert 'edit' not in viewer['allowed_actions'] and 'publish_material' not in viewer['allowed_actions']
     assert (await shared_http['tenant_admin'].get(path)).status_code == 404
-    from server.domains.shared_matters.models import SharedMatterConfig
+    from server.contexts.organization.shared_matters.models import SharedMatterConfig
     r3_world.platform.shared_matters.config = SharedMatterConfig()
     closed = (await shared_http['alice'].get(path)).json()
     assert 'start_context' not in closed['allowed_actions'] and 'publish_material' not in closed['allowed_actions']

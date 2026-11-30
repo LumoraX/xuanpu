@@ -7,12 +7,12 @@ from fastapi import APIRouter, Query, Request
 from pydantic import JsonValue, ValidationError  # noqa: TC002 —— FastAPI响应模型
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI依赖
-from server.core.errors import InvalidRequestError
-from server.domains.handoffs import result_publication
-from server.domains.handoffs.schemas import (  # noqa: TC001 —— FastAPI请求模型
+from server.contexts.organization.handoffs import result_publication
+from server.contexts.organization.handoffs.schemas import (  # noqa: TC001 —— FastAPI请求模型
     ResultText,
     ResultUpload,
 )
+from server.kernel.errors import InvalidRequestError
 
 if TYPE_CHECKING:
     from server.platform import Platform

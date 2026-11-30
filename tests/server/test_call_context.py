@@ -9,18 +9,18 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from server.core.controlplane import InMemoryControlPlane
-from server.core.controlplane.models import SessionRecord
-from server.core.errors import PermissionDeniedError
-from server.core.secrets import EncryptedVault, generate_master_key
-from server.core.tenancy import Tenant
-from server.engine.runtime.events import SubmissionIndex
+from server.kernel.errors import PermissionDeniedError
+from server.kernel.owner.tenancy import Tenant
+from server.kernel.runtime.events import SubmissionIndex
+from server.kernel.secrets import EncryptedVault, generate_master_key
+from server.kernel.storage.controlplane import InMemoryControlPlane
+from server.kernel.storage.controlplane.models import SessionRecord
 
 
 async def test_signer_uses_persisted_employee_and_rotating_key() -> None:
     """独立验签、跨租户与非员工拒绝、作用域退出和密钥轮换均可验证。"""
-    from server.engine.runtime.call_context import bind_call_context
-    from server.engine.runtime.events import SessionRef
+    from server.kernel.gate.call_context import bind_call_context
+    from server.kernel.runtime.events import SessionRef
 
     env = await signing_environment()
     with bind_call_context(SessionRef('s1', 'forged-user'), 'real-call'):
@@ -51,7 +51,7 @@ async def test_signer_uses_persisted_employee_and_rotating_key() -> None:
 
 def test_request_builder_rejects_reserved_header() -> None:
     """即便绕过规范加载，直接构造 operation 也无法开放签名头。"""
-    from server.engine.runtime.http_api import build_request
+    from server.kernel.connectors.http_api import build_request
     from spec.openapi import Operation, Parameter
 
     op = Operation(
@@ -65,7 +65,7 @@ async def test_http_requires_config_but_old_connectors_work() -> None:
     """未启用上下文的旧 HTTP 调用继续工作，要求签名的新调用必须失败关闭。"""
     import httpx
 
-    from server.engine.runtime.http_api import HttpApiClient
+    from server.kernel.connectors.http_api import HttpApiClient
     from spec.openapi import Operation
 
     store = InMemoryControlPlane()
@@ -104,8 +104,8 @@ async def test_gate_binds_context_and_resets_after_call(world) -> None:
     """工具上下文仅在放行的调用内生效，结束后不得串到后续调用。"""
     import taifeng
 
-    from server.engine.runtime.connectors import ConnectorGate
-    from server.engine.runtime.gate_audit import ConnectorToolInfo
+    from server.kernel.connectors.connectors import ConnectorGate
+    from server.kernel.gate.gate_audit import ConnectorToolInfo
 
     env = await signing_environment(store=world.platform.store, vault=world.platform.vault, tenant='acme')
     index = SubmissionIndex()
@@ -125,7 +125,7 @@ async def test_gate_binds_context_and_resets_after_call(world) -> None:
 
 async def test_platform_assembles_optional_signer(world, tmp_path) -> None:
     """部署配置透传到运行时，默认平台不要求签名配置。"""
-    from server.core.config import CallContextConfig
+    from server.kernel.config import CallContextConfig
 
     config = CallContextConfig(
         issuer="p",
@@ -145,9 +145,9 @@ async def test_http_context_binds_actual_request_and_does_not_redirect() -> None
 
     import httpx
 
-    from server.engine.runtime.call_context import bind_call_context
-    from server.engine.runtime.events import SessionRef
-    from server.engine.runtime.http_api import HttpApiClient
+    from server.kernel.connectors.http_api import HttpApiClient
+    from server.kernel.gate.call_context import bind_call_context
+    from server.kernel.runtime.events import SessionRef
     from spec.call_context import request_fingerprint
     from spec.openapi import Operation, Parameter
 
@@ -184,7 +184,7 @@ async def test_http_context_binds_actual_request_and_does_not_redirect() -> None
 
 def test_request_builder_rejects_duplicate_header_aliases() -> None:
     """绕过加载器构造的头大小写别名同样拒绝，不能让 httpx 合并后改变摘要。"""
-    from server.engine.runtime.http_api import build_request
+    from server.kernel.connectors.http_api import build_request
     from spec.openapi import Operation, Parameter
 
     operation = Operation('a', 'post', '/', '', parameters=(
@@ -200,7 +200,7 @@ async def test_http_rejects_model_header_colliding_with_credential(header: str) 
     """凭据与模型输入不论大小写都不得覆盖或合并成不同的实际请求。"""
     import httpx
 
-    from server.engine.runtime.http_api import HttpApiClient
+    from server.kernel.connectors.http_api import HttpApiClient
     from spec.manifest import HttpAuth
     from spec.openapi import Operation, Parameter
 
@@ -233,9 +233,9 @@ async def test_production_config_bootstrap_signs_two_employee_http_calls(
     import httpx
 
     import server.bootstrap as bootstrap
-    from server.core.config import parse_config
-    from server.domains.identity import UserRecord
-    from server.engine.runtime.http_api import HttpApiClient
+    from server.kernel.config import parse_config
+    from server.kernel.connectors.http_api import HttpApiClient
+    from server.kernel.owner.identity import UserRecord
     from server.platform import ROOT_PRINCIPAL
     from spec import pack_package, request_fingerprint
 
@@ -304,8 +304,8 @@ async def signing_environment(*, store=None, vault=None, tenant='tenant-a'):
     """建立可复用的真实持久会话、密钥库和Ed25519签名器。"""
     from types import SimpleNamespace
 
-    from server.core.config import CallContextConfig
-    from server.engine.runtime.call_context import CallContextSigner
+    from server.kernel.config import CallContextConfig
+    from server.kernel.gate.call_context import CallContextSigner
 
     if store is None:
         store = InMemoryControlPlane()

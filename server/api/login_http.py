@@ -9,17 +9,17 @@ from typing import TYPE_CHECKING
 
 from fastapi.responses import RedirectResponse
 
-from server.domains.identity.cookies import (
+from server.kernel.owner.identity.cookies import (
     clear_login_attempt_cookie,
     set_login_attempt_cookie,
     set_login_cookie,
 )
-from server.domains.identity.login import LOGIN_ATTEMPT_TTL_SECONDS
+from server.kernel.owner.identity.login import LOGIN_ATTEMPT_TTL_SECONDS
 
 if TYPE_CHECKING:
     from fastapi import Request
 
-    from server.domains.identity.login import LoginRedirect
+    from server.kernel.owner.identity.login import LoginRedirect
 
 
 def login_response(

@@ -9,12 +9,12 @@ from datetime import UTC, datetime
 
 import taifeng
 
-from server.engine.tracing.collector import TraceCollector
-from server.engine.tracing.config import ExecutionTraceConfig
-from server.engine.tracing.memory import MemorySpanStore
-from server.engine.tracing.narration import SAY_MAX, narration, without_narration
-from server.engine.tracing.rules import apply_fact, new_span
-from server.engine.tracing.views import span_view
+from server.kernel.telemetry.tracing.collector import TraceCollector
+from server.kernel.telemetry.tracing.config import ExecutionTraceConfig
+from server.kernel.telemetry.tracing.memory import MemorySpanStore
+from server.kernel.telemetry.tracing.narration import SAY_MAX, narration, without_narration
+from server.kernel.telemetry.tracing.rules import apply_fact, new_span
+from server.kernel.telemetry.tracing.views import span_view
 
 from .helpers import ALICE, fact
 
@@ -126,7 +126,7 @@ def test_unpaired_reasoning_never_shows() -> None:
 
 def test_buffer_is_bounded_per_collector() -> None:
     """没有结束事件的执行不让缓冲无限增长。"""
-    from server.engine.tracing import collector as module
+    from server.kernel.telemetry.tracing import collector as module
 
     c = TraceCollector(MemorySpanStore(), ALICE, CONFIG, ref="ses_1")
     for i in range(module._SAID_MEMORY + 10):  # noqa: SLF001

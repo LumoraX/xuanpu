@@ -1,6 +1,6 @@
 # 纯个人空间「个人知识图谱与关系（People & Graph）」
 
-玄圃原生个人空间领域（`server/domains/people/`，迁移 `0033_personal_people` + `0034_personal_knowledge_graph`）。以「原始记录（随手记、会议纪要、名片、通话）」为事实源头，沉淀员工本人的公司/组织、人物名片、项目事项、待办/日程/提醒及跨实体关系网络。
+玄圃原生个人空间领域（`server/contexts/memory/people/`，迁移 `0033_personal_people` + `0034_personal_knowledge_graph`）。以「原始记录（随手记、会议纪要、名片、通话）」为事实源头，沉淀员工本人的公司/组织、人物名片、项目事项、待办/日程/提醒及跨实体关系网络。
 
 ## 隔离与权限边界
 
@@ -34,8 +34,8 @@
 - **管家五类诉求与只读查询**：`ButlerTools.read_personal` 覆盖 `orgs_search`、`people_search`、`matters`、`records_search`（按类型/地点/关键词）、`entity_graph`（1–3 跳穿透 + 项目全景）、`person_detail` 与 `matter_people`。
 - **管家复合拆解确认卡**：`@people/record` 生成 `people_draft`（`record` + 最多 8 家公司 + 10 位人物 + 8 个事项 + 15 条待办 + 8 条日程 + 8 条提醒 + 30 条跨实体关系）；提案解析自动附带 `similar_orgs` / `similar_candidates` / `similar_matters` 并对更新已有公司/人物做安全增量合并；小院确认卡（`web/static/capture-card.js`）提供「确认保存全部」与「仅存原始记录」两个动作，经 `/v1/assistant/proposals/{request_id}/confirm` 调用 `apply_people_bundle` 幂等落库。
 - **手动兜底与图谱浏览**：控制台「功能 → 人物与关系」（`web/static/people.js`）提供 **人物 / 公司 / 原始记录** 三视图切换，可直接搜索、建档、查看公司 2 跳图谱与原始记录拆解分支。
-- **通讯录文件导入**：`server/domains/people/importer.py` 支持解析 Google Contacts、Apple iCloud、Outlook 等导出的 `.vcf`（vCard 2.1/3.0/4.0）与 `.csv`（含 UTF-8 / UTF-16 / GB18030）文件（单文件 ≤ 5 MiB，单批 ≤ 1,000 人）。采用「只读预览查重（`POST /v1/people/import/preview`）→ 逐条选择新建/增量合并/跳过 → 幂等原子提交（`POST /v1/people/import`）」两步流程；合并保留本地主姓名与已填字段并仅记录脱敏审计 `people.import.committed`。
-- **Google 账号只读关联（默认关闭）**：`server/domains/people/google_*.py` 与迁移 `0035_personal_google_contacts` 提供基础能力：采用平台配置段 `google_contacts`（默认 `enabled=false`），OAuth2 + PKCE（`S256`）+ 一次性 `state` 与 `HttpOnly` Cookie 回调，使用 `ScopedCipher` 密文保存 `access_token` / `refresh_token`，按 `resourceName` 映射与 `syncToken` 支持预览合并与增量同步，解绑时尽力撤销令牌并保留本地联系人；审计仅记 `people.google.linked` / `synced` / `unlinked`。
+- **通讯录文件导入**：`server/contexts/memory/people/importer.py` 支持解析 Google Contacts、Apple iCloud、Outlook 等导出的 `.vcf`（vCard 2.1/3.0/4.0）与 `.csv`（含 UTF-8 / UTF-16 / GB18030）文件（单文件 ≤ 5 MiB，单批 ≤ 1,000 人）。采用「只读预览查重（`POST /v1/people/import/preview`）→ 逐条选择新建/增量合并/跳过 → 幂等原子提交（`POST /v1/people/import`）」两步流程；合并保留本地主姓名与已填字段并仅记录脱敏审计 `people.import.committed`。
+- **Google 账号只读关联（默认关闭）**：`server/contexts/memory/people/google_*.py` 与迁移 `0035_personal_google_contacts` 提供基础能力：采用平台配置段 `google_contacts`（默认 `enabled=false`），OAuth2 + PKCE（`S256`）+ 一次性 `state` 与 `HttpOnly` Cookie 回调，使用 `ScopedCipher` 密文保存 `access_token` / `refresh_token`，按 `resourceName` 映射与 `syncToken` 支持预览合并与增量同步，解绑时尽力撤销令牌并保留本地联系人；审计仅记 `people.google.linked` / `synced` / `unlinked`。
 
 ## 配额上限
 

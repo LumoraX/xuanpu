@@ -23,17 +23,17 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from server.api.login_http import login_response, read_bounded
-from server.domains.identity.cookies import (
+from server.kernel.owner.identity.cookies import (
     cookie_values,
     login_attempt_cookie_name,
     login_cookie_name,
     set_login_attempt_cookie,
 )
-from server.domains.identity.login import LOGIN_ATTEMPT_TTL_SECONDS
+from server.kernel.owner.identity.login import LOGIN_ATTEMPT_TTL_SECONDS
 
 if TYPE_CHECKING:
-    from server.domains.identity.login import LoginRedirect
-    from server.domains.identity.models import LoginClient
+    from server.kernel.owner.identity.login import LoginRedirect
+    from server.kernel.owner.identity.models import LoginClient
     from server.platform import Platform
 
 CONFIRM_PATH = "/v1/auth/feishu/desktop/confirm"

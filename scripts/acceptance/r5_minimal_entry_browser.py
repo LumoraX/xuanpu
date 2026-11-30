@@ -39,18 +39,18 @@ ALICE_ONLY = "验收-Alice的提醒"
 async def assemble(directory: Path, origin: str, resources: AsyncExitStack) -> tuple[Any, dict[str, str]]:
     """内存平台：acme 开启追踪、管家与极简入口；模型一律拒绝；两名员工与登录 cookie。"""
     from scripts.acceptance.finance_browser import ModelBlocker
-    from server.engine.butler.config import ButlerConfig
-    from server.core.controlplane import InMemoryControlPlane
-    from server.domains.dashboard.config import MinimalEntryConfig
-    from server.domains.identity import InMemoryIdentityStore
-    from server.domains.identity.config import IdentityConfig
-    from server.domains.identity.service import IdentitySettings
-    from server.core.objectstore import LocalObjectStore
+    from server.contexts.experience.dashboard.config import MinimalEntryConfig
+    from server.contexts.steward.butler.config import ButlerConfig
+    from server.kernel.owner.identity import InMemoryIdentityStore
+    from server.kernel.owner.identity.config import IdentityConfig
+    from server.kernel.owner.identity.service import IdentitySettings
+    from server.kernel.owner.tenancy import generate_root_key
+    from server.kernel.runtime import LocalSandboxProvider, RuntimeDefaults
+    from server.kernel.secrets import EncryptedVault, generate_master_key
+    from server.kernel.storage.controlplane import InMemoryControlPlane
+    from server.kernel.storage.objectstore import LocalObjectStore
+    from server.kernel.telemetry.tracing.config import ExecutionTraceConfig
     from server.platform import ROOT_PRINCIPAL, Platform
-    from server.engine.runtime import LocalSandboxProvider, RuntimeDefaults
-    from server.core.secrets import EncryptedVault, generate_master_key
-    from server.core.tenancy import generate_root_key
-    from server.engine.tracing.config import ExecutionTraceConfig
 
     store, blocker = InMemoryControlPlane(), ModelBlocker()
     _, root_hash = generate_root_key()
@@ -83,8 +83,8 @@ async def assemble(directory: Path, origin: str, resources: AsyncExitStack) -> t
 
 async def seed(platform: Any, user_id: str) -> None:
     """Alice：一条稍后到期的提醒与一条已送达未读的通知。"""
-    from server.domains.reminders.models import ReminderInput
-    from server.core.tenancy import Principal
+    from server.contexts.agenda.reminders.models import ReminderInput
+    from server.kernel.owner.tenancy import Principal
 
     who = Principal(role="tenant_member", tenant_id="acme", user_id=user_id, key_id=None)
     soon = time.time() + 120
@@ -147,8 +147,8 @@ def check_dom(dom: str, *, own: bool) -> dict[str, Any]:
 async def run(binary: str, out: Path) -> dict[str, Any]:
     """起服务、跑浏览器、汇总证据。"""
     from scripts.acceptance.finance_browser import free_port, listen
-    from web import static_dir
     from server.api.app import create_app
+    from web import static_dir
 
     out.mkdir(parents=True, exist_ok=True)
     port = free_port()

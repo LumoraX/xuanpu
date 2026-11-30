@@ -7,13 +7,13 @@ from dataclasses import replace
 
 import pytest
 
-from server.core.errors import (
+from server.contexts.workshop.work_tasks.store import WorkTaskStore
+from server.kernel.errors import (
     ConflictError,
     InvalidRequestError,
     NotFoundError,
     PermissionDeniedError,
 )
-from server.domains.work_tasks.store import WorkTaskStore
 
 
 async def test_create_is_atomic_and_replays_once(task_env):
@@ -85,8 +85,8 @@ async def test_source_validation_and_transaction_rollback(task_env):
 
 async def test_cross_tenant_scope_and_forged_record(task_env):
     """跨租户员工即便拥有同名用户也不能读任务或冒用来源。"""
-    from server.core.tenancy import Tenant
-    from server.domains.identity.models import UserRecord
+    from server.kernel.owner.identity.models import UserRecord
+    from server.kernel.owner.tenancy import Tenant
 
     env = task_env
     store = WorkTaskStore(env.workspace)
@@ -104,7 +104,7 @@ async def test_accepted_event_failure_rolls_back_everything(task_env, monkeypatc
     """数据库在任务插入后拒绝事件时，任务和输入引用必须一并回滚。"""
     import asyncpg
 
-    from server.core.controlplane.postgres import PostgresControlPlane
+    from server.kernel.storage.controlplane.postgres import PostgresControlPlane
 
     env = task_env
     if not isinstance(env.control, PostgresControlPlane):

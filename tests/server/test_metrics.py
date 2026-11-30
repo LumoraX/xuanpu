@@ -11,12 +11,12 @@ from prometheus_client import REGISTRY
 from prometheus_client.parser import text_string_to_metric_families
 
 from server.api import create_app
-from server.core.audit import AuditLog, digest_arguments
-from server.core.controlplane import InMemoryControlPlane
-from server.core.metrics import LOGIN_RESULTS, PlatformMetrics
-from server.core.tenancy import generate_metrics_token
-from server.domains.identity import LoginFailureReason
-from server.engine.runtime.gate_audit import ConnectorToolInfo, gate_call_data
+from server.kernel.audit import AuditLog, digest_arguments
+from server.kernel.gate.gate_audit import ConnectorToolInfo, gate_call_data
+from server.kernel.owner.identity import LoginFailureReason
+from server.kernel.owner.tenancy import generate_metrics_token
+from server.kernel.storage.controlplane import InMemoryControlPlane
+from server.kernel.telemetry.metrics import LOGIN_RESULTS, PlatformMetrics
 from server.platform import ROOT_PRINCIPAL
 
 if TYPE_CHECKING:
@@ -296,7 +296,7 @@ async def test_usage_write_failures_are_counted(
 
     monkeypatch.setattr(world.platform.store, "add_usage", broken)
     world.models.script(step(text="您好"))
-    with caplog.at_level("ERROR", logger="server.engine.runtime.events"):
+    with caplog.at_level("ERROR", logger="server.kernel.runtime.events"):
         events = await read_turn(await sessions.send_message(world.member, session.session_id, "1"))
     assert events[-1].msg.kind == "turn_completed"
     assert "用量入账失败" in caplog.text

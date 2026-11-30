@@ -44,7 +44,7 @@ async def test_probe_records_complete_observed_inventory(r4_world, r4_http, mcp_
     async with r4_world.platform.coordination.transaction('acme') as tx:
         record = tx.state.capabilities.previews[response.json()['id']]
         assert 'observed_inventory' in record.evidence
-    from server.engine.runtime import mcp_connectors
+    from server.kernel.connectors import mcp_connectors
     original = mcp_connectors._list_mcp_tools
 
     async def grown(connect):
@@ -63,7 +63,7 @@ async def test_probe_records_complete_observed_inventory(r4_world, r4_http, mcp_
 
 async def test_failed_probe_retains_cleanup_until_success(r4_world, r4_http, r4_ids, monkeypatch):
     """启动尚未交出句柄时的清理凭证不能被普通失败吞掉。"""
-    from server.core.errors import RuntimeCleanupRequiredError
+    from server.kernel.errors import RuntimeCleanupRequiredError
     inventory = r4_world.platform.capabilities.installations.preflight.inventory
     calls = []
     can_clean = asyncio.Event()
@@ -96,8 +96,8 @@ async def test_failed_probe_retains_cleanup_until_success(r4_world, r4_http, r4_
 
 async def test_secret_rotation_serializes_with_install_commit(r4_world, r4_http, mcp_delivery, monkeypatch):
     """真实PG在最终校验与提交之间阻止秘密更新抢先提交。"""
-    from server.core.controlplane.postgres import PostgresControlPlane
-    from server.core.coordination import postgres
+    from server.contexts.organization.coordination import postgres
+    from server.kernel.storage.controlplane.postgres import PostgresControlPlane
 
     if not isinstance(r4_world.platform.store, PostgresControlPlane):
         pytest.skip('本用例核对真实PG行锁，不以memory模拟')

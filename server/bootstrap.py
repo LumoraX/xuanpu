@@ -8,13 +8,10 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from server.core.config import ConfigError
-from server.core.controlplane import InMemoryControlPlane
-from server.core.objectstore import LocalObjectStore, S3ObjectStore, S3Settings
-from server.core.secrets import EncryptedVault
-from server.domains.identity import InMemoryIdentityStore
-from server.domains.identity.service import IdentitySettings
-from server.engine.runtime import (
+from server.kernel.config import ConfigError
+from server.kernel.owner.identity import InMemoryIdentityStore
+from server.kernel.owner.identity.service import IdentitySettings
+from server.kernel.runtime import (
     DockerSandboxProvider,
     GatewayConfig,
     GatewayModelClientFactory,
@@ -24,7 +21,10 @@ from server.engine.runtime import (
     RuntimeDefaults,
     StateBackends,
 )
-from server.engine.tracing.otel import OtelExport
+from server.kernel.secrets import EncryptedVault
+from server.kernel.storage.controlplane import InMemoryControlPlane
+from server.kernel.storage.objectstore import LocalObjectStore, S3ObjectStore, S3Settings
+from server.kernel.telemetry.tracing.otel import OtelExport
 from server.platform import Platform
 
 if TYPE_CHECKING:
@@ -32,12 +32,12 @@ if TYPE_CHECKING:
 
     import asyncpg
 
-    from server.core.config import PostgresConfig, ServerConfig
-    from server.core.controlplane.store import ControlPlaneStore
-    from server.core.objectstore import ObjectStore
-    from server.domains.identity import IdentityStore
-    from server.engine.runtime import SandboxProvider, StateBackendFactory
-    from server.engine.runtime.instance_guard import InstanceGuard
+    from server.kernel.config import PostgresConfig, ServerConfig
+    from server.kernel.owner.identity import IdentityStore
+    from server.kernel.runtime import SandboxProvider, StateBackendFactory
+    from server.kernel.runtime.instance_guard import InstanceGuard
+    from server.kernel.storage.controlplane.store import ControlPlaneStore
+    from server.kernel.storage.objectstore import ObjectStore
 
 
 def tenant_table_prefix(tenant_id: str) -> str:
@@ -138,8 +138,8 @@ async def _stores(
         return control, InMemoryIdentityStore(control)
     from taifeng_stores import SqlNamespace
 
-    from server.core.controlplane.postgres import PostgresControlPlane
-    from server.domains.identity.postgres import PostgresIdentityStore
+    from server.kernel.owner.identity.postgres import PostgresIdentityStore
+    from server.kernel.storage.controlplane.postgres import PostgresControlPlane
 
     assert config.control_plane.postgres is not None
     pool = await _open_pool(stack, config.control_plane.postgres)
@@ -152,7 +152,7 @@ async def _stores(
 
 def instance_guard(config: ServerConfig) -> InstanceGuard:
     """生产控制面使用不占业务池的专用咨询锁连接。"""
-    from server.engine.runtime.instance_guard import FileInstanceGuard, PostgresInstanceGuard
+    from server.kernel.runtime.instance_guard import FileInstanceGuard, PostgresInstanceGuard
     if config.control_plane.backend == "memory":
         return FileInstanceGuard(config.data_dir)
     settings = config.control_plane.postgres

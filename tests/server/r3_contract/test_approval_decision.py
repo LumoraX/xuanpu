@@ -104,8 +104,8 @@ async def test_self_policy_bad_sha_and_concurrent_pending_are_rejected(handoff_h
 
 async def test_future_step_and_completed_temporary_reader_cannot_read_reason_body(handoff_http,shared_id,r3_world):
     """列入审批步骤不等于取得永久正文权，理由可能包含成果片段。"""
-    from server.core.tenancy import Principal
-    from server.domains.identity.models import UserRecord
+    from server.kernel.owner.identity.models import UserRecord
+    from server.kernel.owner.tenancy import Principal
     http=handoff_http
     await r3_world.platform.identity.store.create_user(UserRecord('acme','usr_carol','第三步员工',100))
     rule,hid,ref=await prepared(http,shared_id,('usr_tenant_admin','usr_alice','usr_carol'))

@@ -6,10 +6,10 @@ import json
 
 import pytest
 
-from server.core.errors import InvalidRequestError
-from server.domains.work_tasks.artifacts import ArtifactService
-from server.domains.work_tasks.store import WorkTaskStore
-from server.engine.runtime.sandbox import SandboxHandle
+from server.contexts.workshop.work_tasks.artifacts import ArtifactService
+from server.contexts.workshop.work_tasks.store import WorkTaskStore
+from server.kernel.errors import InvalidRequestError
+from server.kernel.runtime.sandbox import SandboxHandle
 
 
 async def test_artifacts_are_verified_and_saved_once(task_env, tmp_path):

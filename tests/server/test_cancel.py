@@ -12,10 +12,10 @@ import taifeng
 
 from sdk import XuanpuClient, XuanpuError
 from server.api import create_app
-from server.core.controlplane import AuditQuery
-from server.core.errors import InvalidRequestError, NotFoundError, SessionBusyError
-from server.core.quota import usage_day
-from server.engine.runtime.events import turn_outcome
+from server.kernel.errors import InvalidRequestError, NotFoundError, SessionBusyError
+from server.kernel.quota import usage_day
+from server.kernel.runtime.events import turn_outcome
+from server.kernel.storage.controlplane import AuditQuery
 from server.platform import ROOT_PRINCIPAL
 
 if TYPE_CHECKING:
@@ -267,7 +267,7 @@ async def test_metering_without_an_estimate_is_logged(
         raise RuntimeError("introspect 不可用")
 
     monkeypatch.setattr("taifeng.AgentEngine.introspect", broken)
-    monkeypatch.setattr("server.engine.runtime.cancellation.ADMISSION_WAIT_SECONDS", 0.0)
+    monkeypatch.setattr("server.kernel.runtime.cancellation.ADMISSION_WAIT_SECONDS", 0.0)
     await world.publish()
     session = await world.platform.sessions.create(world.member, package="support-desk")
     world.models.script(step(text="写到一半", wait=asyncio.Event()))
@@ -278,7 +278,7 @@ async def test_metering_without_an_estimate_is_logged(
     live = world.platform.sessions._live[("acme", session.session_id)]  # noqa: SLF001
     # introspect 坏了，平台确认不了受理：直接向内核提交取消，只为走到入账这一步
     await live.engine.submit(taifeng.CancelTurn(submission_id=turn.submission_id))
-    with caplog.at_level("WARNING", logger="server.engine.runtime.events"):
+    with caplog.at_level("WARNING", logger="server.kernel.runtime.events"):
         await asyncio.wait_for(task, 10)
     assert events[-1].msg.data["end_reason"] == "cancelled"
     assert "估算" in caplog.text
@@ -436,9 +436,9 @@ async def test_cancel_gives_up_when_the_kernel_never_admits(
     world: Any, step: Any, read_turn: Any, monkeypatch: Any, caplog: Any
 ) -> None:
     """等内核受理有上限：到点仍没受理就跳过、记警告，返回空列表。"""
-    monkeypatch.setattr("server.engine.runtime.cancellation.ADMISSION_WAIT_SECONDS", 0.1)
+    monkeypatch.setattr("server.kernel.runtime.cancellation.ADMISSION_WAIT_SECONDS", 0.1)
     session, turn = await suspend_with_lagging_hub(world, step, read_turn, lag=0.6)
-    with caplog.at_level("WARNING", logger="server.engine.runtime.cancellation"):
+    with caplog.at_level("WARNING", logger="server.kernel.runtime.cancellation"):
         assert await world.platform.sessions.cancel(world.member, session.session_id) == []
     assert turn.submission_id in caplog.text
     assert world.platform.sessions.in_flight_turns("acme") == 1
@@ -454,7 +454,7 @@ async def test_cancelling_a_queued_resume_is_not_a_backfill_failure(
     kind=cancelled，内核没处理它）：丢掉它的补记登记、记 info 日志，不算补记失败；第一次照常补一条。
     """
     # 审计不定时写出：第二次送回读审计时，第一次的核销一定还没进审计，平台照常提交
-    monkeypatch.setattr("server.engine.runtime.events._FLUSH_INTERVAL_SECONDS", 60.0)
+    monkeypatch.setattr("server.kernel.runtime.events._FLUSH_INTERVAL_SECONDS", 60.0)
     caplog.set_level("INFO", logger="server")
     await world.publish()
     sessions, gate = world.platform.sessions, asyncio.Event()

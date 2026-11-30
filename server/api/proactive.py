@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Query
 
 from server.api.auth import Caller  # noqa: TC001
-from server.domains.proactive.models import ActionInput  # noqa: TC001
+from server.contexts.steward.proactive.models import ActionInput  # noqa: TC001
 
 if TYPE_CHECKING:
     from server.platform import Platform

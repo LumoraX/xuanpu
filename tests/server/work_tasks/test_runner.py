@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 
-from server.domains.work_tasks.decisions import OfficeActionsDecision
-from server.domains.work_tasks.models import WorkTaskInput
+from server.contexts.workshop.work_tasks.decisions import OfficeActionsDecision
+from server.contexts.workshop.work_tasks.models import WorkTaskInput
 
 
 async def wait_for(predicate):

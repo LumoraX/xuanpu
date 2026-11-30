@@ -5,10 +5,10 @@ from dataclasses import replace
 
 import pytest
 
-from server.core.errors import ConflictError
-from server.core.quota import usage_day
-from server.core.tenancy import QuotaLimits
-from server.domains.work_tasks.budget_store import BudgetStore
+from server.contexts.workshop.work_tasks.budget_store import BudgetStore
+from server.kernel.errors import ConflictError
+from server.kernel.owner.tenancy import QuotaLimits
+from server.kernel.quota import usage_day
 
 from .test_execution_store import prepared
 
@@ -61,8 +61,8 @@ async def test_budget_ledger_failure_prevents_model_dispatch(task_env, monkeypat
     """预留事务读失败时，实际模型请求数必须仍为零。"""
     import taifeng
 
-    from server.domains.work_tasks.execution_context import ExecutionBinding
-    from server.engine.runtime.task_model_budget import TaskModelClient
+    from server.contexts.workshop.work_tasks.execution_context import ExecutionBinding
+    from server.kernel.models.budget import TaskModelClient
 
     _, execution, task = await prepared(task_env)
     lease = await execution.claim(task_env.who, task.task_id, owner='p', now=1000.)
@@ -91,7 +91,7 @@ async def test_budget_ledger_failure_prevents_model_dispatch(task_env, monkeypat
 
 async def test_bound_accepts_plaintext_field_names_but_rejects_actual_multimodal():
     """纯文本可讨论image_url，但真正图片内容必须阻塞。"""
-    from server.engine.runtime.task_model_budget import text_request_bound
+    from server.kernel.models.budget import text_request_bound
 
     assert text_request_bound({'messages':[{'content':'请解释image_url字段'}]}) > 4096
     with pytest.raises(ConflictError,match='输入类型'):
@@ -102,9 +102,9 @@ async def test_bound_accepts_plaintext_field_names_but_rejects_actual_multimodal
 
 async def test_standalone_grant_budget_is_shared_by_multiple_tasks(task_env):
     """授权先于任务存在；新任务不能重新获得同一grant的全部额度。"""
-    from server.domains.work_tasks.execution_models import ExecutionGrant
-    from server.domains.work_tasks.execution_store import ExecutionStore
-    from server.domains.work_tasks.store import WorkTaskStore
+    from server.contexts.workshop.work_tasks.execution_models import ExecutionGrant
+    from server.contexts.workshop.work_tasks.execution_store import ExecutionStore
+    from server.contexts.workshop.work_tasks.store import WorkTaskStore
 
     env = task_env
     tasks,execution = WorkTaskStore(env.workspace),ExecutionStore(env.workspace)
@@ -130,8 +130,8 @@ async def test_each_model_request_has_text_limits_and_independent_usage(task_env
     """同一模型会话的两次采样均预留并核销，根聚合不参与任务记账。"""
     import taifeng
 
-    from server.domains.work_tasks.execution_context import ExecutionBinding
-    from server.engine.runtime.task_model_budget import TaskModelClient
+    from server.contexts.workshop.work_tasks.execution_context import ExecutionBinding
+    from server.kernel.models.budget import TaskModelClient
 
     _, execution, task = await prepared(task_env)
     lease = await execution.claim(task_env.who, task.task_id, owner='p', now=1000.)
@@ -167,7 +167,7 @@ async def test_legacy_provider_state_is_rejected_before_budget_estimation(messag
     """兼容messages中的签名状态不能绕过canonical provider_state的阻塞边界。"""
     import taifeng
 
-    from server.engine.runtime.task_model_budget import text_request_bound
+    from server.kernel.models.budget import text_request_bound
 
     request = taifeng.ApiRequest(model='text',messages=[taifeng.ApiMessage(**message)],reasoning_effort='none')
     with pytest.raises(ConflictError,match='block_budget'):

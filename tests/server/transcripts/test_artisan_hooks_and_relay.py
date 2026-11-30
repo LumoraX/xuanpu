@@ -6,7 +6,7 @@ from typing import Any
 
 import taifeng
 
-from server.engine.runtime.security_hooks import build_runtime_hooks
+from server.kernel.gate.security_hooks import build_runtime_hooks
 
 
 async def test_artisan_session_records_dual_layer_transcript_automatically(

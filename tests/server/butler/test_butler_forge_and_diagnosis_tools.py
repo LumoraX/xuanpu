@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
 
 
 async def test_butler_diagnose_trace_tool_reads_transcript_and_summarizes_root_cause(

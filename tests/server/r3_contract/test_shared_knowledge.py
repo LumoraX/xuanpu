@@ -2,7 +2,7 @@
 来源失效，检索与问答都不再出现原文；登记不复制分享权。内存与 PG。"""
 from __future__ import annotations
 
-from server.domains.knowledge.service import KnowledgeConfig
+from server.contexts.memory.knowledge.service import KnowledgeConfig
 
 SECRET = '共享口径-丁五号'
 

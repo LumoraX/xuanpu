@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from server.domains.proactive.chunks import cursor_progress, parse_ref, slice_text
+from server.contexts.steward.proactive.chunks import cursor_progress, parse_ref, slice_text
 
 
 def test_long_chinese_message_eventually_exposes_its_tail() -> None:

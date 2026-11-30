@@ -24,7 +24,7 @@ async def test_assistant_handoff_draft_requires_native_scope_and_creates_nothing
 @pytest.mark.parametrize('patch',[{'actor_id':'usr_other'},{'action':'approve'},{'target_id':'usr_bob'},{'policy_id':'fake'}, {'material_revision_ids':['secret']}])
 def test_model_handoff_cannot_supply_authoritative_fields(patch):
     """员工、权限和组织决定都不能借模型输出混进确认卡。"""
-    from server.engine.assistant.service import Choice
+    from server.contexts.steward.assistant.service import Choice
     with pytest.raises(ValidationError):
         Choice.model_validate({'package':'@collaboration','entry':'draft','message':None,
             'handoff_draft':{'title':'建议','summary':'仅文字',**patch}})

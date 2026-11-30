@@ -10,19 +10,19 @@ import asyncpg
 import pytest
 from taifeng_stores import SqlNamespace
 
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.core.controlplane.schema import apply_migrations
-from server.core.errors import ConflictError, InvalidRequestError, NotFoundError
-from server.core.tenancy import Tenant
-from server.engine.tracing.memory import MemorySpanStore
-from server.engine.tracing.postgres import PostgresSpanStore
+from server.kernel.errors import ConflictError, InvalidRequestError, NotFoundError
+from server.kernel.owner.tenancy import Tenant
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.controlplane.schema import apply_migrations
+from server.kernel.telemetry.tracing.memory import MemorySpanStore
+from server.kernel.telemetry.tracing.postgres import PostgresSpanStore
 
 from .helpers import ALICE, BOB, OTHER_TENANT_ALICE, T0, at, fact
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from server.engine.tracing.store import SpanStore
+    from server.kernel.telemetry.tracing.store import SpanStore
 
 
 @pytest.fixture(params=["memory", "postgres"])

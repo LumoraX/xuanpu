@@ -11,12 +11,12 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
-from server.engine.tracing.models import TraceOwner
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 if TYPE_CHECKING:
-    from server.core.tenancy import Principal
-    from server.engine.butler.groups.messages import GroupMessage
-    from server.engine.butler.groups.plan import GroupRecord
+    from server.contexts.steward.butler.groups.messages import GroupMessage
+    from server.contexts.steward.butler.groups.plan import GroupRecord
+    from server.kernel.owner.tenancy import Principal
     from server.platform import Platform
 
 

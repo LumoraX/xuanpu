@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from server.core.quota import usage_day
+from server.kernel.quota import usage_day
 
 
 @pytest.fixture
@@ -176,7 +176,7 @@ async def test_route_timeout_and_cancel_release(routed: Any, step: Any, monkeypa
     """超时不会泄漏模型错误；取消会释放并发额度并估算用量。"""
     import asyncio
 
-    import server.engine.assistant.service as module
+    import server.contexts.steward.assistant.service as module
 
     ident, headers, _ = routed
     monkeypatch.setattr(module, "TIMEOUT_SECONDS", 0.05)
@@ -224,7 +224,7 @@ async def test_route_quota_and_shutdown(routed: Any, step: Any) -> None:
     import asyncio
     from dataclasses import replace
 
-    from server.core.tenancy import QuotaLimits
+    from server.kernel.owner.tenancy import QuotaLimits
 
     ident, headers, _ = routed
     platform = ident.world.platform
@@ -251,7 +251,7 @@ async def test_route_daily_quota(routed: Any) -> None:
     """日token上限在模型调用前拒绝。"""
     from dataclasses import replace
 
-    from server.core.tenancy import QuotaLimits
+    from server.kernel.owner.tenancy import QuotaLimits
 
     ident, headers, _ = routed
     platform = ident.world.platform
@@ -267,7 +267,7 @@ async def test_route_daily_quota(routed: Any) -> None:
 
 async def test_route_server_history_overrides_client_context(routed: Any, step: Any) -> None:
     """有会话时保留可信最近文本，客户端追问独立标为不可信上下文。"""
-    from server.core.controlplane.models import AuditRecord
+    from server.kernel.storage.controlplane.models import AuditRecord
 
     ident, headers, _ = routed
     choice = json.dumps({"package": "support-desk", "entry": "triage", "message": None})
@@ -492,7 +492,7 @@ async def test_accounting_deadline_still_bounds_cancel(
     """计量后端永久挂起时，屏蔽取消不会让收尾无界等待。"""
     import asyncio
 
-    import server.engine.assistant.service as module
+    import server.contexts.steward.assistant.service as module
 
     ident, headers, _ = routed
     entered = asyncio.Event()

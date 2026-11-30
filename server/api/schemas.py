@@ -6,18 +6,18 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from server.core.tenancy import QuotaLimits
-from server.domains.identity.config import MAX_SESSION_TTL_SECONDS, MIN_SESSION_TTL_SECONDS
+from server.kernel.owner.identity.config import MAX_SESSION_TTL_SECONDS, MIN_SESSION_TTL_SECONDS
+from server.kernel.owner.tenancy import QuotaLimits
 
 if TYPE_CHECKING:
-    from server.core.controlplane.models import (
+    from server.kernel.owner.identity.models import UserRecord, UserUsageRecord
+    from server.kernel.owner.tenancy import ApiKeyRecord, Tenant
+    from server.kernel.storage.controlplane.models import (
         AuditRecord,
         PackageVersionRecord,
         SessionRecord,
         UsageRecord,
     )
-    from server.core.tenancy import ApiKeyRecord, Tenant
-    from server.domains.identity.models import UserRecord, UserUsageRecord
 
 
 class _Request(BaseModel):

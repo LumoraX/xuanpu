@@ -164,10 +164,10 @@ async def test_invalid_sample_fails_listing_file_and_rows(review_script):
 @asynccontextmanager
 async def open_stage(identity_stores, world_opener, sandboxes):
     """装配真实平台：双后端、持久执行、两家合成企业各有管理员与一名员工；沙盒供给方由调用方给。"""
-    from server.domains.capabilities.config import CapabilityDeliveryConfig
-    from server.domains.identity.config import IdentityConfig
-    from server.domains.identity.service import IdentitySettings
-    from server.domains.work_tasks.config import DurableExecutionConfig
+    from server.contexts.workshop.capabilities.config import CapabilityDeliveryConfig
+    from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+    from server.kernel.owner.identity.config import IdentityConfig
+    from server.kernel.owner.identity.service import IdentitySettings
     from server.platform import ROOT_PRINCIPAL
 
     control, identity = identity_stores
@@ -195,7 +195,7 @@ async def open_stage(identity_stores, world_opener, sandboxes):
 @pytest.fixture
 async def stage(identity_stores, world_opener, office_image, docker_user, docker_env):
     """办公镜像上的平台：任务在断网办公容器里执行，输入只读挂载。"""
-    from server.engine.runtime.sandbox import DockerSandboxProvider
+    from server.kernel.runtime.sandbox import DockerSandboxProvider
 
     provider = DockerSandboxProvider(user=docker_user, image=office_image, memory_mb=512,
                                      docker_env=docker_env, labels={'xuanpu.test': 'r4-office-review'})
@@ -295,7 +295,7 @@ async def test_employee_task_saves_four_verified_results(stage, step):
 
 async def test_invalid_sample_fails_the_task_without_results(stage, step):
     """invalid.csv：脚本把异常行（文件、行号）交还模型，任务失败，没有成果、没有归零的汇总进入本人空间。"""
-    from server.core.tenancy import Principal
+    from server.kernel.owner.tenancy import Principal
 
     await _released(stage, stage.acme, '甲公司月度汇总', step)
     task = await _run(stage, stage.acme, 'invalid.csv', step)

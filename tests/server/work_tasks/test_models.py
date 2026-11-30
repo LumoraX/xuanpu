@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from server.domains.work_tasks.models import WorkTaskInput
+from server.contexts.workshop.work_tasks.models import WorkTaskInput
 
 
 def request(**changes: object) -> dict[str, object]:

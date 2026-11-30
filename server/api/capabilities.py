@@ -10,7 +10,7 @@ from fastapi.routing import APIRoute
 from pydantic import JsonValue  # noqa: TC002 —— FastAPI解析响应类型
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI解析认证依赖
-from server.domains.capabilities.schemas import (  # noqa: TC001 —— FastAPI解析请求模型
+from server.contexts.workshop.capabilities.schemas import (  # noqa: TC001 —— FastAPI解析请求模型
     AssignInput,
     EvaluateInput,
     InstallInput,
@@ -61,7 +61,7 @@ def capabilities_router(platform: Platform) -> APIRouter:
     @router.get('/v1/admin/capability-drain')
     async def drain(package: str, who: Caller) -> dict[str, JsonValue]:
         """首次纳管前的排空预览：这个包没有能力依据的在途会话数（只读，仅管理员）。"""
-        from server.domains.capabilities.drain import drain_preview
+        from server.contexts.workshop.capabilities.drain import drain_preview
 
         return await drain_preview(platform.capabilities, who, package)
 

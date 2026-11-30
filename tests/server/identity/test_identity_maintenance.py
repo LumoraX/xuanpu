@@ -6,16 +6,16 @@ import asyncio
 import time
 from typing import TYPE_CHECKING, Any
 
-from server.core.controlplane import InMemoryControlPlane
-from server.core.tenancy import QuotaLimits, Tenant
-from server.domains.identity import (
+from server.kernel.owner.identity import (
     InMemoryIdentityStore,
     LoginAttempt,
     LoginSession,
     UserRecord,
     new_user_id,
 )
-from server.domains.identity.maintenance import PURGE_INTERVAL_SECONDS, IdentityMaintenance
+from server.kernel.owner.identity.maintenance import PURGE_INTERVAL_SECONDS, IdentityMaintenance
+from server.kernel.owner.tenancy import QuotaLimits, Tenant
+from server.kernel.storage.controlplane import InMemoryControlPlane
 
 if TYPE_CHECKING:
     import pytest

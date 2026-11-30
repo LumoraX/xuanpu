@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from server.domains.work_tasks.registry import TaskRegistry
+from server.contexts.workshop.work_tasks.registry import TaskRegistry
 
 from ..work_tasks.test_phase_recovery import TABLE_STEPS
 from .conftest import request_for

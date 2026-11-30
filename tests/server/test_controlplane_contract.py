@@ -7,7 +7,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from server.core.controlplane import (
+from server.kernel.errors import ConflictError, NotFoundError, SessionBusyError
+from server.kernel.owner.tenancy import ApiKeyRecord, QuotaLimits, Tenant
+from server.kernel.storage.controlplane import (
     AuditQuery,
     AuditRecord,
     ControlPlaneStore,
@@ -15,8 +17,6 @@ from server.core.controlplane import (
     SecretRecord,
     SessionRecord,
 )
-from server.core.errors import ConflictError, NotFoundError, SessionBusyError
-from server.core.tenancy import ApiKeyRecord, QuotaLimits, Tenant
 
 if TYPE_CHECKING:
     from dataclasses import dataclass  # noqa: F401

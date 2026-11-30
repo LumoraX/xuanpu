@@ -19,9 +19,9 @@ import pytest
 from fastapi import FastAPI
 
 from cli.main import FEISHU_CALLBACK_PATH, CallbackQueryFilter, uvicorn_config
-from server.core.config import ServerConfig
-from server.core.tenancy import generate_root_key
-from server.domains.identity.urls import CALLBACK_PATH
+from server.kernel.config import ServerConfig
+from server.kernel.owner.identity.urls import CALLBACK_PATH
+from server.kernel.owner.tenancy import generate_root_key
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

@@ -1,6 +1,6 @@
 """管理审计不会回传任意事件载荷。"""
 from server.api.schemas import audit_metadata_view
-from server.core.controlplane.models import AuditRecord
+from server.kernel.storage.controlplane.models import AuditRecord
 
 
 def test_audit_metadata_omits_payload() -> None:

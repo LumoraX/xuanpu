@@ -6,16 +6,16 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-from server.engine.butler.memory import MemoryDispatchStore
-from server.engine.butler.models import ArtisanRef, DispatchRecord, dispatch_fingerprint
-from server.engine.butler.trace_link import (
+from server.contexts.steward.butler.memory import MemoryDispatchStore
+from server.contexts.steward.butler.models import ArtisanRef, DispatchRecord, dispatch_fingerprint
+from server.contexts.steward.butler.trace_link import (
     DispatchTraceBinder,
     TracedDispatchStore,
     dispatch_span,
 )
-from server.engine.tracing.config import ExecutionTraceConfig
-from server.engine.tracing.memory import MemorySpanStore
-from server.engine.tracing.models import TraceOwner
+from server.kernel.telemetry.tracing.config import ExecutionTraceConfig
+from server.kernel.telemetry.tracing.memory import MemorySpanStore
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 T0 = datetime(2026, 11, 14, 8, tzinfo=UTC)
 ALICE = TraceOwner(tenant_id="acme", user_id="usr_alice")

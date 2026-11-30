@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from server.engine.butler.inspector import HostSnapshot, inspect
+from server.contexts.steward.butler.inspector import HostSnapshot, inspect
 
 GOOD = HostSnapshot(host="session", terminal=True, outcome="completed", result_text="工单 T-1 已处理")
 

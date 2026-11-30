@@ -12,19 +12,19 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.core.controlplane import InMemoryControlPlane
-from server.core.controlplane.models import AuditQuery, SessionRecord
-from server.core.errors import PlatformError
-from server.core.tenancy import Principal
-from server.domains.identity import InMemoryIdentityStore
-from server.engine.runtime.ownership import SessionOwnership
+from server.kernel.errors import PlatformError
+from server.kernel.owner.identity import InMemoryIdentityStore
+from server.kernel.owner.tenancy import Principal
+from server.kernel.runtime.ownership import SessionOwnership
+from server.kernel.storage.controlplane import InMemoryControlPlane
+from server.kernel.storage.controlplane.models import AuditQuery, SessionRecord
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
     import httpx
 
-    from server.domains.identity import UserRecord
+    from server.kernel.owner.identity import UserRecord
 
 WRITE = {"X-Requested-By": "xuanpu"}
 MISSING = "ses_" + "0" * 24
@@ -323,7 +323,7 @@ async def test_missing_owner_record_is_an_internal_error(caplog: Any) -> None:
     admin = Principal(role="tenant_admin", tenant_id="acme", key_id="k1")
     assert await ownership.visible(admin, "ses_1") == record
     with (
-        caplog.at_level(logging.ERROR, logger="server.engine.runtime.ownership"),
+        caplog.at_level(logging.ERROR, logger="server.kernel.runtime.ownership"),
         pytest.raises(PlatformError) as caught,
     ):
         await ownership.writable(Principal("tenant_member", "acme", None, user_id="usr_ghost"), "ses_1")

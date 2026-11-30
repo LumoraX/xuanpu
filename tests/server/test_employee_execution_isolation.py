@@ -7,8 +7,8 @@ import shlex
 import pytest
 import taifeng
 
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
 
 
 @pytest.mark.parametrize("world", ["local", "docker"], indirect=True)

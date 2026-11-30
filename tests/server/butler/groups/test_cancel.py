@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from server.core.errors import NotFoundError
-from server.engine.tracing.models import TraceOwner
+from server.kernel.errors import NotFoundError
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 from ..conftest import enable
 from .helpers import ALICE, WAKE, group, member, member_dispatches, plan, submit, summaries, until

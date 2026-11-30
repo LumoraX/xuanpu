@@ -7,9 +7,9 @@ import pytest
 async def test_org_cycle_and_duplicate_roll_back(r3_world, r3_http):
     """存储约束不允许同级重名和父子循环。"""
     assert hasattr(r3_world.platform, 'coordination'), '缺少组织协调事务'
-    from server.core.errors import ConflictError
-    from server.domains.organization.models import OrgUnit
-    from server.domains.organization.store import OrganizationRepository
+    from server.contexts.organization.directory.models import OrgUnit
+    from server.contexts.organization.directory.store import OrganizationRepository
+    from server.kernel.errors import ConflictError
 
     store = r3_world.platform.coordination
     async with store.transaction('acme') as tx:
@@ -31,9 +31,9 @@ async def test_org_cycle_and_duplicate_roll_back(r3_world, r3_http):
 async def test_org_cross_tenant_reference_and_position_mismatch(r3_world, r3_http):
     """员工、部门与岗位外键都受租户和所属部门约束。"""
     assert hasattr(r3_world.platform, 'coordination'), '缺少组织协调事务'
-    from server.core.errors import ConflictError, NotFoundError
-    from server.domains.organization.models import Membership, OrgUnit, Position
-    from server.domains.organization.store import OrganizationRepository
+    from server.contexts.organization.directory.models import Membership, OrgUnit, Position
+    from server.contexts.organization.directory.store import OrganizationRepository
+    from server.kernel.errors import ConflictError, NotFoundError
 
     store = r3_world.platform.coordination
     async with store.transaction('acme') as tx:
@@ -52,8 +52,8 @@ async def test_org_cross_tenant_reference_and_position_mismatch(r3_world, r3_htt
 async def test_domain_receipt_event_are_one_commit(r3_world, r3_http):
     """异常同时回滚实体、回执和事件；重开平台仓储也不产生幽灵记录。"""
     assert hasattr(r3_world.platform, 'coordination'), '缺少组织协调事务'
-    from server.domains.organization.models import OrgUnit
-    from server.domains.organization.store import OrganizationRepository
+    from server.contexts.organization.directory.models import OrgUnit
+    from server.contexts.organization.directory.store import OrganizationRepository
 
     store = r3_world.platform.coordination
     with pytest.raises(ValueError, match='拒绝提交'):
@@ -70,9 +70,9 @@ async def test_domain_receipt_event_are_one_commit(r3_world, r3_http):
 
 async def test_duplicate_active_role_is_rejected(r3_world, r3_http):
     """同一员工、职责、范围只能有一条启用授予，撤销不会留下隐藏副本。"""
-    from server.core.errors import ConflictError
-    from server.domains.organization.models import RoleAssignment
-    from server.domains.organization.store import OrganizationRepository
+    from server.contexts.organization.directory.models import RoleAssignment
+    from server.contexts.organization.directory.store import OrganizationRepository
+    from server.kernel.errors import ConflictError
 
     async with r3_world.platform.coordination.transaction('acme', participants=('usr_alice',)) as tx:
         repo = OrganizationRepository(tx)

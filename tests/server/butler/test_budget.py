@@ -6,20 +6,20 @@ from datetime import UTC, datetime
 
 import pytest
 
-from server.core.errors import ConflictError
-from server.engine.butler.budget import (
+from server.contexts.steward.butler.budget import (
     ButlerBudgetError,
     TraceUsage,
     check_butler_turn,
     check_dispatch,
 )
-from server.engine.butler.config import ButlerConfig
-from server.engine.butler.models import (
+from server.contexts.steward.butler.config import ButlerConfig
+from server.contexts.steward.butler.models import (
     ArtisanRef,
     DispatchRecord,
     dispatch_fingerprint,
     transition,
 )
+from server.kernel.errors import ConflictError
 
 CONFIG = ButlerConfig(enabled=True, tenants=("acme",), max_artisans_per_trace=2,
                       max_butler_turns_per_trace=3, max_tokens_per_trace=1000,

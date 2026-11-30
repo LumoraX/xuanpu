@@ -8,7 +8,7 @@ import httpx
 
 from server.api.app import create_app
 from server.api.auth import caller
-from server.engine.tracing.models import TraceOwner
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 from .conftest import employee, enable
 

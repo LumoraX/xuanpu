@@ -7,12 +7,12 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
-from server.core.errors import InvalidRequestError, NotFoundError
-from server.domains.reminders.models import ReminderInput
-from server.domains.workspace.models import validate_data
+from server.contexts.agenda.reminders.models import ReminderInput
+from server.contexts.agenda.workspace.models import validate_data
+from server.kernel.errors import InvalidRequestError, NotFoundError
 
 if TYPE_CHECKING:
-    from server.core.tenancy import Principal
+    from server.kernel.owner.tenancy import Principal
     from server.platform import Platform
 
 

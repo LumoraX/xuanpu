@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from server.core.errors import ConflictError
-from server.core.tenancy import Principal
-from server.domains.work_tasks.models import WorkTaskInput
+from server.contexts.workshop.work_tasks.models import WorkTaskInput
+from server.kernel.errors import ConflictError
+from server.kernel.owner.tenancy import Principal
 
 
 async def test_task_session_rejects_unmanaged_send_and_resume(task_api):
@@ -37,6 +37,6 @@ async def test_public_metadata_cannot_choose_execution_scope(task_api, step, rea
     task_api.world.models.script(step(text="ready"))
     await read_turn(await platform.sessions.send_message(who, session.session_id, "hello"))
     runtime = platform.sessions._live[("acme", session.session_id)].runtime
-    from server.engine.runtime.execution_scope import ExecutionScope
+    from server.kernel.runtime.execution_scope import ExecutionScope
 
     assert runtime.key[3] == ExecutionScope("acme", "usr_a", "session:" + session.session_id).storage_key()

@@ -62,37 +62,54 @@ taifeng
 
 ## 平台目录骨架（统一产品结构）
 
-玄圃已合并为单一平台工程（不再按 PyPI 拆多子包），顶层直接按产品模块平铺；后端 `server/` 内部按四层归拢（各业务领域内部保持 `models / rules / service / store` 高内聚）：
+玄圃是单一平台工程。后端 `server/` 分两层：`kernel/` 只放机制，不懂业务；`contexts/` 按限界上下文放业务，每个上下文一个目录（[目标架构](../target-architecture.md)第 2、3 节）。2026-11-29 完成第一轮搬家，只搬家、不改逻辑；各上下文内部还保持原来的 `models / rules / service / store` 文件，尚未改成 `domain / application / adapters / api.py`。
 
 ```text
 xuanpu/
 ├── pyproject.toml               # 单一平台工程配置（name = "xuanpu"）
 ├── server/                      # 后端主服务
 │   ├── bootstrap.py · platform.py   # 平台配置装配与聚合根
-│   ├── core/                        # 平台基础设施：config / tenancy / secrets / quota / audit / metrics / redaction / errors / ids / controlplane / coordination / objectstore
-│   ├── engine/                      # Agent 运行与编排：runtime / butler / assistant / tracing / packages / package_cache / evals / manual_connectors
-│   ├── domains/                     # 企业业务领域：identity / organization / marketplace / capabilities / connections / workspace / knowledge / reminders / work_tasks / task_triggers / proactive / handoffs / approvals / shared_matters / collaboration / dashboard / outcomes
+│   ├── kernel/                      # 内核：config / errors / ids / quota / audit / redaction / secrets
+│   │   ├── owner/                   #   主人与作用域：tenancy、identity（账号、登录方式）
+│   │   ├── gate/                    #   闸门：审批换算、过闸记录、效应回执、来源与能力复核
+│   │   ├── connectors/              #   连接器传输：stdio / 远端 MCP、声明式 HTTP、人工连接器
+│   │   ├── models/                  #   模型网关：档位路由、调用预算
+│   │   ├── runtime/                 #   智能体运行时：组装、会话、租约、事件、沙盒、取消
+│   │   ├── storage/                 #   控制面存储、对象存储、只读事务
+│   │   ├── telemetry/               #   指标、执行追踪、执行现场（Transcript）
+│   │   └── plugins/                 #   插件宿主、业务包与缓存、市场；builtin/ 为暂在进程内的内置插件
+│   ├── contexts/                    # 限界上下文
+│   │   ├── steward/                 #   管家：butler、assistant（旧分流）、proactive
+│   │   ├── memory/                  #   记忆：people、knowledge
+│   │   ├── agenda/                  #   事务：workspace、reminders、task_triggers
+│   │   ├── workshop/                #   工坊：work_tasks、capabilities、outcomes
+│   │   ├── vault/                   #   资料库：artifacts
+│   │   ├── connections/             #   连接
+│   │   ├── evolution/               #   进化：forge、evals
+│   │   ├── experience/              #   体验投影：dashboard
+│   │   └── organization/            #   组织（只在主人是组织时启用）：directory、handoffs、approvals、shared_matters、collaboration、coordination
 │   └── api/                         # 统一 HTTP / SSE 路由与鉴权接入层
-├── web/                         # 前端控制台（static/）
-├── desktop/                     # macOS 桌面客户端（Tauri）
+├── warden/                      # L0 监护根：门禁、黄金评测集、迁移检查、蓝绿发布账本
+├── web/                         # 前端（static/）
+├── desktop/                     # 桌面客户端（Tauri，连服务端的外壳）
 ├── cli/                         # 命令行工具
 ├── spec/                        # 业务包规范契约（零平台与内核依赖）
 ├── sdk/                         # Python 客户端
-├── finance/                     # 财务子系统
+├── finance/                     # 财务子系统（待移到自己的仓库）
 ├── tests/                       # 统一测试（server / web / cli / spec / sdk / finance / e2e）
 └── external/                    # 内核子模块（taifeng / taifeng-sandbox / taifeng-stores）
 ```
 
 ## 四个平面
 
-按 [ADR 0035](../decisions/0035-gates-labels-and-records.md)，平台分四个平面。下表是各平面在代码里的落点（`engine/runtime/` 下各模块的分工见[运行时的模块](#运行时的模块)）：
+按 [ADR 0035](../decisions/0035-gates-labels-and-records.md)，平台分四个平面。下表是各平面在代码里的落点（`kernel/runtime/` 下各模块的分工见[运行时的模块](#运行时的模块)）：
 
 | 平面 | 职责 | 模块 |
 | --- | --- | --- |
-| 计算面 | 组装并承载内核引擎、会话租约、事件分发、停止生成 | `engine/runtime/assembler.py`、`engine/runtime/sessions.py`、`engine/runtime/leases.py`、`engine/runtime/events.py`、`engine/runtime/cancellation.py`、`engine/runtime/resolutions.py` |
-| 效应面 | 副作用的出口：脚本沙盒与连接器沙盒、连接器（stdio MCP、远端 MCP、HTTP）、模型 | `engine/runtime/sandbox.py`、`engine/runtime/connectors.py`、`engine/runtime/mcp_connectors.py`、`engine/runtime/remote_mcp.py`、`engine/runtime/connector_process.py`、`engine/runtime/http_api.py`、`engine/runtime/gate_audit.py`、`engine/runtime/models.py`、`engine/runtime/approval.py` |
-| 状态面 | 会话主存与线程目录、业务包归档、本地缓存、长期记忆 | `bootstrap.py` 里的 `PostgresStateBackends`（实现来自 taifeng-stores）、`core/objectstore/`、`engine/package_cache.py`。长期记忆的槽位在（`StateBackends.memory_store`），但配置文件尚未接入 |
-| 治理面 | 租户、凭据、业务包版本、密钥、配额、审计、用量、评测、指标 | `platform.py`、`core/tenancy.py`、`engine/packages.py`、`core/secrets.py`、`core/quota.py`、`core/audit.py`、`engine/evals.py`、`core/metrics.py`、`core/controlplane/` |
+| 计算面 | 组装并承载内核引擎、会话租约、事件分发、停止生成 | `kernel/runtime/assembler.py`、`kernel/runtime/sessions.py`、`kernel/runtime/leases.py`、`kernel/runtime/events.py`、`kernel/runtime/cancellation.py`、`kernel/gate/resolutions.py` |
+| 效应面 | 副作用的出口：脚本沙盒与连接器沙盒、连接器（stdio MCP、远端 MCP、HTTP）、模型 | `kernel/runtime/sandbox.py`、`kernel/connectors/connectors.py`、`kernel/connectors/mcp_connectors.py`、`kernel/connectors/remote_mcp.py`、`kernel/connectors/connector_process.py`、`kernel/connectors/http_api.py`、`kernel/gate/gate_audit.py`、`kernel/models/routing.py`、`kernel/gate/approval.py` |
+| 状态面 | 会话主存与线程目录、业务包归档、本地缓存、长期记忆 | `bootstrap.py` 里的 `PostgresStateBackends`（实现来自 taifeng-stores）、`kernel/storage/objectstore/`、`kernel/plugins/package_cache.py`。长期记忆的槽位在（`StateBackends.memory_store`），但配置文件尚未接入 |
+| 治理面 | 租户、凭据、业务包版本、密钥、配额、审计、用量、评测、指标 | `platform.py`、`kernel/owner/tenancy.py`、`kernel/plugins/packages.py`、`kernel/secrets.py`、`kernel/quota.py`、`kernel/audit.py`、`contexts/evolution/evals.py`、`kernel/telemetry/metrics.py`、`kernel/storage/controlplane/` |
 
 所有外部依赖（控制面存储、密钥保管库、模型客户端工厂、沙盒供给方、状态面后端、对象存储）都经 `Platform` 的构造参数注入；平台代码不读环境变量，环境变量只在命令行入口读取。
 

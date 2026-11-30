@@ -13,7 +13,7 @@ from typing import Any
 import asyncpg
 from taifeng_stores import SqlNamespace
 
-from server.domains.knowledge.store import (
+from server.contexts.memory.knowledge.store import (
     Chunk,
     KnowledgeSource,
     PostgresKnowledgeStore,

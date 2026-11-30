@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from server.engine.assistant.service import RouteBody
+from server.contexts.steward.assistant.service import RouteBody
 
 
 async def test_main_conversation_returns_persistent_task_not_unmanaged_session(office_world, step):

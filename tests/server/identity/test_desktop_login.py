@@ -10,8 +10,8 @@ import html
 import re
 from typing import TYPE_CHECKING, Any
 
-from server.domains.identity.cookies import login_attempt_cookie_name, login_token_hash
-from server.domains.identity.handoff import confirm_code
+from server.kernel.owner.identity.cookies import login_attempt_cookie_name, login_token_hash
+from server.kernel.owner.identity.handoff import confirm_code
 
 if TYPE_CHECKING:
     import httpx

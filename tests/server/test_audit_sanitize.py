@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from server.core.audit import digest_arguments, sanitize
+from server.kernel.audit import digest_arguments, sanitize
 
 
 def test_credential_looking_strings_are_redacted() -> None:

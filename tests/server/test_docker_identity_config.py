@@ -9,9 +9,9 @@ from taifeng_sandbox import SandboxUnavailableError
 from taifeng_sandbox.docker import DockerEnvironment
 
 from server.bootstrap import _sandboxes
-from server.core.config import SandboxConfig
-from server.core.errors import RuntimeUnavailableError
-from server.engine.runtime.sandbox import DockerSandboxProvider
+from server.kernel.config import SandboxConfig
+from server.kernel.errors import RuntimeUnavailableError
+from server.kernel.runtime.sandbox import DockerSandboxProvider
 
 
 def test_bootstrap_keeps_explicit_docker_user_and_default_image_user() -> None:

@@ -6,15 +6,15 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from server.api.trace_events import trace_frames
-from server.core.errors import AuthenticationError
-from server.engine.tracing.memory import MemorySpanStore
+from server.kernel.errors import AuthenticationError
+from server.kernel.telemetry.tracing.memory import MemorySpanStore
 
 from .helpers import ALICE, BOB, T0, fact
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from server.engine.tracing.models import TraceOwner
+    from server.kernel.telemetry.tracing.models import TraceOwner
 
 
 def _parse(frame: str) -> tuple[str, int, dict[str, Any]]:

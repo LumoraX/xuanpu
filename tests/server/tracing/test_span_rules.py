@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from server.engine.tracing.models import SpanFact, TraceRecord
-from server.engine.tracing.rules import FactRejectedError, apply_fact, new_span
+from server.kernel.telemetry.tracing.models import SpanFact, TraceRecord
+from server.kernel.telemetry.tracing.rules import FactRejectedError, apply_fact, new_span
 
 from .helpers import fact, usage
 
@@ -104,7 +104,7 @@ def test_names_are_cleaned_and_bounded() -> None:
 def test_record_has_no_content_fields() -> None:
     """span 与 trace 记录没有存放正文、参数或输出的字段。"""
     forbidden = {"arguments", "output", "delta", "summary", "prompt", "text", "content"}
-    from server.engine.tracing.models import SpanRecord
+    from server.kernel.telemetry.tracing.models import SpanRecord
 
     assert not forbidden & set(SpanRecord.model_fields)
     assert not forbidden & set(TraceRecord.model_fields)

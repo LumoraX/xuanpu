@@ -9,13 +9,13 @@ from zoneinfo import ZoneInfo
 import pytest
 from pydantic import ValidationError
 
-from server.core.audit import AuditLog
-from server.core.errors import ConflictError, NotFoundError, PermissionDeniedError
-from server.core.tenancy import Principal, Tenant
-from server.domains.identity.models import UserRecord
-from server.domains.reminders.models import ReminderInput
-from server.domains.reminders.schedule import next_due
-from server.domains.reminders.service import ReminderService
+from server.contexts.agenda.reminders.models import ReminderInput
+from server.contexts.agenda.reminders.schedule import next_due
+from server.contexts.agenda.reminders.service import ReminderService
+from server.kernel.audit import AuditLog
+from server.kernel.errors import ConflictError, NotFoundError, PermissionDeniedError
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal, Tenant
 
 
 @pytest.fixture
@@ -192,7 +192,7 @@ async def test_original_idempotency_survives_unavailable_channel(env):
 
 async def test_delivery_retries_and_restart_recover(env):
     """重启从持久outbox接手，最多五次，通知幂等键始终相同。"""
-    from server.domains.reminders.models import DeliveryError
+    from server.contexts.agenda.reminders.models import DeliveryError
 
     sender = Sender()
     sender.failures = [DeliveryError("temporary_failure", retryable=True) for _ in range(5)]
@@ -307,8 +307,8 @@ async def test_worker_does_not_send_nearly_expired_lease(env):
 
 def test_due_horizon_is_five_calendar_years():
     """五年边界按日历而不是把每一年都当作366天。"""
-    from server.core.errors import InvalidRequestError
-    from server.domains.reminders.schedule import validate_due
+    from server.contexts.agenda.reminders.schedule import validate_due
+    from server.kernel.errors import InvalidRequestError
 
     now = datetime(2026, 10, 5, tzinfo=ZoneInfo("UTC")).timestamp()
     edge = datetime(2031, 10, 5, tzinfo=ZoneInfo("UTC")).timestamp()
@@ -347,7 +347,7 @@ async def test_status_filter_before_page_limit(env):
 
 async def test_outbox_restart_past_window_records_unknown(env):
     """有过发送尝试的任务重启超一小时不再自动外发。"""
-    from server.domains.reminders.models import DeliveryError
+    from server.contexts.agenda.reminders.models import DeliveryError
 
     sender = Sender()
     sender.failures = [DeliveryError("delivery_timeout", retryable=True)]
@@ -367,7 +367,7 @@ async def test_outbox_restart_past_window_records_unknown(env):
 
 async def test_crud_and_fire_audit_exactly_once_no_content(env):
     """审计与域写入同事务，去重不会重复审计且不包含提醒正文。"""
-    from server.core.controlplane.models import AuditQuery
+    from server.kernel.storage.controlplane.models import AuditQuery
 
     service, who, clock, _, control = env
     record = await service.create(who, body(), "audit")
@@ -384,7 +384,7 @@ async def test_crud_and_fire_audit_exactly_once_no_content(env):
 @pytest.mark.parametrize("operation", ["create", "update", "cancel", "fire"])
 async def test_audit_failure_rolls_back_domain_mutation(env, monkeypatch, operation):
     """审计写入失败时创建、编辑、取消和到期都不能留下半写结果。"""
-    from server.core.controlplane.memory import InMemoryControlPlane
+    from server.kernel.storage.controlplane.memory import InMemoryControlPlane
 
     service, who, _, _, control = env
     record = None if operation == "create" else await service.create(who, body(), "audit-failure")
@@ -498,7 +498,7 @@ async def test_pause_before_network_resets_window_only_without_prior_attempt(env
     """首次认领未发出便暂停可清窗口；存在历史尝试则必须保留窗口。"""
     from dataclasses import replace
 
-    from server.domains.reminders.models import DeliveryError
+    from server.contexts.agenda.reminders.models import DeliveryError
 
     sender = Sender()
     service = with_sender(env, sender)

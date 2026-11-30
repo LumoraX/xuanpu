@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from server.core.errors import QuotaExceededError, RuntimeUnavailableError
-from server.core.tenancy import QuotaLimits
+from server.kernel.errors import QuotaExceededError, RuntimeUnavailableError
+from server.kernel.owner.tenancy import QuotaLimits
 
 
 async def _set_quota(world: Any, quota: QuotaLimits) -> None:

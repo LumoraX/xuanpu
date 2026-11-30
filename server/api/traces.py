@@ -18,18 +18,18 @@ from server.api.auth import (  # noqa: TC001 —— FastAPI 运行时解析依�
     caller,
 )
 from server.api.trace_events import trace_frames
-from server.core.controlplane.models import AuditQuery
-from server.core.errors import InvalidRequestError, NotFoundError
-from server.engine.tracing.events import span_key
-from server.engine.tracing.models import TraceOwner
-from server.engine.tracing.store import PAGE_DEFAULT, PAGE_MAX
-from server.engine.tracing.tool_summary import friendly_tool_name, summarize_tool_call
-from server.engine.tracing.views import trace_view, tree_view
-from server.engine.tracing.waterfall import waterfall
+from server.kernel.errors import InvalidRequestError, NotFoundError
+from server.kernel.storage.controlplane.models import AuditQuery
+from server.kernel.telemetry.tracing.events import span_key
+from server.kernel.telemetry.tracing.models import TraceOwner
+from server.kernel.telemetry.tracing.store import PAGE_DEFAULT, PAGE_MAX
+from server.kernel.telemetry.tracing.tool_summary import friendly_tool_name, summarize_tool_call
+from server.kernel.telemetry.tracing.views import trace_view, tree_view
+from server.kernel.telemetry.tracing.waterfall import waterfall
 
 if TYPE_CHECKING:
-    from server.core.tenancy import Principal
-    from server.engine.tracing.models import SpanRecord
+    from server.kernel.owner.tenancy import Principal
+    from server.kernel.telemetry.tracing.models import SpanRecord
     from server.platform import Platform
 
 _AUDIT_OUTPUT_LIMIT = 4000

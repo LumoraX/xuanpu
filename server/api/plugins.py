@@ -21,14 +21,14 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
-from server.core.errors import InvalidRequestError, NotFoundError, PermissionDeniedError
-from server.core.plugins.builtins import BUILTIN_UI_PLUGINS
-from server.core.plugins.models import UiPluginDescriptor
+from server.kernel.errors import InvalidRequestError, NotFoundError, PermissionDeniedError
+from server.kernel.plugins.builtins import BUILTIN_UI_PLUGINS
+from server.kernel.plugins.models import UiPluginDescriptor
 from spec import parse_manifest
 from spec.validate import is_safe_relative
 
 if TYPE_CHECKING:
-    from server.core.tenancy import Principal
+    from server.kernel.owner.tenancy import Principal
     from server.platform import Platform
 
 logger = logging.getLogger(__name__)

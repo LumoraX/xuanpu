@@ -100,7 +100,7 @@ def test_schema(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_keygen_root_matches_platform_verification(capsys: pytest.CaptureFixture[str]) -> None:
     """生成的根凭据与摘要能对上。"""
-    from server.core.tenancy import verify_root_key
+    from server.kernel.owner.tenancy import verify_root_key
 
     assert main(["keygen", "root"]) == 0
     lines = [line.strip() for line in capsys.readouterr().out.splitlines()]
@@ -112,7 +112,7 @@ def test_keygen_root_matches_platform_verification(capsys: pytest.CaptureFixture
 
 def test_keygen_metrics_matches_platform_verification(capsys: pytest.CaptureFixture[str]) -> None:
     """生成的抓取令牌与摘要能对上；它不是根凭据。"""
-    from server.core.tenancy import verify_metrics_token, verify_root_key
+    from server.kernel.owner.tenancy import verify_metrics_token, verify_root_key
 
     assert main(["keygen", "metrics"]) == 0
     lines = [line.strip() for line in capsys.readouterr().out.splitlines()]

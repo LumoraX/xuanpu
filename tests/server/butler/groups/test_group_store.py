@@ -10,25 +10,25 @@ import asyncpg
 import pytest
 from taifeng_stores import SqlNamespace
 
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.core.controlplane.schema import apply_migrations
-from server.core.errors import ConflictError, NotFoundError
-from server.core.tenancy import Tenant
-from server.domains.identity.models import UserRecord
-from server.domains.identity.postgres import PostgresIdentityStore
-from server.engine.butler.config import ButlerConfig
-from server.engine.butler.groups.memory import MemoryGroupStore
-from server.engine.butler.groups.plan import GroupRecord, group_fingerprint
-from server.engine.butler.groups.postgres import PostgresGroupStore
-from server.engine.butler.groups.validate import parse_plan
-from server.engine.tracing.models import TraceOwner
+from server.contexts.steward.butler.config import ButlerConfig
+from server.contexts.steward.butler.groups.memory import MemoryGroupStore
+from server.contexts.steward.butler.groups.plan import GroupRecord, group_fingerprint
+from server.contexts.steward.butler.groups.postgres import PostgresGroupStore
+from server.contexts.steward.butler.groups.validate import parse_plan
+from server.kernel.errors import ConflictError, NotFoundError
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.identity.postgres import PostgresIdentityStore
+from server.kernel.owner.tenancy import Tenant
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.controlplane.schema import apply_migrations
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 from .helpers import member, plan
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from server.engine.butler.groups.store import GroupStore
+    from server.contexts.steward.butler.groups.store import GroupStore
 
 T0 = datetime(2026, 11, 14, 8, tzinfo=UTC)
 ALICE = TraceOwner(tenant_id="acme", user_id="usr_alice")

@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     import uvicorn
     from fastapi import FastAPI
 
-    from server.core.config import ServerConfig
+    from server.kernel.config import ServerConfig
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -104,8 +104,8 @@ def cmd_schema(_: argparse.Namespace) -> int:
 
 def cmd_keygen(args: argparse.Namespace) -> int:
     """生成平台根凭据、指标抓取令牌或主密钥。"""
-    from server.core.secrets import generate_master_key
-    from server.core.tenancy import generate_metrics_token, generate_root_key
+    from server.kernel.owner.tenancy import generate_metrics_token, generate_root_key
+    from server.kernel.secrets import generate_master_key
 
     if args.kind == "root":
         key, digest = generate_root_key()
@@ -127,7 +127,7 @@ def cmd_keygen(args: argparse.Namespace) -> int:
 
 def _load(args: argparse.Namespace) -> ServerConfig:
     """读取配置文件，用进程的环境变量展开其中的 ``${NAME}``。"""
-    from server.core.config import load_config
+    from server.kernel.config import load_config
 
     return load_config(Path(args.config), variables=dict(os.environ))
 
@@ -137,7 +137,7 @@ async def _migrate(config: ServerConfig) -> int:
     import asyncpg
     from taifeng_stores import SqlNamespace
 
-    from server.core.controlplane.schema import apply_migrations
+    from server.kernel.storage.controlplane.schema import apply_migrations
 
     if config.control_plane.postgres is None:
         print("控制面用的是内存存储，没有需要迁移的表")
@@ -351,8 +351,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """命令行入口。"""
-    from server.core.config import ConfigError
-    from server.core.errors import SchemaError
+    from server.kernel.config import ConfigError
+    from server.kernel.errors import SchemaError
 
     args = build_parser().parse_args(argv)
     try:

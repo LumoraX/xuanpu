@@ -5,9 +5,9 @@ import asyncio
 
 import pytest
 
-from server.core.errors import ConflictError, NotFoundError
-from server.domains.work_tasks.execution_store import ExecutionStore
-from server.domains.work_tasks.store import WorkTaskStore
+from server.contexts.workshop.work_tasks.execution_store import ExecutionStore
+from server.contexts.workshop.work_tasks.store import WorkTaskStore
+from server.kernel.errors import ConflictError, NotFoundError
 
 
 async def prepared(env):

@@ -18,13 +18,13 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from server.domains.identity import TenantIdentityConfig, UserQuery
-from server.domains.identity.cookies import (
+from server.kernel.owner.identity import TenantIdentityConfig, UserQuery
+from server.kernel.owner.identity.cookies import (
     LOGIN_ATTEMPT_COOKIE,
     SECURE_LOGIN_ATTEMPT_COOKIE,
     login_attempt_cookie_name,
 )
-from server.domains.identity.urls import with_login_error
+from server.kernel.owner.identity.urls import with_login_error
 from server.platform import ROOT_PRINCIPAL
 
 ZHANG = {"union_id": "on_zhang", "open_id": "ou_zhang", "name": "张三"}

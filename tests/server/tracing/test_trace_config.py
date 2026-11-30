@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from server.engine.tracing.config import ExecutionTraceConfig
+from server.kernel.telemetry.tracing.config import ExecutionTraceConfig
 
 
 def test_defaults_are_closed() -> None:

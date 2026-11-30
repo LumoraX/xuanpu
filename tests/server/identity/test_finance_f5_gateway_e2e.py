@@ -14,8 +14,8 @@ from finance.invoices.worker import FinanceWorker
 from finance.objects import EncryptedLocalObjects
 from finance.settlement.models import BusinessSnapshot
 from server.api import create_app
-from server.engine.manual_connectors import ManualConnectorService
-from server.engine.runtime.call_context import HumanContextSigner
+from server.kernel.connectors.manual import ManualConnectorService
+from server.kernel.gate.call_context import HumanContextSigner
 
 from .test_finance_gateway_e2e import (
     F2CookieCalls,

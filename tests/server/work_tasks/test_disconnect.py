@@ -10,9 +10,9 @@ from datetime import UTC, datetime
 import pytest
 
 from server.api import create_app
-from server.core.errors import PermissionDeniedError
-from server.core.tenancy import QuotaLimits
-from server.domains.work_tasks.models import WorkTaskInput
+from server.contexts.workshop.work_tasks.models import WorkTaskInput
+from server.kernel.errors import PermissionDeniedError
+from server.kernel.owner.tenancy import QuotaLimits
 
 
 async def wait_for(predicate):

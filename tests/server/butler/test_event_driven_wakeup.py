@@ -8,14 +8,14 @@ from typing import Any
 
 import pytest
 
-from server.engine.butler.wake_bus import (
+from server.contexts.steward.butler.wake_bus import (
     ConditionalTimerRegistry,
     MemoryWakeBus,
     WakeSignal,
     decode_signal,
     encode_signal,
 )
-from server.engine.tracing.models import TraceOwner
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 from .conftest import enable
 
@@ -139,7 +139,7 @@ async def test_work_task_transition_publishes_wake_signal(butler: dict[str, Any]
     spy = _SpyBus()
     platform.butler.wake_bus = spy
 
-    from server.domains.work_tasks.models import WorkTaskRecord
+    from server.contexts.workshop.work_tasks.models import WorkTaskRecord
 
     def _rec(status: str) -> WorkTaskRecord:
         return WorkTaskRecord(

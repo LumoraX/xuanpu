@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.core.config import ConfigError
-from server.core.objectstore import (
+from server.kernel.config import ConfigError
+from server.kernel.storage.objectstore import (
     LocalObjectStore,
     ObjectNotFoundError,
     ObjectStore,
@@ -239,7 +239,7 @@ async def test_local_failed_write_cleans_temp_file(
     def boom(*_: object, **__: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr("server.core.objectstore.local.os.replace", boom)
+    monkeypatch.setattr("server.kernel.storage.objectstore.local.os.replace", boom)
     store = LocalObjectStore(tmp_path / "objects")
     with pytest.raises(OSError, match="disk full"):
         await store.put("t/a", b"x")
@@ -272,7 +272,7 @@ async def test_local_delete_through_a_file_is_not_an_error(tmp_path: Path) -> No
 
 async def test_bounded_get_rejects_oversized_body(objects: ObjectStore) -> None:
     """流式读取必须在上限处拒绝，不相信数据库记录的文件大小。"""
-    from server.core.objectstore.base import ObjectTooLargeError
+    from server.kernel.storage.objectstore.base import ObjectTooLargeError
 
     await objects.put("tenants/acme/bounded.bin", b"12345")
     assert await objects.get_limited("tenants/acme/bounded.bin", max_bytes=5) == b"12345"

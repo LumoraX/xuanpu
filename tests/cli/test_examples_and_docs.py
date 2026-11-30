@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from cli.main import build_parser
 from sdk import XuanpuClient
 from sdk.client import Admin, Packages, Secrets, Sessions
-from server.core.config import ServerConfig, load_config
+from server.kernel.config import ServerConfig, load_config
 from spec import (
     PackageManifest,
     load_openapi,
@@ -212,8 +212,8 @@ def test_every_route_is_documented() -> None:
 
 def test_every_error_code_is_documented() -> None:
     """HTTP 接口文档覆盖全部错误码。"""
-    codes = set(re.findall(r'^\s+code = "([a-z_]+)"', _read_source("core/errors.py"), re.MULTILINE))
-    codes |= set(re.findall(r'^\s+code = "([a-z_]+)"', _read_source("core/secrets.py"), re.MULTILINE))
+    codes = set(re.findall(r'^\s+code = "([a-z_]+)"', _read_source("kernel/errors.py"), re.MULTILINE))
+    codes |= set(re.findall(r'^\s+code = "([a-z_]+)"', _read_source("kernel/secrets.py"), re.MULTILINE))
     assert "session_busy" in codes
     assert _missing(codes, _read("docs/architecture/http-api.md")) == []
 

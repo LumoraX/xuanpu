@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 
-from server.core.errors import InvalidRequestError, PackageInvalidError, SecretMissingError
-from server.engine.runtime.remote_mcp import UNREDACTABLE, RemoteRun, VaultAuthTransport
+from server.kernel.connectors.remote_mcp import UNREDACTABLE, RemoteRun, VaultAuthTransport
+from server.kernel.errors import InvalidRequestError, PackageInvalidError, SecretMissingError
 from spec.manifest import HttpAuth
 
 if TYPE_CHECKING:

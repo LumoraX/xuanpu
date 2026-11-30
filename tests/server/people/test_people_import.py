@@ -9,17 +9,17 @@ import httpx
 import pytest
 
 from server.api import create_app
-from server.core.controlplane import AuditQuery, InMemoryControlPlane
-from server.core.errors import InvalidRequestError
-from server.core.tenancy import Principal
-from server.domains.identity import LoginSession, UserRecord
-from server.domains.identity.config import IdentityConfig
-from server.domains.identity.cookies import login_cookie_name, new_login_token
-from server.domains.identity.service import IdentitySettings
-from server.domains.people.importer import (
+from server.contexts.memory.people.importer import (
     MAX_IMPORT_ITEMS,
     parse_contacts_file,
 )
+from server.kernel.errors import InvalidRequestError
+from server.kernel.owner.identity import LoginSession, UserRecord
+from server.kernel.owner.identity.config import IdentityConfig
+from server.kernel.owner.identity.cookies import login_cookie_name, new_login_token
+from server.kernel.owner.identity.service import IdentitySettings
+from server.kernel.owner.tenancy import Principal
+from server.kernel.storage.controlplane import AuditQuery, InMemoryControlPlane
 
 
 @pytest.fixture

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from server.domains.work_tasks.models import WorkTaskInput
+from server.contexts.workshop.work_tasks.models import WorkTaskInput
 from server.platform import Platform
 
 
@@ -84,7 +84,7 @@ async def test_sigkill_recovery_stops_known_container_without_replaying(office_w
             assert not restarted.task_runner.inputs.directory(task).exists()
             assert not samples
         if mode == 'waiting_user':
-            from server.domains.work_tasks.decisions import ToolApprovalDecision
+            from server.contexts.workshop.work_tasks.decisions import ToolApprovalDecision
             await restarted.work_tasks.decide(who,task.task_id,ToolApprovalDecision.model_validate({
                 'kind':'tool_approval','request_id':'reject-after-restart','state_version':recovered.state_version,
                 'decisions':{entry['request_id']:{'granted':False} for entry in recovered.pending}}))

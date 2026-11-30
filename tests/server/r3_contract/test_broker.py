@@ -7,8 +7,8 @@ import time
 import httpx
 import pytest
 
-from server.core.errors import PermissionDeniedError
-from server.core.tenancy import Principal
+from server.kernel.errors import PermissionDeniedError
+from server.kernel.owner.tenancy import Principal
 
 
 async def test_missing_consent_has_no_external_request(r3_world):
@@ -29,7 +29,7 @@ async def test_invalid_subject_override_never_reaches_provider(r3_http):
 
 async def test_inflight_revocation_discards_result(r3_http,r3_world,r3_connected):
     """请求已到供应商时尽力取消；撤销后迟到正文不能交给浏览器或模型。"""
-    from server.domains.connections.providers.wecom import WeComClient
+    from server.contexts.connections.providers.wecom import WeComClient
     platform=r3_world.platform
     started,release=asyncio.Event(),asyncio.Event()
     calls=[]
@@ -65,7 +65,7 @@ async def test_inflight_revocation_discards_result(r3_http,r3_world,r3_connected
 
 async def test_self_read_isolation_and_role_recheck(r3_http,r3_world,r3_connected):
     """同runtime也不能用Alice委托替Bob读取，普通员工不能读通讯录。"""
-    from server.domains.connections.providers.wecom import WeComClient
+    from server.contexts.connections.providers.wecom import WeComClient
     calls=[]
     async def handler(request):
         calls.append(request)
@@ -93,7 +93,7 @@ async def test_self_read_isolation_and_role_recheck(r3_http,r3_world,r3_connecte
 
 async def test_directory_stops_between_provider_requests_on_revoke(r3_http,r3_world,r3_connected):
     """目录首个响应在途撤销后，不能再派发任何成员分页请求。"""
-    from server.domains.connections.providers.wecom import WeComClient
+    from server.contexts.connections.providers.wecom import WeComClient
     cid,_=r3_connected
     response=await r3_http['tenant_admin'].post(f'/v1/me/connections/{cid}/consents',json={
         'request_id':'directory','operations':['directory_preview.read'],
@@ -130,8 +130,8 @@ async def test_directory_stops_between_provider_requests_on_revoke(r3_http,r3_wo
 @pytest.mark.parametrize('change',['role','key'])
 async def test_directory_rechecks_current_role_and_key_between_pages(r3_http,r3_world,r3_connected,change):
     """权限在目录首响应期间收窄，后续页面与迟到正文均不能继续。"""
-    from server.core.tenancy import ApiKeyRecord
-    from server.domains.connections.providers.wecom import WeComClient
+    from server.contexts.connections.providers.wecom import WeComClient
+    from server.kernel.owner.tenancy import ApiKeyRecord
     platform=r3_world.platform
     cid,_=r3_connected
     response=await r3_http['tenant_admin'].post(f'/v1/me/connections/{cid}/consents',json={

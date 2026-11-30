@@ -6,11 +6,11 @@ import time
 
 import pytest
 
-from server.core.errors import ConflictError, InvalidRequestError
-from server.domains.reminders.models import ReminderInput
-from server.domains.work_tasks.decisions import OfficeActionsDecision
-from server.domains.work_tasks.models import ArtifactReceipt, InputFile, WorkTaskInput
-from server.domains.work_tasks.proposals import ActionProposalService
+from server.contexts.agenda.reminders.models import ReminderInput
+from server.contexts.workshop.work_tasks.decisions import OfficeActionsDecision
+from server.contexts.workshop.work_tasks.models import ArtifactReceipt, InputFile, WorkTaskInput
+from server.contexts.workshop.work_tasks.proposals import ActionProposalService
+from server.kernel.errors import ConflictError, InvalidRequestError
 
 
 async def waiting_actions(world):

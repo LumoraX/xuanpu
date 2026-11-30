@@ -10,11 +10,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from server.core.objectstore import LocalObjectStore
-from server.core.tenancy import Principal, Tenant
-from server.domains.identity.models import UserRecord
-from server.domains.work_tasks.models import InputSnapshot, WorkTaskRecord
-from server.domains.workspace.service import WorkspaceService
+from server.contexts.agenda.workspace.service import WorkspaceService
+from server.contexts.workshop.work_tasks.models import InputSnapshot, WorkTaskRecord
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal, Tenant
+from server.kernel.storage.objectstore import LocalObjectStore
 
 from ..conftest import docker_host_env, docker_test_user
 
@@ -47,11 +47,11 @@ async def task_api(world_opener, local_sandboxes):
     import httpx
 
     from server.api import create_app
-    from server.core.controlplane import InMemoryControlPlane
-    from server.domains.identity import LoginSession
-    from server.domains.identity.config import IdentityConfig
-    from server.domains.identity.cookies import login_cookie_name, new_login_token
-    from server.domains.identity.service import IdentitySettings
+    from server.kernel.owner.identity import LoginSession
+    from server.kernel.owner.identity.config import IdentityConfig
+    from server.kernel.owner.identity.cookies import login_cookie_name, new_login_token
+    from server.kernel.owner.identity.service import IdentitySettings
+    from server.kernel.storage.controlplane import InMemoryControlPlane
 
     settings = IdentitySettings.from_config("https://xuanpu.example.com", IdentityConfig())
     world = await world_opener(store=InMemoryControlPlane(), sandboxes=local_sandboxes(),
@@ -128,7 +128,7 @@ async def office_world(identity_stores, world_opener, office_image):
     """真实业务包、员工、双后端事务和独立办公镜像组成完整平台。"""
     from pathlib import Path
 
-    from server.engine.runtime.sandbox import DockerSandboxProvider
+    from server.kernel.runtime.sandbox import DockerSandboxProvider
     from spec import pack_package
 
     control, identity = identity_stores
@@ -149,8 +149,8 @@ async def recovery_world(identity_stores, world_opener, office_image, tmp_path, 
     """真实PG强杀和memory契约共享业务、身份与对象存储。"""
     from pathlib import Path
 
-    from server.domains.work_tasks.config import DurableExecutionConfig
-    from server.engine.runtime.sandbox import DockerSandboxProvider
+    from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+    from server.kernel.runtime.sandbox import DockerSandboxProvider
     from spec import pack_package
 
     from .recovery_harness import RecoveryWorld

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from server.core.tenancy import ApiKeyRecord, generate_api_key
+from server.kernel.owner.tenancy import ApiKeyRecord, generate_api_key
 
 from .conftest import request_for
 
@@ -62,7 +62,7 @@ async def test_update_replay_survives_past_due_and_feature_off(trigger_world):
 
 async def test_definition_cancel_includes_old_version_inflight_grant(trigger_world):
     """新版本确认不抹掉旧版在途责任，取消整个定义必须覆盖全部版本。"""
-    from server.domains.work_tasks.execution_store import ExecutionStore
+    from server.contexts.workshop.work_tasks.execution_store import ExecutionStore
     w=trigger_world
     service=w.platform.task_definitions
     service.config=service.config.model_copy(update={'enabled':True})
@@ -83,7 +83,7 @@ async def test_definition_cancel_includes_old_version_inflight_grant(trigger_wor
 
 async def test_pause_preserves_lease_but_blocks_new_attempt(trigger_world):
     """当前attempt可收尾，释放后不能靠重试绕过暂停状态。"""
-    from server.domains.work_tasks.execution_store import ExecutionStore
+    from server.contexts.workshop.work_tasks.execution_store import ExecutionStore
     w=trigger_world
     service=w.platform.task_definitions
     service.config=service.config.model_copy(update={'enabled':True})
@@ -103,7 +103,7 @@ async def test_pause_preserves_lease_but_blocks_new_attempt(trigger_world):
 
 async def test_duplicate_claim_after_pause_preserves_active_owner(trigger_world):
     """重复扫描不得把有效租约改成blocked，默认暂停允许原owner继续。"""
-    from server.domains.work_tasks.execution_store import ExecutionStore
+    from server.contexts.workshop.work_tasks.execution_store import ExecutionStore
     w=trigger_world
     service=w.platform.task_definitions
     service.config=service.config.model_copy(update={'enabled':True})
@@ -135,7 +135,7 @@ async def test_resume_replay_is_available_with_feature_off(trigger_world):
 
 async def test_event_flag_race_keeps_delivery_retryable(trigger_world,monkeypatch):
     """锁外读取时关闭开关，提交只能暂存，不能把未改变定义的事件吞掉。"""
-    from server.domains.task_triggers import event_service
+    from server.contexts.agenda.task_triggers import event_service
 
     from .test_event_occurrences import event_definition
     w=trigger_world
@@ -169,7 +169,7 @@ async def test_disabled_employee_revokes_all_versions_even_when_paused(trigger_w
     changed=await service.update(w.who,first.definition_id,{**body,'request_id':'v2-disable','expected_version':1})
     await service.act(w.who,first.definition_id,'pause',{'request_id':'p-disable','expected_version':changed.state_version})
     await w.platform.identity.disable_user('acme',w.who.user_id,'admin',w.harness.world.admin,keep_an_admin=True)
-    from server.domains.work_tasks.store import _lifecycle_guard
+    from server.contexts.workshop.work_tasks.store import _lifecycle_guard
     async with service.workspace.store.transaction('acme',w.who.user_id,_lifecycle_guard,'work-task:trigger-inspect',allow_inactive=True) as state:
         assert all(g['revoked'] and not g['accepting_new_tasks'] for g in state.task_grants.values())
         assert state.task_definitions[first.definition_id]['pause_reason']=='grant_revoked'
@@ -179,7 +179,7 @@ async def test_resume_and_update_cannot_exceed_enabled_definition_cap(trigger_wo
     """暂停腾出的名额被占用后，恢复和重新确认都须复核相同100项上限。"""
     import pytest
 
-    from server.core.errors import ConflictError
+    from server.kernel.errors import ConflictError
     w=trigger_world
     service=w.platform.task_definitions
     service.config=service.config.model_copy(update={'enabled':True})

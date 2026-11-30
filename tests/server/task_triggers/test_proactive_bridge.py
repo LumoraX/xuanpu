@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from server.core.errors import ConflictError
+from server.kernel.errors import ConflictError
 
 
 async def test_evidenced_draft_is_read_only_and_requires_fresh_confirmation(trigger_world):

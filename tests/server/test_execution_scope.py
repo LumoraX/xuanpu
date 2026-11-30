@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from server.engine.runtime.execution_scope import ExecutionScope
+from server.kernel.runtime.execution_scope import ExecutionScope
 
 
 def test_employee_and_execution_have_distinct_stable_storage_keys():

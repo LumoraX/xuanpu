@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from server.engine.runtime.operation_status import operation_outcome
+from server.kernel.runtime.operation_status import operation_outcome
 
 
 @pytest.mark.parametrize(("kind", "data", "expected"), [

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from server.engine.tracing.models import AttemptUsage, SpanFact, TraceOwner
+from server.kernel.telemetry.tracing.models import AttemptUsage, SpanFact, TraceOwner
 
 T0 = datetime(2026, 11, 14, 8, 0, tzinfo=UTC)
 ALICE = TraceOwner(tenant_id="acme", user_id="usr_alice")

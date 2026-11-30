@@ -15,7 +15,7 @@ from fastapi import APIRouter, Query
 
 from server.api import schemas
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析路由标注
-from server.core.controlplane.models import AuditQuery
+from server.kernel.storage.controlplane.models import AuditQuery
 
 if TYPE_CHECKING:
     from server.platform import Platform

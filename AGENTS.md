@@ -52,7 +52,8 @@
 
 - **新代码**放 `server/kernel/`（只放机制，不懂业务）或 `server/contexts/<上下文>/`（`domain/`、`application/`、`adapters/`、`api.py`、`forms.py`、`context.yaml`）。
 - 上下文之间只调对方的 `api.py` 或订阅事件；不读别人的表；不允许循环依赖；`domain/` 不 import IO。
-- 现有的 `server/core`、`server/engine`、`server/domains` 按[目标架构第 11 节](docs/target-architecture.md#11-从现在走过去)逐步迁移。在迁移完之前，**不新增跨领域 import，不新增 `core` 对上层的反向依赖**。
+- 2026-11-29 已完成第一轮搬家：代码都已在 `server/kernel/` 与 `server/contexts/` 下，但各上下文内部还是旧的 `models / rules / service / store` 文件，上下文之间仍有直接 import 与循环。按[目标架构第 11 节](docs/target-architecture.md#11-从现在走过去)逐步理顺；在那之前，**不新增跨上下文的直接 import，不新增 `kernel` 对 `contexts` 的反向依赖**。
+- L0 监护根在 `warden/`，进化流水线不得修改它。
 - Web 先行；`desktop/` 只是连服务端的外壳，不放业务逻辑。
 
 ## 常用命令

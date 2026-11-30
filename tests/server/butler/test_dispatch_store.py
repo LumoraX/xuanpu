@@ -11,22 +11,22 @@ import asyncpg
 import pytest
 from taifeng_stores import SqlNamespace
 
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.core.controlplane.schema import apply_migrations
-from server.core.errors import ConflictError, NotFoundError
-from server.core.tenancy import Tenant
-from server.domains.identity.models import UserRecord
-from server.domains.identity.postgres import PostgresIdentityStore
-from server.engine.butler.budget import ButlerBudgetError
-from server.engine.butler.memory import MemoryDispatchStore
-from server.engine.butler.models import ArtisanRef, DispatchRecord, dispatch_fingerprint
-from server.engine.butler.postgres import PostgresDispatchStore
-from server.engine.tracing.models import TraceOwner
+from server.contexts.steward.butler.budget import ButlerBudgetError
+from server.contexts.steward.butler.memory import MemoryDispatchStore
+from server.contexts.steward.butler.models import ArtisanRef, DispatchRecord, dispatch_fingerprint
+from server.contexts.steward.butler.postgres import PostgresDispatchStore
+from server.kernel.errors import ConflictError, NotFoundError
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.identity.postgres import PostgresIdentityStore
+from server.kernel.owner.tenancy import Tenant
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.controlplane.schema import apply_migrations
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from server.engine.butler.dispatch_store import DispatchStore
+    from server.contexts.steward.butler.dispatch_store import DispatchStore
 
 T0 = datetime(2026, 11, 14, 8, tzinfo=UTC)
 ALICE = TraceOwner(tenant_id="acme", user_id="usr_alice")

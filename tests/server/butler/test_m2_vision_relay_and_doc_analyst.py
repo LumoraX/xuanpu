@@ -10,12 +10,12 @@ from typing import Any
 
 import taifeng
 
-from server.engine.butler.multimodal import (
+from server.contexts.steward.butler.multimodal import (
     collect_inline_images,
     sniff_image_media_type,
     validate_mermaid_blocks,
 )
-from server.engine.tracing.models import TraceOwner
+from server.kernel.telemetry.tracing.models import TraceOwner
 from spec import pack_package, validate_package
 
 # 1x1 透明 PNG 真实字节（含标准 PNG 魔数）
@@ -62,7 +62,7 @@ async def test_butler_vision_direct_read_attaches_valid_images_up_to_limit(
     img1 = await platform.workspace.upload(alice, "card1.png", _PNG_1X1, "image/png", "up_img_1")
     fake = await platform.workspace.upload(alice, "fake.png", b"plain text pretending png", "image/png", "up_img_fake")
 
-    from server.domains.work_tasks.models import InputFile
+    from server.contexts.workshop.work_tasks.models import InputFile
 
     refs = [
         InputFile(item_id=img1["id"], revision=1),

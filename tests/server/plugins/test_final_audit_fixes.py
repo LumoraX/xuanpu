@@ -23,10 +23,10 @@ import httpx
 
 from server.api.app import create_app
 from server.api.auth import caller
-from server.core.plugins.browser_plugin import BrowserPolicy, BrowserSandboxBackendPlugin
-from server.core.plugins.channel_plugins import ImOutreachChannelPlugin
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
+from server.kernel.plugins.builtin.browser_plugin import BrowserPolicy, BrowserSandboxBackendPlugin
+from server.kernel.plugins.builtin.channel_plugins import ImOutreachChannelPlugin
 
 
 class _RecordingTransport:
@@ -208,9 +208,9 @@ def test_l0_supervisor_cli_entrypoints_work_standalone(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[3]
 
     # 1. migration_linter 检查真实 0040_plugin_collections.sql -> exit 0
-    mig_0040 = repo_root / "server" / "core" / "controlplane" / "migrations" / "0040_plugin_collections.sql"
+    mig_0040 = repo_root / "server" / "kernel" / "storage" / "controlplane" / "migrations" / "0040_plugin_collections.sql"
     ok_res = subprocess.run(
-        [sys.executable, "-m", "scripts.l0_supervisor.migration_linter", str(mig_0040)],
+        [sys.executable, "-m", "warden.migration_linter", str(mig_0040)],
         cwd=str(repo_root),
         capture_output=True,
         text=True,
@@ -223,7 +223,7 @@ def test_l0_supervisor_cli_entrypoints_work_standalone(tmp_path: Path) -> None:
     bad_sql = tmp_path / "9999_bad.sql"
     bad_sql.write_text("ALTER TABLE xp_demo DROP COLUMN legacy_col;\n", encoding="utf-8")
     bad_res = subprocess.run(
-        [sys.executable, "-m", "scripts.l0_supervisor.migration_linter", str(bad_sql)],
+        [sys.executable, "-m", "warden.migration_linter", str(bad_sql)],
         cwd=str(repo_root),
         capture_output=True,
         text=True,
@@ -234,7 +234,7 @@ def test_l0_supervisor_cli_entrypoints_work_standalone(tmp_path: Path) -> None:
 
     # 3. golden_evals --list-only -> exit 0 且包含全部 25 条黄金用例
     eval_res = subprocess.run(
-        [sys.executable, "-m", "scripts.l0_supervisor.golden_evals", "--list-only"],
+        [sys.executable, "-m", "warden.golden_evals", "--list-only"],
         cwd=str(repo_root),
         capture_output=True,
         text=True,
@@ -249,9 +249,9 @@ def test_l0_supervisor_cli_entrypoints_work_standalone(tmp_path: Path) -> None:
 def test_butler_forge_description_and_skill_cover_fullstack_ui() -> None:
     """验证管家工具描述与 SKILL.md 准确指引全栈 ui/ 插件造匠与 doc-analyst 能力。"""
     repo_root = Path(__file__).resolve().parents[3]
-    tools_src = (repo_root / "server" / "engine" / "butler" / "tools.py").read_text(encoding="utf-8")
+    tools_src = (repo_root / "server" / "contexts" / "steward" / "butler" / "tools.py").read_text(encoding="utf-8")
     skill_src = (
-        repo_root / "server" / "engine" / "butler" / "skills" / "butler" / "SKILL.md"
+        repo_root / "server" / "contexts" / "steward" / "butler" / "skills" / "butler" / "SKILL.md"
     ).read_text(encoding="utf-8")
     assert "register_ui_plugin" in tools_src and "remove_ui_plugin" in tools_src
     assert "register_ui_plugin" in skill_src and "doc-analyst" in skill_src

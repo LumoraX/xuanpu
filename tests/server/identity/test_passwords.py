@@ -6,8 +6,8 @@ import anyio
 import pytest
 from argon2 import PasswordHasher
 
-from server.core.errors import InvalidRequestError, PlatformError, RuntimeUnavailableError
-from server.domains.identity.passwords import PasswordHashing, validate_new_password
+from server.kernel.errors import InvalidRequestError, PlatformError, RuntimeUnavailableError
+from server.kernel.owner.identity.passwords import PasswordHashing, validate_new_password
 
 CHEAP = {"time_cost": 1, "memory_cost": 1024, "parallelism": 1}
 

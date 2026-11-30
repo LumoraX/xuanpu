@@ -9,16 +9,16 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
-from server.core.audit import AuditLog
-from server.core.controlplane import InMemoryControlPlane
-from server.core.controlplane.models import AuditQuery
-from server.core.tenancy import Principal, Tenant, system_principal
-from server.domains.identity import InMemoryIdentityStore, UserRecord
-from server.domains.identity.disable import (
+from server.kernel.audit import AuditLog
+from server.kernel.owner.identity import InMemoryIdentityStore, UserRecord
+from server.kernel.owner.identity.disable import (
     BACKGROUND_CONCURRENCY,
     FEISHU_EVENT_ACTOR,
     DisablePipeline,
 )
+from server.kernel.owner.tenancy import Principal, Tenant, system_principal
+from server.kernel.storage.controlplane import InMemoryControlPlane
+from server.kernel.storage.controlplane.models import AuditQuery
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -176,7 +176,7 @@ async def test_close_waits_then_cancels_background(caplog: Any) -> None:
     pipeline.notify_later("acme", user.user_id, FEISHU)
     await asyncio.wait_for(hanging.started.wait(), timeout=5)
 
-    with caplog.at_level(logging.WARNING, logger="server.domains.identity.disable"):
+    with caplog.at_level(logging.WARNING, logger="server.kernel.owner.identity.disable"):
         await asyncio.wait_for(pipeline.close(), timeout=5)
         pipeline.notify_later("acme", user.user_id, FEISHU)
 

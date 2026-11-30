@@ -8,8 +8,8 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from server.core.controlplane.models import AuditQuery
-from server.engine.butler.config import ButlerConfig
+from server.contexts.steward.butler.config import ButlerConfig
+from server.kernel.storage.controlplane.models import AuditQuery
 
 
 def _limits(butler: dict[str, Any], **values: Any) -> None:
@@ -106,7 +106,7 @@ async def test_time_hint_appears_only_late_in_the_turn() -> None:
     """用掉六成时限之前没有提示；之后给出剩余秒数并提示先延长；没有时限时不提示。"""
     from types import SimpleNamespace
 
-    from server.engine.butler.limits import time_hint
+    from server.contexts.steward.butler.limits import time_hint
 
     loop = asyncio.get_running_loop()
     assert time_hint(SimpleNamespace(deadline=None, started_at=0.0)) is None

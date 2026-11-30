@@ -12,20 +12,20 @@ from typing import Any
 import pytest
 import taifeng
 
-from server.core.errors import SecretMissingError
-from server.engine.butler.engine import MAX_ITERATIONS, SKILLS_DIR
-from server.engine.butler.models import ArtisanRef, DispatchRecord
-from server.engine.butler.personal_guardrails import resolve_event_window
-from server.engine.butler.review import Reviewer
-from server.engine.butler.service import HISTORY_MESSAGES, ButlerMessageBody
-from server.engine.butler.task_board import TaskBoardRecord, TaskBoardStep
-from server.engine.butler.tools import ACT_PERSONAL_DESCRIPTION, PROPOSE_DESCRIPTION
-from server.engine.butler.wake_models import ButlerEvent, PendingItem, WakeDecision
-from server.engine.runtime.connectors import ConnectorGate
-from server.engine.runtime.events import SubmissionIndex
-from server.engine.runtime.gate_audit import ConnectorToolInfo
-from server.engine.runtime.mcp_connectors import format_missing_secret_error, stdio_environment
-from server.engine.tracing.models import TraceOwner
+from server.contexts.steward.butler.engine import MAX_ITERATIONS, SKILLS_DIR
+from server.contexts.steward.butler.models import ArtisanRef, DispatchRecord
+from server.contexts.steward.butler.personal_guardrails import resolve_event_window
+from server.contexts.steward.butler.review import Reviewer
+from server.contexts.steward.butler.service import HISTORY_MESSAGES, ButlerMessageBody
+from server.contexts.steward.butler.task_board import TaskBoardRecord, TaskBoardStep
+from server.contexts.steward.butler.tools import ACT_PERSONAL_DESCRIPTION, PROPOSE_DESCRIPTION
+from server.contexts.steward.butler.wake_models import ButlerEvent, PendingItem, WakeDecision
+from server.kernel.connectors.connectors import ConnectorGate
+from server.kernel.connectors.mcp_connectors import format_missing_secret_error, stdio_environment
+from server.kernel.errors import SecretMissingError
+from server.kernel.gate.gate_audit import ConnectorToolInfo
+from server.kernel.runtime.events import SubmissionIndex
+from server.kernel.telemetry.tracing.models import TraceOwner
 from spec.manifest import ConnectorSpec
 
 
@@ -631,7 +631,7 @@ async def test_review_catches_turn_timeout_and_preserves_executed_actions(
     butler: dict[str, Any], monkeypatch: Any,
 ) -> None:
     """唤醒复核遇到 TurnTimeout 不应逃逸造成重复重放，且需保留已执行的私域动作供一键撤回。"""
-    from server.engine.butler.engine import TurnTimeout
+    from server.contexts.steward.butler.engine import TurnTimeout
 
     world = butler["world"]
     platform = world.platform
@@ -686,10 +686,12 @@ async def test_wake_blocks_group_writes_and_bundle_updates_and_counts_only_relay
     """编组成员唤醒禁止私域写入/单独接力；唤醒 capture_bundle 禁止覆盖既有档案；接力跳数仅计 wake- 跳。"""
     import pytest
 
-    from server.core.errors import InvalidRequestError, NotFoundError
-    from server.engine.butler.personal_guardrails import assert_wake_personal_action_allowed
-    from server.engine.butler.tools import _refusal
-    from server.engine.butler.turn import ButlerTurn, WakeContext
+    from server.contexts.steward.butler.personal_guardrails import (
+        assert_wake_personal_action_allowed,
+    )
+    from server.contexts.steward.butler.tools import _refusal
+    from server.contexts.steward.butler.turn import ButlerTurn, WakeContext
+    from server.kernel.errors import InvalidRequestError, NotFoundError
 
     now = datetime.now(UTC)
     ref = ArtisanRef(

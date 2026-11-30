@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from server.engine.tracing.models import MAX_SOURCES
+from server.kernel.telemetry.tracing.models import MAX_SOURCES
 
 from .helpers import ALICE, fact
 from .test_span_store import _open, store  # noqa: F401 —— 复用同一夹具（memory 与 PostgreSQL）
 
 if TYPE_CHECKING:
-    from server.engine.tracing.store import SpanStore
+    from server.kernel.telemetry.tracing.store import SpanStore
 
 
 async def test_interleaved_sources_do_not_look_like_gaps(store: SpanStore) -> None:  # noqa: F811

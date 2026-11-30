@@ -10,17 +10,18 @@ from typing import Any
 
 import asyncpg
 from taifeng_stores import SqlNamespace
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.core.coordination.postgres import PostgresCoordinationStore
-from server.domains.identity.postgres import PostgresIdentityStore
-from server.core.objectstore import LocalObjectStore
-from server.domains.organization.service import OrganizationService
-from server.domains.shared_matters.context_guard import SharedContexts
-from server.domains.shared_matters.materials import SharedMaterials
-from server.domains.shared_matters.models import SharedMatterConfig
-from server.domains.shared_matters.service import SharedMatterService
-from server.core.tenancy import Principal
-from server.domains.workspace.postgres import PostgresWorkspaceStore
+
+from server.contexts.agenda.workspace.postgres import PostgresWorkspaceStore
+from server.contexts.organization.coordination.postgres import PostgresCoordinationStore
+from server.contexts.organization.directory.service import OrganizationService
+from server.contexts.organization.shared_matters.context_guard import SharedContexts
+from server.contexts.organization.shared_matters.materials import SharedMaterials
+from server.contexts.organization.shared_matters.models import SharedMatterConfig
+from server.contexts.organization.shared_matters.service import SharedMatterService
+from server.kernel.owner.identity.postgres import PostgresIdentityStore
+from server.kernel.owner.tenancy import Principal
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.objectstore import LocalObjectStore
 
 
 def config_file(path: Path) -> dict[str, Any]:
@@ -65,7 +66,7 @@ async def run(config: dict[str, Any]) -> None:
             await materials.upload(who, config['shared_id'], request_id='sigkill-copy', expected=config['version'],
                 name='故障验收.txt', mime='text/plain', data=b'isolated-durable-copy-proof')
         else:
-            from server.core.errors import PlatformError
+            from server.kernel.errors import PlatformError
             try:
                 await SharedContexts(materials).read(who, config['context_id'])
             except PlatformError as exc:

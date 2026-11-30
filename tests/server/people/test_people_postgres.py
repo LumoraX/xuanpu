@@ -10,16 +10,20 @@ import asyncpg
 import pytest
 from taifeng_stores import SqlNamespace
 
-from server.core.controlplane import AuditQuery
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.core.controlplane.schema import apply_migrations, ensure_current, latest_version
-from server.core.objectstore.local import LocalObjectStore
-from server.core.tenancy import Principal, Tenant
-from server.domains.identity import UserRecord
-from server.domains.identity.postgres import PostgresIdentityStore
-from server.domains.people.models import MergeInput, UnmergeInput
-from server.domains.people.service import PeopleService
-from server.domains.workspace.service import WorkspaceService
+from server.contexts.agenda.workspace.service import WorkspaceService
+from server.contexts.memory.people.models import MergeInput, UnmergeInput
+from server.contexts.memory.people.service import PeopleService
+from server.kernel.owner.identity import UserRecord
+from server.kernel.owner.identity.postgres import PostgresIdentityStore
+from server.kernel.owner.tenancy import Principal, Tenant
+from server.kernel.storage.controlplane import AuditQuery
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.controlplane.schema import (
+    apply_migrations,
+    ensure_current,
+    latest_version,
+)
+from server.kernel.storage.objectstore.local import LocalObjectStore
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator

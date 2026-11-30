@@ -9,15 +9,15 @@ import pytest
 
 from server.api.app import create_app
 from server.api.auth import caller
-from server.core.errors import InvalidRequestError, PermissionDeniedError
-from server.core.plugins.browser_plugin import (
+from server.kernel.errors import InvalidRequestError, PermissionDeniedError
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
+from server.kernel.plugins.builtin.browser_plugin import (
     BrowserPolicy,
     BrowserSandboxBackendPlugin,
     BrowserSnapshot,
     validate_browser_url,
 )
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
 
 _PNG_1X1 = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"

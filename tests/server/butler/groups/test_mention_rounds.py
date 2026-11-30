@@ -6,7 +6,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from server.engine.butler.groups.runner import GroupRunner
+from server.contexts.steward.butler.groups.runner import GroupRunner
 
 from ..conftest import enable
 from .helpers import ALICE, WAKE, group, member, member_dispatches, plan, submit, until

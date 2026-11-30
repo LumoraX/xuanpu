@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from server.engine.tracing.models import TraceOwner
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 ALICE = TraceOwner(tenant_id="acme", user_id="usr_alice")
 INSTRUCTION = "INSTR-查询工单 T-1 的进度"
@@ -57,7 +57,7 @@ async def test_budget_blocks_second_artisan_without_record(world: Any, step: Any
     world.models.script_for("INSTR-", step(text="好的"), step(text="好的"))
     world.models.script(step(calls=[_dispatch_call("c1")]), step(calls=[_dispatch_call("c2")]),
                         step(text="已派出一位匠人。"))
-    from server.engine.butler.service import ButlerMessageBody
+    from server.contexts.steward.butler.service import ButlerMessageBody
 
     receipt = await world.platform.butler.message(
         alice, ButlerMessageBody(request_id="b1", text="查两遍工单"))
@@ -83,8 +83,8 @@ async def test_unavailable_artisan_is_refused(butler: dict[str, Any], step: Any)
 
 async def test_delivery_appends_narration_hint(butler: dict[str, Any], step: Any) -> None:
     """匠人收到的说明末尾带说话约定；派工记录里的说明与幂等指纹不变（R7-2）。"""
-    from server.core.controlplane.models import AuditQuery
-    from server.engine.butler.dispatcher import NARRATE_HINT
+    from server.contexts.steward.butler.dispatcher import NARRATE_HINT
+    from server.kernel.storage.controlplane.models import AuditQuery
 
     world = butler["world"]
     world.models.script_for("INSTR-", step(text="好的"))

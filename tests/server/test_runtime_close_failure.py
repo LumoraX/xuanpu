@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from server.core.errors import RuntimeUnavailableError
-from server.engine.runtime.session_requests import scope_for
+from server.kernel.errors import RuntimeUnavailableError
+from server.kernel.runtime.session_requests import scope_for
 
 
 async def test_failed_eviction_keeps_runtime_and_blocks_reuse(world, step, read_turn, monkeypatch):
@@ -76,8 +76,8 @@ async def test_failed_container_start_keeps_known_cleanup_owner(world_opener, mo
     from taifeng_sandbox import SandboxError, SandboxUnavailableError
     from taifeng_sandbox.docker import DockerEnvironment
 
-    from server.core.controlplane import InMemoryControlPlane
-    from server.engine.runtime.sandbox import DockerSandboxProvider
+    from server.kernel.runtime.sandbox import DockerSandboxProvider
+    from server.kernel.storage.controlplane import InMemoryControlPlane
 
     created, active = [], set()
     allow_cleanup = False

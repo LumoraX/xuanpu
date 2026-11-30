@@ -12,13 +12,13 @@ from fastapi import APIRouter, Request
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
 from server.api.localization import request_locale
-from server.engine.butler.approval_summary import load_pending_approval_details
-from server.engine.tracing.models import TraceOwner
+from server.contexts.steward.butler.approval_summary import load_pending_approval_details
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 if TYPE_CHECKING:
-    from server.core.tenancy import Principal
-    from server.engine.butler.models import DispatchRecord
-    from server.engine.butler.wake_models import ButlerEvent, PendingItem
+    from server.contexts.steward.butler.models import DispatchRecord
+    from server.contexts.steward.butler.wake_models import ButlerEvent, PendingItem
+    from server.kernel.owner.tenancy import Principal
     from server.platform import Platform
 
 RESULT_MAX = 600

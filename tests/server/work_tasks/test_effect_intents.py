@@ -6,9 +6,9 @@ import asyncio
 import httpx
 import pytest
 
-from server.core.errors import ConflictError
-from server.domains.work_tasks.execution_context import ExecutionBinding
-from server.engine.runtime.effect_store import EffectStore
+from server.contexts.workshop.work_tasks.execution_context import ExecutionBinding
+from server.kernel.errors import ConflictError
+from server.kernel.gate.effect_store import EffectStore
 
 from .test_execution_store import prepared
 

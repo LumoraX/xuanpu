@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import time
 
-from server.domains.organization.models import Membership, OrgUnit, Position
-from server.domains.organization.store import OrganizationRepository
+from server.contexts.organization.directory.models import Membership, OrgUnit, Position
+from server.contexts.organization.directory.store import OrganizationRepository
 
 from .test_installation import register
 
@@ -30,7 +30,7 @@ async def seed_release(world, cap: str, installation_id: str, users: list[str]) 
 
     生产里这两步只能经评测与发布接口（R4-C，另有专门用例）；这里只为单独检验分配语义。
     """
-    from server.domains.capabilities.models import (
+    from server.contexts.workshop.capabilities.models import (
         CapabilityEvaluation,
         CapabilityRelease,
         ReleaseTarget,
@@ -144,7 +144,7 @@ async def test_targets_are_checked_against_authoritative_records(r4_http, r4_wor
     good = {'kind': 'user', 'id': 'usr_alice', 'user_epoch': await _epoch(r4_world, 'usr_alice')}
     assert (await _assign(r4_http['bob'], cap, good, 'by-bob')).status_code == 403
     # 另一企业也开启能力交付：仍然看不到本企业的能力（404，不暴露是否存在）
-    from server.domains.capabilities.config import CapabilityDeliveryConfig
+    from server.contexts.workshop.capabilities.config import CapabilityDeliveryConfig
     r4_world.platform.capabilities.config = CapabilityDeliveryConfig(enabled=True, tenants=('acme', 'beta'))
     assert (await _assign(r4_http['outsider'], cap, good, 'by-outsider')).status_code == 404
     assert (await r4_http['machine'].get('/v1/me/capabilities')).status_code == 403

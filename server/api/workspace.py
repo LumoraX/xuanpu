@@ -9,8 +9,8 @@ from fastapi import APIRouter, Query, Request, Response
 from pydantic import Field
 
 from server.api.auth import Caller  # noqa: TC001 — FastAPI运行时解析
-from server.core.errors import InvalidRequestError
-from server.domains.workspace.models import SettingsData, StrictModel
+from server.contexts.agenda.workspace.models import SettingsData, StrictModel
+from server.kernel.errors import InvalidRequestError
 
 if TYPE_CHECKING:
     from server.platform import Platform

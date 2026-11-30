@@ -6,7 +6,7 @@ import logging
 
 from uvicorn.logging import AccessFormatter
 
-from server.domains.connections.providers.wecom import _CredentialLogFilter
+from server.contexts.connections.providers.wecom import _CredentialLogFilter
 
 
 def test_callback_redaction_preserves_access_formatter(capsys):

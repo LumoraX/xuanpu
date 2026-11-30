@@ -6,9 +6,9 @@ from typing import Any
 
 import pytest
 
-from server.core.controlplane.models import AuditQuery, AuditRecord, SessionRecord
-from server.core.errors import ConflictError
-from server.core.tenancy import Tenant
+from server.kernel.errors import ConflictError
+from server.kernel.owner.tenancy import Tenant
+from server.kernel.storage.controlplane.models import AuditQuery, AuditRecord, SessionRecord
 
 
 async def prepared(store: Any) -> Any:
@@ -128,7 +128,7 @@ async def test_release_cannot_make_applied_decision_executable_again(store: Any)
 
 async def test_audit_storage_failure_rolls_back_settlement(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """实际数据库审计写入失败后，回执和审计均不留下半次提交。"""
-    from server.engine.runtime.receipt_store import MemoryReceiptStore
+    from server.kernel.gate.receipt_store import MemoryReceiptStore
     receipts = await prepared(store)
     first = await receipts.claim("acme", "s", {"r1": True}, at=1)
     await receipts.submitted("acme", first.operation_id, "sub1", at=2)

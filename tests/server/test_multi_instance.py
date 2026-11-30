@@ -18,17 +18,17 @@ from taifeng_stores import SqlNamespace
 from taifeng_stores.postgres import PostgresMessageStore, PostgresThreadDirectory
 
 from server.bootstrap import PostgresStateBackends, tenant_table_prefix
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.core.controlplane.schema import apply_migrations
-from server.core.errors import SessionBusyError
-from server.domains.identity.postgres import PostgresIdentityStore
-from server.engine.runtime import StateBackends
+from server.kernel.errors import SessionBusyError
+from server.kernel.owner.identity.postgres import PostgresIdentityStore
+from server.kernel.runtime import StateBackends
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.controlplane.schema import apply_migrations
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
     from pathlib import Path
 
-    from server.core.tenancy import Principal
+    from server.kernel.owner.tenancy import Principal
     from server.platform import Platform
 
 

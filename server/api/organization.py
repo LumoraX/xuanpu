@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from pydantic import JsonValue  # noqa: TC002 —— FastAPI运行时解析响应类型
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI运行时解析认证依赖
-from server.domains.organization.schemas import (  # noqa: TC001 —— FastAPI运行时解析请求模型
+from server.contexts.organization.directory.schemas import (  # noqa: TC001 —— FastAPI运行时解析请求模型
     AuthorityInput,
     ConfirmInput,
     ImportApplyInput,

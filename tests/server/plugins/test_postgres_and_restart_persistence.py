@@ -10,36 +10,36 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
-from scripts.l0_supervisor.migration_linter import lint_migration_sql
 from server.api.app import create_app
 from server.api.auth import caller
-from server.core.errors import ConflictError, NotFoundError
-from server.core.plugins.collections import PluginCollectionStore
-from server.core.tenancy import Principal, QuotaLimits, Tenant
-from server.domains.identity.models import UserRecord
-from server.engine.artifacts.store import TraceArtifactRecord
-from server.engine.butler.proactive_briefing import (
+from server.contexts.evolution.forge.models import ReleaseNode
+from server.contexts.evolution.forge.service import ArtisanForgeService
+from server.contexts.steward.butler.proactive_briefing import (
     AttentionBudgetGate,
     AttentionBudgetPolicy,
     ProactiveBriefingService,
 )
-from server.engine.butler.task_board import TaskBoardRecord, TaskBoardStep
-from server.engine.butler.topic_watch import TopicWatchStore
-from server.engine.forge.models import ReleaseNode
-from server.engine.forge.service import ArtisanForgeService
-from server.engine.tracing.models import TraceOwner
-from server.engine.transcripts.models import TranscriptIndexRecord
+from server.contexts.steward.butler.task_board import TaskBoardRecord, TaskBoardStep
+from server.contexts.steward.butler.topic_watch import TopicWatchStore
+from server.contexts.vault.artifacts.store import TraceArtifactRecord
+from server.kernel.errors import ConflictError, NotFoundError
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal, QuotaLimits, Tenant
+from server.kernel.plugins.collections import PluginCollectionStore
+from server.kernel.telemetry.tracing.models import TraceOwner
+from server.kernel.telemetry.transcripts.models import TranscriptIndexRecord
+from warden.migration_linter import lint_migration_sql
 
 if TYPE_CHECKING:
-    from server.core.controlplane.store import ControlPlaneStore
-    from server.domains.identity.store import IdentityStore
+    from server.kernel.owner.identity.store import IdentityStore
+    from server.kernel.storage.controlplane.store import ControlPlaneStore
 
 
 def test_migration_0040_passes_l0_expand_and_contract_linter() -> None:
     """迁移 0040_plugin_collections.sql 必须通过 L0 Expand-and-Contract 静态检查。"""
     mig = (
         Path(__file__).resolve().parents[3]
-        / "server/core/controlplane/migrations/0040_plugin_collections.sql"
+        / "server/kernel/storage/controlplane/migrations/0040_plugin_collections.sql"
     )
     assert mig.is_file()
     assert lint_migration_sql(mig.name, mig.read_text(encoding="utf-8")) == []

@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from server.core.errors import ConflictError
+from server.kernel.errors import ConflictError
 
 
 async def test_shared_cross_tenant_ids_do_not_authorize(shared_http, shared_id, r3_beta):
@@ -75,7 +75,7 @@ async def test_disabled_owner_blocks_changes_without_admin_takeover(shared_http,
     assert (await shared_http['tenant_admin'].get(path)).status_code == 404
     await identity.set_user_status('acme', 'usr_alice', 'active', at=101)
     # 停用时原登录会话已撤销；用当前有效员工域调用核验权属，不伪造旧Cookie成功。
-    from server.core.tenancy import Principal
+    from server.kernel.owner.tenancy import Principal
     owner = Principal(role='tenant_member', tenant_id='acme', user_id='usr_alice', key_id=None)
     assert (await r3_world.platform.shared_matters.get(owner, shared_id))['owner_id'] == 'usr_alice'
 

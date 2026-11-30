@@ -11,15 +11,15 @@ import httpx
 import pytest
 
 from server.api import create_app
-from server.core.errors import (
+from server.kernel.errors import (
     ConflictError,
     NotFoundError,
     PackageInvalidError,
     RuntimeUnavailableError,
 )
-from server.core.tenancy import generate_root_key
-from server.engine.package_cache import archive_key
-from server.engine.runtime import LocalSandboxProvider
+from server.kernel.owner.tenancy import generate_root_key
+from server.kernel.plugins.package_cache import archive_key
+from server.kernel.runtime import LocalSandboxProvider
 from server.platform import Platform
 
 if TYPE_CHECKING:
@@ -206,7 +206,7 @@ async def test_cleanup_failure_is_logged_without_hiding_the_cause(
 
     monkeypatch.setattr(world.objects, "delete", broken_delete)
     with (
-        caplog.at_level(logging.ERROR, logger="server.engine.packages"),
+        caplog.at_level(logging.ERROR, logger="server.kernel.plugins.packages"),
         pytest.raises(RuntimeError, match="控制面写入失败"),
     ):
         await world.publish()
@@ -296,7 +296,7 @@ async def test_cache_failure_after_registration_does_not_fail_publish(
         raise OSError("磁盘满")
 
     monkeypatch.setattr(cache, "_install", broken_install)
-    with caplog.at_level(logging.WARNING, logger="server.engine.packages"):
+    with caplog.at_level(logging.WARNING, logger="server.kernel.plugins.packages"):
         await world.publish()
     assert any(item.levelno == logging.WARNING for item in caplog.records)
     assert await world.platform.packages.active_version("acme", "support-desk") == "1.0.0"

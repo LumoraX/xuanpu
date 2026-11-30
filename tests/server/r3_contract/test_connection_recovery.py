@@ -3,17 +3,17 @@ from __future__ import annotations
 
 import pytest
 
-from server.core.errors import PermissionDeniedError
-from server.core.tenancy import Principal
+from server.kernel.errors import PermissionDeniedError
+from server.kernel.owner.tenancy import Principal
 
 from ..conftest import docker_host_env, docker_test_user
 
 
 async def test_cold_recovery_does_not_adopt_new_consent(r3_world,r3_http,r3_connected):
     """撤销再同意也不授权原任务，旧引用失效为明确阻塞。"""
-    from server.domains.connections.models import ConnectionRef
-    from server.domains.connections.service import ConnectionService
-    from server.domains.connections.task_bindings import check_refs
+    from server.contexts.connections.models import ConnectionRef
+    from server.contexts.connections.service import ConnectionService
+    from server.contexts.connections.task_bindings import check_refs
     cid,consent=r3_connected
     service=r3_world.platform.connections
     who=Principal(role='tenant_member',tenant_id='acme',key_id=None,user_id='usr_alice')
@@ -35,8 +35,8 @@ async def test_real_r2_task_blocks_and_explicit_resume_preserves_budget(r3_world
     """真实受理授权、派发及恢复路径，无模型口述或直接伪造状态。"""
     import time
 
-    from server.domains.work_tasks.config import DurableExecutionConfig
-    from server.domains.work_tasks.models import CapabilityTaskInput
+    from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+    from server.contexts.workshop.work_tasks.models import CapabilityTaskInput
     platform=r3_world.platform
     cid,consent=r3_connected
     result=await r3_http['tenant_admin'].post(f'/v1/admin/connections/{cid}/package-bindings',json={
@@ -94,9 +94,9 @@ async def test_inflight_task_revoke_blocks_before_terminal_result(r3_world,r3_ht
 
     import httpx
 
-    from server.domains.connections.providers.wecom import WeComClient
-    from server.domains.work_tasks.config import DurableExecutionConfig
-    from server.domains.work_tasks.models import TERMINAL, CapabilityTaskInput
+    from server.contexts.connections.providers.wecom import WeComClient
+    from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+    from server.contexts.workshop.work_tasks.models import TERMINAL, CapabilityTaskInput
     platform=r3_world.platform
     cid,consent=r3_connected
     result=await r3_http['tenant_admin'].post(f'/v1/admin/connections/{cid}/package-bindings',json={
@@ -105,7 +105,7 @@ async def test_inflight_task_revoke_blocks_before_terminal_result(r3_world,r3_ht
         'endpoint':'/cgi-bin/user/get','server_bound_parameters':['userid','access_token']})
     assert result.status_code==201,result.text
 
-    from server.engine.runtime.sandbox import DockerSandboxProvider
+    from server.kernel.runtime.sandbox import DockerSandboxProvider
     platform.runtimes._sandboxes=DockerSandboxProvider(user=docker_test_user(), image="python:3.12-slim",memory_mb=512,
         docker_env=docker_host_env(),
         labels={'xuanpu.test':'r3-active-revoke'})

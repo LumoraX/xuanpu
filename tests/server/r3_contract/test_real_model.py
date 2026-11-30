@@ -9,13 +9,13 @@ import httpx
 import pytest
 from dotenv import dotenv_values
 
-from server.core.tenancy import Principal
-from server.domains.connections.providers.wecom import WeComClient
-from server.engine.runtime.models import (
+from server.contexts.connections.providers.wecom import WeComClient
+from server.kernel.models.routing import (
     GatewayConfig,
     GatewayModelClientFactory,
     ModelProfile,
 )
+from server.kernel.owner.tenancy import Principal
 
 MODEL_ENV=os.environ.get('XUANPU_R3_REAL_MODEL_ENV')
 pytestmark=[pytest.mark.skipif(not MODEL_ENV,reason='真实模型需显式指定私有配置'),

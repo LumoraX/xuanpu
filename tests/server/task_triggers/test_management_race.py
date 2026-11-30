@@ -13,7 +13,7 @@ from .test_time_occurrences import configured
 @pytest.mark.parametrize('action',['update','cancel'])
 async def test_management_change_during_snapshot_blocks_late_acceptance(trigger_world,monkeypatch,mode,action):
     """双后端在实际源读取后交错管理提交，再放行旧执行者进入员工事务。"""
-    from server.domains.task_triggers import event_service, time_service
+    from server.contexts.agenda.task_triggers import event_service, time_service
     w=trigger_world
     if mode=='time':
         service,record=await configured(w)

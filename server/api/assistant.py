@@ -9,10 +9,10 @@ from fastapi import APIRouter, Request, Response
 
 from server.api import schemas
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
-from server.engine.assistant.service import RouteBody  # noqa: TC001 —— FastAPI 运行时解析
+from server.contexts.steward.assistant.service import RouteBody  # noqa: TC001 —— FastAPI 运行时解析
 
 if TYPE_CHECKING:
-    from server.engine.assistant.reminders import RouteOutcome
+    from server.contexts.steward.assistant.reminders import RouteOutcome
     from server.platform import Platform
 
 

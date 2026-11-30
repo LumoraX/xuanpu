@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
 
 from .conftest import request_for
 from .test_event_occurrences import event_definition
@@ -61,8 +61,8 @@ async def test_lower_sequence_late_commit_is_not_lost(trigger_world,monkeypatch)
 
 async def test_expired_delivery_cannot_commit_after_new_owner(trigger_world,monkeypatch):
     """原事件处理者的迟到结果不能绕过新epoch再次受理。"""
-    from server.core.errors import ConflictError
-    from server.domains.task_triggers import event_service
+    from server.contexts.agenda.task_triggers import event_service
+    from server.kernel.errors import ConflictError
     w=trigger_world
     service,record,source=await event_definition(w)
     await w.platform.workspace.replace_content(w.who,source,'部门,金额\nA,3.00\n'.encode(),'text/csv',1,'delivery-source')

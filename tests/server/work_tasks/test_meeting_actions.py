@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from server.core.errors import ConflictError, InvalidRequestError
-from server.domains.work_tasks.decisions import OfficeActionsDecision
-from server.domains.work_tasks.models import ArtifactReceipt, InputFile
-from server.domains.work_tasks.proposals import ActionProposalService
-from server.domains.work_tasks.store import WorkTaskStore
+from server.contexts.workshop.work_tasks.decisions import OfficeActionsDecision
+from server.contexts.workshop.work_tasks.models import ArtifactReceipt, InputFile
+from server.contexts.workshop.work_tasks.proposals import ActionProposalService
+from server.contexts.workshop.work_tasks.store import WorkTaskStore
+from server.kernel.errors import ConflictError, InvalidRequestError
 
 
 async def prepared(env):

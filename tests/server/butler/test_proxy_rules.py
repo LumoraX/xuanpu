@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from server.engine.butler.proxy import check_proxy, forbidden_category
-from server.engine.butler.wake_models import AnswerSource
+from server.contexts.steward.butler.proxy import check_proxy, forbidden_category
+from server.contexts.steward.butler.wake_models import AnswerSource
 
 CORPUS = {"setting": "销售经理\n玄圃助手\n简洁\nAsia/Shanghai\n张三",
           "conversation": "帮我查一下客户 C-1024 的工单，客户编号是 C-1024，联系人是李四"}

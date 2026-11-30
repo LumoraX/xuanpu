@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from server.core.errors import NotFoundError
+from server.kernel.errors import NotFoundError
 
 from ..conftest import enable
 from .helpers import ALICE, WAKE, group, member, member_dispatches, plan, submit, summaries, until

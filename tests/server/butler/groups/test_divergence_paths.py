@@ -8,22 +8,26 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from server.core.errors import RuntimeUnavailableError
-from server.engine.butler.groups.consult import (
+from server.contexts.steward.butler.groups.consult import (
     ConsultCoordinator,
     parse_ruling_key,
     ruling_key,
 )
-from server.engine.butler.groups.divergence import (
+from server.contexts.steward.butler.groups.divergence import (
     MemberConclusion,
     Rating,
     choose_path,
     sensitive_topics,
     valid_rating,
 )
-from server.engine.butler.groups.plan import GroupPlan, GroupRecord, MemberRun
-from server.engine.butler.groups.verdict import StepVerdict, ruling_question, verdict_lines
-from server.engine.tracing.models import TraceOwner
+from server.contexts.steward.butler.groups.plan import GroupPlan, GroupRecord, MemberRun
+from server.contexts.steward.butler.groups.verdict import (
+    StepVerdict,
+    ruling_question,
+    verdict_lines,
+)
+from server.kernel.errors import RuntimeUnavailableError
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 OWNER = TraceOwner(tenant_id="acme", user_id="usr_alice")
 T0 = datetime(2026, 11, 14, 8, tzinfo=UTC)
@@ -125,7 +129,7 @@ async def test_sensitive_conclusion_overrides_low_rating() -> None:
 def test_texts_keep_every_original_conclusion() -> None:
     """裁决问题并排列出每位成员原结论；中分歧列出不一致之处；裁决后写明员工原话。"""
     record = _record("方案甲。", "方案乙。", "方案甲，但要先备份。")
-    from server.engine.butler.groups.consult import conclusions_of
+    from server.contexts.steward.butler.groups.consult import conclusions_of
 
     high = StepVerdict(step=0, level="high", reasons=("rated_high",))
     question = ruling_question(high, conclusions_of(record, 0))

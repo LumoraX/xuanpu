@@ -32,7 +32,7 @@ async def test_revoked_manager_cannot_be_resurrected_by_scoped_manager(organizat
 
 async def test_late_copy_after_cleanup_is_collected_again(shared_http, shared_id, r3_world, monkeypatch):
     """一次删除并不证明过期writer不会晚到；持久墓碑需再次回收。"""
-    from server.domains.shared_matters.object_recovery import PublicationRecovery
+    from server.contexts.organization.shared_matters.object_recovery import PublicationRecovery
     path = '/v1/shared-matters/' + shared_id
     materials, objects = r3_world.platform.shared_materials, r3_world.platform.objects
     put = objects.put
@@ -70,7 +70,7 @@ async def test_late_copy_after_cleanup_is_collected_again(shared_http, shared_id
 
 async def test_withdrawn_uncleaned_copy_keeps_space_reserved(shared_http, shared_id, r3_world, monkeypatch):
     """待发布副本撤回不立即腾空磁盘预算。"""
-    from server.domains.shared_matters.models import SharedMatterConfig
+    from server.contexts.organization.shared_matters.models import SharedMatterConfig
     materials, objects = r3_world.platform.shared_materials, r3_world.platform.objects
     materials.service.config = SharedMatterConfig(enabled=True, tenants=('acme',), max_storage_bytes=4)
     path = '/v1/shared-matters/' + shared_id
@@ -96,7 +96,7 @@ async def test_withdrawn_uncleaned_copy_keeps_space_reserved(shared_http, shared
         'name': '第二个.txt', 'request_id': 'second-reserve', 'confirmed': 'true', 'expected_version': 3}, content=b'1234')
     assert again.status_code == 409, again.text
     # 即使租期结束后删除成功，当前进程的未知writer也不能被当成确定腾空。
-    from server.domains.shared_matters.object_recovery import PublicationRecovery
+    from server.contexts.organization.shared_matters.object_recovery import PublicationRecovery
     now = time.time() + 31
     monkeypatch.setattr(materials.service, 'now', lambda: now)
     await PublicationRecovery(materials).recover('acme')
@@ -107,11 +107,11 @@ async def test_withdrawn_uncleaned_copy_keeps_space_reserved(shared_http, shared
 
 async def test_new_generation_does_not_prove_old_writer_stopped(shared_http, shared_id, r3_world, monkeypatch):
     """旧HTTP线程仍可在新guard取得后写盘，代际变化不能用作释放预留的凭据。"""
-    from server.core.errors import ConflictError
-    from server.core.tenancy import Principal
-    from server.domains.shared_matters import publication as module
-    from server.domains.shared_matters.models import SharedMatterConfig
-    from server.domains.shared_matters.object_recovery import PublicationRecovery
+    from server.contexts.organization.shared_matters import publication as module
+    from server.contexts.organization.shared_matters.models import SharedMatterConfig
+    from server.contexts.organization.shared_matters.object_recovery import PublicationRecovery
+    from server.kernel.errors import ConflictError
+    from server.kernel.owner.tenancy import Principal
     materials, objects = r3_world.platform.shared_materials, r3_world.platform.objects
     materials.service.config = SharedMatterConfig(enabled=True, tenants=('acme',), max_storage_bytes=4)
     path = '/v1/shared-matters/' + shared_id

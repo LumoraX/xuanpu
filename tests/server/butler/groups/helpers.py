@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from server.engine.tracing.models import TraceOwner
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 ALICE = TraceOwner(tenant_id="acme", user_id="usr_alice")
 WAKE = "artisan_round_finished"

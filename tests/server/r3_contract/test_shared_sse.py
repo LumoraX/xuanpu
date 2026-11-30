@@ -4,7 +4,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from server.api.sse import stream_turn
-from server.core.errors import SharedAccessRevokedError
+from server.kernel.errors import SharedAccessRevokedError
 
 
 async def test_queued_sse_content_is_not_emitted_after_revocation():

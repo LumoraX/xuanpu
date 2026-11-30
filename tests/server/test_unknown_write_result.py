@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from server.engine.runtime.connectors import ConnectorGate
+from server.kernel.connectors.connectors import ConnectorGate
 
 
 @pytest.mark.parametrize("world", ["local", "docker"], indirect=True)

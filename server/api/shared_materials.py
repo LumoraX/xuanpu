@@ -8,12 +8,12 @@ from fastapi import APIRouter, Query, Request, Response
 from pydantic import JsonValue  # noqa: TC002 —— FastAPI响应类型
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI依赖
-from server.core.errors import InvalidRequestError
-from server.domains.shared_matters.schemas import (  # noqa: TC001 —— FastAPI请求模型
+from server.contexts.organization.shared_matters.schemas import (  # noqa: TC001 —— FastAPI请求模型
     PublishMaterialInput,
     PublishTextDraft,
     SharedChange,
 )
+from server.kernel.errors import InvalidRequestError
 
 if TYPE_CHECKING:
     from server.platform import Platform
@@ -27,7 +27,7 @@ def shared_materials_router(platform: Platform) -> APIRouter:
     @router.post('/{identifier}/material-texts', status_code=202)
     async def text_draft(identifier: str, body: PublishTextDraft, who: Caller) -> dict[str, JsonValue]:
         """原生确认发布本人受保护文本，保留固定来源而不另存私人文件。"""
-        from server.domains.shared_matters.text_drafts import publish_text
+        from server.contexts.organization.shared_matters.text_drafts import publish_text
         return await publish_text(platform, who, identifier, body)
 
     @router.post('/{identifier}/materials', status_code=202)

@@ -13,10 +13,10 @@ from typing import Any
 import taifeng
 import yaml
 
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
-from server.engine.butler.service import ButlerMessageBody, ClientLocation
-from server.engine.runtime.skill_assembly import (
+from server.contexts.steward.butler.service import ButlerMessageBody, ClientLocation
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
+from server.kernel.runtime.skill_assembly import (
     CategorizedSkillRecall,
     SkillCatalogEntry,
 )

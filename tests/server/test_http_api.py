@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from server.api import create_app
-from server.core.controlplane.models import AuditQuery
+from server.kernel.storage.controlplane.models import AuditQuery
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator

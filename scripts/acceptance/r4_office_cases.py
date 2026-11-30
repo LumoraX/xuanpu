@@ -217,7 +217,7 @@ async def _approve(employee: Any, task: dict[str, Any], approvals: list[dict[str
 
 async def _transcript(platform: Any, who: Any, task_id: str) -> dict[str, Any]:
     """任务会话里模型说的话、调用过的工具名与出错工具的输出开头（会话审计，同 /history 口径）。"""
-    from server.core.controlplane.models import AuditQuery
+    from server.kernel.storage.controlplane.models import AuditQuery
 
     record = await platform.work_tasks.store.get(who, task_id)
     if record.session_id is None:

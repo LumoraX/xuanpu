@@ -8,8 +8,8 @@ import httpx
 
 from sdk import XuanpuClient
 from server.api import create_app
-from server.core.controlplane import AuditQuery, AuditRecord, InMemoryControlPlane
-from server.engine.runtime.session_history import pending_suspension
+from server.kernel.runtime.session_history import pending_suspension
+from server.kernel.storage.controlplane import AuditQuery, AuditRecord, InMemoryControlPlane
 
 
 async def test_pending_follows_suspend_and_resume(world: Any, step: Any, read_turn: Any) -> None:

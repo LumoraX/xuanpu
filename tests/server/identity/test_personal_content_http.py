@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from server.core.controlplane.models import AuditRecord
+from server.kernel.storage.controlplane.models import AuditRecord
 
 
 @pytest.mark.parametrize("credential", ["cookie", "api_key"])

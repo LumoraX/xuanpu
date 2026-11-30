@@ -6,8 +6,8 @@ from dataclasses import replace
 
 import pytest
 
-from server.core.controlplane.models import SessionRecord
-from server.core.tenancy import Tenant
+from server.kernel.owner.tenancy import Tenant
+from server.kernel.storage.controlplane.models import SessionRecord
 
 
 async def test_scan_user_sessions_pages_all_six_and_isolates_owners(store):

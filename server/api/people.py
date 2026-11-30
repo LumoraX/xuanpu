@@ -9,15 +9,15 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import Field
 
 from server.api.auth import Caller  # noqa: TC001 — FastAPI 运行时解析
-from server.core.errors import InvalidRequestError
-from server.domains.identity.cookies import cookie_values, login_cookie_name
-from server.domains.people.importer import MAX_IMPORT_BYTES, MAX_IMPORT_ITEMS
-from server.domains.people.models import (
+from server.contexts.memory.people.importer import MAX_IMPORT_BYTES, MAX_IMPORT_ITEMS
+from server.contexts.memory.people.models import (
     MAX_AVATAR_BYTES,
     MergeInput,
     StrictModel,
     UnmergeInput,
 )
+from server.kernel.errors import InvalidRequestError
+from server.kernel.owner.identity.cookies import cookie_values, login_cookie_name
 
 if TYPE_CHECKING:
     from server.platform import Platform

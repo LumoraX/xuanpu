@@ -20,9 +20,9 @@ from finance.expenses.models import ExpensePolicy
 from finance.gateway import PlatformGateway
 from finance.storage import FinanceStore
 from server.api import create_app
-from server.core.config import CallContextConfig
-from server.engine.manual_connectors import ManualConnectorService
-from server.engine.runtime.call_context import HumanContextSigner
+from server.kernel.config import CallContextConfig
+from server.kernel.connectors.manual import ManualConnectorService
+from server.kernel.gate.call_context import HumanContextSigner
 from spec import pack_package, request_fingerprint
 
 if TYPE_CHECKING:

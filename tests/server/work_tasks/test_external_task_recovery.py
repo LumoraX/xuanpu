@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from server.domains.work_tasks.config import DurableExecutionConfig
-from server.domains.work_tasks.decisions import ToolApprovalDecision
-from server.domains.work_tasks.models import WorkTaskInput
+from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+from server.contexts.workshop.work_tasks.decisions import ToolApprovalDecision
+from server.contexts.workshop.work_tasks.models import WorkTaskInput
 from spec import pack_package
 
 

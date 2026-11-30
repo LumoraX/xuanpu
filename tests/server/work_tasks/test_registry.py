@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from server.domains.work_tasks.registry import TaskRegistry
-from server.domains.work_tasks.store import WorkTaskStore
+from server.contexts.workshop.work_tasks.registry import TaskRegistry
+from server.contexts.workshop.work_tasks.store import WorkTaskStore
 
 
 async def test_registry_owns_execution_after_submitter_leaves(task_env):
@@ -91,7 +91,7 @@ async def test_shutdown_waits_for_cancel_cleanup(task_env):
 
 async def test_write_is_marked_before_approved_execution_and_cancel_is_unknown(task_env):
     """在执行者得到批准前已持久标记，未收到写回执的取消不能称已撤销。"""
-    from server.domains.work_tasks.decisions import ToolApprovalDecision
+    from server.contexts.workshop.work_tasks.decisions import ToolApprovalDecision
 
     env = task_env
     store = WorkTaskStore(env.workspace)
@@ -125,9 +125,9 @@ async def test_resume_reserves_quota_before_consuming_decision(task_env):
     """额度满时决定未被消费；释放后同一请求可且只可恢复一次。"""
     from dataclasses import replace
 
-    from server.core.errors import ConflictError
-    from server.core.tenancy import QuotaLimits
-    from server.domains.work_tasks.decisions import ToolApprovalDecision
+    from server.contexts.workshop.work_tasks.decisions import ToolApprovalDecision
+    from server.kernel.errors import ConflictError
+    from server.kernel.owner.tenancy import QuotaLimits
 
     env = task_env
     tenant = await env.control.get_tenant('acme')
@@ -212,9 +212,9 @@ async def test_restart_cleans_terminal_with_unverified_resources(task_env):
 
 async def test_untransferred_runtime_cleanup_failure_keeps_persistent_ownership(task_env, tmp_path):
     """装配器未交付句柄但已创建资源时，真实Runner不能提前清理输入并标记资源已退出。"""
-    from server.core.errors import RuntimeCleanupRequiredError
-    from server.domains.work_tasks.inputs import InputSnapshotService
-    from server.domains.work_tasks.runner import TaskRunner
+    from server.contexts.workshop.work_tasks.inputs import InputSnapshotService
+    from server.contexts.workshop.work_tasks.runner import TaskRunner
+    from server.kernel.errors import RuntimeCleanupRequiredError
 
     env = task_env
     store = WorkTaskStore(env.workspace)
@@ -265,7 +265,7 @@ async def test_shutdown_waits_for_decision_transaction_and_never_launches_after_
     """批准已预留额度但事务尚未提交时关闭，必须等移交并收回，不能关闭后再启动。"""
     from contextlib import asynccontextmanager
 
-    from server.domains.work_tasks.decisions import ToolApprovalDecision
+    from server.contexts.workshop.work_tasks.decisions import ToolApprovalDecision
 
     env = task_env
     store = WorkTaskStore(env.workspace)

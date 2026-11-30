@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from server.engine.tracing.models import TraceOwner
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 from .conftest import enable
 
@@ -212,7 +212,7 @@ async def test_next_input_answers_pending_or_is_new_request(butler: dict[str, An
 
 def _sent_query(session: str | None) -> Any:
     """匠人会话里员工侧发出的消息。"""
-    from server.core.controlplane.models import AuditQuery
+    from server.kernel.storage.controlplane.models import AuditQuery
 
     return AuditQuery(session_id=session, kind="message_sent", limit=1000)
 
@@ -298,7 +298,7 @@ async def test_bad_event_does_not_block_others(butler: dict[str, Any], step: Any
     """一条处理失败的事件保持未确认、下一轮重试，不挡住后面的派工交付。"""
     from datetime import UTC, datetime
 
-    from server.engine.butler.wake_models import ButlerEvent
+    from server.contexts.steward.butler.wake_models import ButlerEvent
 
     enable(butler["world"], wake_interval_seconds=300)
     world = butler["world"]
@@ -319,7 +319,7 @@ async def test_bad_event_does_not_block_others(butler: dict[str, Any], step: Any
 
 def test_excerpt_strips_raw_json_for_end_users() -> None:
     """匠人回复里误带原始 JSON 诊断块时，交付给员工的摘录必须只保留自然语言。"""
-    from server.engine.butler.wake_apply import _excerpt
+    from server.contexts.steward.butler.wake_apply import _excerpt
 
     mixed = (
         '{\n  "resolved": false,\n  "reason": "无法通过 IP 推算",\n  "city": null\n}'

@@ -12,14 +12,15 @@ from pathlib import Path
 
 import uvicorn
 from fastapi.responses import HTMLResponse, RedirectResponse
-from web import static_dir
+
 from server.api.app import create_app
-from server.domains.capabilities.config import CapabilityDeliveryConfig
-from server.core.controlplane import InMemoryControlPlane
-from server.domains.identity.config import IdentityConfig
-from server.domains.identity.cookies import login_token_hash
-from server.domains.identity.models import LoginSession, UserRecord
-from server.domains.identity.service import IdentitySettings
+from server.contexts.workshop.capabilities.config import CapabilityDeliveryConfig
+from server.kernel.owner.identity.config import IdentityConfig
+from server.kernel.owner.identity.cookies import login_token_hash
+from server.kernel.owner.identity.models import LoginSession, UserRecord
+from server.kernel.owner.identity.service import IdentitySettings
+from server.kernel.storage.controlplane import InMemoryControlPlane
+from web import static_dir
 
 
 async def serve(directory: Path, port: int) -> None:

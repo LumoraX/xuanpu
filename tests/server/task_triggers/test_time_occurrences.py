@@ -92,5 +92,5 @@ async def test_version_change_cancels_unstarted_and_pause_default_keeps_running(
     task=await service.tasks.store.get(w.who,occurrence.task_id)
     assert changed.version==2 and task.status=='cancelled'
     assert occurrence.status=='cancelled'
-    from server.domains.work_tasks.execution_store import ExecutionStore
+    from server.contexts.workshop.work_tasks.execution_store import ExecutionStore
     assert await ExecutionStore(w.platform.workspace).claim(w.who,task.task_id,owner='late',now=w.now) is None

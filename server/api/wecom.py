@@ -7,7 +7,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI运行时解析员工身份依赖
-from server.domains.identity.cookies import (
+from server.kernel.owner.identity.cookies import (
     cookie_values,
     login_cookie_name,
     set_login_cookie,

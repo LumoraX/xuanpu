@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import httpx
 
-from server.domains.connections.providers.wecom import WeComClient
+from server.contexts.connections.providers.wecom import WeComClient
 
 
 async def test_shared_usr_and_name_do_not_cross_enterprise(r3_world,r3_http,r3_connected,r3_beta):

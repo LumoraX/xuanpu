@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from server.core.tenancy import Tenant
+from server.kernel.owner.tenancy import Tenant
 
 
 async def test_reconcile_renew_release(identity_stores: Any) -> None:

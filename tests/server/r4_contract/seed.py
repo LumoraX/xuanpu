@@ -33,8 +33,8 @@ SUITE = {'format': 'xuanpu-eval-suite/v1', 'cases': [
 
 def suite_digest(suite: dict) -> str:
     """套件摘要（与平台计算口径一致：规范 JSON 的 SHA-256）。"""
-    from server.domains.capabilities.delivery import fingerprint
-    from server.domains.capabilities.models import EvaluationSuite
+    from server.contexts.workshop.capabilities.delivery import fingerprint
+    from server.contexts.workshop.capabilities.models import EvaluationSuite
 
     return fingerprint(EvaluationSuite.model_validate(suite).model_dump(mode='json'))
 

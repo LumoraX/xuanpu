@@ -6,17 +6,25 @@ import hashlib
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
-from server.core.objectstore.local import LocalObjectStore
-from server.core.tenancy import Principal
-from server.domains.connections.managed_http import ManagedHttpTools
-from server.domains.connections.memory import InMemoryConnectionStore
-from server.domains.connections.package_bindings import binding_key
-from server.domains.knowledge.context_store import CreateContext, MemoryContextStore, PinInput
-from server.domains.knowledge.contexts import KnowledgeContexts
-from server.domains.knowledge.service import KnowledgeConfig, KnowledgeService, RegisterSource
-from server.domains.knowledge.store import MemoryKnowledgeStore
-from server.domains.workspace.memory import InMemoryWorkspaceStore
-from server.domains.workspace.service import WorkspaceService
+from server.contexts.agenda.workspace.memory import InMemoryWorkspaceStore
+from server.contexts.agenda.workspace.service import WorkspaceService
+from server.contexts.connections.managed_http import ManagedHttpTools
+from server.contexts.connections.memory import InMemoryConnectionStore
+from server.contexts.connections.package_bindings import binding_key
+from server.contexts.memory.knowledge.context_store import (
+    CreateContext,
+    MemoryContextStore,
+    PinInput,
+)
+from server.contexts.memory.knowledge.contexts import KnowledgeContexts
+from server.contexts.memory.knowledge.service import (
+    KnowledgeConfig,
+    KnowledgeService,
+    RegisterSource,
+)
+from server.contexts.memory.knowledge.store import MemoryKnowledgeStore
+from server.kernel.owner.tenancy import Principal
+from server.kernel.storage.objectstore.local import LocalObjectStore
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator

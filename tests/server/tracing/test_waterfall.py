@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from server.engine.tracing.models import TraceRecord, TraceView
-from server.engine.tracing.rules import apply_fact, new_span
-from server.engine.tracing.waterfall import waterfall
+from server.kernel.telemetry.tracing.models import TraceRecord, TraceView
+from server.kernel.telemetry.tracing.rules import apply_fact, new_span
+from server.kernel.telemetry.tracing.waterfall import waterfall
 
 from .helpers import ALICE, at, fact, usage
 

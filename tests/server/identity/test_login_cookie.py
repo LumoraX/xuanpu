@@ -12,8 +12,8 @@ from typing import Any
 import pytest
 from starlette.responses import Response
 
-from server.core.errors import AuthenticationError
-from server.domains.identity.cookies import (
+from server.kernel.errors import AuthenticationError
+from server.kernel.owner.identity.cookies import (
     LOGIN_COOKIE,
     SECURE_LOGIN_COOKIE,
     clear_login_cookie,

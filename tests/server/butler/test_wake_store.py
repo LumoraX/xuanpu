@@ -7,22 +7,22 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from server.core.errors import ConflictError, NotFoundError
-from server.engine.butler.wake_models import ButlerEvent, PendingItem, WakeDecision
+from server.contexts.steward.butler.wake_models import ButlerEvent, PendingItem, WakeDecision
+from server.kernel.errors import ConflictError, NotFoundError
 
 from .test_dispatch_store import ALICE, BOB, GLOBEX_ALICE, LIMITS, _record, store  # noqa: F401
 
 if TYPE_CHECKING:
-    from server.engine.butler.dispatch_store import DispatchStore
+    from server.contexts.steward.butler.dispatch_store import DispatchStore
 
 T0 = datetime(2026, 11, 14, 8, tzinfo=UTC)
 
 
 def _wake(dispatches: DispatchStore):  # type: ignore[no-untyped-def]
     """与派工存储同后端的唤醒存储。"""
-    from server.engine.butler.memory import MemoryDispatchStore
-    from server.engine.butler.wake_postgres import PostgresWakeStore
-    from server.engine.butler.wake_store import MemoryWakeStore
+    from server.contexts.steward.butler.memory import MemoryDispatchStore
+    from server.contexts.steward.butler.wake_postgres import PostgresWakeStore
+    from server.contexts.steward.butler.wake_store import MemoryWakeStore
 
     if isinstance(dispatches, MemoryDispatchStore):
         return MemoryWakeStore()

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from scripts.l0_supervisor.migration_linter import lint_migration_sql
-from scripts.l0_supervisor.supervisor import L0Policy, L0Supervisor
+from warden.migration_linter import lint_migration_sql
+from warden.supervisor import L0Policy, L0Supervisor
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -52,7 +52,7 @@ def test_l0_supervisor_blocks_self_tampering_and_auto_rolls_back_on_watchdog_fai
         platform_commit="aaaa111",
         kernel_commit="kkkk111",
         migration_version=39,
-        changed_files=["server/platform.py", "scripts/l0_supervisor/supervisor.py"],
+        changed_files=["server/platform.py", "warden/supervisor.py"],
     )
     assert tampered.promoted is False
     assert "禁止修改 L0 不可变监护路径" in tampered.reason
@@ -63,7 +63,7 @@ def test_l0_supervisor_blocks_self_tampering_and_auto_rolls_back_on_watchdog_fai
         platform_commit="aaaa111",
         kernel_commit="kkkk111",
         migration_version=39,
-        changed_files=["server/core/plugins/host.py"],
+        changed_files=["server/kernel/plugins/host.py"],
         candidate_migrations={"0040_expand.sql": "ALTER TABLE users ADD COLUMN bio TEXT DEFAULT '';"},
         shadow_health_url="http://127.0.0.1:18081/healthz",
         health_probe=lambda _url: True,

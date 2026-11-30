@@ -8,14 +8,14 @@ from typing import Any
 
 import pytest
 
-from server.core.errors import ConflictError, NotFoundError
-from server.engine.butler.task_board import (
+from server.contexts.steward.butler.task_board import (
     MemoryTaskBoardStore,
     TaskBoardRecord,
     TaskBoardStep,
     ready_steps,
 )
-from server.engine.tracing.models import TraceOwner
+from server.kernel.errors import ConflictError, NotFoundError
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 from .conftest import employee, enable
 
@@ -183,9 +183,9 @@ async def test_interrupt_merge_stage1_cancels_and_merges_inputs(
 
 async def test_interrupt_merge_stage2_and_stage3_classification(butler: dict[str, Any]) -> None:
     """阶段 2 存在可撤回私域写入时倒序回滚；阶段 3 存在在途派工时保护性合并并透传在途摘要。"""
-    from server.engine.butler.models import ArtisanRef, DispatchRecord
-    from server.engine.butler.session_queue import ActiveSessionSlot, classify_stage
-    from server.engine.butler.turn import ButlerTurn
+    from server.contexts.steward.butler.models import ArtisanRef, DispatchRecord
+    from server.contexts.steward.butler.session_queue import ActiveSessionSlot, classify_stage
+    from server.contexts.steward.butler.turn import ButlerTurn
 
     platform = butler["world"].platform
     alice = butler["alice"]

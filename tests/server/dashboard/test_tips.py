@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from server.domains.dashboard.config import MinimalEntryConfig
-from server.domains.dashboard.tips import build_tips
+from server.contexts.experience.dashboard.config import MinimalEntryConfig
+from server.contexts.experience.dashboard.tips import build_tips
 
 from .conftest import overview
 
