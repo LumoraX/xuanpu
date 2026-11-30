@@ -134,6 +134,11 @@ class ProfileStore:
         await uow.documents.put(scope, PROFILE_COLLECTION, PROFILE_ID, _body(profile, prefs),
                                 label=OWNER_LABEL, expected_version=None)
 
+    async def append_event(self, scope: Scope, event_type: str, payload: dict[str, Any]) -> None:
+        """单独追加一条主人事件（不改文档）。"""
+        async with self._st().unit_of_work(scope) as uow:
+            uow.events.append(event_type, payload, label=OWNER_LABEL)
+
     async def update(self, scope: Scope, *, changes: Mapping[str, Any],
                      prefs: Mapping[str, Any],
                      event: tuple[str, dict[str, Any]]) -> tuple[OwnerProfile, Preferences]:
