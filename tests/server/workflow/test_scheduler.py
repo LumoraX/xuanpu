@@ -194,8 +194,7 @@ async def test_transient_failure_while_firing_does_not_drop_timer() -> None:
     await s.schedule(A, key="k", at=T0 + timedelta(seconds=5), topic="t", payload={})
     s._issuer = _FlakyIssuer(1)  # type: ignore[assignment]
     await clock.advance(10)
-    with pytest.raises(RuntimeError):
-        await s.fire_due()
+    assert await s.fire_due() == 0  # 单条失败被隔离，不抛
     assert await s.fire_due() == 1
     assert len(await _fired(storage)) == 1
 
@@ -208,6 +207,38 @@ async def test_transient_failure_while_loading_is_retried() -> None:
     s1.close()
     s2 = DurableScheduler(storage, issuer=_FlakyIssuer(1), now=lambda: clock.now)
     await clock.advance(10)
-    with pytest.raises(RuntimeError):
-        await s2.fire_due()
+    assert await s2.fire_due() == 0  # 加载失败被隔离，不抛
     assert await s2.fire_due() == 1
+
+
+class _PoisonIssuer(FakeScopeIssuer):
+    """``poison`` 里的主人签发时抛 RuntimeError（不是 OwnerInactive）。"""
+
+    def __init__(self) -> None:
+        """初始没有毒主人。"""
+        super().__init__()
+        self.poison: set[str] = set()
+
+    async def system(self, owner_id, *, actor_id):  # type: ignore[no-untyped-def]
+        """毒主人抛错，其余正常。"""
+        if owner_id in self.poison:
+            raise RuntimeError("坏了")
+        return await super().system(owner_id, actor_id=actor_id)
+
+
+async def test_poison_timer_does_not_block_others() -> None:
+    """A 的定时一直失败：B 的照常触发，A 的仍待办，问题消除后下一轮触发。"""
+    b = scope_for("own_b")
+    storage, clock = MemoryStorage(), FakeClock(T0)
+    issuer = _PoisonIssuer()
+    s = DurableScheduler(storage, issuer=issuer, now=lambda: clock.now)
+    await s.schedule(A, key="ka", at=T0 + timedelta(seconds=10), topic="t", payload={})
+    await s.schedule(b, key="kb", at=T0 + timedelta(seconds=20), topic="t", payload={})
+    issuer.poison.add("own_a")
+    await clock.advance(30)
+    assert await s.fire_due() == 1
+    assert len(await storage.read(b, after_seq=0, types=["workflow.TimerFired"])) == 1  # type: ignore[attr-defined]
+    assert [t.key for t in await s.pending(A)] == ["ka"]
+    issuer.poison.clear()
+    assert await s.fire_due() == 1
+    assert len(await _fired(storage)) == 1

@@ -176,22 +176,33 @@ class DurableScheduler:
         for doc in await self._all(scope, None):
             heapq.heappush(self._heap, (doc.body["at"], owner, doc.id))
 
+    async def _load_owner_isolated(self, owner: OwnerId, skipped: list[str]) -> None:
+        """加载一位主人；普通异常记日志并列入待重试，不拦其他主人。"""
+        try:
+            await self._load_owner(owner, skipped)
+        except Exception:
+            logger.exception("加载主人 %s 的定时失败，下一轮重试", owner)
+            self._unloaded.add(owner)
+
     async def _ensure_loaded(self, skipped: list[str]) -> None:
-        """第一次遍历全部主人建堆；之后只重试当时没加载成的主人。"""
+        """第一次遍历全部主人建堆；之后只重试当时没加载成的主人。
+
+        单个主人加载失败只影响他自己（记日志、列入 ``_unloaded``）；``owners()`` 本身失败
+        则整体未完成，下一轮从头再来。
+        """
         if not self._loaded:
-            # 整轮成功才算加载完；中途失败下一轮整体重来（堆里的重复条目无害）
             async for owner in self._storage.owners():
-                await self._load_owner(owner, skipped)
+                await self._load_owner_isolated(owner, skipped)
             self._loaded = True
             return
         for owner in sorted(self._unloaded):
-            await self._load_owner(owner, skipped)
+            await self._load_owner_isolated(owner, skipped)
 
     async def fire_due(self) -> int:
         """触发全部到点的定时，返回条数；停机后返回 0。
 
         出堆逐条处理：文档没了跳过；``at`` 晚于现在（改期后留在堆里的旧条目）跳过；
-        主人不是 active 的条目本轮放回堆，每轮只记一条日志列出这轮跳过的主人。
+        主人不是 active 的条目本轮放回堆；单条出错（普通异常）记日志后同样放回，不拦后面的定时，每轮只记一条日志列出这轮跳过的主人。
         """
         if self._closed.is_set():
             return 0
@@ -211,8 +222,14 @@ class DurableScheduler:
                         held.append(item)
                         continue
                     fired += await self._fire_item(scope, item[2], now)
+                except Exception:
+                    # 单条隔离：记日志（只含主人与 key，不含载荷），留在待办里下一轮重试，
+                    # 不拦住后面的定时
+                    logger.exception("定时触发失败，留待下一轮重试：主人 %s，key %s",
+                                     item[1], item[2])
+                    held.append(item)
                 except BaseException:
-                    # 本轮出错：正在处理的条目放回堆，下一轮再来，不能丢
+                    # 取消等：正在处理的条目放回堆再往外抛，不能丢
                     heapq.heappush(self._heap, item)
                     raise
         finally:
