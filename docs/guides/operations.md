@@ -60,7 +60,7 @@ uv run xuanpu --help
 | `root_key_hash` | 是 | — | 根凭据的摘要，`xuanpu keygen root` 生成 |
 | `master_keys` | 是 | — | 加密租户密钥的主密钥，`标识: base64` 的映射，至少一把。`xuanpu keygen master` 生成 |
 | `primary_master_key` | 是 | — | 新写入的密钥用哪一把主密钥加密 |
-| `models` | 是 | — | 模型网关，见下 |
+| `models` | 是（`v1.enabled` 为真时可省略） | — | 模型网关，见下。第一版开着时可以不配：第一版的模型由主人在设置里填自己的密钥；这时旧接口里要调模型的地方报 `model_not_configured` |
 | `listen.host`、`listen.port` | 否 | `127.0.0.1`、`8420` | 监听地址。默认只监听本机；对外提供服务时放在反向代理后面 |
 | `control_plane` | 否 | `memory` | 控制面存储，见下 |
 | `state` | 否 | `local` | 状态面后端，见下 |
@@ -77,6 +77,8 @@ uv run xuanpu --help
 | `proactive_scan_seconds` | 否 | `60` | 主动规则与语义任务扫描频率（秒，1至300）；与模型评估间隔独立 |
 | `execution_mode` | 否 | `single_instance` | 首期唯一支持模式；控制面 PostgreSQL 用专用连接排他持有，memory 仅约束相同数据目录。多 worker 不支持 |
 | `instance_id` | 否 | 随机 | 本实例的标识，写进会话租约与 `/healthz`。建议显式设置稳定标识以便排查重启与旧租约 |
+| `google_contacts` | 否 | 关 | 个人 Google 通讯录只读关联，见[下文](#google_contacts) |
+| `v1` | 否 | 关 | 第一版（`product_v1`）的开关与各线配置，见[第一版配置](#第一版配置v1) |
 
 ### `models`
 
@@ -97,7 +99,8 @@ Responses 当前只支持 `state.backend: local`；`control_plane.backend: postg
 
 | 键 | 说明 |
 | --- | --- |
-| `backend` | `memory`：进程退出即丢失，只用于试用。`postgres`：正式部署 |
+| `backend` | `memory`：进程退出即丢失，只用于试用。`postgres`：正式部署。`sqlite`：单人自托管（第一版），打开函数由单人存储线登记；还没登记时启动报错并列出已登记的后端 |
+| `sqlite.path` | `backend: sqlite` 时库文件的绝对路径，默认 `<data_dir>/xuanpu.db` |
 | `postgres.dsn` | 连接串 |
 | `postgres.schema` | 表所在的 schema，默认 `public`。表名都带 `xp_` 前缀 |
 | `postgres.pool_min` / `pool_max` | 连接池大小，默认 1 / 10 |
@@ -212,6 +215,78 @@ identity:
 只配 App ID 与 App Secret 即可启用登录。`encrypt_key_ref`、`verification_token_ref` 可省略、为空或 null；接口以 null 返回未配引用，`events_enabled` 仅在两项齐备时为 true。可以先保存 Verification Token、以后再启用 Encrypt Key。事件未启用时回调拒绝请求，不接受明文事件或明文地址验证；后续补齐密钥即可启用，不影响已有用户与企业绑定。
 
 控制面迁移 `0005_identity_optional_event_secrets.sql` 允许事件密钥引用为空，保留旧配置。升级时先运行迁移，再启动新版本。
+
+### `google_contacts`
+
+个人 Google 通讯录只读关联，默认关闭；不开不发任何外网请求。只有 `enabled` 为真、给了 `client_id` 与 `client_secret`、并配置了 `public_url` 时，用户才能发起授权。回调地址是 `<public_url>/v1/people/google/callback`。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `false` | 是否开启 |
+| `client_id`、`client_secret` | 空 | Google Cloud Console 里 OAuth 2.0 Web 客户端的凭据，经 `${VAR}` 从环境展开 |
+| `auth_base` | `https://accounts.google.com` | 授权页的源 |
+| `token_base` | `https://oauth2.googleapis.com` | 换令牌的源 |
+| `people_api_base` | `https://people.googleapis.com` | People API 的源 |
+| `scopes` | `openid`、`email`、`profile`、通讯录只读 | 申请的授权范围 |
+
+### 第一版配置（`v1`）
+
+第一版（`product_v1`）在 `/v2/` 下提供新的接口，由 `v1` 段控制。不写 `v1` 段时开关关着，平台的行为与以前完全一样。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v1.enabled` | `false` | 总开关。关着时 `/v2/` 下任何路径、任何方法都返回 404，第一版的组合根什么都不接、不启动工作者。开着时启动前检查各线声明要用的端口都有实现，缺了就拒绝启动并说出缺哪个；`models` 段可以省略 |
+| `v1.test_auth` | `false` | **只给测试用**：`/v2/` 认请求头 `X-Test-Owner` 里的主人 id，不验任何凭据。正式部署必须关着；关着时 `/v2/` 要登录的接口一律 401，直到主人与账号线接上真的登录 |
+
+下面每条线一个配置段，W0b 时都还是空的（没有可配的键，写了别的键会报错）；各线加键时在自己那一小节里写明。
+
+#### `v1.owner`
+
+主人与账号（L1）：注册、登录、邮箱验证与找回口令、导出与注销。
+
+#### `v1.selfhost`
+
+单人存储与部署（L2）：SQLite 后端、本机开通与找回链接。
+
+#### `v1.events`
+
+事件骨干与委托（L3）：事件分发、事件流（SSE）、概览与舞台。
+
+#### `v1.agenda`
+
+事务（L4）：待办、日程、提醒与撞车判定。
+
+#### `v1.connections`
+
+连接（L5）：飞书、Google 等外部来源，选正本。
+
+#### `v1.gate`
+
+闸门与撤回（L6）：判定、等我定、留痕、撤回。
+
+#### `v1.memory`
+
+记忆（L7）：记什么、怎么检索、怎么忘。
+
+#### `v1.steward`
+
+管家（L8）：对话、魂、委托与晨报。
+
+#### `v1.workshop`
+
+匠人（L9）：文件、成果、并行与接力。
+
+#### `v1.usage`
+
+模型与用量（L10）：主人自己的模型密钥、计量与上限。
+
+#### `v1.notify`
+
+通知（L11）：投递、静默时段与每日次数。
+
+#### `v1.baseline`
+
+底线修复（L14）：启动时的严格名单检查等。
 
 ## 初次部署
 

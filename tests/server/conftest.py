@@ -16,26 +16,20 @@ import secrets
 import shutil
 import subprocess
 import sys
-from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import asyncpg
 import pytest
 from taifeng import ResponseEvent, TokenUsage
-from taifeng_stores import SqlNamespace
 
 from server.kernel.owner.identity import InMemoryIdentityStore
 from server.kernel.owner.identity.config import IdentityConfig
-from server.kernel.owner.identity.postgres import PostgresIdentityStore
 from server.kernel.owner.identity.service import IdentitySettings
 from server.kernel.owner.tenancy import generate_root_key
 from server.kernel.runtime import DockerSandboxProvider, LocalSandboxProvider
 from server.kernel.secrets import EncryptedVault, generate_master_key
 from server.kernel.storage.controlplane import InMemoryControlPlane
-from server.kernel.storage.controlplane.postgres import PostgresControlPlane
-from server.kernel.storage.controlplane.schema import apply_migrations
 from server.kernel.storage.objectstore import LocalObjectStore
 from server.platform import ROOT_PRINCIPAL, Platform
 from spec import archive_digest, pack_package
@@ -44,6 +38,7 @@ from tests.support.postgres import _docker as _docker
 from tests.support.postgres import _docker_available
 from tests.support.postgres import _start_postgres as _start_postgres
 from tests.support.postgres import postgres_dsn as postgres_dsn
+from tests.support.stores import migrated_schema, store_factory, store_fixture_names
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -56,48 +51,28 @@ if TYPE_CHECKING:
     from server.kernel.storage.controlplane import ControlPlaneStore
 
 
-@asynccontextmanager
-async def _migrated_schema(dsn: str) -> AsyncIterator[tuple[asyncpg.Pool, SqlNamespace]]:
-    """一个独占的、已迁移到最新的 schema；用完连同里面的表一起删掉。"""
-    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=8)
-    namespace = SqlNamespace(schema="t_" + secrets.token_hex(6), prefix="xp_")
-    try:
-        await apply_migrations(pool, namespace)
-        yield pool, namespace
-    finally:
-        async with pool.acquire() as conn:
-            await conn.execute(f'DROP SCHEMA IF EXISTS "{namespace.schema}" CASCADE')
-        await pool.close()
+_migrated_schema = migrated_schema
+"""旧名字：别的测试模块还从这里引入。"""
 
 
-@pytest.fixture(params=["memory", "postgres"])
+@pytest.fixture(params=store_fixture_names())
 async def store(request: pytest.FixtureRequest) -> AsyncIterator[ControlPlaneStore]:
-    """控制面存储：同一套用例对两个实现各跑一遍。"""
-    if request.param == "memory":
-        yield InMemoryControlPlane()
-        return
-    async with _migrated_schema(request.getfixturevalue("postgres_dsn")) as (pool, namespace):
-        yield PostgresControlPlane(pool, namespace=namespace)
+    """控制面存储：同一套用例对登记表里的每个后端各跑一遍（见 ``tests.support.stores``）。"""
+    async with store_factory(request.param)(request) as (control, _identity):
+        yield control
 
 
-@pytest.fixture(params=["memory", "postgres"])
+@pytest.fixture(params=store_fixture_names())
 async def identity_stores(
     request: pytest.FixtureRequest,
 ) -> AsyncIterator[tuple[ControlPlaneStore, IdentityStore]]:
-    """同一后端上的控制面存储与身份存储：身份域的契约用例对两个实现各跑一遍。
+    """同一后端上的控制面存储与身份存储：身份域的契约用例对每个登记的后端各跑一遍。
 
     身份存储以控制面为准判断租户是否存在（Postgres 靠外键，内存实现构造时拿到控制面），所以
     两者共用同一后端，用例先经控制面开通租户。
     """
-    if request.param == "memory":
-        control = InMemoryControlPlane()
-        yield control, InMemoryIdentityStore(control)
-        return
-    async with _migrated_schema(request.getfixturevalue("postgres_dsn")) as (pool, namespace):
-        yield (
-            PostgresControlPlane(pool, namespace=namespace),
-            PostgresIdentityStore(pool, namespace=namespace),
-        )
+    async with store_factory(request.param)(request) as pair:
+        yield pair
 
 
 # ---------------------------------------------------------------------------

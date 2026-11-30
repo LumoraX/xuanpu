@@ -46,6 +46,9 @@ control_plane:
     pool_max: 10                    # 按每个实例的并发对话数定；池满时取连接会一直排队
     # connect_timeout_seconds: 10   # 新建一条连接的时限
     # command_timeout_seconds: 60   # 单条语句的时限
+  # 单人自托管（第一版）用 sqlite：backend: sqlite，库文件默认 <data_dir>/xuanpu.db
+  # sqlite:
+  #   path: /var/lib/xuanpu/xuanpu.db
 
 # 状态面：会话主存与线程目录。postgres：都在库里（每个租户一组表），各实例从库里续接会话；
 # local：数据目录 threads/ 下的本机文件，只适合单实例。
@@ -276,3 +279,25 @@ approvals:
 #   enabled: false
 #   client_id: ${GOOGLE_CONTACTS_CLIENT_ID}
 #   client_secret: ${GOOGLE_CONTACTS_CLIENT_SECRET}
+#   auth_base: https://accounts.google.com
+#   token_base: https://oauth2.googleapis.com
+#   people_api_base: https://people.googleapis.com
+#   scopes: [openid, email, profile, "https://www.googleapis.com/auth/contacts.readonly"]
+
+# 第一版（product_v1）：/v2/ 下的新接口。默认关：/v2/ 一律 404，行为与以前一样。
+# 开着时可以不配 models（模型由主人自己填密钥）。各线的段落现在都是空的，见运维手册「第一版配置」。
+# v1:
+#   enabled: false
+#   test_auth: false       # 只给测试用：认请求头 X-Test-Owner，不验凭据；正式部署必须关着
+#   owner: {}              # 主人与账号
+#   selfhost: {}           # 单人存储与部署
+#   events: {}             # 事件骨干与委托
+#   agenda: {}             # 事务
+#   connections: {}        # 连接
+#   gate: {}               # 闸门与撤回
+#   memory: {}             # 记忆
+#   steward: {}            # 管家
+#   workshop: {}           # 匠人
+#   usage: {}              # 模型与用量
+#   notify: {}             # 通知
+#   baseline: {}           # 底线修复
