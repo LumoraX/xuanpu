@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -47,6 +48,10 @@ class SchedulerContract:
     async def advance(self, clock: FakeClock, seconds: float) -> None:
         """让时间走过 ``seconds`` 秒并触发到点的定时。"""
         await clock.advance(seconds)
+
+    async def close_scheduler(self, scheduler: Scheduler) -> None:
+        """让定时器停机（停机后时间照走，不触发任何定时）；真实现覆盖成真的停进程。"""
+        scheduler.close()  # type: ignore[attr-defined]
 
     @pytest.fixture(autouse=True)
     async def _env(self, request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[None]:
@@ -141,17 +146,60 @@ class SchedulerContract:
         assert [e.payload["key"] for e in await self.fired(B)] == ["other"]
 
     async def test_survives_restart_and_fires_missed_once(self) -> None:
-        """重启（同一存储上换一个定时器）不丢定时；停机期间错过的补发一次。"""
-        await self.put(A, "k", 10)
+        """停机期间时间照走：重启后每个错过的定时补发一次，late_by 含停机时长。"""
+        await self.put(A, "k1", 10)
+        await self.put(B, "k2", 30)
+        await self.close_scheduler(self.sched)
+        await self.advance(self.clock, 70)  # 没有定时器在跑
+        assert await self.fired(A) == []
+        assert await self.fired(B) == []
         self.sched = self.make_scheduler(self.clock, self.storage)
-        assert [t.key for t in await self.sched.pending(A)] == ["k"]
-        await self.advance(self.clock, 70)
-        events = await self.fired(A)
-        assert len(events) == 1
-        assert events[0].payload["late_by_seconds"] == 60.0
-        self.sched = self.make_scheduler(self.clock, self.storage)
+        assert [t.key for t in await self.sched.pending(A)] == ["k1"]
         await self.advance(self.clock, 10)
+        assert [e.payload["late_by_seconds"] for e in await self.fired(A)] == [70.0]
+        assert [e.payload["late_by_seconds"] for e in await self.fired(B)] == [50.0]
+        await self.advance(self.clock, 100)
         assert len(await self.fired(A)) == 1
+        assert len(await self.fired(B)) == 1
+
+    # ---- 与别的写者争用：语义是「schedule 返回后，新时间处必有待办，除非它此后已触发」----
+
+    async def test_reschedule_racing_fire_recreates_timer(self) -> None:
+        """改期与到点触发交错：不抛错；至多触发一次；改期后新时间处有待办定时。"""
+        await self.put(A, "k", 10)
+        new = T0 + timedelta(seconds=5000)
+        await asyncio.gather(
+            self.sched.schedule(A, key="k", at=new, topic="t", payload={"v": 2}),
+            self.advance(self.clock, 20))
+        assert len(await self.fired(A)) <= 1
+        assert [t.at for t in await self.sched.pending(A)] == [new]
+
+    async def test_cancel_racing_fire_is_consistent(self) -> None:
+        """取消与到点触发交错：不抛错；要么取消成功且没触发，要么取消返回 False 且触发一次。"""
+        await self.put(A, "k", 10)
+        cancelled, _ = await asyncio.gather(self.sched.cancel(A, key="k"),
+                                            self.advance(self.clock, 20))
+        assert (cancelled, len(await self.fired(A))) in {(True, 0), (False, 1)}
+        assert await self.sched.pending(A) == []
+
+    async def test_concurrent_schedule_same_key_keeps_one_timer(self) -> None:
+        """同 key 并发改期：不抛错，最后只剩一个定时，时间是其中某一次写的。"""
+        await self.put(A, "k", 10)
+        times = [T0 + timedelta(seconds=1000 + i) for i in range(5)]
+        await asyncio.gather(*(self.sched.schedule(A, key="k", at=t, topic="t", payload={})
+                               for t in times))
+        pending = await self.sched.pending(A)
+        assert len(pending) == 1
+        assert pending[0].at in times
+
+    async def test_concurrent_first_insert_keeps_one_timer(self) -> None:
+        """同 key 并发首次登记：不抛错，只剩一个定时。"""
+        times = [T0 + timedelta(seconds=1000 + i) for i in range(5)]
+        await asyncio.gather(*(self.sched.schedule(A, key="new", at=t, topic="t", payload={})
+                               for t in times))
+        pending = await self.sched.pending(A)
+        assert len(pending) == 1
+        assert pending[0].at in times
 
     async def test_naive_datetime_rejected(self) -> None:
         """不带时区的时间不接受。"""

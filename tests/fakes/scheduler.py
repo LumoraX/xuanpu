@@ -31,6 +31,8 @@ COLLECTION = "workflow.timer"
 """定时文档所在的集合。"""
 
 _PAGE = 100
+_RETRIES = 10
+"""与别的写者争用时的最大重试次数。"""
 
 
 def _utc(at: datetime) -> datetime:
@@ -56,6 +58,10 @@ class FakeClock:
     def attach(self, scheduler: FakeScheduler) -> None:
         """登记一个调度器，时间推进后由它触发到点的定时。"""
         self._listeners.append(scheduler)
+
+    def detach(self, scheduler: FakeScheduler) -> None:
+        """撤掉一个调度器（模拟它停机）；之后时间推进不再叫它。"""
+        self._listeners.remove(scheduler)
 
     async def advance(self, seconds: float) -> None:
         """把时间向前推 ``seconds`` 秒，然后触发所有到点的定时（按时间先后）。"""
@@ -84,23 +90,46 @@ class FakeScheduler:
         self._issuer: ScopeIssuer = issuer or FakeScopeIssuer()
         clock.attach(self)
 
+    def close(self) -> None:
+        """停机：从时钟上摘掉；停机期间时间照走，重启后新实例补发错过的定时。"""
+        self._clock.detach(self)
+
     async def schedule(self, scope: Scope, *, key: str, at: datetime, topic: str,
                        payload: Mapping[str, Any]) -> None:
-        """登记或改期：同 key 的旧定时被整体替换。"""
+        """登记或改期：同 key 的旧定时被整体替换。
+
+        语义：返回之后，``at`` 处必有一个待办定时，除非它此后已触发。和别的写者（另一次
+        schedule、到点的触发）竞争而版本冲突或旧文档被抽走时，重读重写，至多 ``_RETRIES`` 次；
+        输给触发的改期会重新建出新时间的定时。
+        """
         body = {"key": key, "at": _utc(at).isoformat(), "topic": topic, "payload": dict(payload)}
-        async with self._storage.unit_of_work(scope) as uow:
-            old = await uow.documents.get(scope, COLLECTION, key)
-            await uow.documents.put(scope, COLLECTION, key, body, label=OWNER_LABEL,
-                                    expected_version=None if old is None else old.version)
+        for _ in range(_RETRIES):
+            try:
+                async with self._storage.unit_of_work(scope) as uow:
+                    old = await uow.documents.get(scope, COLLECTION, key)
+                    await uow.documents.put(scope, COLLECTION, key, body, label=OWNER_LABEL,
+                                            expected_version=None if old is None else old.version)
+                return
+            except (VersionConflict, NotFound):
+                continue
+        raise VersionConflict(f"定时 {key!r} 改期争用过多，重试 {_RETRIES} 次仍失败")
 
     async def cancel(self, scope: Scope, *, key: str) -> bool:
-        """取消；没有这个定时返回 False。"""
-        async with self._storage.unit_of_work(scope) as uow:
-            old = await uow.documents.get(scope, COLLECTION, key)
-            if old is None:
+        """取消；没有这个定时（含刚被触发抢先删掉）返回 False；与改期争用时重试。"""
+        for _ in range(_RETRIES):
+            try:
+                async with self._storage.unit_of_work(scope) as uow:
+                    old = await uow.documents.get(scope, COLLECTION, key)
+                    if old is None:
+                        return False
+                    await uow.documents.delete(scope, COLLECTION, key,
+                                               expected_version=old.version)
+                return True
+            except NotFound:
                 return False
-            await uow.documents.delete(scope, COLLECTION, key, expected_version=old.version)
-        return True
+            except VersionConflict:
+                continue
+        raise VersionConflict(f"定时 {key!r} 取消争用过多，重试 {_RETRIES} 次仍失败")
 
     async def _all(self, scope: Scope, where: Mapping[str, Any] | None) -> list[Document]:
         """翻页取出符合条件的全部定时文档，按时间升序。"""
