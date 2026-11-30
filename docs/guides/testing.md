@@ -85,6 +85,8 @@ uv run pytest -m "sandbox and not finance" tests/server/butler
 
 沙盒在 macOS 用系统自带的 `sandbox-exec`；Linux 装 `bubblewrap`，并允许非特权用户命名空间（Ubuntu 24.04：`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`）。
 
+在 git 工作树里跑、又共用主仓库的虚拟环境时：可编辑安装登记的是主仓库的路径，用例起的 Python 子进程（重启与 SIGKILL 故障注入的工作进程等）本会去导入主仓库的代码。`tests/conftest.py` 启动时把当前代码树的根目录放到 `PYTHONPATH` 最前面，子进程于是和 pytest 本身导入同一棵树（`tests/meta/test_markers.py` 核对这一点）；在仓库根目录跑时两者本来相同。
+
 ## CI 怎么跑
 
 `.github/workflows/ci.yml` 在每次推送 main 与每个 PR 上跑四类任务：

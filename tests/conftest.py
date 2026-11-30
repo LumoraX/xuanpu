@@ -40,6 +40,9 @@ _REQUIRED_FAILURE = pytest.StashKey[str]()
 # 财务测试目录（已冻结）
 FINANCE_DIR = Path(__file__).resolve().parent / "finance"
 
+# 本次测试所在的代码树根目录（git 工作树里就是工作树根，不是主仓库）
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 # 标记 -> 探测函数；finance 与 external_repo 不在此列：它们由各自的夹具与命令行选项决定
 _PROBES: dict[str, Callable[[], str | None]] = {
     "postgres": probe_postgres,
@@ -66,9 +69,24 @@ def required_markers(raw: str) -> frozenset[str]:
     return names
 
 
+def child_pythonpath(current: str, root: Path) -> str:
+    """把 ``root`` 放到 ``PYTHONPATH`` 最前面（已在其中则原样返回）。"""
+    parts = [part for part in current.split(os.pathsep) if part]
+    if str(root) in parts:
+        return current
+    return os.pathsep.join([str(root), *parts])
+
+
 def pytest_configure(config: pytest.Config) -> None:
-    """启动时读一次 ``XUANPU_TEST_REQUIRE``；写错标记名立即报用法错误，不等跑完才发现。"""
+    """启动时读一次 ``XUANPU_TEST_REQUIRE``；写错标记名立即报用法错误，不等跑完才发现。
+
+    同时让用例起的 Python 子进程（重启、SIGKILL 故障注入等的工作进程）导入与本进程同一棵代码树：
+    pytest 自己靠 ``pythonpath = ["."]`` 导入当前目录的代码，子进程却只认虚拟环境里可编辑安装登记的路径。
+    在 git 工作树里共用主仓库的虚拟环境时，那个路径是主仓库，子进程会悄悄跑主仓库的代码（主仓库没有的模块就导入失败）。
+    把本树根目录放到 ``PYTHONPATH`` 最前面，子进程就和父进程一致；在仓库根目录跑（含 CI）时两者本来就相同，不受影响。
+    """
     config.stash[_REQUIRED_MARKERS] = required_markers(os.environ.get(REQUIRE_ENV, ""))
+    os.environ["PYTHONPATH"] = child_pythonpath(os.environ.get("PYTHONPATH", ""), REPO_ROOT)
 
 
 def _auto_mark_postgres(item: pytest.Item) -> None:

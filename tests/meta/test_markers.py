@@ -124,3 +124,21 @@ def test_require_rejects_unknown_marker(tmp_path: Path) -> None:
     done = _run_sample(tmp_path, "postgre")
     assert done.returncode == 4, done.stdout + done.stderr
     assert "不认识的标记：postgre" in done.stdout + done.stderr
+
+
+def test_child_pythonpath_puts_tree_root_first(tmp_path: Path) -> None:
+    """子进程的 ``PYTHONPATH`` 以本树根目录打头；已在其中时不重复加。"""
+    from tests.conftest import child_pythonpath
+
+    root = tmp_path / "tree"
+    assert child_pythonpath("", root) == str(root)
+    assert child_pythonpath(f"/a{os.pathsep}/b", root) == os.pathsep.join([str(root), "/a", "/b"])
+    already = os.pathsep.join(["/a", str(root)])
+    assert child_pythonpath(already, root) == already
+
+
+def test_child_processes_import_this_tree() -> None:
+    """测试会话里起的 Python 子进程导入的 ``tests`` 包就是本树的（git 工作树里也不落到主仓库）。"""
+    code = "import tests.probes, sys; sys.stdout.write(tests.probes.__file__)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60)  # noqa: S603
+    assert Path(out.stdout).resolve() == _REPO / "tests" / "probes.py"
