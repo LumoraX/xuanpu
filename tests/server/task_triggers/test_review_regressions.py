@@ -15,7 +15,7 @@ async def test_time_acceptance_preserves_original_delegating_key(trigger_world):
     """扫描器不是原发起人，受理仍须沿原grant身份进入R2-A。"""
     w=trigger_world
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     _,key_id,digest=generate_api_key()
     await w.platform.store.create_api_key(ApiKeyRecord(key_id=key_id,tenant_id='acme',name='委托来源',
@@ -33,7 +33,7 @@ async def test_pause_of_quota_blocked_time_keeps_stable_occurrence_recoverable(t
     """暂停不把可恢复的资格阻塞写成取消墓碑。"""
     w=trigger_world
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     record=await service.create(w.who,await request_for(w))
     w.now+=60
@@ -53,7 +53,7 @@ async def test_update_replay_survives_past_due_and_feature_off(trigger_world):
     """响应丢失后的原请求重试应回放提交结果，不重新验证未来时刻。"""
     w=trigger_world
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     request=await request_for(w)
     first=await service.create(w.who,request)
@@ -71,7 +71,7 @@ async def test_definition_cancel_includes_old_version_inflight_grant(trigger_wor
     from server.contexts.workshop.work_tasks.execution_store import ExecutionStore
     w=trigger_world
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     request=await request_for(w)
     first=await service.create(w.who,request)
@@ -93,7 +93,7 @@ async def test_pause_preserves_lease_but_blocks_new_attempt(trigger_world):
     from server.contexts.workshop.work_tasks.execution_store import ExecutionStore
     w=trigger_world
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     first=await service.create(w.who,await request_for(w))
     w.now+=60
@@ -114,7 +114,7 @@ async def test_duplicate_claim_after_pause_preserves_active_owner(trigger_world)
     from server.contexts.workshop.work_tasks.execution_store import ExecutionStore
     w=trigger_world
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     first=await service.create(w.who,await request_for(w))
     w.now+=60
@@ -132,7 +132,7 @@ async def test_resume_replay_is_available_with_feature_off(trigger_world):
     """已提交的恢复回执不因后来关闭开关丢失。"""
     w=trigger_world
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     first=await service.create(w.who,await request_for(w))
     paused=await service.act(w.who,first.definition_id,'pause',{'request_id':'p','expected_version':1})
@@ -162,7 +162,7 @@ async def test_event_flag_race_keeps_delivery_retryable(trigger_world,monkeypatc
     result=await service.deliver_event(w.who,identifier)
     assert result.status=='blocked' and result.reason_code=='feature_disabled'
     monkeypatch.undo()
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     w.now+=60
     await w.platform.trigger_worker.tick_events()
     assert len(await service.tasks.store.list(w.who))==1
@@ -173,7 +173,7 @@ async def test_disabled_employee_revokes_all_versions_even_when_paused(trigger_w
     """停用回调覆盖暂停状态和旧版本，不留下可重新启用的独立grant。"""
     w=trigger_world
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     body=await request_for(w)
     first=await service.create(w.who,body)
@@ -194,7 +194,7 @@ async def test_resume_and_update_cannot_exceed_enabled_definition_cap(trigger_wo
     from server.kernel.errors import ConflictError
     w=trigger_world
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     body=await request_for(w)
     first=await service.create(w.who,body)
