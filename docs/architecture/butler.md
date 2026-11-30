@@ -1,6 +1,6 @@
 # 管家（活文档）
 
-> R5-C 与自主规划重构。为什么这么定见 [ADR 0036](../decisions/0036-butler-cognitive-loop.md)；设计与计划见 R5-C 设计、R5-C 计划 及 管家自主规划设计。当前实现涵盖自主规划（Sense → Plan → Act → Verify）、私域自主办理、单匠人派工、唤醒复核与有界动态接力、审批透明直达与 `system_retry` 自愈，以及 R5-D 编组（并行、接力、会诊与分歧裁决、会诊消息区）。已随 2026-11-15 生产发布部署，所有租户默认关闭（见[R5 生产发布记录](../guides/releases/2026-11-15-r5-production.md)）。
+> R5-C 与自主规划重构。为什么这么定见 [ADR 0036](../decisions/0036-butler-cognitive-loop.md)；~~设计与计划见 R5-C 设计、R5-C 计划 及 管家自主规划设计。~~（已删除：文档已删）当前实现涵盖自主规划（Sense → Plan → Act → Verify）、私域自主办理、单匠人派工、唤醒复核与有界动态接力、审批透明直达与 `system_retry` 自愈，以及 R5-D 编组（并行、接力、会诊与分歧裁决、会诊消息区）。已随 2026-11-15 生产发布部署，所有租户默认关闭（见[R5 生产发布记录](../guides/releases/2026-11-15-r5-production.md)）。
 
 员工对管家说话（`POST /v1/assistant/messages`）。管家能自己办的自己办（回答、只读查询、内置能力的待确认草稿），办不了的派给**一位**匠人——本人此刻可用的已发布业务包入口——并立刻答复，不等匠人结果。
 
@@ -15,7 +15,7 @@
 - 没有沙盒、脚本执行器（`script_executors={}`）、连接器、文件、命令或网络工具。技能声明 `strict_tool_names: true`，仅向模型开放管家平台工具与只读内核工具 `read_skill`（用于按需渐进披露 `butler/references/*.md`；`call_skill`、`run_script`、`search_skills` 留在注册表里对模型不可见）。
 - **Prompt Cache 前缀稳定**：`SOUL.md`（`cache_volatile=False`）+ 超薄静态 `SKILL.md` + 固定工具集合跨轮次与跨迭代逐字节不变；按需调用 `read_skill` 加载的手册以 `ToolResult` 纯追加到消息尾部，不改写 `system_prompt` 前缀，从而保证跨轮与多迭代循环的前缀缓存命中率。
 - 模型档位 `balanced`（`SKILL.md` 声明 `reasoning_effort: medium`）；每轮最多 24 次迭代（`MAX_ITERATIONS = 24`）、会话 token 上限 20 万。一轮的时限默认 `butler.turn_seconds`（300 秒），管家可用 `extend_turn` 延长（见下文「常在线」）。
-- **每次输入一轮新引擎**：建引擎 → 接上与业务会话同一个事件枢纽（审计、按员工计量、执行追踪，根 span 类型 `butler`、trace 标识预先分配）→ 提交 → 读到本轮终态 → 释放引擎。同时将脱敏后的双层本地 Transcript（`<data_dir>/transcripts/<租户>/<日期>/<trace_id>/<span_id>.{compact,full}.jsonl`，权限 `0700`/`0600`）写入本节点、登记全局 `transcript_index`（迁移 0037，ADR 0026）并异步压缩归档至共享 `ObjectStore`，集群内任意节点可按「本节点直读 → 远端签名热读 → 对象存储冷归档」三态透明切片查询（`GET /v1/traces/{trace_id}/transcripts/{span_id}`）。员工的长期对话是主对话的持久记录（工作台消息），每轮把最近 12 条（`HISTORY_MESSAGES = 12`）连同轻量可用匠人名册（`available_artisans`）、全部未决项（`pending_items`，含 `question` / `approval` / `ruling`）、活跃任务板与进行中派工（`working_context`）、当前时间、时区、可选的客户端位置提示（`location`）、原话、材料清单作为 **JSON 数据** 交给管家，不依赖引擎线程跨进程续接。
+- **每次输入一轮新引擎**：建引擎 → 接上与业务会话同一个事件枢纽（审计、按员工计量、执行追踪，根 span 类型 `butler`、trace 标识预先分配）→ 提交 → 读到本轮终态 → 释放引擎。同时将脱敏后的双层本地 Transcript（`<data_dir>/transcripts/<租户>/<日期>/<trace_id>/<span_id>.{compact,full}.jsonl`，权限 `0700`/`0600`）写入本节点、登记全局 `transcript_index`（迁移 0037，~~ADR 0026~~ ADR 0035 第 8 条）并异步压缩归档至共享 `ObjectStore`，集群内任意节点可按「本节点直读 → 远端签名热读 → 对象存储冷归档」三态透明切片查询（`GET /v1/traces/{trace_id}/transcripts/{span_id}`）。员工的长期对话是主对话的持久记录（工作台消息），每轮把最近 12 条（`HISTORY_MESSAGES = 12`）连同轻量可用匠人名册（`available_artisans`）、全部未决项（`pending_items`，含 `question` / `approval` / `ruling`）、活跃任务板与进行中派工（`working_context`）、当前时间、时区、可选的客户端位置提示（`location`）、原话、材料清单作为 **JSON 数据** 交给管家，不依赖引擎线程跨进程续接。
 - 纯共享技能库业务包（只声明 `spec.skills.exports`、没有 `entries`）不进入 `list_artisans` 列表，仅被引用它的匠人包在运行时装配复用。管家侧解析与列表不探测 `SecretVault`；缺失密钥时由连接器运行时（`connectors.py` / `mcp_connectors.py`）按清单抛出含密钥名、连接器名与可解锁能力名的结构化 `SecretMissingError` 回传管家。
 - 工具处理函数只拿得到内核线程标识；平台按线程标识找回本轮上下文（`butler/turn.py`），身份一律取自本轮，不取自模型参数。
 
@@ -47,7 +47,7 @@
 5. 启动承载：持久任务（`accept_capability`，请求标识 `butler:<派工>`）或会话（钉住派工时的版本建会话并发出说明；这一轮在后台读完）。成功推进到 `running` 并记 `host_ref`；启动失败记 `failed`（`start_failed`）后把错误交给模型。
 6. 立即返回；匠人结束后的唤醒与验收在 C2。
 7. 唤醒时取匠人结果（`wakeup._result_only`）：从这一轮回复全文里去掉本次派工下各工具 span 的旁白（`tracing/narration.without_narration`），交付消息、派工细节与复核只用结果；读不到执行记录时保留原文并记日志。
-8. 投递给匠人的说明（会话的首条消息、任务的 text）末尾追加说话约定 `NARRATE_HINT`「（每次动手前，先用一句话告诉员工你要做什么。）」，供执行旁白（R7，[ADR 0039](../decisions/0039-four-surfaces-and-stage.md)）；派工记录的 `instruction` 与幂等指纹不含它。
+8. 投递给匠人的说明（会话的首条消息、任务的 text）末尾追加说话约定 `NARRATE_HINT`「（每次动手前，先用一句话告诉员工你要做什么。）」，供执行旁白（R7，~~ADR 0039~~ [ADR 0035](../decisions/0035-gates-labels-and-records.md) 第 7 条）；派工记录的 `instruction` 与幂等指纹不含它。
 
 ### 派工细节（`api/dispatches.py`，R7）
 
@@ -61,14 +61,14 @@
 
 ## 常在线（R6，[ADR 0036](../decisions/0036-butler-cognitive-loop.md)）
 
-- **回执与一轮解耦**（`service.py`、`session_queue.py`，ADR 0024）：一轮是平台里的后台任务，请求至多等 `butler.reply_window_seconds`（默认 20 秒）。办完回完整回执（`state=done`）；没办完回 `state=running`、`trace_id`，这一轮继续，结束后回复写进主对话。开启 `serialize_user_turns` 或显式传 `mode=queue` 时，同员工主会话按 FIFO 顺序排队（先落盘原话并回 `state=queued`）；显式传 `mode=interrupt_merge` 时按副作用阶段（无写直接取消合并 / 仅有可撤回私域写入倒序回滚合并 / 已有派工或编组保护性合并）安全重跑，被取代流的 SSE 收到 `event: superseded`。
-- **跨轮任务板与工作记忆**（`task_board.py`，迁移 0036，ADR 0024）：按 `(tenant_id, user_id)` 持久化 `ButlerTaskBoard`（含 `focus`、`steps[]` 与 `blocked_by` DAG 拓扑环校验），管家经 `update_task_board` 实时维护并推送 SSE `focus` 事件，同时对外提供只读接口 `GET /v1/assistant/task-boards`。每轮输入 JSON 在 `working_context` 字段自动注入本人活跃任务板与进行中派工摘要（不混入静态 `system_prompt`）。
+- **回执与一轮解耦**（`service.py`、`session_queue.py`，~~ADR 0024~~ ADR 0036 第 5、6 条）：一轮是平台里的后台任务，请求至多等 `butler.reply_window_seconds`（默认 20 秒）。办完回完整回执（`state=done`）；没办完回 `state=running`、`trace_id`，这一轮继续，结束后回复写进主对话。开启 `serialize_user_turns` 或显式传 `mode=queue` 时，同员工主会话按 FIFO 顺序排队（先落盘原话并回 `state=queued`）；显式传 `mode=interrupt_merge` 时按副作用阶段（无写直接取消合并 / 仅有可撤回私域写入倒序回滚合并 / 已有派工或编组保护性合并）安全重跑，被取代流的 SSE 收到 `event: superseded`。
+- **跨轮任务板与工作记忆**（`task_board.py`，迁移 0036，~~ADR 0024~~ ADR 0036 第 6 条）：按 `(tenant_id, user_id)` 持久化 `ButlerTaskBoard`（含 `focus`、`steps[]` 与 `blocked_by` DAG 拓扑环校验），管家经 `update_task_board` 实时维护并推送 SSE `focus` 事件，同时对外提供只读接口 `GET /v1/assistant/task-boards`。每轮输入 JSON 在 `working_context` 字段自动注入本人活跃任务板与进行中派工摘要（不混入静态 `system_prompt`）。
 - **动态时限**（`engine.py`、`limits.py`）：可改期的 `asyncio.Timeout`，默认 `turn_seconds`；`extend_turn(seconds, reason)` 从现在起延长，至多到本轮开始后 `max_turn_seconds`（默认 1 天，上限 7 天），记审计 `butler_turn_extended`。输入带 `turn_seconds`，说明里要求预计超时就一开始延长；本轮用掉六成时限后，每个工具输出末尾附「本轮剩余约 N 秒」与延长提示（`limits.time_hint`，只提示，不替管家延长；纯文本生成没有工具调用时看不到这条提示）。到时限是正常结局（`TurnTimeout`）：回复说明这一轮先停下、已交出的工作仍在进行，不报 503。
 - **预算随任务提高**（`limits.py`）：`max_*_per_trace` 是起始预算；`raise_budget(budget, to, reason)` 提高这次请求的 token、管家轮数或匠人数，至多到 `max_*_per_trace_ceiling`，记审计 `butler_budget_raised`（含 `trace_id`）。`budget_config` 读出后叠加到起始预算，交给派工、编组提交、复核与会诊比对四处原有检查。租户每日 token 配额不变。
 - **中断重跑**（`service.resume_stale`、`wakeup.py`）：唤醒循环每轮先查本租户「认领中但租约已过期」的管家认领（`workspace.stale_routes`，持有进程已退出；失败释放的租约为 0，不在其中），按记下的原始输入与同一标识重跑一次；重跑过仍中断的在主对话写明没处理完并释放认领。
 - 成功后写助手消息（`<request_id>:assistant`，元数据 `route` 与分流同形、另带 `butler.trace_id`），草稿因此可经既有 `/v1/assistant/proposals` 确认或取消。
 
-## 唤醒（`butler/wakeup.py`、`butler/wake_bus.py`、`butler/wake_apply.py`，迁移 0023，ADR 0024）
+## 唤醒（`butler/wakeup.py`、`butler/wake_bus.py`、`butler/wake_apply.py`，迁移 0023，~~ADR 0024~~ ADR 0036 第 6 条）
 
 1. **事件驱动快路径 + 低频对账兜底**：会话承载匠人轮次结束、工作任务进入终态/`waiting_user`、会诊裁决提交后，立即经 `WakeBus`（内存合并队列；PostgreSQL 下叠加 `LISTEN/NOTIFY butler_wake`，Payload 只含元数据不含正文）发射唤醒信号，由 `run_for_dispatch` / `run_for_task` / `advance_group` 毫秒级定点对账与推进；原定时扫描保留为低频 Reconciler（周期由 `reconcile_interval_seconds` 或 `wake_interval_seconds` 控制），兜底崩溃、网络闪断或漏通知。条件超时器（`ConditionalTimerRegistry`）随交付自动取消，到期未终态触发回调。
 2. **对账**：扫进行中（running / asking）的派工。持久任务到终态写 `finished`（键 `task:<状态>:<版本>`），`waiting_user` 写 `asked`；会话每结束一轮（审计里一条 `turn_text`）写一条 `finished`（键 `round:<审计标识>`）。事件按 `(租户, 派工, 键)` 去重。
@@ -126,7 +126,7 @@
 - 跨引擎父子已挂接：派工 span 挂在管家根 span 下，匠人根执行挂在派工 span 下，同一条 trace（见[执行追踪](execution-trace.md#跨引擎关联tracingbindingpybutlertrace_linkpy)）。会话承载时派工器先写 `host_ref` 再发任务说明。任务承载的挂接只有单元测试覆盖（本机无法运行办公容器）。
 - 答复转给匠人后、会话审计写入前进程被终止时，重启后可能再发一次同一答复（带同一编号）。
 - 多实例同时处理同一事件时，复核可能各跑一轮管家，决定以先写者为准，副作用不重复。
-- 唤醒已升级为事件驱动优先（`WakeBus` 内存快速通道 + PostgreSQL `LISTEN/NOTIFY butler_wake`）+ 低频 Reconciler 兜底（默认 30s）与条件定时器（`ConditionalTimerRegistry`），见 ADR 0024。
+- 唤醒已升级为事件驱动优先（`WakeBus` 内存快速通道 + PostgreSQL `LISTEN/NOTIFY butler_wake`）+ 低频 Reconciler 兜底（默认 30s）与条件定时器（`ConditionalTimerRegistry`），见 ~~ADR 0024~~ ADR 0036 第 6 条。
 - 跨轮任务状态由 `ButlerTaskBoard`（`butler_task_board` 表，迁移 0036）与 `update_task_board` 工具持久维护，并在后续轮次作为 `working_context` 自动注入。
 - **SOUL 静态注入、流式分离与私域护栏**：
   - `server/contexts/steward/butler/skills/butler/SOUL.md` 作为静态 `InstructionLayer(priority=10, cache_volatile=False)` 注入管家引擎池；只读并行工具默认并发受 `max_parallel_tool_calls = max(4, min(cpu_count, 16))` 限制。
@@ -141,12 +141,12 @@
 - 说话约定在任务承载时随任务的 `text` 保存，员工在「更多」的交办工作里会看到这一行，也计入任务请求的幂等指纹；若将来改动约定文字，已建任务按同一请求标识重新受理会冲突（目前没有重新受理的路径）。
 - 真实模型下的误派、漏派率尚未测量：回归集与脚本已就绪（`scripts/acceptance/r5_butler_regression.py`），本环境没有真实模型凭据，未执行。
 
-## 管家造匠与三层发布节点（`server/contexts/evolution/forge/`，迁移 0038 / 0039，ADR 0025）
+## 管家造匠与三层发布节点（`server/contexts/evolution/forge/`，迁移 0038 / 0039，~~ADR 0025~~ ADR 0038 第 4 条）
 
 - **三层修改边界**：L-Control 强类型确定性代码 Tool（`forge_add_entry` / `forge_remove_entry` / `forge_set_policy` / `forge_set_connector_tools` / `forge_upsert_eval` / `forge_bump_version`）负责修改 `xuanpu.yaml` 并强制不变量；L-Content 基于 `taifeng.make_apply_patch_tool` + `taifeng.HookRegistry`（`PreToolUseHook` 硬拒裸改 `xuanpu.yaml` 与越界路径，`PostToolUseHook` 自动运行语法与 Skill 扫描）仅编辑 `skills/` 与 `tests/`；L-Release 走 L1 静态校验 → L2 沙盒单测 → L3 评测核验 → 管家审核 → 不可变发版。
 - **三层不可变发布节点与回退**：`ReleaseLedgerService`（`release_node` 表，迁移 0039）为 `artisan`（L1）/ `forge`（L2）/ `kernel`（L3）维护只追加发布代次，支持活性核验回退（追加新代次指向旧制品）与 `retire` / `revoke` Clean Unmounting 钩子；每个造匠制品记录 `built_by: {forge_version, spec_version}` 血缘。
 - **过程产物分层与跨节点只读接力**：`TraceArtifactService`（`trace_artifact` 表，迁移 0038）将过程产物存入不可变 `ObjectStore`，支持 `/v1/traces/{trace_id}/artifacts` 列表、`/v1/artifacts/{id}/preview` 预览、`/v1/artifacts/{id}/promote` 一键转存正式个人空间，以及 `materialize_readonly_inputs` 跨节点 `0444` 只读接力挂载并传播 `contains_external_input` 污点。
 
-## 匠人的名字（ADR 0022）
+## 匠人的名字（~~ADR 0022~~ ADR 0034 第 7 条）
 
 `list_artisans` 给管家 `name`（业务包 `metadata.displayName`）与 `entry_name`（入口 skill 的 `display_name`），没有声明时等于包名、入口名；管家对员工用这些名字，派工参数仍是 `package`、`entry`。派工时显示名冻结进 `ArtisanRef.display_name`，回报（「某某已完成」「某某需要你回答」「某某有一项操作需要你确认」）用它，旧派工记录用包名。

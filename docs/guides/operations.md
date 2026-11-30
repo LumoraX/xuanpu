@@ -446,7 +446,7 @@ P1 控制面迁移为 `0004_identity.sql`，增加用户、外部身份、登录
 
 ### 桌面接力迁移改号（0026 → 0027）
 
-桌面客户端浏览器接力（ADR 0021）的表结构曾以 `0026_desktop_handoff` 单独部署到生产，与主线的 `0026_local_credential`（玄圃自有账号）撞号，合并后改为 `0027_desktop_handoff`。**只有执行过旧 `0026_desktop_handoff` 的库**需要在升级到合并后的版本前做一次对账；其他库照常迁移即可。
+桌面客户端浏览器接力（~~ADR 0021~~ ADR 0030 第 7 条）的表结构曾以 `0026_desktop_handoff` 单独部署到生产，与主线的 `0026_local_credential`（玄圃自有账号）撞号，合并后改为 `0027_desktop_handoff`。**只有执行过旧 `0026_desktop_handoff` 的库**需要在升级到合并后的版本前做一次对账；其他库照常迁移即可。
 
 直接迁移会报「迁移 0026 已执行，但脚本内容与执行时不同」并拒绝执行，不会改动数据。先确认是这种情况：
 
@@ -616,7 +616,7 @@ lsof -nP -d cwd | grep '<data_dir>/cache/packages'
 
 ## 安全须知
 
-部署方要自己把住的几处，平台替你做不了。设计上的取舍见 [ADR 0034](../decisions/0034-unified-plugins.md)。
+部署方要自己把住的几处，平台替你做不了。~~设计上的取舍见 ADR 0034。~~这是现状，其中出网不限与 [ADR 0034](../decisions/0034-unified-plugins.md) 第 5 条「出口约束写死在实现里」不一致，见[产品差距](../product-gap.md)。
 
 ### 沙盒后端怎么选
 
@@ -777,7 +777,7 @@ R4-B/C 新增 0028_capability_assignments（能力分配与调用绑定）、002
 
 ## R5-B 执行追踪存储
 
-当前源码新增 `0021_execution_spans`（尚未正式部署），建立 `trace` 与 `trace_span` 两张表：按租户与员工归属，只存执行元数据（身份、父子、状态、时间、逐尝试用量），不存正文、工具参数与输出。0001–0020 保持原字节；R4 计划里的候选编号 0021–0024 开工时顺延。
+当前源码新增 `0021_execution_spans`（尚未正式部署），建立 `trace` 与 `trace_span` 两张表：按租户与员工归属，只存执行元数据（身份、父子、状态、时间、逐尝试用量），不存正文、工具参数与输出。0001–0020 保持原字节；~~R4 计划里的候选编号 0021–0024 开工时顺延。~~（已删除：旧计划已删）
 
 `execution_trace` 构造配置：enabled 默认 false；tenants 默认 []，空始终关闭；max_spans_per_trace 默认 2048（16–20000），超出停止新增并标记截断；max_attempts_per_span 默认 64（1–1000）；retention_days 默认 90（1–3650）。
 
@@ -803,7 +803,7 @@ R4-B/C 新增 0028_capability_assignments（能力分配与调用绑定）、002
 
 R5-C2 新增 `0023_butler_wakeup`（尚未正式部署）：`butler_event`（唤醒事件，按派工与宿主事实去重、带处理决定与确认标记）与 `butler_pending`（待本人处理项与代答记录，含答复原文及出处），均按租户与员工归属，外键到派工与员工表；另给派工表加进行中派工的部分索引。`butler.wake_interval_seconds` 默认 2（0.2–300），升级事件驱动唤醒后另可配置 `butler.reconcile_interval_seconds` 作为低频对账兜底周期（默认沿用 `wake_interval_seconds`）；同会话并发排队与三阶段强制插入合并由 `butler.serialize_user_turns`（默认 `true`）与 `butler.max_interrupt_merges`（默认 3，0–10）控制；只读工具默认并发上限由 `butler.max_parallel_tool_calls`（默认 `max(4, min(cpu_count, 16))`，1–32）控制；有界动态多步接力上限由 `butler.max_dynamic_relay_hops`（默认 3，0–5）控制。唤醒后的复核会再跑一轮管家，计入 `max_butler_turns_per_trace` 与 token 上限，超限时只做确定性验收后交付。员工侧用法见[管家使用说明](butler.md)。
 
-后续控制面迁移 `0036_butler_task_board.sql`（跨轮持久任务板）、`0037_transcript_index.sql`（双层本地脱敏 Transcript 全局索引）、`0038_trace_artifacts.sql`（过程产物分层表）与 `0039_release_nodes.sql`（L1/L2/L3 不可变发布节点账本）支撑 ADR 0024–0026。
+后续控制面迁移 `0036_butler_task_board.sql`（跨轮持久任务板）、`0037_transcript_index.sql`（双层本地脱敏 Transcript 全局索引）、`0038_trace_artifacts.sql`（过程产物分层表）与 `0039_release_nodes.sql`（L1/L2/L3 不可变发布节点账本）支撑 ~~ADR 0024–0026~~ ADR 0036 第 6 条（任务板）、ADR 0035 第 8 条（Transcript）与 ADR 0038 第 4 条（造匠发布）；过程产物表没有对应的现行决策。
 
 R5-D0 新增 `0024_artisan_groups`（尚未正式部署）：`butler_group` 一个编组一行，计划与成员执行在 `record` 里按版本整体保存，按租户与员工归属（复合外键到员工表），另有未收口编组的部分索引；成员各是一条派工记录（`butler_dispatch` 的 JSON 里带 `group_id`）。`butler.max_group_members` 默认 4（1–8），`butler.max_group_steps` 默认 3（1–5）；编组全部成员加上本次请求已有的派工仍受 `max_artisans_per_trace` 约束。编组由唤醒循环推进，单个编组推进失败记「推进编组 … 失败，下一轮重试」。
 

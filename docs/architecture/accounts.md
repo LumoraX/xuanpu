@@ -1,6 +1,6 @@
 # 账号体系（活文档）
 
-> 为什么这么定见 [ADR 0030](../decisions/0030-owner-compartments-and-accounts.md)；登录会话与 cookie 的通用规则见 [HTTP 接口 · 浏览器登录](http-api.md#浏览器登录)；怎么用见[玄圃账号](../guides/accounts.md)。
+> 本文描述现有代码：账号由管理员开通、按租户归属。这与 [ADR 0030](../decisions/0030-owner-compartments-and-accounts.md) 第 4 条和[产品目标](../product.md)（个人账号由本人建立，不需要谁开通）相反，差距见[产品差距](../product-gap.md#0-定位属于个人企业是另一个玄圃)。~~为什么这么定见 ADR 0030~~（已删除：0030 不支持管理员开通）；登录会话与 cookie 的通用规则见 [HTTP 接口 · 浏览器登录](http-api.md#浏览器登录)；怎么用见[玄圃账号](../guides/accounts.md)。
 
 ## 现状
 
@@ -9,7 +9,7 @@
 | 登录方式 | 怎么来的 | 能否自动建账号 |
 | --- | --- | --- |
 | 用户名口令（本文） | 管理员开通或补发设置链接，员工自己设口令 | 否：账号由管理员开通 |
-| 飞书 | `GET /v1/auth/feishu/login`（ADR 0010） | 是：飞书应用可用范围内首次登录建普通成员 |
+| 飞书 | `GET /v1/auth/feishu/login`（~~ADR 0010~~ ADR 0030 第 7 条） | 是：飞书应用可用范围内首次登录建普通成员 |
 | 企业微信 | 企业连接的 OAuth（[企业连接](connections.md)） | 否：只认已映射的员工 |
 
 各种登录方式成功后签发的是同一种服务端登录会话；停用员工、退出、过期规则相同。尚未实现：二次验证、邮箱与手机号、Google / GitHub / 通用 OIDC 登录、给桌面端与命令行签发令牌。

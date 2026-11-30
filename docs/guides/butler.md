@@ -25,7 +25,7 @@
 
 ## 可靠性
 
-- 唤醒由持久记录驱动：平台每隔 `butler.wake_interval_seconds` 对账一次。进程在处理中途被终止，重启后按已保存的处理决定续做，每次匠人结束只交付一次（PostgreSQL 下用真实子进程 SIGKILL 验证，见 `tests/butler/test_wakeup_restart.py`）。
+- 唤醒由持久记录驱动：平台每隔 `butler.wake_interval_seconds` 对账一次。进程在处理中途被终止，重启后按已保存的处理决定续做，每次匠人结束只交付一次（PostgreSQL 下用真实子进程 SIGKILL 验证，见 ~~`tests/butler/test_wakeup_restart.py`~~ `tests/server/butler/test_wakeup_restart.py`）。
 - **管家常在线**：说完一件事，几十秒内没办完会先回「正在处理」，你可以接着交代下一件；办完的结果、交出去的工作的结果都会出现在对话里。一轮默认几分钟，管家需要时会说明理由延长；更长的工作会交给匠人或编组。这次请求的 token、处理轮数、匠人数有起始预算，任务需要时管家会提高并在回复里告诉你（企业每日用量配额不变）。
 - 平台中途重启时，正在处理的一句话会在约一分钟后自动重跑一次（已交出去的工作不会重复派出）；仍失败会在对话里说明，原话保留。
 - 自己写客户端时：回执 `state` 为 `running` 表示还在处理，结果之后写进主对话；读超时长于回复窗口（默认 20 秒）即可，Python SDK 的 `send_to_butler` 至少等 120 秒。

@@ -38,17 +38,17 @@ R4-A已实现能力登记、配置预检和待发布安装（[记录](../guides/
 - **配置快照与升级**：每次安装都追加一个不可变配置快照；发布固定它评测时的那个快照，能力决策按发布的快照运行，不看安装此刻的配置。升级（重新预检、安装新修订）不撤销已生效的发布：安装保持`ready`/`draining`，旧发布照常可新受理，直到新修订评测并发布、取代旧发布为止。
 - **回退**：用旧修订的配置快照与它7天内通过的评测再发布一次（取代当前发布），同样走预览与确认，不需要重装；评测已过期则需重新安装该配置并重新评测。已受理的工作始终按各自绑定的版本与配置继续（`T/r4_contract/test_office_rollback.py`）。
 - **提交窗口**：发布确认（停旧发布、置ready、写新发布、回执与事件）、停止/撤销发布、撤销分配、验收观察各自是一个协调事务，提交前死亡不留任何部分状态，同一`request_id`重试恰好生效一次；提交后、响应前死亡时重试回原回执。PG 上由真实子进程 SIGKILL 验证（`T/r4_contract/test_commit_faults.py`）。
-- 目前没有：评测制品对象存储与原始报告下载、平台/沙盒策略指纹进入证据、评测制品写完未登记的故障用例（见R4-C计划进度）。
+- 目前没有：评测制品对象存储与原始报告下载、平台/沙盒策略指纹进入证据、评测制品写完未登记的故障用例~~（见R4-C计划进度）~~（已删除：文档已删）。
 
 ## 文件型能力完成契约（R4-B）
 
 完成契约只由决策固定的能力修订决定（`WorkTaskService.capability_profile`），客户端与模型都不能指定：输出契约为`office_files`/`table_summary`的能力按办公任务受理（`execution_kind=office`、`completion_policy=office_files`），只接受交付描述声明的CSV输入，沿用`outputs/manifest.json`与四类成果校验，缺一失败，不凭只读回执判成功；其余能力照旧`capability_receipt`。手动交办与发生实例共用同一判定。
 
-成果摘要回执的来源也是固定的（`TaskRunner._script_receipt`）：平台只认该能力登记的入口skill自己的`summarize`脚本（内置办公包是`table-summary`子skill）在沙盒里实际执行后的完整stdout，其中`outputs_sha256`逐项给出`outputs/`下文件的SHA-256；冻结导出后清单与四类成果的摘要必须与这份回执逐项相同，否则任务失败、不保存任何成果。包里其他skill或其他脚本的输出、模型写出的文件都不能充当回执。此前回执只认`table-summary`这个skill名，按文件型能力登记的包（入口skill不叫这个名字）跑完脚本也会在成果校验处失败；`examples/office-review`在办公容器里的端到端用例（`tests/r4_contract/test_office_review_results.py`）暴露并修正了这一点。
+成果摘要回执的来源也是固定的（`TaskRunner._script_receipt`）：平台只认该能力登记的入口skill自己的`summarize`脚本（内置办公包是`table-summary`子skill）在沙盒里实际执行后的完整stdout，其中`outputs_sha256`逐项给出`outputs/`下文件的SHA-256；冻结导出后清单与四类成果的摘要必须与这份回执逐项相同，否则任务失败、不保存任何成果。包里其他skill或其他脚本的输出、模型写出的文件都不能充当回执。此前回执只认`table-summary`这个skill名，按文件型能力登记的包（入口skill不叫这个名字）跑完脚本也会在成果校验处失败；`examples/office-review`在办公容器里的端到端用例（~~`tests/r4_contract/test_office_review_results.py`~~ `tests/server/r4_contract/test_office_review_results.py`）暴露并修正了这一点。
 
 ## 严格描述与权限
 
-格式为xuanpu-delivery/v1；未知字段拒绝。输入与输出只接受office_files、capability_receipt或read_only_answer固定契约，成果类型须匹配输出契约。A只核对声明，文件成果适配及运行完成核验留给B2。
+格式为xuanpu-delivery/v1；未知字段拒绝。输入与输出只接受office_files、capability_receipt或read_only_answer固定契约，成果类型须匹配输出契约。A只核对声明，文件成果适配及运行完成核验~~留给B2~~由R4-B的文件型能力完成契约负责。
 
 permissions固定脚本命令/出网、审批等级、模型档位、预算，以及外部工具名称、参数schema SHA256和effect。这些值须匹配已校验的包清单；未填写的包预算按平台默认值解析后比较。MCP必须在包中明确白名单，不能开放全部工具。连接要求使用可替换的wecom只读连接契约。
 
