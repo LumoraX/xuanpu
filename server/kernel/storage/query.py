@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
 Operator = Literal["$eq", "$in", "$lt", "$lte", "$gt", "$gte"]
 
@@ -115,6 +115,31 @@ def parse_order_by(order_by: str | None) -> OrderBy:
     descending = order_by.startswith("-")
     field = check_field(order_by[1:] if descending else order_by)
     return OrderBy(field, descending)
+
+
+JsonKind = Literal["null", "boolean", "number", "string", "array", "object"]
+
+
+def json_kind(value: Any) -> JsonKind:
+    """值的 JSON 类型；布尔不算数字。比较与排序都只在同一种 JSON 类型之间进行。"""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int | float):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, list | tuple):
+        return "array"
+    return "object"
+
+
+def check_sort_kinds(field: str, values: Iterable[Any]) -> None:
+    """排序字段的值（不算缺失与 null）必须是同一种 JSON 标量，否则抛 ``ValueError``。"""
+    kinds = {json_kind(v) for v in values} - {"null"}
+    if len(kinds) > 1 or kinds & {"array", "object"}:
+        raise ValueError(f"排序字段 {field!r} 的值类型不一致或不是标量：{sorted(kinds)}")
 
 
 def check_limit(limit: int) -> None:

@@ -4,13 +4,37 @@
 ``Storage.unit_of_work``，文档改动与它的事件同一个事务提交。实现有内存、SQLite、Postgres
 三份，共用 ``tests/contracts/storage_suite.py`` 的契约测试。
 
-规范之外补的约定（三份实现一致）：
+规范之外补的约定（三份实现一致，``tests/contracts/storage_suite.py`` 逐条有用例）：
 
-- ``where`` 里的 ``"id"`` 指文档 id；其余字段是 ``body`` 的顶层字段；字段缺失时不满足任何条件，
-  只有 ``{"f": None}`` 匹配缺失或为 null 的字段。
-- 排序字段缺失或为 null 的文档视为最大（正序在最后，倒序在最前）；同值按文档 id 正序定序。
-- ``Page.next_after`` 是不透明的游标，没有下一页时为 ``None``。
-- 带 ``expected_version`` 去改或删一条不存在的文档抛 ``NotFound``。
+1. 隔离到主人：文档的唯一键是（主人，集合，id），索引是（主人，命名空间，id），对象是（主人，key）。
+   两位主人可以用同一个 id / key 各存各的，互不影响，也不因唯一约束泄露对方的存在。
+2. 带 ``expected_version`` 去改或删一条（本主人名下）不存在的文档抛 ``NotFound``；别的主人的
+   同 id 文档一律当作不存在，所以是 ``NotFound`` 而不是 ``VersionConflict``。
+3. ``where`` 里的 ``"id"`` 指文档 id；其余字段是 ``body`` 的顶层字段（标识符形状，不支持嵌套路径）；
+   规范以外的操作符、嵌套字段、形状不对的比较值抛 ``ValueError``。
+4. JSON null 等同缺失：``{"f": None}`` 匹配缺失或为 null 的字段；字段缺失或为 null 时不满足
+   任何其他条件（Postgres 要把 jsonb 的 ``null`` 当 SQL NULL，即 ``NULLIF(body->'f', 'null')``）。
+5. 按 JSON 值比较，不按文本比较：只有同一种 JSON 类型的值之间才相等或可比；布尔不是数字
+   （``true`` 不等于 ``1``），字符串不和数字比（``"2"`` 不大于 ``1``）；整数与小数同属数字。
+   字段值是数组或对象时不满足任何条件。
+6. 排序字段缺失或为 null 的文档视为最大（正序在最后，倒序在最前）；同值总按文档 id 正序定序
+   （倒序时是 ``ORDER BY v DESC, id ASC``）。满足 ``where`` 的文档里，排序字段的值（不算缺失与
+   null）不是同一种 JSON 标量时抛 ``ValueError``。
+7. ``Page.next_after`` 是不透明游标（格式见 ``server.kernel.storage.query``），恰好翻完时为
+   ``None``；游标坏了或与本次 ``order_by`` 不符抛 ``ValueError``。
+8. ``BlobStore.get`` / ``delete`` 对象不存在抛 ``NotFound``；``TextIndex.remove`` 条目不存在是
+   空操作（索引是派生数据，事件处理器要能重复执行）。
+9. ``TextIndex.search`` 只搜正文 ``text``，不搜 ``fields``；不分大小写；按空白切词，每个词都要
+   命中；空查询抛 ``ValueError``。
+10. ``body`` 与事件 ``payload`` 必须能 JSON 序列化（不允许 NaN/Infinity），否则写入时就报错；
+    读出来的是副本，改它不影响存着的。
+11. 写必须经 ``unit_of_work``：直接调 ``Storage.documents.put`` / ``delete`` 抛 ``RuntimeError``；
+    事务里只能用事务主人的作用域，换了主人抛 ``ValueError``；事务里读得到本事务没提交的写，
+    事务外在提交前读不到。
+12. 版本冲突不丢更新：并发事务读改写同一条文档，要么被串行，要么在写或提交时抛
+    ``VersionConflict``（整个事务回滚，事件也不落）。
+13. ``on_commit`` 只在本次提交至少落了一条事件时回调（主人，本次最大 seq）；回滚与没有事件的
+    提交不回调。``seq`` 提交时按主人分配、从 1 起连续，回滚不占号。
 """
 
 from __future__ import annotations
@@ -135,7 +159,7 @@ class TextIndex(Protocol):
         ...
 
     async def remove(self, scope: Scope, namespace: str, id: str) -> None:
-        """删一条索引。"""
+        """删一条索引；不存在是空操作。"""
         ...
 
 

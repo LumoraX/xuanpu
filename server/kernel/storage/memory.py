@@ -22,8 +22,10 @@ from server.kernel.storage.query import (
     Cursor,
     OrderBy,
     check_limit,
+    check_sort_kinds,
     decode_cursor,
     encode_cursor,
+    json_kind,
     parse_order_by,
     parse_where,
 )
@@ -66,12 +68,8 @@ def _field_of(doc: Document, name: str) -> tuple[bool, Any]:
 
 
 def _same_kind(a: Any, b: Any) -> bool:
-    """两个值能否比较：同为布尔、同为数字（不含布尔）或同为字符串。"""
-    if isinstance(a, bool) or isinstance(b, bool):
-        return isinstance(a, bool) and isinstance(b, bool)
-    if isinstance(a, int | float) and isinstance(b, int | float):
-        return True
-    return isinstance(a, str) and isinstance(b, str)
+    """两个值是否同一种 JSON 类型（布尔不算数字）；只有同类才比较。"""
+    return json_kind(a) == json_kind(b)
 
 
 _RANGE_TESTS: dict[str, Callable[[Any, Any], bool]] = {
@@ -128,6 +126,9 @@ def _run_query(docs: Iterable[Document], where: Mapping[str, Any] | None,
     cursor: Cursor | None = decode_cursor(order, after) if after is not None else None
     selected = [d for d in docs if all(_matches(d, c) for c in conditions)]
     keyed = [(_sort_key(d, order), d) for d in selected]
+    if order.field is not None:
+        cursor_values = [cursor.value] if cursor is not None else []
+        check_sort_kinds(order.field, [k[1] for k, _ in keyed] + cursor_values)
     if cursor is not None:
         mark: _SortKey = (cursor.value is None, cursor.value, cursor.id)
         keyed = [(k, d) for k, d in keyed if _compare(k, mark, order.descending) > 0]
@@ -421,10 +422,9 @@ class _MemoryIndex:
         return hits[:limit]
 
     async def remove(self, scope: Scope, namespace: str, id: str) -> None:
-        """删一条索引；不存在抛 NotFound。"""
+        """删一条索引；不存在是空操作（索引是派生数据，事件处理器要能重复执行）。"""
         bucket = self._entries.get((scope.owner_id, namespace), {})
-        if bucket.pop(id, None) is None:
-            raise NotFound(f"索引 {namespace}/{id} 不存在")
+        bucket.pop(id, None)
 
 
 # ---- 存储 ----
