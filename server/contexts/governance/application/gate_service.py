@@ -82,8 +82,12 @@ class GovernedGate:
                 return
             raise ConflictError(f"判定 {decision_id} 已记过结果 {decision.outcome}，不能改成 {outcome}")
         unknown = outcome == "unknown"
-        updated = replace(decision, outcome=outcome, receipt_ref=receipt_ref,
-                          waiting="unknown_outcome" if unknown else decision.waiting)
+        updated = replace(decision, outcome=outcome, receipt_ref=receipt_ref)
+        if unknown:
+            # 结果不明另起一轮等待：批准过的 confirm 也要清掉旧拍板，否则不进「等我」、拦不住重试；
+            # 旧的批准仍留在 DecisionMade 事件与它的留痕行里
+            updated = replace(updated, waiting="unknown_outcome", resolution=None,
+                              resolved_at=None)
         label = label_for(scope)
         async with storage.unit_of_work(scope) as uow:
             await self._docs.put_decision(uow, scope, updated, expected_version=version)

@@ -11,7 +11,7 @@ from server.contexts.governance import events as _events  # noqa: F401 —— �
 from server.contexts.governance.adapters.documents import RECORDS, GovernanceDocuments
 from server.contexts.governance.application.gate_service import GovernedGate
 from server.kernel.errors import ConflictError
-from server.kernel.gate.policy import PolicyContext, Verdict
+from server.kernel.gate.policy import PolicyContext, Verdict, judge
 from server.kernel.gate.ports import DecisionNotFound, EffectClass, GateRequest
 from server.kernel.models.ports import UsagePurpose
 from server.kernel.scope import EXTERNAL_LABEL
@@ -164,3 +164,34 @@ async def test_budget_not_asked_when_r1_hits() -> None:
     d = await gate.decide(req(EffectClass.MODEL_CALL, labels=(EXTERNAL_LABEL,), change="modify",
                               purpose=UsagePurpose.OWNER_TASK))
     assert d.verdict == "deny" and budget.asked == []
+
+
+def _confirm_unless_pending(request: GateRequest, ctx: PolicyContext) -> Verdict:
+    """测试用策略：结果不明走 R0，否则恒 confirm。"""
+    return judge(request, ctx) if ctx.pending_unknown else _always_confirm(request, ctx)
+
+
+async def test_unknown_after_approved_confirm_starts_new_waiting() -> None:
+    """批准过的 confirm 记结果不明：重新进等待，同 key 被 R0 拦，再拍板解除。"""
+    gate, storage, _ = _make(_confirm_unless_pending)
+    d = await gate.decide(req(EffectClass.OWNER_DOMAIN, key="k"))
+    await gate.request_confirmation(A, d.decision_id)
+    await gate.resolve(A, d.decision_id, approved=True)
+    await gate.record(A, d.decision_id, outcome="unknown", receipt_ref=None)
+    assert [x.id for x in await DOCS.waiting(storage.documents, A)] == [d.decision_id]
+    kinds = [e.payload["kind"] for e in await _events_of(storage, "governance.DecisionRequested")]
+    assert kinds == ["confirm", "unknown_outcome"]
+    assert len(await _events_of(storage, "governance.DecisionMade")) == 1
+    again = await gate.decide(req(EffectClass.OWNER_DOMAIN, key="k"))
+    assert again.verdict == "deny" and "不清楚" in again.reason
+    await gate.resolve(A, d.decision_id, approved=True)
+    assert await DOCS.waiting(storage.documents, A) == []
+    assert not await DOCS.has_unknown(storage.documents, A, "k")
+
+
+async def test_record_of_other_owners_decision_not_found() -> None:
+    """别的主人记我的判定：DecisionNotFound。"""
+    gate, _, _ = _make()
+    d = await gate.decide(req(EffectClass.OWNER_DOMAIN))
+    with pytest.raises(DecisionNotFound):
+        await gate.record(B, d.decision_id, outcome="done", receipt_ref=None)
