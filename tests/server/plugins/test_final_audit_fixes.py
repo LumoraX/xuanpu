@@ -2,7 +2,7 @@
 
 覆盖：
 1. 管家晨报 / 长期追踪投递经 PluginHost 事件总线（briefing.delivered）自动触发飞书/企微 IM 外推卡片；
-2. ImOutreachChannelPlugin HMAC 签名密钥持久化（0600 文件），重启实例后仍在途卡片可安全验签；
+2. ImOutreachChannelPlugin HMAC 签名密钥按租户存在保管库，换插件实例后在途卡片仍可验签，旧密钥文件被删；
 3. BrowserSandboxBackendPlugin 在线管理员策略接口（PUT /policy）权限校验与跨重启持久化；
 4. ArtisanForgeService 全生命周期（create -> control -> gates -> review -> publish）实时镜像 ControlPlane；
 5. L0 守护进程 CLI（migration_linter / golden_evals / worktree_evolve）可直接以 python -m 独立执行；
@@ -12,8 +12,6 @@
 from __future__ import annotations
 
 import json
-import os
-import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -26,7 +24,10 @@ from server.api.auth import caller
 from server.kernel.owner.identity.models import UserRecord
 from server.kernel.owner.tenancy import Principal
 from server.kernel.plugins.builtin.browser_plugin import BrowserPolicy, BrowserSandboxBackendPlugin
-from server.kernel.plugins.builtin.channel_plugins import ImOutreachChannelPlugin
+from server.kernel.plugins.builtin.channel_plugins import (
+    SIGNING_SECRET_NAME,
+    ImOutreachChannelPlugin,
+)
 
 
 class _RecordingTransport:
@@ -42,9 +43,7 @@ class _RecordingTransport:
         return {"accepted": True, "seq": len(self.sent)}
 
 
-async def test_briefing_delivered_event_auto_dispatches_im_outreach_card(
-    world: Any, tmp_path: Path,
-) -> None:
+async def test_briefing_delivered_event_auto_dispatches_im_outreach_card(world: Any) -> None:
     """验证管家晨报投递时自动通过事件总线触发 ImOutreachChannelPlugin 外推飞书卡片。"""
     platform = world.platform
     user_id = "usr_brief_im"
@@ -57,8 +56,8 @@ async def test_briefing_delivered_event_auto_dispatches_im_outreach_card(
     who = Principal(role="tenant_member", tenant_id="acme", user_id=user_id, key_id=None)
 
     transport = _RecordingTransport()
-    plugin = ImOutreachChannelPlugin(transport=transport, data_dir=tmp_path)
-    await platform.plugins.hot_swap(plugin)
+    platform.plugins.register(ImOutreachChannelPlugin(transport=transport))
+    await platform.plugins.mount("im-outreach")
 
     # 先为员工绑定飞书通道
     await platform.plugins.dispatch_http(
@@ -76,8 +75,10 @@ async def test_briefing_delivered_event_auto_dispatches_im_outreach_card(
     assert card["meta"]["card_kind"] == "daily_brief"
 
 
-async def test_im_outreach_hmac_secret_persists_across_restart(world: Any, tmp_path: Path) -> None:
-    """验证 IM 审批卡片 HMAC 签名密钥以 0600 权限持久化，重启插件后在途卡片仍可正常验签。"""
+async def test_im_outreach_hmac_secret_in_vault_stable_across_plugin_instances(
+    world: Any, tmp_path: Path,
+) -> None:
+    """验证 IM 卡片签名密钥存在保管库里，换一个插件实例后在途卡片仍可验签；旧密钥文件被删掉。"""
     platform = world.platform
     user_id = "usr_hmac_persist"
     await platform.identity.store.create_user(
@@ -87,17 +88,11 @@ async def test_im_outreach_hmac_secret_persists_across_restart(world: Any, tmp_p
         )
     )
     who = Principal(role="tenant_member", tenant_id="acme", user_id=user_id, key_id=None)
-    secret_dir = tmp_path / "data_restart"
 
-    # 第一实例：生成密钥、绑定企微并发送审批卡片
+    # 第一实例：生成密钥、绑定企微并发送拍板提醒卡
     t1 = _RecordingTransport()
-    p1 = ImOutreachChannelPlugin(transport=t1, data_dir=secret_dir)
-    await platform.plugins.hot_swap(p1)
-    key_file = secret_dir / "secrets" / "im_outreach_hmac.key"
-    assert key_file.is_file()
-    if os.name == "posix":
-        assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
-
+    platform.plugins.register(ImOutreachChannelPlugin(transport=t1))
+    await platform.plugins.mount("im-outreach")
     await platform.plugins.dispatch_http(
         "im-outreach", "PUT", "binding", who,
         {"channel": "wecom", "target_id": "carol_wc", "enabled": True},
@@ -106,22 +101,32 @@ async def test_im_outreach_hmac_secret_persists_across_restart(world: Any, tmp_p
         "im-outreach", "POST", "dispatch", who,
         {"card_kind": "approval_card", "title": "合同盖章确认", "body": "请确认是否放行对外盖章。"},
     )
-    approve_action = next(a for a in sent["actions"] if a["action"] == "approve")
+    assert SIGNING_SECRET_NAME in await platform.vault.names("acme")
+    secret_before = await platform.vault.get("acme", SIGNING_SECRET_NAME)
+    _, action, view_sig = t1.sent[0][2]["template_card"]["button_list"][0]["key"].split(":")
+    assert action == "view"
 
-    # 模拟服务重启：用同一 data_dir 构造全新插件实例并热替换
-    p2 = ImOutreachChannelPlugin(transport=_RecordingTransport(), data_dir=secret_dir)
-    await platform.plugins.hot_swap(p2)
+    # 模拟服务重启：构造全新插件实例并热替换，签名密钥仍从保管库取
+    await platform.plugins.hot_swap(ImOutreachChannelPlugin(transport=_RecordingTransport()))
 
-    # 重启前的在途审批卡签名在新实例上依然通过验签并成功拍板
+    # 重启前的在途卡片签名在新实例上依然通过验签
     cb = await platform.plugins.dispatch_http(
         "im-outreach", "POST", "card-callback", who,
-        {
-            "card_id": sent["card_id"],
-            "action": "approve",
-            "signature": approve_action["signature"],
-        },
+        {"card_id": sent["card_id"], "action": "view", "signature": view_sig},
     )
-    assert cb["status"] == "acted:approve" and cb["idempotent"] is False
+    assert cb == {"status": "sent", "link": "/", "card_id": sent["card_id"]}
+    assert await platform.vault.get("acme", SIGNING_SECRET_NAME) == secret_before
+
+    # 旧版落在数据目录里的进程级密钥文件不再读取，登记内置插件时删掉
+    data_dir = tmp_path / "data_restart"
+    legacy = data_dir / "secrets" / "im_outreach_hmac.key"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("legacy-secret", encoding="utf-8")
+    sibling = world.sibling("inst-hmac", data_dir=data_dir)
+    try:
+        assert not legacy.exists()
+    finally:
+        await sibling.close()
 
 
 async def test_browser_policy_admin_update_and_restart_persistence(world: Any) -> None:
