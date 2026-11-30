@@ -7,14 +7,14 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import pytest
 
 from server.kernel.workflow import events as _events  # noqa: F401  导入即登记 TimerFired
-from tests.fakes.scheduler import FakeClock
+from tests.fakes.race_storage import RaceStorage
+from tests.fakes.scheduler import COLLECTION, FakeClock
 from tests.fakes.scope import scope_for
 
 if TYPE_CHECKING:
@@ -23,12 +23,21 @@ if TYPE_CHECKING:
 
     from server.kernel.events.envelope import EventEnvelope
     from server.kernel.scope import Scope
-    from server.kernel.storage.ports import Storage
+    from server.kernel.storage.ports import Document, Storage
     from server.kernel.workflow.ports import Scheduler
 
 A = scope_for("own_a")
 B = scope_for("own_b")
 T0 = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
+
+
+@runtime_checkable
+class Closable(Protocol):
+    """能停机的定时器（假实现有；真实现覆盖 ``close_scheduler``）。"""
+
+    def close(self) -> None:
+        """停机。"""
+        ...
 
 
 class SchedulerContract:
@@ -51,7 +60,9 @@ class SchedulerContract:
 
     async def close_scheduler(self, scheduler: Scheduler) -> None:
         """让定时器停机（停机后时间照走，不触发任何定时）；真实现覆盖成真的停进程。"""
-        scheduler.close()  # type: ignore[attr-defined]
+        if not isinstance(scheduler, Closable):
+            raise TypeError(f"{type(scheduler).__name__} 没有 close()：请覆盖 close_scheduler")
+        scheduler.close()
 
     @pytest.fixture(autouse=True)
     async def _env(self, request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[None]:
@@ -59,10 +70,11 @@ class SchedulerContract:
         self.request = request
         self.tmp = tmp_path
         self.clock = FakeClock(T0)
-        self.storage = await self.make_storage()
+        raw = await self.make_storage()
+        self.storage = RaceStorage(raw, collection=COLLECTION)  # 定时器拿到的是带争用注入的包装
         self.sched = self.make_scheduler(self.clock, self.storage)
         yield
-        await self.close_storage(self.storage)
+        await self.close_storage(raw)
 
     async def fired(self, scope: Scope) -> list[EventEnvelope]:
         """这位主人已投出的 ``workflow.TimerFired`` 事件。"""
@@ -162,44 +174,68 @@ class SchedulerContract:
         assert len(await self.fired(A)) == 1
         assert len(await self.fired(B)) == 1
 
-    # ---- 与别的写者争用：语义是「schedule 返回后，新时间处必有待办，除非它此后已触发」----
+    # ---- 与别的写者争用 ----
+    # 语义：schedule 返回后，新时间处必有待办定时，除非它此后已触发；输给触发的改期会重建。
+    # 用 ``RaceStorage`` 确定地造竞态：先取快照，让别的写者做完，再让被测写者读到过期快照。
+
+    async def snapshot(self, scope: Scope, key: str) -> Document | None:
+        """事务外读一份定时文档的快照。"""
+        return await self.storage.documents.get(scope, COLLECTION, key)
 
     async def test_reschedule_racing_fire_recreates_timer(self) -> None:
-        """改期与到点触发交错：不抛错；至多触发一次；改期后新时间处有待办定时。"""
+        """改期读到过期文档、定时已被触发抽走：重试后在新时间重建定时，事件仍只有一条。"""
         await self.put(A, "k", 10)
+        stale = await self.snapshot(A, "k")
+        await self.advance(self.clock, 20)
         new = T0 + timedelta(seconds=5000)
-        await asyncio.gather(
-            self.sched.schedule(A, key="k", at=new, topic="t", payload={"v": 2}),
-            self.advance(self.clock, 20))
-        assert len(await self.fired(A)) <= 1
+        self.storage.stale_next_get(stale)
+        await self.sched.schedule(A, key="k", at=new, topic="t", payload={"v": 2})
+        assert self.storage.conflicts >= 1
+        assert len(await self.fired(A)) == 1
         assert [t.at for t in await self.sched.pending(A)] == [new]
 
-    async def test_cancel_racing_fire_is_consistent(self) -> None:
-        """取消与到点触发交错：不抛错；要么取消成功且没触发，要么取消返回 False 且触发一次。"""
+    async def test_cancel_racing_fire_returns_false(self) -> None:
+        """取消读到过期文档、定时已被触发抽走：返回 False，事件一条，没有残留。"""
         await self.put(A, "k", 10)
-        cancelled, _ = await asyncio.gather(self.sched.cancel(A, key="k"),
-                                            self.advance(self.clock, 20))
-        assert (cancelled, len(await self.fired(A))) in {(True, 0), (False, 1)}
+        stale = await self.snapshot(A, "k")
+        await self.advance(self.clock, 20)
+        self.storage.stale_next_get(stale)
+        assert await self.sched.cancel(A, key="k") is False
+        assert self.storage.conflicts >= 1
+        assert len(await self.fired(A)) == 1
         assert await self.sched.pending(A) == []
 
-    async def test_concurrent_schedule_same_key_keeps_one_timer(self) -> None:
-        """同 key 并发改期：不抛错，最后只剩一个定时，时间是其中某一次写的。"""
+    async def test_cancel_racing_reschedule_retries(self) -> None:
+        """取消读到旧版本、期间被改期：版本冲突后重试，取消成功，不触发。"""
         await self.put(A, "k", 10)
-        times = [T0 + timedelta(seconds=1000 + i) for i in range(5)]
-        await asyncio.gather(*(self.sched.schedule(A, key="k", at=t, topic="t", payload={})
-                               for t in times))
-        pending = await self.sched.pending(A)
-        assert len(pending) == 1
-        assert pending[0].at in times
+        stale = await self.snapshot(A, "k")
+        await self.put(A, "k", 20)
+        self.storage.stale_next_get(stale)
+        assert await self.sched.cancel(A, key="k") is True
+        assert self.storage.conflicts >= 1
+        await self.advance(self.clock, 100)
+        assert await self.fired(A) == []
+        assert await self.sched.pending(A) == []
 
-    async def test_concurrent_first_insert_keeps_one_timer(self) -> None:
-        """同 key 并发首次登记：不抛错，只剩一个定时。"""
-        times = [T0 + timedelta(seconds=1000 + i) for i in range(5)]
-        await asyncio.gather(*(self.sched.schedule(A, key="new", at=t, topic="t", payload={})
-                               for t in times))
-        pending = await self.sched.pending(A)
-        assert len(pending) == 1
-        assert pending[0].at in times
+    async def test_concurrent_schedule_same_key_keeps_last_write(self) -> None:
+        """同 key 的两次改期交错：后写的读到过期版本，冲突后重试，最终只剩后写的时间。"""
+        await self.put(A, "k", 10)
+        stale = await self.snapshot(A, "k")
+        await self.put(A, "k", 20)
+        last = T0 + timedelta(seconds=30)
+        self.storage.stale_next_get(stale)
+        await self.sched.schedule(A, key="k", at=last, topic="t", payload={})
+        assert self.storage.conflicts >= 1
+        assert [t.at for t in await self.sched.pending(A)] == [last]
+
+    async def test_concurrent_first_insert_keeps_last_write(self) -> None:
+        """同 key 并发首次登记：后写的以为没有（过期的空读），冲突后重试，最终只剩后写的时间。"""
+        await self.put(A, "new", 20)
+        last = T0 + timedelta(seconds=30)
+        self.storage.stale_next_get(None)
+        await self.sched.schedule(A, key="new", at=last, topic="t", payload={})
+        assert self.storage.conflicts >= 1
+        assert [t.at for t in await self.sched.pending(A)] == [last]
 
     async def test_naive_datetime_rejected(self) -> None:
         """不带时区的时间不接受。"""
