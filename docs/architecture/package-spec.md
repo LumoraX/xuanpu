@@ -200,7 +200,7 @@ spec:
 
 限流、熔断、重试、双向 TLS 不在平台里做，交给企业已有的 API 网关。
 
-平台不限制 `baseUrl` 可以指向哪里（包括内网地址）：出网范围靠部署的网络策略约束。设计理由见 [ADR 0034](../decisions/0034-unified-plugins.md)。
+平台不限制 `baseUrl` 可以指向哪里（包括内网地址）：出网范围靠部署的网络策略约束。~~设计理由见 ADR 0034。~~这是现状，与 [ADR 0034](../decisions/0034-unified-plugins.md) 第 5 条「出口约束写死在实现里」不一致，见[产品差距](../product-gap.md)。
 
 ## 远端 MCP 连接器
 

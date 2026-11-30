@@ -208,7 +208,7 @@ Platform在guard和task registry就绪后启动唯一TriggerWorker，关闭先�
 
 `task_triggers.enabled`默认false，且必须同时开启durable_execution.enabled。关闭后读/暂停/取消及已提交回执可用，不能新受理；
 开关在事件读取中途关闭会保留blocked/feature_disabled投递，恢复后按原授权复查，不假记为definition_changed。
-本阶段提供服务/API和验收，员工确认入口、统一工作动态和生产发布属于后续R2-C。
+本阶段提供服务/API和验收，员工确认入口、统一工作动态和生产发布~~属于后续R2-C~~不在本阶段内，上线现状见[规划总览](../roadmap.md#2-生产现状)。
 
 ## R2-C 员工视图和执行安排
 

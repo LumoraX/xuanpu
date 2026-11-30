@@ -444,7 +444,7 @@ PUT /v1/users/{user_id}/status
 
 ## 玄圃账号
 
-用户名口令账号（ADR 0019），规则见[账号体系](accounts.md)。
+用户名口令账号（~~ADR 0019~~ 现状由管理员开通，与 ADR 0030 第 4 条相反），规则见[账号体系](accounts.md)。
 
 ```
 POST /v1/users                          # 租户管理员
@@ -1131,7 +1131,7 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | GET /v1/assistant/groups/{group_id} | 无 | 本人编组的进展：group_id、trace_id、title、state、step、summarized、cancel_requested、version、steps（mode、members 匠人名）、members（step、member 从 1 起、dispatch_id、outcome、end_reason）、followups（step、member、asked_by、round、dispatch_id、outcome）、verdicts（step、level、reasons、rated_level、pending_id、ruled）；不含匠人正文。他人的与不存在的 404，机器身份 403 |
 | GET /v1/assistant/groups/{group_id}/messages | 无 | items：会诊消息区，按序号（seq、step、author=member/butler、member 从 1 起、round、mentions 从 1 起、text、created_at）；只追加。权限同上 |
 | GET /v1/assistant/dispatches/{dispatch_id} | 无 | 本人一次派工的细节（R7）：dispatch_id、trace_id、group_id、artisan（package、entry）、host=task/session、state、end_reason、instruction、created_at、updated_at、checks（terminal、succeeded、outputs、no_pending、no_unknown；还没验收为 null）、result（匠人回复摘录，最多 600 字；没有为 null）、items（pending_id、kind=question/approval/ruling/proxied、question、state、answer、source_quote、created_at）；不含匠人内部过程。权限同上 |
-| GET /v1/assistant/task-boards | active_only=true/false、limit=1–50 | 本人跨轮持久任务板列表（`title`、`focus`、`status`、`steps` 及 `blocked_by` DAG、版本与时间），见 ADR 0024 |
+| GET /v1/assistant/task-boards | active_only=true/false、limit=1–50 | 本人跨轮持久任务板列表（`title`、`focus`、`status`、`steps` 及 `blocked_by` DAG、版本与时间），见 ~~ADR 0024~~ ADR 0036 第 6 条 |
 | GET /v1/assistant/briefings/daily | timezone、deliver=true/false | 高信噪比今日要点晨报（冲突预警、1–3 条重点待办与今日提醒；`deliver=true` 时受 Attention Budget 门控） |
 | GET /v1/assistant/briefings/pre-meeting | timezone、window_minutes=30、deliver=true/false | 会前 30 分钟 1 分钟速览卡（聚合关联项目、参会人与待核对待办） |
 | POST /v1/assistant/traces/{trace_id}/converge-grant | 可选 budget_ceiling（默认 2000000） | 从本人试运行 Trace 与派工记录收敛最小权限 Grant 提案（精确匠人版本、实测工具集与 1.5x Token 预算，严禁通配符） |
@@ -1141,14 +1141,14 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | POST /v1/assistant/topic-watches/{watch_id}/evaluate | signal、timezone、deliver、daily_bg_tokens_used | 评估追踪动态信号：无变化保持静默；有新变化经 Attention Budget 放行并刷新基线，可选投递主对话 |
 | GET /v1/assistant/actions/{request_id} | 无 | 查询某轮自主办理动作的已撤回清单（`undone`） |
 | POST /v1/assistant/actions/{request_id}/{action_id}/undo | 无 | 一键幂等撤回本轮管家自主办理的某项个人操作（支持待办/日程/提醒/文件局部编辑/回收恢复），仅本人可用 |
-| GET /v1/plugins | 无 | 列出后端微内核已挂载插件清单及实时健康探活状态（ADR 0027） |
+| GET /v1/plugins | 无 | 列出后端微内核已挂载插件清单及实时健康探活状态（~~ADR 0027~~ ADR 0034） |
 | POST /v1/plugins/{plugin_id}/unmount | 无 | 租户或平台管理员运行时干净卸载（Clean Unmounting）指定非内核后端插件 |
 | GET /v1/plugins/ui | 无 | 返回本租户生效的 L2 内置前端插件与 L1 匠人同包 `ui/` 插件清单及权限声明；槽位含 `stage-skin`（舞台皮肤，[ADR 0039](../decisions/0039-four-surfaces-and-stage.md)） |
 | GET /v1/plugins/ui/{package}/{version}/{asset_path} | 无 | 以严格沙盒 CSP（禁用网络与越权）托管不可变 L1 前端插件静态资源 |
 | POST /v1/plugins/bridge/rpc | plugin_id、method、params | Web 主壳代理沙盒 iframe 发起的白名单 RPC 网关（服务端权威校验 `bridgePermissions`） |
 | GET/POST/PUT/DELETE /v1/plugins/ext/{plugin_id}/{subpath} | 视插件路由而定 | 动态分派至已挂载后端插件路由（支持热插拔与卸载后即时 404） |
 
-### 过程产物与跨节点只读接力（ADR 0025）
+### 过程产物与跨节点只读接力（~~ADR 0025~~ 已删除：没有对应的现行决策）
 
 | 方法与路径 | 请求 | 返回 |
 | --- | --- | --- |
@@ -1156,7 +1156,7 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | GET /v1/artifacts/{artifact_id}/preview | 无 | UTF-8 文本安全预览（限长截断并校验 SHA-256），仅本人可读 |
 | POST /v1/artifacts/{artifact_id}/promote | `request_id`、可选 `name` / `parent_id` / `matter_id` | 将过程产物正式转存进本人个人工作台并记录 `promoted_item_id` |
 
-### 管家造匠（Artisan Forge）与三层不可变发布节点（ADR 0025）
+### 管家造匠（Artisan Forge）与三层不可变发布节点（~~ADR 0025~~ ADR 0038 第 4 条）
 
 仅租户管理员可用；`xuanpu.yaml` 修改严格走强类型 L-Control 代码 Tool，L-Content 受控 `apply_patch` 与 Hook 硬拒裸改清单。
 
@@ -1174,7 +1174,7 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | POST /v1/releases/artisan/{package_name}/rollback | `target_generation`、`reason` | 回退前执行活性核验并追加新发布节点指回已验证的历史代次 |
 | POST /v1/releases/{layer}/{target_name}/disable | `mode`（`retire`/`revoke`）、`reason` | 优雅排空或紧急熔断目标发布节点并触发 Clean Unmounting 钩子 |
 
-### 本地完整 Transcript 与跨节点透明诊断（ADR 0026）
+### 本地完整 Transcript 与跨节点透明诊断（~~ADR 0026~~ ADR 0035 第 8 条）
 
 仅本人或租户管理员可读（绝不跨租户越权）；按「本节点直读 → 跨节点签名热读 → 对象存储冷归档」三态透明读取。
 
