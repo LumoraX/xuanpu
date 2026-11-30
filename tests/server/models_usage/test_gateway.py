@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import logging
+from datetime import timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -18,6 +19,7 @@ from server.kernel.models.gateway import (
     OwnerModelGateway,
     ProviderCallFailed,
 )
+from server.kernel.models.keys import KEY_NAME, PREV_KEY_NAME, key_digest
 from server.kernel.models.ports import (
     BudgetExceeded,
     ModelKeyRejected,
@@ -42,6 +44,8 @@ if TYPE_CHECKING:
     from server.kernel.models.usage import UsageLedger
     from server.kernel.scope import Scope
     from server.kernel.storage.memory import MemoryStorage
+    from tests.fakes.scheduler import FakeClock
+    from tests.fakes.secrets import MemorySecretVault
 
 A = scope_for("own_a")
 B = scope_for("own_b")
@@ -505,3 +509,36 @@ async def test_verify_unavailable_or_bad_request(
         await gateway.verify(A, OPENAI, KEY_A)
     assert caught.value.failure_class == failure and not caught.value.accepted
     assert len(egress.calls) == len(errors)
+
+
+async def test_key_swap_in_progress_fails_closed(
+        gateway: OwnerModelGateway, settings: ProviderSettings, egress: FakeEgress,
+        storage: MemoryStorage, gate: TableGate) -> None:
+    """文档已换成新地址与新密钥指纹、保管库里还是旧密钥：拒绝调用，旧密钥不发往新主机。"""
+    await settings.save(A, OPENAI, KEY_A)
+    doc = await storage.documents.get(A, "models.provider", "current")
+    assert doc is not None and doc.body["key_digest"] == key_digest(KEY_A)
+    swapped = {**doc.body, "kind": "openai_compatible", "base_url": "https://llm.example/v1",
+               "base_url_host": "llm.example", "key_digest": key_digest(KEY_B)}
+    async with storage.unit_of_work(A) as uow:
+        await uow.documents.put(A, "models.provider", "current", swapped, label=doc.label,
+                                expected_version=doc.version)
+    with pytest.raises(ModelProviderUnavailable, match="正在更换"):
+        await gateway.complete(A, ASK, purpose=UsagePurpose.OWNER_TASK)
+    assert egress.calls == []
+    assert await _calls(storage) == []
+    assert [d.outcome for d in _model_decisions(gate)] == ["failed"]  # type: ignore[attr-defined]
+
+
+async def test_call_purges_expired_previous_key(
+        gateway: OwnerModelGateway, settings: ProviderSettings, vault: MemorySecretVault,
+        storage: MemoryStorage, clock: FakeClock) -> None:
+    """撤回窗口过后，一次模型调用（不经 provider()）就清掉上一把密钥与上一份配置。"""
+    await settings.save(A, OPENAI, KEY_A)
+    await settings.save(A, OPENAI, KEY_B)
+    await gateway.complete(A, ASK, purpose=UsagePurpose.OWNER_TASK)
+    assert PREV_KEY_NAME in await vault.names(A.owner_id)
+    await clock.advance(timedelta(days=30, seconds=1).total_seconds())
+    await gateway.complete(A, ASK, purpose=UsagePurpose.OWNER_TASK)
+    assert await vault.names(A.owner_id) == [KEY_NAME]
+    assert await storage.documents.get(A, "models.provider_prev", "previous") is None

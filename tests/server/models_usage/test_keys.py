@@ -12,6 +12,7 @@ from server.kernel.models.keys import (
     KEY_NAME,
     PREV_KEY_NAME,
     UsageExportable,
+    key_digest,
     key_hint,
 )
 from server.kernel.models.ports import ModelNotConfigured
@@ -209,3 +210,32 @@ async def test_erase_removes_vault_entries(settings, vault) -> None:  # type: ig
     assert await vault.names("own_a") == []
     with pytest.raises(SecretMissingError):
         await vault.get("own_a", KEY_NAME)
+
+
+async def test_purge_keeps_current_and_newer_previous(settings, vault, storage, clock) -> None:  # type: ignore[no-untyped-def]
+    """清理只删过期的那一份上一配置：不改当前文档；上一配置已被更新的保存换掉时不删。"""
+    await settings.save(A, _openai(), "sk-one-11111111")
+    await settings.save(A, _openai(), "sk-two-22222222")
+    current = await storage.documents.get(A, "models.provider", "current")
+    await clock.advance(timedelta(days=30, seconds=1).total_seconds())
+    await settings.purge_expired(A)
+    after = await storage.documents.get(A, "models.provider", "current")
+    assert after.version == current.version
+    assert await storage.documents.get(A, "models.provider_prev", "previous") is None
+
+    await settings.save(A, _openai(), "sk-three-3333333")
+    await settings.purge_expired(A)
+    assert PREV_KEY_NAME in await vault.names("own_a")
+
+
+async def test_key_digest_in_document(settings, storage) -> None:  # type: ignore[no-untyped-def]
+    """文档里存密钥的 sha256 指纹（不是密钥）；本地模型为空串。"""
+    await settings.save(A, _openai(), "sk-proj-abcdef1234")
+    doc = await storage.documents.get(A, "models.provider", "current")
+    assert doc.body["key_digest"] == key_digest("sk-proj-abcdef1234")
+    assert len(doc.body["key_digest"]) == 64 and "abcdef1234" not in doc.body["key_digest"]
+    local = provider_config("openai_compatible", base_url="http://127.0.0.1:11434/v1",
+                            models={"balanced": "llama3"}, presets=PRESETS)
+    await settings.save(A, local, None)
+    doc = await storage.documents.get(A, "models.provider", "current")
+    assert doc.body["key_digest"] == ""

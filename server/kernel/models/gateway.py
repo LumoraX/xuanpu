@@ -12,7 +12,7 @@
 8. 结束（成功、失败、取消）时先记账，再给闸门留痕；取消时在屏蔽取消的作用域里记。
 
 事件与重试：taifeng 的真客户端在发 HTTP 请求之前就吐 ``created``、``server_model``，非 200 时
-先吐 ``error`` 再抛错。所以只有内容事件（前导事件 ``_PREAMBLE`` 以外的）才算「已经交出」；
+先吐 ``error`` 再抛错。所以只有内容事件（前导事件 ``call_parts.PREAMBLE`` 以外的）才算「已经交出」；
 一次尝试的前导事件先留着，等第一条内容事件来了再一起交出；这次尝试没出内容就失败且要重试时
 丢掉它们，不重试则照样交出后再抛错。限流、服务商内部与传输错误在没交出内容时重试一次。
 
@@ -27,22 +27,26 @@ from __future__ import annotations
 import functools
 import logging
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import anyio
-import pydantic
 import taifeng
 
-from server.kernel.errors import InvalidRequestError
 from server.kernel.gate.ports import EffectClass, GateRequest, Origin
+from server.kernel.models.call_parts import (
+    Folded,
+    Meter,
+    ModelCallDenied,
+    ProviderCallFailed,
+    api_request_of,
+)
 from server.kernel.models.ports import (
     BudgetExceeded,
     ModelError,
     ModelKeyRejected,
     ModelNotConfigured,
-    ModelProviderUnavailable,
     ModelResponse,
     SecretInputRefused,
     Usage,
@@ -73,12 +77,6 @@ logger = logging.getLogger(__name__)
 _RETRYABLE = frozenset({"provider_rate_limit", "provider_internal", "provider_transport"})
 """还没交出过内容事件时可以重试一次的失败类别。"""
 
-_PREAMBLE = frozenset({"created", "server_model", "rate_limits", "prompt_cache", "error"})
-"""前导事件：不算「已经交出内容」，一次尝试出内容之前先留着。"""
-
-_BEFORE_ACCEPT = frozenset({"created", "server_model", "error"})
-"""服务商受理请求（HTTP 200）之前也会出现的事件；见到别的事件说明请求已被受理、鉴权已过。"""
-
 _PROBE_MESSAGES = [{"role": "user", "content": "ping"}]
 """验证密钥用的最小请求。"""
 
@@ -87,32 +85,6 @@ PROBE_MAX_OUTPUT_TOKENS = 16
 
 _ACCEPTED_PROBE_FAILURES = frozenset({"context_window"})
 """验证时算通过的失败类别：输出被上限截断（``response.incomplete``），说明密钥已通过鉴权。"""
-
-
-class ModelCallDenied(ModelError):  # noqa: N818 —— 与规范里其余错误同一套命名
-    """闸门不放行这次模型调用（第 8 节契约变更请求 1）。"""
-
-    code = "model_call_denied"
-    status = 403
-
-
-class ProviderCallFailed(ModelProviderUnavailable):
-    """服务商这次调用没成（不是密钥被拒）：带 taifeng 的失败类别与请求是否已被受理。
-
-    是 ``ModelProviderUnavailable`` 的子类，调用方照旧按「暂时不可用」处理；验证密钥时
-    据 ``failure_class`` 与 ``accepted`` 区分「密钥是好的」「请求填错了」「服务商不可用」。
-    """
-
-    def __init__(self, message: str, *, failure_class: str, accepted: bool) -> None:
-        """
-        Args:
-            message: 对主人说的一句话（不带密钥与地址）。
-            failure_class: taifeng 的失败类别；流没正常收尾为 ``unfinished``。
-            accepted: 出错前服务商是否已受理请求（鉴权已过）。
-        """
-        super().__init__(message)
-        self.failure_class = failure_class
-        self.accepted = accepted
 
 
 @dataclass(frozen=True)
@@ -133,85 +105,6 @@ class _Target:
     config: ProviderConfig
     key: Callable[[], Awaitable[str]]
     mark_rejected: bool
-
-
-@dataclass
-class _Meter:
-    """一次调用中边收边记的计量。"""
-
-    started: bool = False
-    """已经连向供应商（要记用量）。"""
-    emitted: bool = False
-    """已经交出过内容事件（之后出错不再重试）。"""
-    accepted: bool = False
-    """这次尝试服务商已受理请求（见过 ``_BEFORE_ACCEPT`` 以外的事件）。"""
-    completed: bool = False
-    usage: taifeng.TokenUsage | None = None
-    errored: bool = False
-    """这次尝试的流里报过错（每次尝试重置）。"""
-    search_ids: set[str] = field(default_factory=set)
-
-    def next_attempt(self) -> None:
-        """开始新的一次尝试：清掉上一次尝试的错误与受理状态。"""
-        self.errored = False
-        self.accepted = False
-
-    def observe(self, event: taifeng.ResponseEvent) -> None:
-        """看一条事件：记内容与受理、``completed`` 的用量、完成了的搜索、流里的错误。"""
-        if event.kind not in _PREAMBLE:
-            self.emitted = True
-        if event.kind not in _BEFORE_ACCEPT:
-            self.accepted = True
-        if event.kind == "completed":
-            self.completed = True
-            raw = event.data.get("usage")
-            # 没带用量的 completed 按「没收到用量」处理，记账时标 estimated
-            self.usage = None if raw is None else taifeng.TokenUsage.model_validate(raw)
-        elif event.kind == "web_search_call" and event.data.get("status") == "completed":
-            self.search_ids.add(str(event.data["call_id"]))
-        elif event.kind == "error":
-            self.errored = True
-
-
-@dataclass
-class _Folded:
-    """``complete`` 把事件流折叠成一条回答。"""
-
-    text: list[str] = field(default_factory=list)
-    tool_calls: list[dict[str, Any]] = field(default_factory=list)
-    citations: list[str] = field(default_factory=list)
-
-    def add(self, event: taifeng.ResponseEvent) -> None:
-        """并入一条事件。"""
-        data = event.data
-        if event.kind == "text_delta":
-            self.text.append(str(data["text"]))
-        elif event.kind == "tool_call_done":
-            self.tool_calls.append({"call_id": data["call_id"], "name": data["name"],
-                                    "arguments": data["arguments"]})
-        elif event.kind == "web_search_citations":
-            for citation in data["citations"]:
-                url = str(citation["url"])
-                if url not in self.citations:
-                    self.citations.append(url)
-
-
-def _api_request(request: ModelRequest) -> taifeng.ApiRequest:
-    """把 ``ModelRequest`` 换成 taifeng 请求；``model`` 先填档位名，由档位客户端钉成真模型。"""
-    try:
-        tools = [{key: tool[key] for key in ("name", "description", "input_schema")}
-                 for tool in request.tools]
-        return taifeng.ApiRequest.model_validate({
-            "model": request.tier,
-            "messages": [dict(message) for message in request.messages],
-            "tools": tools,
-            "max_output_tokens": request.max_output_tokens,
-            "web_search": taifeng.WebSearchConfig() if request.web_search else None,
-        })
-    except KeyError as exc:
-        raise InvalidRequestError(f"工具描述缺字段：{exc.args[0]}") from exc
-    except pydantic.ValidationError as exc:
-        raise InvalidRequestError(f"模型请求格式不对：{exc.error_count()} 处错误") from exc
 
 
 class OwnerModelGateway:
@@ -255,7 +148,7 @@ class OwnerModelGateway:
         refuse_secret_inputs(request)
         call = _Call(request.tier, purpose, commission_id, request.input_labels,
                      taifeng.CancellationToken(name="models.complete"))
-        return await self._collect(scope, _api_request(request), call, None)
+        return await self._collect(scope, api_request_of(request), call, None)
 
     async def verify(self, scope: Scope, config: ProviderConfig, api_key: str) -> None:
         """用这把（还没存的）密钥在 ``fast`` 档发一次很小的调用；照样过闸、记 owner_task 用量。
@@ -301,8 +194,8 @@ class OwnerModelGateway:
                        target: _Target | None) -> ModelResponse:
         """跑完一次调用并折叠事件；``usage`` 取账本记下的那一条。"""
         sink: list[CallRecord] = []
-        folded = _Folded()
-        meter = _Meter()
+        folded = Folded()
+        meter = Meter()
         async with aclosing(self._run(scope, api_request, call, target, sink,
                                       meter)) as events:
             async for event in events:
@@ -320,14 +213,14 @@ class OwnerModelGateway:
 
     async def _run(self, scope: Scope, api_request: taifeng.ApiRequest, call: _Call,
                    target: _Target | None,
-                   sink: list[CallRecord] | None, meter: _Meter | None = None,
+                   sink: list[CallRecord] | None, meter: Meter | None = None,
                    ) -> AsyncGenerator[taifeng.ResponseEvent, None]:
         """准入之后连供应商、交出事件；无论怎样结束都记账并留痕。
 
         ``meter`` 由调用方给时，结束后调用方能看到计量（``_collect`` 用它判断是否已被受理）。
         """
         target, decision_id = await self._admit(scope, api_request, call, target)
-        meter = _Meter() if meter is None else meter
+        meter = Meter() if meter is None else meter
         # 只取消这次调用自己的子令牌，不碰调用方的令牌；调用方取消会传下来
         cancel = call.cancel.child("models.stream")
         outcome: Outcome = "failed"
@@ -386,8 +279,12 @@ class OwnerModelGateway:
         return target, decision.decision_id
 
     async def _stored_target(self, scope: Scope) -> _Target:
-        """读主人存的配置；没配或密钥被拒过抛 ``ModelNotConfigured``。"""
+        """读主人存的配置并顺手清过期的上一把密钥；没配或密钥被拒过抛 ``ModelNotConfigured``。
+
+        密钥在出口时刻取（``ProviderSettings.api_key``），并比对文档里的密钥指纹。
+        """
         stored = await self._settings.current(scope)
+        await self._purge_expired(scope)
         if stored is None:
             raise ModelNotConfigured("还没配模型密钥")
         if stored.key_state == "rejected":
@@ -395,9 +292,20 @@ class OwnerModelGateway:
         return _Target(stored.config, functools.partial(self._settings.api_key, scope, stored),
                        mark_rejected=True)
 
+    async def _purge_expired(self, scope: Scope) -> None:
+        """撤回窗口过了就清上一把密钥（每次调用读一份文档）；清理失败记错误日志，不挡这次调用。
+
+        清理是顺带的维护，失败时什么都没改，下一次调用或查询配置时会再清。
+        """
+        try:
+            await self._settings.purge_expired(scope)
+        except Exception as exc:
+            logger.error("清理过期的上一把模型密钥失败，下次再清：owner=%s error=%s",
+                         scope.owner_id, type(exc).__name__)
+
     async def _attempts(self, client: taifeng.ModelClient, api_request: taifeng.ApiRequest,
                         tier: str, cancel: taifeng.CancellationToken,
-                        meter: _Meter) -> AsyncGenerator[taifeng.ResponseEvent, None]:
+                        meter: Meter) -> AsyncGenerator[taifeng.ResponseEvent, None]:
         """按档位调用；限流、服务商内部或传输错误且还没交出内容时，等一会儿重试一次。
 
         每次尝试的前导事件先留在 ``held``：第一条内容事件来时一起交出；要重试就丢掉；
@@ -430,7 +338,7 @@ class OwnerModelGateway:
             return
 
     async def _translate(self, scope: Scope, exc: taifeng.LLMError, target: _Target,
-                         meter: _Meter) -> ModelError:
+                         meter: Meter) -> ModelError:
         """把供应商错误换成网关错误；401 时（存过的密钥）标记失效。信息里不带密钥与地址。
 
         其余失败给 ``ProviderCallFailed``，带失败类别与这次尝试是否已被受理。
@@ -446,7 +354,7 @@ class OwnerModelGateway:
                                   failure_class=failure, accepted=meter.accepted)
 
     async def _settle(self, scope: Scope, api_request: taifeng.ApiRequest, call: _Call,
-                      target: _Target, meter: _Meter, outcome: Outcome, decision_id: str,
+                      target: _Target, meter: Meter, outcome: Outcome, decision_id: str,
                       sink: list[CallRecord] | None, *, in_flight: bool) -> None:
         """第 8 步：连过供应商就记账，然后闸门留痕；屏蔽取消，保证取消时也记得下。
 
@@ -473,7 +381,7 @@ class OwnerModelGateway:
                      outcome)
 
     def _record(self, api_request: taifeng.ApiRequest, call: _Call, target: _Target,
-                meter: _Meter, outcome: Outcome) -> CallRecord:
+                meter: Meter, outcome: Outcome) -> CallRecord:
         """算这次调用的记账内容：没收到用量按请求大小估输入、输出记 0；本机模型花费记 0。"""
         config = target.config
         model = config.models[call.tier]

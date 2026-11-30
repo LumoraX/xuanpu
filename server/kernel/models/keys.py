@@ -5,15 +5,22 @@
 密钥明文只在平台保管库里（名字 ``model-key``、``model-key-prev``），不进文档、事件、日志、
 异常信息与导出包。
 
-写入顺序（``save`` / ``restore`` / ``remove`` / ``purge_expired`` 共用）：先在一个
-``UnitOfWork`` 里改文档并追加事件，再写保管库；保管库任何一步失败，就把保管库与文档都改回
-事务前的样子再抛出原异常，不留半截状态：先回退文档（不依赖保管库），并追加一条补偿事件
-（按回退后的配置给 ``ProviderChanged``，没配则 ``KeyRemoved``）更正事件日志；再回退保管库；
-两步各自尝试，失败只记日志并作为备注挂在原异常上。
+写入顺序（``save`` / ``restore`` / ``remove`` 共用）：先在一个 ``UnitOfWork`` 里改文档并追加
+事件，再写保管库；保管库任何一步失败，就把保管库与文档都改回事务前的样子再抛出原异常，不留
+半截状态：先回退文档（不依赖保管库），并追加一条补偿事件（按回退后的配置给
+``ProviderChanged``，没配则 ``KeyRemoved``）更正事件日志；再回退保管库；两步各自尝试，失败只记
+日志并作为备注挂在原异常上。
+
+密钥指纹：文档里存 ``key_digest``（密钥的 sha256 十六进制；本地模型为空串），不是密钥。文档
+先于保管库提交，中间有一小段文档已换、保管库还是旧密钥的窗口；取密钥时比对指纹，对不上就
+拒绝（``ModelProviderUnavailable``），旧密钥绝不发往新地址。回退与撤回恢复的是整份旧文档，
+指纹随之一起回去。
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta  # noqa: TC003 —— 运行时解析构造签名与解析时间戳
@@ -22,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import server.kernel.models.events  # noqa: F401 —— 导入即登记事件模型
 from server.kernel.errors import InvalidRequestError, SecretMissingError
 from server.kernel.ids import new_id
-from server.kernel.models.ports import ModelNotConfigured, ProviderInfo
+from server.kernel.models.ports import ModelNotConfigured, ModelProviderUnavailable, ProviderInfo
 from server.kernel.models.providers import TIERS, ProviderConfig, ProviderKind
 from server.kernel.scope import OWNER_LABEL
 
@@ -57,6 +64,8 @@ class StoredProvider:
     key_hint: str | None
     verified_at: datetime
     key_state: KeyState
+    key_digest: str
+    """密钥的 sha256 十六进制指纹；本地模型（没有密钥）为空串。"""
 
     @property
     def config(self) -> ProviderConfig:
@@ -72,7 +81,8 @@ class StoredProvider:
         """存进文档的内容（时间用带时区的 ISO 串）。"""
         return {"kind": self.kind, "base_url": self.base_url, "base_url_host": self.base_url_host,
                 "models": dict(self.models), "key_hint": self.key_hint,
-                "verified_at": self.verified_at.isoformat(), "key_state": self.key_state}
+                "verified_at": self.verified_at.isoformat(), "key_state": self.key_state,
+                "key_digest": self.key_digest}
 
     @classmethod
     def from_body(cls, body: Mapping[str, Any]) -> StoredProvider:
@@ -80,7 +90,7 @@ class StoredProvider:
         return cls(kind=body["kind"], base_url=body["base_url"], models=dict(body["models"]),
                    key_hint=body["key_hint"],
                    verified_at=datetime.fromisoformat(body["verified_at"]),
-                   key_state=body["key_state"])
+                   key_state=body["key_state"], key_digest=body["key_digest"])
 
 
 def key_hint(api_key: str) -> str:
@@ -96,6 +106,11 @@ def key_hint(api_key: str) -> str:
     if dash >= 0:
         head = head[: dash + 1]
     return f"{head}…{api_key[-4:]}"
+
+
+def key_digest(api_key: str) -> str:
+    """密钥的 sha256 十六进制指纹（高熵的 API 密钥，指纹不能反推出密钥）。"""
+    return hashlib.sha256(api_key.encode("utf-8")).hexdigest()
 
 
 class ProviderSettings:
@@ -130,13 +145,20 @@ class ProviderSettings:
             return None
 
     async def api_key(self, scope: Scope, stored: StoredProvider) -> str:
-        """取明文密钥；本地模型（``key_state="none"``）返回 ``""``；
-        保管库里没有抛 ``ModelNotConfigured``。"""
+        """取明文密钥；本地模型（``key_state="none"``）返回 ``""``。
+
+        保管库里没有抛 ``ModelNotConfigured``；指纹与 ``stored.key_digest`` 对不上（文档与
+        保管库正在更换的中间）抛 ``ModelProviderUnavailable``，不交出这把密钥。
+        """
         if stored.key_state == "none":
             return ""
         key = await self._secret(scope, KEY_NAME)
         if key is None:
             raise ModelNotConfigured("模型密钥不在保管库里，请重新配置")
+        if not hmac.compare_digest(key_digest(key), stored.key_digest):
+            logger.warning("保管库里的密钥与配置的指纹对不上（正在更换）：owner=%s",
+                           scope.owner_id)
+            raise ModelProviderUnavailable("模型密钥正在更换，请稍后再试")
         return key
 
     async def info(self, scope: Scope, *,
@@ -234,7 +256,8 @@ class ProviderSettings:
         stored = StoredProvider(
             kind=config.kind, base_url=config.base_url, models=dict(config.models),
             key_hint=key_hint(api_key) if api_key else None, verified_at=now,
-            key_state="valid" if api_key else "none")
+            key_state="valid" if api_key else "none",
+            key_digest=key_digest(api_key) if api_key else "")
         previous = {"token": token, "body": await self._body(scope, _CURRENT),
                     "expires_at": (now + UNDO_WINDOW).isoformat()}
         await self._commit(
@@ -313,13 +336,19 @@ class ProviderSettings:
         return True
 
     async def purge_expired(self, scope: Scope) -> None:
-        """撤回窗口（30 天）过了就删 ``model-key-prev`` 与 ``previous``；不追加事件。"""
+        """撤回窗口（30 天）过了就删 ``model-key-prev`` 与 ``previous``；不追加事件。
+
+        不碰当前配置。先删保管库里的上一把密钥（失败就原样抛出，什么都没改，下次再清），
+        再在事务里删 ``previous``，且只删读到的那一份：令牌变了说明刚有新的保存，留着不删。
+        """
         prev = await self._body(scope, _PREVIOUS)
         if prev is None or datetime.fromisoformat(prev["expires_at"]) > self._clock():
             return
-        current = await self._body(scope, _CURRENT)
-        await self._commit(scope, current=current, previous=None,
-                           vault={PREV_KEY_NAME: None}, event=None)
+        await self._vault.delete(scope.owner_id, PREV_KEY_NAME)
+        async with self._storage.unit_of_work(scope) as uow:
+            doc = await uow.documents.get(scope, *_PREVIOUS)
+            if doc is not None and doc.body["token"] == prev["token"]:
+                await uow.documents.delete(scope, *_PREVIOUS, expected_version=doc.version)
 
 
 class UsageExportable:
