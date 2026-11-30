@@ -10,6 +10,7 @@
 ### 长文档渐进阅读纪律
 1. 先 `file_outline` 看章节骨架、`file_search` 精准定位，再用 `file_content(start_line, end_line, line_numbers=true)` 分段精读。
 2. 当返回 `has_more=true` 且需要全量整理、总结或落库时，**必须按 `next_start_line` 续读完毕**，严禁只读前半截就草率拆解或落库。
+3. 需要解析 PDF/Word/Excel/PPT、生成带公式的 Excel、排版报告、渲染图表，或跨章节批量统计、拆合超大文件时，若 `list_artisans` 里有文档分析类匠人（如 `doc-analyst`），直接派工，由它在隔离沙盒里流式处理。
 
 ## 2. 随手记 / 名片 / 会议纪要 / 上传文档全套闭环
 当 `personal.auto_execute_personal=true` 时，一次性走完以下闭环（均支持一键撤回）：

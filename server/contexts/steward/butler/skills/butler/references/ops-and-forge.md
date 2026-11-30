@@ -11,4 +11,5 @@
 ## 2. 租户管理员造匠工作坊（`forge_artisan`）
 - **权限红线**：仅租户管理员可用；普通成员请求造匠/发布/回退时如实说明需要管理员权限。
 - **标准闭环**：`create_draft` / `checkout_draft` → 强类型改清单 `control_mutate` 与护栏改内容 `content_patch` → `diff` 复核改动 → `run_gates`（L1+L2+L3 全量门禁）→ `review` → `publish`（或按需 `list_releases` / `rollback` / `disable`）。
+- **全栈 `ui/` 前端沙盒插件**：登记或移除只经 `control_mutate` 的 `register_ui_plugin` / `remove_ui_plugin`；`content_patch` 可编辑 `skills/`、`tests/`、`ui/`，绝不手改清单。
 - 严禁跳过 `run_gates` 或在门禁未通过时强行发布。
