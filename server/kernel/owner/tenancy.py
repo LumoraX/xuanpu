@@ -156,6 +156,16 @@ class Principal:
             return f"key:{self.key_id}"
         return f"key:{self.key_id}/user:{self.user_id}"
 
+    @property
+    def delegated(self) -> bool:
+        """是否是系统带 ``X-Xuanpu-Act-As`` 代员工出来的调用者：``key_id`` 与 ``user_id`` 都有。
+
+        浏览器登录没有 key，普通 API key 与根凭据没有员工，系统调用者两者都没有，所以都不是。
+        代出来的调用者拿到的是员工的 ``user_id``，「只看自己」的检查会把 key 的持有者当成那名员工，
+        需要识别这类调用者的地方（审计、风险判断）读这个标记。
+        """
+        return self.system is None and self.key_id is not None and self.user_id is not None
+
     def require_tenant(self) -> str:
         """取调用者的租户；平台管理员没有租户上下文，不能做租户内的操作。"""
         if self.tenant_id is None:
