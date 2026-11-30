@@ -36,3 +36,27 @@ def test_probes_return_reason_or_none(probe: object) -> None:
     result = probe()  # type: ignore[operator]
     assert time.monotonic() - started < 10.0
     assert result is None or (isinstance(result, str) and result)
+
+
+def test_postgres_probe_reads_unix_socket_dsn(monkeypatch: pytest.MonkeyPatch, tmp_path: object) -> None:
+    """DSN 用 libpq 写法经 Unix 套接字连（``?host=/目录&port=端口``）时，探的是那个套接字，不是 127.0.0.1:5432。"""
+    monkeypatch.setenv("XUANPU_TEST_PG_DSN", f"postgresql://postgres@/test?host={tmp_path}&port=55432")
+    reason = probe_postgres()
+    assert reason is not None
+    assert f"{tmp_path}/.s.PGSQL.55432" in reason
+    assert "127.0.0.1" not in reason
+
+
+@pytest.mark.local_port
+def test_postgres_probe_accepts_listening_unix_socket(monkeypatch: pytest.MonkeyPatch) -> None:
+    """套接字目录里真有服务在听时，探测判定可用。"""
+    import socket
+    import tempfile
+
+    # Unix 套接字路径有长度上限（macOS 104 字节），用系统临时目录下的短目录
+    directory = tempfile.mkdtemp(prefix="pg")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+        server.bind(f"{directory}/.s.PGSQL.55432")
+        server.listen(1)
+        monkeypatch.setenv("XUANPU_TEST_PG_DSN", f"postgresql://postgres@/test?host={directory}&port=55432")
+        assert probe_postgres() is None

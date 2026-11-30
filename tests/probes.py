@@ -12,7 +12,7 @@ import socket
 import subprocess
 import sys
 import threading
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 PG_DSN_ENV = "XUANPU_TEST_PG_DSN"
 _NETWORK_PROBE_HOST = ("pypi.org", 443)
@@ -69,9 +69,34 @@ def probe_postgres() -> str | None:
         if docker_reason is None:
             return None
         return f"没有可用的 Postgres：未设置 {PG_DSN_ENV}，且 {docker_reason}"
-    parsed = urlparse(dsn)
-    reason = _tcp_reachable(parsed.hostname or "127.0.0.1", parsed.port or 5432, 2.0)
+    reason = _postgres_reachable(dsn)
     return None if reason is None else f"{PG_DSN_ENV} 指向的 Postgres 不可达：{reason}"
+
+
+def _postgres_reachable(dsn: str) -> str | None:
+    """按 libpq 的写法找出 DSN 指向的地址并探一次。
+
+    查询串里的 ``host``、``port`` 优先于网址里的主机与端口（asyncpg 与 libpq 都这样解析）；
+    ``host`` 是以 ``/`` 开头的目录时走 Unix 套接字 ``<目录>/.s.PGSQL.<端口>``。
+    """
+    parsed = urlparse(dsn)
+    query = parse_qs(parsed.query)
+    host = query["host"][0] if "host" in query else parsed.hostname or "127.0.0.1"
+    port = int(query["port"][0]) if "port" in query else parsed.port or 5432
+    if host.startswith("/"):
+        return _unix_reachable(f"{host}/.s.PGSQL.{port}", 2.0)
+    return _tcp_reachable(host, port, 2.0)
+
+
+def _unix_reachable(path: str, timeout: float) -> str | None:
+    """在限定时间内连一次 Unix 套接字；返回 None 表示连得上，否则返回原因。"""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(path)
+    except OSError as exc:
+        return f"{path} 连不上（{exc}）"
+    return None
 
 
 def probe_local_port() -> str | None:
