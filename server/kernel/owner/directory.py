@@ -1,0 +1,164 @@
+"""主人目录协议：主人、登录方式、会话、令牌、OAuth 尝试、旧对应与注销进度的存取。
+
+三份实现（内存、SQLite、Postgres）都过同一套契约测试。所有方法异步；``take_*`` 必须原子。
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Protocol
+
+from server.kernel.errors import ConflictError
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from server.kernel.export import LegacyLink
+    from server.kernel.owner.domain import (
+        AuthSession,
+        LoginKind,
+        LoginMethod,
+        OAuthAttempt,
+        OneTimeToken,
+        Owner,
+        OwnerStatus,
+        TokenPurpose,
+    )
+    from server.kernel.scope import OwnerId
+
+
+class LoginTaken(ConflictError):
+    """这个登录方式（种类加标识）已被别的主人占用。"""
+
+    code = "login_taken"
+
+
+class OwnerDirectory(Protocol):
+    """主人目录。"""
+
+    async def create_owner(self, owner: Owner, login: LoginMethod | None) -> None:
+        """同一事务建主人与首个登录方式；撞了抛 ``LoginTaken``；``None`` 给旧数据迁来的主人。"""
+        ...
+
+    async def get_owner(self, owner_id: OwnerId) -> Owner | None:
+        """按 id 取主人。"""
+        ...
+
+    async def set_status(self, owner_id: OwnerId, status: OwnerStatus) -> None:
+        """改主人状态。"""
+        ...
+
+    async def owners_with_status(self, status: OwnerStatus) -> list[OwnerId]:
+        """某状态的主人 id，按 id 升序。"""
+        ...
+
+    async def has_owner(self) -> bool:
+        """有 ``active`` 或 ``erasing`` 的主人吗。"""
+        ...
+
+    async def delete_owner(self, owner_id: OwnerId) -> None:
+        """注册补偿：删主人及其全部行。"""
+        ...
+
+    async def tombstone(self, owner_id: OwnerId, erased_at: datetime) -> None:
+        """删其余六张表的全部行；主人行只留 id、``erased`` 状态与注销时间。"""
+        ...
+
+    async def find_login(self, kind: LoginKind, subject: str) -> LoginMethod | None:
+        """按种类与标识找登录方式。"""
+        ...
+
+    async def logins(self, owner_id: OwnerId) -> list[LoginMethod]:
+        """主人的登录方式，按创建时间、种类排。"""
+        ...
+
+    async def add_login(self, login: LoginMethod) -> None:
+        """加登录方式；撞了抛 ``LoginTaken``。"""
+        ...
+
+    async def update_login(self, login: LoginMethod) -> None:
+        """按 (种类, 标识) 整行替换可变字段。"""
+        ...
+
+    async def remove_login(self, owner_id: OwnerId, kind: LoginKind, subject: str) -> bool:
+        """删登录方式，返回是否真删了。"""
+        ...
+
+    async def create_session(self, s: AuthSession) -> None:
+        """建会话。"""
+        ...
+
+    async def session(self, token_hash: str, now: datetime) -> tuple[AuthSession, Owner] | None:
+        """联查会话与主人；过期的不返回。"""
+        ...
+
+    async def touch_session(self, token_hash: str, at: datetime) -> None:
+        """更新最近使用时间。"""
+        ...
+
+    async def delete_session(self, token_hash: str) -> bool:
+        """删一条会话，返回是否真删了。"""
+        ...
+
+    async def delete_sessions(self, owner_id: OwnerId, *, keep: str | None = None) -> int:
+        """删主人的会话（可留一条），返回删了几条。"""
+        ...
+
+    async def sessions(self, owner_id: OwnerId, now: datetime) -> list[AuthSession]:
+        """未过期的会话，按创建时间倒序。"""
+        ...
+
+    async def put_token(self, t: OneTimeToken) -> None:
+        """存一次性令牌。"""
+        ...
+
+    async def take_token(
+        self, token_hash: str, purpose: TokenPurpose, now: datetime,
+    ) -> OneTimeToken | None:
+        """原子地删并返回；过期的删掉并返回 ``None``；目的不对返回 ``None`` 且令牌保留。"""
+        ...
+
+    async def delete_tokens(
+        self, *, owner_id: OwnerId | None = None, email: str | None = None,
+        purpose: TokenPurpose,
+    ) -> int:
+        """按主人或邮箱批量删某目的的令牌，返回删了几张。"""
+        ...
+
+    async def put_attempt(self, a: OAuthAttempt) -> None:
+        """存 OAuth 尝试。"""
+        ...
+
+    async def take_attempt(self, state_hash: str, now: datetime) -> OAuthAttempt | None:
+        """原子地删并返回；过期返回 ``None``。"""
+        ...
+
+    async def link_legacy(self, link: LegacyLink, at: datetime) -> bool:
+        """记旧对应；新建返回 ``True``，已有返回 ``False`` 且不改。"""
+        ...
+
+    async def legacy_link(self, tenant_id: str, user_id: str) -> LegacyLink | None:
+        """按旧租户与员工找对应。"""
+        ...
+
+    async def legacy_links(self, owner_id: OwnerId) -> list[LegacyLink]:
+        """主人名下的旧对应。"""
+        ...
+
+    async def legacy_count(self) -> int:
+        """旧对应总数。"""
+        ...
+
+    async def erasure_done(self, owner_id: OwnerId) -> frozenset[str]:
+        """注销已完成的步骤名。"""
+        ...
+
+    async def mark_erasure_step(self, owner_id: OwnerId, step: str, at: datetime) -> None:
+        """标记完成一步；重复标记不报错。"""
+        ...
+
+    async def purge_expired(self, now: datetime) -> int:
+        """删过期的会话、令牌、OAuth 尝试，返回总数。"""
+        ...
+
+
+__all__ = ["LoginTaken", "OwnerDirectory"]

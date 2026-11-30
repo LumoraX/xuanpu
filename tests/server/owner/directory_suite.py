@@ -1,0 +1,274 @@
+"""主人目录的契约套件：内存、SQLite、Postgres 三份实现共用，只依赖两个抽象钩子。"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+import pytest
+import pytest_asyncio
+
+from server.kernel.errors import ConflictError
+from server.kernel.export import LegacyLink
+from server.kernel.owner.directory import LoginTaken, OwnerDirectory
+from server.kernel.owner.domain import (
+    AuthSession,
+    LoginMethod,
+    OAuthAttempt,
+    OneTimeToken,
+    Owner,
+)
+from server.kernel.scope import OwnerId, new_owner_id
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+T0 = datetime(2026, 12, 1, 9, tzinfo=UTC)
+H = timedelta(hours=1)
+
+
+def mk_owner(owner_id: OwnerId | None = None) -> Owner:
+    """造一位活跃主人。"""
+    return Owner(owner_id or new_owner_id(), "active", T0)
+
+
+def mk_login(owner: Owner, subject: str = "me@example.com", kind: str = "password") -> LoginMethod:
+    """造一条登录方式。"""
+    return LoginMethod(
+        owner.owner_id, kind, subject, T0,  # type: ignore[arg-type]
+        password_hash="h" if kind == "password" else None,
+        email=subject, created_at=T0,
+    )
+
+
+def mk_session(owner: Owner, h: str, *, expires: datetime | None = None,
+               created: datetime = T0) -> AuthSession:
+    """造一条会话。"""
+    return AuthSession(h, owner.owner_id, "web", created, expires or T0 + 30 * 24 * H, created)
+
+
+def mk_token(h: str, expires: datetime, purpose: str = "verify_email") -> OneTimeToken:
+    """造一张一次性令牌。"""
+    return OneTimeToken(h, purpose, expires, email="me@example.com",  # type: ignore[arg-type]
+                        payload={"name": "我"})
+
+
+def mk_attempt(h: str, expires: datetime) -> OAuthAttempt:
+    """造一个 OAuth 尝试。"""
+    return OAuthAttempt(h, "google", "verifier", "nonce", "login", "/", expires)
+
+
+class DirectoryContract:
+    """目录契约；子类实现 ``make_directory`` 与 ``close_directory``。"""
+
+    async def make_directory(self) -> OwnerDirectory:
+        """造一个全新的空目录。"""
+        raise NotImplementedError
+
+    async def close_directory(self, d: OwnerDirectory) -> None:
+        """释放目录。"""
+        raise NotImplementedError
+
+    @pytest_asyncio.fixture
+    async def directory(self) -> AsyncIterator[OwnerDirectory]:
+        """每个用例一个新目录。"""
+        d = await self.make_directory()
+        try:
+            yield d
+        finally:
+            await self.close_directory(d)
+
+    async def test_create_owner_without_login(self, directory: OwnerDirectory) -> None:
+        """没有登录方式的主人（旧数据迁来）也能建。"""
+        o = mk_owner()
+        await directory.create_owner(o, None)
+        assert await directory.logins(o.owner_id) == []
+        assert await directory.get_owner(o.owner_id) == o
+
+    async def test_create_and_get_owner(self, directory: OwnerDirectory) -> None:
+        """建主人带口令登录方式，读回一致。"""
+        o = mk_owner()
+        login = mk_login(o)
+        assert not await directory.has_owner()
+        await directory.create_owner(o, login)
+        assert await directory.get_owner(o.owner_id) == o
+        found = await directory.find_login("password", "me@example.com")
+        assert found is not None and found.owner_id == o.owner_id
+        assert found == login
+        assert await directory.has_owner()
+        assert await directory.owners_with_status("active") == [o.owner_id]
+
+    async def test_login_subject_is_globally_unique(self, directory: OwnerDirectory) -> None:
+        """同一 (kind, subject) 全局唯一，撞了回滚整个事务。"""
+        a, b = mk_owner(), mk_owner()
+        await directory.create_owner(a, mk_login(a))
+        with pytest.raises(LoginTaken) as exc:
+            await directory.create_owner(b, mk_login(b))
+        assert isinstance(exc.value, ConflictError)
+        assert exc.value.code == "login_taken"
+        assert await directory.get_owner(b.owner_id) is None
+        await directory.create_owner(b, None)
+        with pytest.raises(LoginTaken):
+            await directory.add_login(mk_login(b))
+
+    async def test_session_join_and_expiry(self, directory: OwnerDirectory) -> None:
+        """会话联查回主人；到期即不返回；状态变更立刻可见。"""
+        o = mk_owner()
+        await directory.create_owner(o, mk_login(o))
+        s = mk_session(o, "h1")
+        await directory.create_session(s)
+        assert await directory.session("h1", T0) == (s, o)
+        assert await directory.session("h1", s.expires_at) is None
+        assert await directory.session("nope", T0) is None
+        await directory.set_status(o.owner_id, "erasing")
+        got = await directory.session("h1", T0)
+        assert got is not None and got[1].status == "erasing"
+        assert await directory.has_owner()
+        await directory.touch_session("h1", T0 + H)
+        got = await directory.session("h1", T0)
+        assert got is not None and got[0].last_seen_at == T0 + H
+        assert [x.token_hash for x in await directory.sessions(o.owner_id, T0)] == ["h1"]
+
+    async def test_delete_sessions_keeps_one(self, directory: OwnerDirectory) -> None:
+        """删其余会话时保留指定的一条。"""
+        o = mk_owner()
+        await directory.create_owner(o, None)
+        for i, h in enumerate(("h1", "h2", "h3")):
+            await directory.create_session(mk_session(o, h, created=T0 + i * H))
+        listed = await directory.sessions(o.owner_id, T0)
+        assert [s.token_hash for s in listed] == ["h3", "h2", "h1"]
+        assert await directory.delete_sessions(o.owner_id, keep="h1") == 2
+        assert [s.token_hash for s in await directory.sessions(o.owner_id, T0)] == ["h1"]
+        assert await directory.delete_session("h1") is True
+        assert await directory.delete_session("h1") is False
+        await directory.create_session(mk_session(o, "h4"))
+        assert await directory.delete_sessions(o.owner_id) == 1
+
+    async def test_take_token_is_once_and_expires(self, directory: OwnerDirectory) -> None:
+        """令牌兑现即删；过期回 None；目的不对回 None 且令牌还在。"""
+        await directory.put_token(mk_token("t1", T0 + H))
+        assert await directory.take_token("t1", "reset_password", T0) is None
+        got = await directory.take_token("t1", "verify_email", T0)
+        assert got is not None and got.payload == {"name": "我"}
+        assert await directory.take_token("t1", "verify_email", T0) is None
+        await directory.put_token(mk_token("t2", T0 + H))
+        assert await directory.take_token("t2", "verify_email", T0 + H) is None
+        assert await directory.take_token("t2", "verify_email", T0) is None
+
+    async def test_take_token_concurrently_once(self, directory: OwnerDirectory) -> None:
+        """并发兑现同一张令牌，恰好一次成功。"""
+        await directory.put_token(mk_token("t1", T0 + H))
+        results = await asyncio.gather(
+            *(directory.take_token("t1", "verify_email", T0) for _ in range(5)))
+        assert sum(r is not None for r in results) == 1
+
+    async def test_delete_tokens(self, directory: OwnerDirectory) -> None:
+        """按邮箱或主人批量删某目的的令牌。"""
+        await directory.put_token(mk_token("t1", T0 + H))
+        await directory.put_token(mk_token("t2", T0 + H, "reset_password"))
+        assert await directory.delete_tokens(email="me@example.com", purpose="verify_email") == 1
+        assert await directory.take_token("t2", "reset_password", T0) is not None
+
+    async def test_take_attempt_once_and_expiry(self, directory: OwnerDirectory) -> None:
+        """OAuth 尝试一次性、会过期，并发只有一个成功。"""
+        await directory.put_attempt(mk_attempt("a1", T0 + H))
+        got = await directory.take_attempt("a1", T0)
+        assert got is not None and got.code_verifier == "verifier"
+        assert await directory.take_attempt("a1", T0) is None
+        await directory.put_attempt(mk_attempt("a2", T0 + H))
+        assert await directory.take_attempt("a2", T0 + H) is None
+        await directory.put_attempt(mk_attempt("a3", T0 + H))
+        results = await asyncio.gather(*(directory.take_attempt("a3", T0) for _ in range(5)))
+        assert sum(r is not None for r in results) == 1
+
+    async def test_legacy_link_idempotent(self, directory: OwnerDirectory) -> None:
+        """同一 (tenant, user) 只对应一次，再次不改。"""
+        a, b = mk_owner(), mk_owner()
+        await directory.create_owner(a, None)
+        await directory.create_owner(b, None)
+        link = LegacyLink(a.owner_id, "t1", "u1")
+        assert await directory.link_legacy(link, T0) is True
+        assert await directory.link_legacy(LegacyLink(b.owner_id, "t1", "u1"), T0) is False
+        assert await directory.legacy_count() == 1
+        assert await directory.legacy_links(a.owner_id) == [link]
+        assert await directory.legacy_links(b.owner_id) == []
+        assert await directory.legacy_link("t1", "u1") == link
+        assert await directory.legacy_link("t1", "u2") is None
+
+    async def test_erasure_progress_and_tombstone(self, directory: OwnerDirectory) -> None:
+        """注销进度可重复标记；墓碑清掉其余六张表，不碰别人。"""
+        a, b = mk_owner(), mk_owner()
+        await directory.create_owner(a, mk_login(a))
+        await directory.create_owner(b, mk_login(b, "b@example.com"))
+        await directory.create_session(mk_session(a, "ha"))
+        await directory.create_session(mk_session(b, "hb"))
+        await directory.link_legacy(LegacyLink(a.owner_id, "t1", "u1"), T0)
+        await directory.put_token(
+            OneTimeToken("ta", "reset_password", T0 + H, owner_id=a.owner_id))
+        await directory.mark_erasure_step(a.owner_id, "a", T0)
+        await directory.mark_erasure_step(a.owner_id, "b", T0)
+        await directory.mark_erasure_step(a.owner_id, "b", T0)
+        await directory.mark_erasure_step(b.owner_id, "x", T0)
+        assert await directory.erasure_done(a.owner_id) == frozenset({"a", "b"})
+        await directory.set_status(a.owner_id, "erasing")
+        assert await directory.owners_with_status("erasing") == [a.owner_id]
+        await directory.tombstone(a.owner_id, T0)
+        got = await directory.get_owner(a.owner_id)
+        assert got is not None
+        assert got.status == "erased" and got.created_at is None and got.erased_at == T0
+        assert await directory.logins(a.owner_id) == []
+        assert await directory.find_login("password", "me@example.com") is None
+        assert await directory.sessions(a.owner_id, T0) == []
+        assert await directory.session("ha", T0) is None
+        assert await directory.legacy_links(a.owner_id) == []
+        assert await directory.erasure_done(a.owner_id) == frozenset()
+        assert await directory.take_token("ta", "reset_password", T0) is None
+        assert await directory.get_owner(b.owner_id) == b
+        assert len(await directory.logins(b.owner_id)) == 1
+        assert await directory.session("hb", T0) is not None
+        assert await directory.erasure_done(b.owner_id) == frozenset({"x"})
+
+    async def test_update_login_and_remove(self, directory: OwnerDirectory) -> None:
+        """整行更新读回一致；删除返回是否真删了。"""
+        o = mk_owner()
+        login = mk_login(o)
+        await directory.create_owner(o, login)
+        changed = LoginMethod(
+            login.owner_id, login.kind, login.subject, login.verified_at,
+            password_hash="h2", email=login.email, failed_count=3,
+            locked_until=T0 + H, created_at=login.created_at)
+        await directory.update_login(changed)
+        assert await directory.find_login("password", "me@example.com") == changed
+        assert await directory.remove_login(o.owner_id, "password", "me@example.com") is True
+        assert await directory.remove_login(o.owner_id, "password", "me@example.com") is False
+
+    async def test_purge_expired(self, directory: OwnerDirectory) -> None:
+        """清理只删过期的会话、令牌、OAuth 尝试。"""
+        o = mk_owner()
+        await directory.create_owner(o, None)
+        await directory.create_session(mk_session(o, "old", expires=T0 - H))
+        await directory.create_session(mk_session(o, "new"))
+        await directory.put_token(mk_token("told", T0 - H))
+        await directory.put_token(mk_token("tnew", T0 + H))
+        await directory.put_attempt(mk_attempt("aold", T0 - H))
+        await directory.put_attempt(mk_attempt("anew", T0 + H))
+        assert await directory.purge_expired(T0) == 3
+        assert await directory.session("new", T0) is not None
+        assert await directory.take_token("tnew", "verify_email", T0) is not None
+        assert await directory.take_attempt("anew", T0) is not None
+
+    async def test_delete_owner_removes_everything(self, directory: OwnerDirectory) -> None:
+        """注册补偿：删主人连带它的行，登录方式可再被占用。"""
+        a, b = mk_owner(), mk_owner()
+        await directory.create_owner(a, mk_login(a))
+        await directory.create_session(mk_session(a, "ha"))
+        await directory.delete_owner(a.owner_id)
+        assert await directory.get_owner(a.owner_id) is None
+        assert await directory.find_login("password", "me@example.com") is None
+        assert await directory.session("ha", T0) is None
+        await directory.create_owner(b, mk_login(b))
+        assert (await directory.find_login("password", "me@example.com")) is not None
+
+
+__all__ = ["DirectoryContract"]
