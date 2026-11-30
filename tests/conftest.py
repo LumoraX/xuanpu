@@ -38,9 +38,25 @@ def _reason(marker: str) -> str | None:
     return _PROBES[marker]()
 
 
+def _auto_mark_postgres(item: pytest.Item) -> None:
+    """给用到 Postgres 的用例补 ``postgres`` 标记。
+
+    ``postgres_dsn`` 夹具在 tests/server/conftest.py 里，不便改动，所以在这里按夹具名识别：
+    直接依赖它的用例，以及参数化夹具（``store``、``identity_stores``）里取值为 ``postgres`` 的那一支
+    （这些分支用 ``request.getfixturevalue`` 懒取，不会出现在 ``fixturenames`` 里）。
+    """
+    if "postgres_dsn" in getattr(item, "fixturenames", ()):
+        item.add_marker(pytest.mark.postgres)
+        return
+    callspec = getattr(item, "callspec", None)
+    if callspec is not None and "postgres" in callspec.params.values():
+        item.add_marker(pytest.mark.postgres)
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """给带外部服务标记的用例加跳过标记，原因写明缺哪个服务。"""
     for item in items:
+        _auto_mark_postgres(item)
         for marker, _probe in _PROBES.items():
             if item.get_closest_marker(marker) is None:
                 continue
