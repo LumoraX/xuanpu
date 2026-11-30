@@ -1,8 +1,9 @@
 """闸门与撤回的端口（规范第 7.1 节，真实现归 L6）。
 
 副作用必经闸门：命令总线把每次 ``dispatch`` 拼成一条 ``GateRequest`` 交给 ``Gate.decide``，
-放行才动手，做完用 ``Gate.record`` 留痕。现在只有命令总线要用的部分；
-``UndoRegistry``、假实现与闸门契约测试由 W0b 第 9 步补全。
+放行才动手，做完用 ``Gate.record`` 留痕。主人自己地盘里的改动登记进 ``UndoRegistry``，
+30 天内可撤回。假实现在 ``tests/fakes/gate.py``，判定表 R0–R9 的契约测试在
+``tests/contracts/gate_suite.py``（L6 的真实现也要过）。
 
 ``Change``、``Protected`` 定义在这里，由 ``server.kernel.commands`` 转出（规范第 6 节写在那边）：
 命令总线在运行时依赖本模块，反过来就成了循环。标注里用到的类型都在运行时导入，
@@ -14,10 +15,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime  # noqa: TC003 —— get_type_hints 运行时解析
 from enum import StrEnum
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
+from server.kernel.errors import ConflictError, NotFoundError
 from server.kernel.models.ports import UsagePurpose  # noqa: TC001 —— get_type_hints 运行时解析
 from server.kernel.scope import Label, Scope  # noqa: TC001 —— get_type_hints 运行时解析
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    # 命令总线在运行时依赖本模块；这里只在类型检查时引用它的结果类型，避免循环导入
+    from server.kernel.commands import CommandResult
 
 Change = Literal["create", "modify", "delete", "none"]
 """这次动作对已有东西做什么。"""
@@ -127,3 +135,38 @@ class UndoHandle:
 
     undo_id: str
     expires_at: datetime
+
+
+class UndoRegistry(Protocol):
+    """撤回登记处：主人自己地盘里的改动登记一个反向命令，30 天内可撤回。"""
+
+    async def register(self, scope: Scope, *, command: str, inverse: Mapping[str, Any],
+                       summary: str) -> UndoHandle:
+        """登记一次改动的反向命令；``inverse`` 是反向命令的入参。"""
+        ...
+
+    async def undo(self, scope: Scope, undo_id: str) -> CommandResult:
+        """经命令总线执行反向命令；没有这个句柄抛 ``UndoNotFound``，过期抛 ``UndoExpired``。"""
+        ...
+
+    async def discard(self, scope: Scope, undo_id: str) -> bool:
+        """丢弃句柄并删掉快照（「忘掉」时清掉还留着旧值的快照）；返回是否确实丢掉了。"""
+        ...
+
+
+class DecisionNotFound(NotFoundError):  # noqa: N818 —— 与存储端口的 NotFound 同一种命名
+    """判定号不存在，或属于别的主人。"""
+
+    code = "decision_not_found"
+
+
+class UndoNotFound(NotFoundError):  # noqa: N818 —— 与存储端口的 NotFound 同一种命名
+    """撤回号不存在、已用掉、已丢弃，或属于别的主人。"""
+
+    code = "undo_not_found"
+
+
+class UndoExpired(ConflictError):  # noqa: N818 —— 与存储端口的 NotFound 同一种命名
+    """撤回句柄已过期（超过 30 天）。"""
+
+    code = "undo_expired"
