@@ -54,7 +54,7 @@ SKIPPED [1] tests/cli/test_travel_skills.py:91: [external_repo] 缺少仓外目�
 
 ### `sandbox` 标记的实情
 
-沙盒用例真的起隔离进程（管家、匠人、连接器、办公执行都经它）。在已经处于沙盒里的环境跑测试——例如 AI 编程工具的命令沙盒（macOS Seatbelt）——`sandbox-exec` 再套一层会被系统拒绝，于是这些用例全部跳过：本机实测约 1,500 项，原因都是 `[sandbox] sandbox-exec 套不上沙盒（可能已在沙盒里运行）`。所以**在沙盒里跑出的「全绿」只说明这 1,500 项之外是绿的**。它们由 CI 的外部服务任务真跑；本机想跑就在沙盒外跑：
+沙盒用例真的起隔离进程（管家、匠人、连接器、办公执行都经它）。在已经处于沙盒里的环境跑测试——例如 AI 编程工具的命令沙盒（macOS Seatbelt）——`sandbox-exec` 再套一层会被系统拒绝，于是这些用例全部跳过，原因都是 `[sandbox] sandbox-exec 套不上沙盒（可能已在沙盒里运行）`。2026-11-30 在这样的沙盒里跑默认全量，结果是 `2437 passed, 1067 skipped, 1175 deselected`，跳过里 `sandbox` 187 项、`postgres` 704 项、`docker` 89 项、`local_port` 74 项、`external_repo` 1 项，另有 12 项是用例自己写明的跳过（真实模型验收要显式给私有配置等）。所以**在沙盒里跑出的「全绿」只说明跳过的这些之外是绿的**。它们由 CI 的外部服务任务真跑；本机想跑就在沙盒外跑（2026-11-30 实测 `42 passed, 224 deselected`）：
 
 ```bash
 uv run pytest -m "sandbox and not finance" tests/server/butler
