@@ -12,6 +12,7 @@ import base64
 import inspect
 import logging
 import sqlite3
+from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -41,8 +42,15 @@ from server.kernel.storage.controlplane.sqlite import (
     LEGACY_SUB_STORES,
     SqliteControlPlane,
 )
+from server.kernel.storage.controlplane.sqlite_plugin_collections import (
+    SqlitePluginCollectionBackend,
+)
+from server.kernel.storage.controlplane.sqlite_receipts import SqliteReceiptStore
+from server.kernel.storage.controlplane.sqlite_spans import SqliteSpanStore
+from server.kernel.storage.controlplane.sqlite_transcripts import SqliteTranscriptIndexStore
 from server.kernel.storage.sqlite import SqliteStorage
-from server.kernel.telemetry.tracing.models import TraceOwner
+from server.kernel.telemetry.tracing.models import SpanFact, TraceOwner
+from server.kernel.telemetry.transcripts.models import TranscriptIndexRecord
 from tests.contracts.storage_suite import A, put
 
 if TYPE_CHECKING:
@@ -327,11 +335,14 @@ async def test_erase_order_with_identity(tmp_path: Path) -> None:
     try:
         await _populate(control, "gone", "aaaaaaaaaaaa")
         await _populate(control, "keep", "bbbbbbbbbbbb")
+        for tenant in ("gone", "keep"):
+            await _kernel_sub_rows(control, tenant)
+        keep_subs = _rows_of(path, "keep")
         await identity.create_user(UserRecord(tenant_id="gone", user_id="usr_a",
                                               display_name="甲", created_at=1.0))
         keep_before = await _view(control, "keep", "bbbbbbbbbbbb")
         gone_rows = _rows_of(path, "gone")
-        assert len(gone_rows) == 8
+        assert len(gone_rows) == 13  # A 层 8 张 + 内核子存储 5 张
         assert all(count > 0 for count in gone_rows.values())
 
         with pytest.raises(ConflictError):
@@ -348,6 +359,80 @@ async def test_erase_order_with_identity(tmp_path: Path) -> None:
         assert await control.get_tenant("gone") is None
         assert await control.legacy.get_tenant("gone") is None
         assert await _view(control, "keep", "bbbbbbbbbbbb") == keep_before
+        assert _rows_of(path, "keep") == keep_subs
         assert sum(control.legacy_calls.values()) == 0  # 注销清理 B 层不算使用
     finally:
         await control.close()
+
+
+async def _kernel_sub_rows(store: SqliteControlPlane, tenant: str) -> dict[str, object]:
+    """给一个租户的四个内核子存储各写一批数据（会话 ``s1`` 须已存在），返回读回值。"""
+    # 回执：认领 -> 绑定提交 -> 结算（带审计）
+    receipt = await store.operation_receipts.claim(tenant, "s1", {"req_1": {"ok": True}}, at=5.0)
+    await store.operation_receipts.submitted(tenant, receipt.operation_id, "sub_1", at=6.0)
+    await store.operation_receipts.settle(
+        tenant, receipt.operation_id, "applied",
+        AuditRecord(tenant_id=tenant, source="control", kind="approval.applied", at=7.0,
+                    actor="key:a", session_id="s1", data={"operation_id": receipt.operation_id}),
+        at=7.0)
+    # 追踪：一条 trace、两条事实；起止时间带非 UTC 时区，读回要与写入完全相等
+    zone = timezone(timedelta(hours=8))
+    owner = TraceOwner(tenant_id=tenant, user_id="usr_a")
+    start = datetime(2026, 11, 30, 9, 0, tzinfo=zone)
+    await store.trace_store.open_trace(owner, trace_id=f"trc_{tenant}", origin="user",
+                                       title="查工单", at=start)
+    await store.trace_store.apply(owner, f"trc_{tenant}", [
+        SpanFact(seq=1, span_id="sp_1", at=start, kind="butler", name="管家", state="running"),
+        SpanFact(seq=2, span_id="sp_1", at=start + timedelta(seconds=2), state="completed"),
+    ])
+    # 转写索引与插件集合
+    index = TranscriptIndexRecord(
+        tenant_id=tenant, span_id="sp_1", trace_id=f"trc_{tenant}", user_id="usr_a", kind="butler",
+        node_id="n1", local_relpath="a/b.jsonl", status="failed",
+        created_at=datetime(2026, 11, 30, 1, 0, tzinfo=UTC))
+    await store.transcript_store.upsert(index)
+    await store.plugin_collection_store.put_item(
+        tenant_id=tenant, plugin_id="notes", user_id="usr_a", collection="c", record_id="r1",
+        data={"标题": "甲"}, expected_version=None, now=9.0)
+    return {
+        "receipt": receipt, "trace": await store.trace_store.get(owner, f"trc_{tenant}"),
+        "index": await store.transcript_store.get(tenant, "sp_1"),
+        "item": await store.plugin_collection_store.get_item(tenant, "notes", "usr_a", "c", "r1"),
+        "replay": await store.operation_receipts.claim(tenant, "s1", {"req_1": {"ok": True}},
+                                                       at=8.0),
+    }
+
+
+async def test_kernel_substores_are_sqlite_and_survive_reopen(tmp_path: Path) -> None:
+    """四个内核子存储是 SQLite 实现，关库重开后数据原样读回；结算的审计同事务落库。"""
+    path = tmp_path / "xuanpu.db"
+    first = await SqliteControlPlane.open(path)
+    try:
+        assert isinstance(first.operation_receipts, SqliteReceiptStore)
+        assert isinstance(first.trace_store, SqliteSpanStore)
+        assert isinstance(first.transcript_store, SqliteTranscriptIndexStore)
+        assert isinstance(first.plugin_collection_store, SqlitePluginCollectionBackend)
+        assert first.plugin_collection_store.is_shared is True
+        await _populate(first, "acme", "aaaaaaaaaaaa")
+        before = await _kernel_sub_rows(first, "acme")
+        assert before["replay"].replay is True  # type: ignore[attr-defined]
+        assert before["trace"].spans[0].state == "completed"  # type: ignore[attr-defined]
+        audits = await first.query_audit("acme", AuditQuery(kind="approval.applied"))
+        assert [a.data["operation_id"] for a in audits] == [
+            before["receipt"].operation_id]  # type: ignore[attr-defined]
+    finally:
+        await first.close()
+    second = await SqliteControlPlane.open(path)
+    try:
+        owner = TraceOwner(tenant_id="acme", user_id="usr_a")
+        assert await second.trace_store.get(owner, "trc_acme") == before["trace"]
+        assert await second.transcript_store.get("acme", "sp_1") == before["index"]
+        assert await second.plugin_collection_store.get_item(
+            "acme", "notes", "usr_a", "c", "r1") == before["item"]
+        again = await second.operation_receipts.claim("acme", "s1", {"req_1": {"ok": True}},
+                                                      at=9.0)
+        assert (again.operation_id, again.state, again.replay) == (
+            before["receipt"].operation_id, "applied", True)  # type: ignore[attr-defined]
+        assert len(await second.query_audit("acme", AuditQuery(kind="approval.applied"))) == 1
+    finally:
+        await second.close()

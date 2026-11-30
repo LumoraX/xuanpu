@@ -2,7 +2,8 @@
 
 分两层：
 
-- **A 层**（内核自己的部分）：租户与凭据、业务包、密钥、会话与租约、用量、留痕，真的落在 SQLite
+- **A 层**（内核自己的部分）：租户与凭据、业务包、密钥、会话与租约、用量、留痕，加上四个内核子存储
+  （审批回执、执行追踪、转写索引、插件集合：``sqlite_receipts`` 等），真的落在 SQLite
   （``sqlite_tables``、``sqlite_audit``；表由迁移集合 ``selfhost`` 建出），与核心存储共用一个库文件。
 - **B 层**（上下文的 17 个子存储，``LEGACY_SUB_STORES``）：旧 ``/v1`` 功能的存储，用内嵌的内存控制面
   ``legacy`` 上的内存实现，**不跨重启**。在内核里给它们写 SQLite 实现要新增 ``kernel`` 对 ``contexts``
@@ -27,12 +28,18 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from server.kernel.storage.controlplane.memory import InMemoryControlPlane
 from server.kernel.storage.controlplane.sqlite_audit import SqliteAuditStore
+from server.kernel.storage.controlplane.sqlite_plugin_collections import (
+    SqlitePluginCollectionBackend,
+)
+from server.kernel.storage.controlplane.sqlite_receipts import SqliteReceiptStore
+from server.kernel.storage.controlplane.sqlite_spans import SqliteSpanStore
 from server.kernel.storage.controlplane.sqlite_tables import (
     A_LAYER_DATA_TABLES,
     TENANT_TABLE,
     SqliteTables,
     erase_tenant_rows,
 )
+from server.kernel.storage.controlplane.sqlite_transcripts import SqliteTranscriptIndexStore
 from server.kernel.storage.sqlite.plane_db import open_plane_db
 
 if TYPE_CHECKING:
@@ -52,6 +59,12 @@ if TYPE_CHECKING:
     from server.kernel.storage.sqlite.connection import SqliteDb
 
 logger = logging.getLogger(__name__)
+
+KERNEL_SUB_TABLES: tuple[str, ...] = (
+    "xp_operation_receipt", "xp_trace_span", "xp_trace", "xp_transcript_index",
+    "xp_plugin_collection",
+)
+"""内核子存储的表，按「先删引用别人的」排好：回执引用会话，所以排在 A 层数据表之前。"""
 
 MIGRATION_SET = "selfhost"
 """建 A 层表的迁移集合（只有 SQLite 方言）。"""
@@ -162,7 +175,7 @@ class SqliteControlPlane:
         self.legacy_calls: Counter[str] = Counter()
         self._tables = SqliteTables(db)
         self._audit = SqliteAuditStore(db)
-        self._data_tables: tuple[str, ...] = A_LAYER_DATA_TABLES
+        self._data_tables: tuple[str, ...] = (*KERNEL_SUB_TABLES, *A_LAYER_DATA_TABLES)
         """删一个租户时要清的表（不含租户表），按「先删引用别人的」排好。"""
         install_call_counters(legacy, self.legacy_calls)
         # B 层：上下文的子存储，内存实现、不跨重启
@@ -183,11 +196,11 @@ class SqliteControlPlane:
         self.task_board_store = legacy.task_board_store
         self.trace_artifact_store = legacy.trace_artifact_store
         self.release_store = legacy.release_store
-        # 内核子存储：暂用 legacy 的内存版，随后换成 SQLite 实现（L2 设计稿第 5.1 节 sqlite_kernel_subs）
-        self.operation_receipts = legacy.operation_receipts
-        self.trace_store = legacy.trace_store
-        self.transcript_store = legacy.transcript_store
-        self.plugin_collection_store = legacy.plugin_collection_store
+        # 内核子存储：A 层的一部分，真的落在 SQLite（与 Postgres 版同语义，``is_shared`` 为真）
+        self.operation_receipts = SqliteReceiptStore(db)
+        self.trace_store = SqliteSpanStore(db)
+        self.transcript_store = SqliteTranscriptIndexStore(db)
+        self.plugin_collection_store = SqlitePluginCollectionBackend(db)
 
     @classmethod
     async def open(cls, path: Path, *,
