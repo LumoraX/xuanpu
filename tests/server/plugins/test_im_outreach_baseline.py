@@ -15,7 +15,6 @@ from server.kernel.plugins.builtin.channel_plugins import (
     SIGNING_SECRET_NAME,
     DryRunChannelTransport,
     ImOutreachChannelPlugin,
-    sign_card_callback,
 )
 from server.kernel.plugins.builtin_registry import purge_legacy_signing_key
 
@@ -66,9 +65,34 @@ async def _member(world: Any, user_id: str) -> Principal:
     return Principal(role="tenant_member", tenant_id="acme", user_id=user_id, key_id=None)
 
 
-async def _mount_with_dry_run(world: Any, who: Principal) -> None:
+class _EchoTransport(DryRunChannelTransport):
+    """像开放平台那样把整张卡片回显在回执里，并记下发出的每张卡。"""
+
+    def __init__(self) -> None:
+        """初始化发出记录。"""
+        self.sent: list[dict[str, Any]] = []
+
+    async def send_card(self, channel: Any, target_id: str, card_payload: dict[str, Any]) -> dict[str, Any]:
+        """记下卡片，回执里带上 ``message_id`` 与整张卡片的回显。"""
+        self.sent.append(card_payload)
+        receipt = await super().send_card(channel, target_id, card_payload)
+        return {**receipt, "message_id": f"om_{len(self.sent)}", "card": card_payload}
+
+
+def _view_signature(card: dict[str, Any]) -> str:
+    """从发出的飞书卡片里取「查看」按钮的签名。"""
+    buttons = card["body"]["elements"][-1]["actions"]
+    view = next(b for b in buttons if b["value"]["action"] == "view")
+    return str(view["value"]["signature"])
+
+
+async def _mount_with_dry_run(
+    world: Any, who: Principal, transport: DryRunChannelTransport | None = None,
+) -> None:
     """手动登记带测试发送器的插件、挂载，并给员工绑定飞书通道。"""
-    world.platform.plugins.register(ImOutreachChannelPlugin(transport=DryRunChannelTransport()))
+    world.platform.plugins.register(
+        ImOutreachChannelPlugin(transport=transport or DryRunChannelTransport())
+    )
     await world.platform.plugins.mount(PLUGIN)
     await world.platform.plugins.dispatch_http(
         PLUGIN, "PUT", "binding", who, {"channel": "feishu", "target_id": "ou_x", "enabled": True},
@@ -186,23 +210,39 @@ async def test_callback_approve_refused_and_record_unchanged(world: Any) -> None
 
 
 async def test_signing_key_created_once_under_concurrency(world: Any, monkeypatch: Any) -> None:
-    """同一租户两次并发派发只生成一把密钥，先派的卡片「查看」回调仍能验签。"""
+    """同一租户两次并发派发只生成一把密钥；两张真发出去的卡片上的「查看」签名都能验过，且不改记录。"""
     slow = _SlowVault(world.platform.vault)
     monkeypatch.setattr(world.platform, "vault", slow)
     who = await _member(world, "usr_race")
-    await _mount_with_dry_run(world, who)
+    echo = _EchoTransport()
+    await _mount_with_dry_run(world, who, echo)
 
     first, second = await asyncio.gather(
         _dispatch_approval(world, who), _dispatch_approval(world, who),
     )
     assert slow.puts == [("acme", SIGNING_SECRET_NAME)]
-    secret = await slow.get("acme", SIGNING_SECRET_NAME)
+    sent_by_id = {card["meta"]["card_id"]: card for card in echo.sent}
+    collections = world.platform.plugins.collections
     for card in (first, second):
-        sig = sign_card_callback(secret, card_id=card["card_id"], action="view", user_id="usr_race")
+        before = await collections.get(who, PLUGIN, "deliveries", card["card_id"])
+        sig = _view_signature(sent_by_id[card["card_id"]])
         cb = await world.platform.plugins.dispatch_http(
             PLUGIN, "POST", "card-callback", who,
             {"card_id": card["card_id"], "action": "view", "signature": sig},
         )
         # 「查看」只回记录现状与跳转链接，不改记录
         assert cb == {"status": "sent", "link": "/", "card_id": card["card_id"]}
-    assert (await slow.names("acme")).count(SIGNING_SECRET_NAME) == 1
+        after = await collections.get(who, PLUGIN, "deliveries", card["card_id"])
+        assert after.version == before.version
+
+
+async def test_echoed_card_in_receipt_is_dropped(world: Any) -> None:
+    """开放平台把整张卡片回显在回执里时，投递记录与派发响应都只留白名单字段，签名不外泄。"""
+    who = await _member(world, "usr_echo")
+    await _mount_with_dry_run(world, who, _EchoTransport())
+    sent = await _dispatch_approval(world, who)
+    assert sent["receipt"]["message_id"] == "om_1"
+    assert "card" not in sent["receipt"]
+    stored = await world.platform.plugins.collections.get(who, PLUGIN, "deliveries", sent["card_id"])
+    assert "card" not in stored.data["receipt"]
+    assert "signature" not in str(sent) and "signature" not in str(stored.data)

@@ -66,8 +66,21 @@ class ChannelTransport(Protocol):
     async def send_card(
         self, channel: ChannelKind, target_id: str, card_payload: dict[str, Any],
     ) -> dict[str, Any]:
-        """发送一张格式化交互卡片并返回通道回执。"""
+        """发送一张格式化交互卡片并返回通道回执。
+
+        回执里可以有任何字段，但插件只保留 ``RECEIPT_FIELDS`` 里的几项：开放平台常把整张卡片
+        （连同按钮里的签名）原样回显，存进投递记录或回给调用方都会泄露签名。
+        """
         ...
+
+
+RECEIPT_FIELDS: tuple[str, ...] = ("accepted", "mode", "channel", "message_id", "card_type")
+"""投递记录与派发响应里保留的回执字段；其余（尤其是回显的卡片负载）一律丢掉。"""
+
+
+def _safe_receipt(receipt: dict[str, Any]) -> dict[str, Any]:
+    """只留回执里的白名单字段，挡住开放平台回显的卡片与签名。"""
+    return {key: receipt[key] for key in RECEIPT_FIELDS if key in receipt}
 
 
 class DryRunChannelTransport:
@@ -283,7 +296,9 @@ class ImOutreachChannelPlugin:
         actions = await self._signed_actions(who, card_id, card_kind)
         builder = build_feishu_card if binding.channel == "feishu" else build_wecom_card
         card_payload = builder(card_id=card_id, card_kind=card_kind, title=title, body=body, actions=actions)
-        receipt = await self._transport.send_card(binding.channel, binding.target_id, card_payload)
+        receipt = _safe_receipt(
+            await self._transport.send_card(binding.channel, binding.target_id, card_payload)
+        )
         await self._ctx.collections.put(
             who,
             self.manifest.plugin_id,
