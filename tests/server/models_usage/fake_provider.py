@@ -36,6 +36,8 @@ class FakeTurn:
     search_calls: int = 0
     error: str | None = None
     hang_after_first: bool = False
+    complete: bool = True
+    """为假时流里没有 ``completed`` 事件就结束（供应商没如实收尾）。"""
 
 
 @dataclass
@@ -47,6 +49,8 @@ class FakeCall:
     base_url: str
     model: str
     request: taifeng.ApiRequest
+    cancel: taifeng.CancellationToken
+    """网关交给会话的取消令牌。"""
 
 
 class _FakeSession:
@@ -73,7 +77,7 @@ class _FakeSession:
         egress = self._egress
         egress.calls.append(FakeCall(
             api_key=self._api_key, kind=self._config.kind, base_url=self._config.base_url,
-            model=self._config.models[self._tier], request=request))
+            model=self._config.models[self._tier], request=request, cancel=self._cancel))
         turn = egress.script.pop(0) if egress.script else FakeTurn()
         if turn.error is not None:
             failure = _FAILURE_CLASS[turn.error]
@@ -97,6 +101,8 @@ class _FakeSession:
             events.append(taifeng.ResponseEvent(
                 kind="web_search_citations",
                 data={"citations": [{"url": u, "title": u} for u in turn.citations]}))
+        if not turn.complete:
+            return events
         usage = taifeng.TokenUsage(input_tokens=turn.input_tokens, output_tokens=turn.output_tokens,
                                    total_tokens=turn.input_tokens + turn.output_tokens)
         events.append(taifeng.ResponseEvent(kind="completed", data={"usage": usage.model_dump()}))

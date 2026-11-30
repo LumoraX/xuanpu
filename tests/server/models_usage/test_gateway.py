@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import anyio
 import pytest
+import taifeng
 
 from server.kernel.gate.ports import EffectClass, Origin
 from server.kernel.models.gateway import ModelCallDenied, OwnerModelGateway
@@ -260,7 +261,64 @@ async def test_cancel_mid_stream_records_cancelled(
     calls = await _calls(storage)
     assert len(calls) == 1 and calls[0]["outcome"] == "cancelled"
     assert calls[0]["estimated"] is True
+    assert egress.calls[0].cancel.is_cancelled
     assert [d.outcome for d in _model_decisions(gate)] == ["failed"]  # type: ignore[attr-defined]
+
+
+async def test_metered_stream_closed_early_is_cancelled(
+        gateway: OwnerModelGateway, settings: ProviderSettings, egress: FakeEgress,
+        storage: MemoryStorage, gate: TableGate) -> None:
+    """消费方读到第一条事件就关流：置位传入的取消令牌，记一条 cancelled 用量，闸门记 failed。"""
+    await settings.save(A, OPENAI, KEY_A)
+    token = taifeng.CancellationToken()
+    api_request = taifeng.ApiRequest.model_validate(
+        {"model": "fast", "messages": [{"role": "user", "content": "x"}]})
+    stream = gateway.metered_stream(A, api_request, tier="fast",
+                                    purpose=UsagePurpose.OWNER_TASK, commission_id=None,
+                                    labels=(), cancel=token)
+    first = await anext(stream)
+    assert first.kind == "text_delta"
+    await stream.aclose()  # type: ignore[attr-defined]
+    assert token.is_cancelled and egress.calls[0].cancel is token
+    calls = await _calls(storage)
+    assert len(calls) == 1 and calls[0]["outcome"] == "cancelled"
+    assert [d.outcome for d in _model_decisions(gate)] == ["failed"]  # type: ignore[attr-defined]
+
+
+async def test_stream_without_completed_is_failure(
+        gateway: OwnerModelGateway, settings: ProviderSettings, egress: FakeEgress,
+        storage: MemoryStorage, gate: TableGate) -> None:
+    """流没收到 ``completed`` 就结束：记 failed（估算用量），complete 抛错，不交出半截回答。"""
+    await settings.save(A, OPENAI, KEY_A)
+    egress.script = [FakeTurn(text="半截", complete=False)]
+    with pytest.raises(ModelProviderUnavailable):
+        await gateway.complete(A, ASK, purpose=UsagePurpose.OWNER_TASK)
+    calls = await _calls(storage)
+    assert len(calls) == 1
+    assert calls[0]["outcome"] == "failed" and calls[0]["estimated"] is True
+    assert [d.outcome for d in _model_decisions(gate)] == ["failed"]  # type: ignore[attr-defined]
+
+
+async def test_ledger_failure_does_not_mask_call_error(
+        gateway: OwnerModelGateway, settings: ProviderSettings, egress: FakeEgress,
+        ledger: UsageLedger, gate: TableGate, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture) -> None:
+    """调用已失败时记账又失败：抛原来的错并记错误日志；正常结束时记账失败照常抛出。闸门都留痕。"""
+    await settings.save(A, OPENAI, KEY_A)
+
+    async def broken(*_args: object, **_kwargs: object) -> None:
+        """记账失败。"""
+        raise RuntimeError("ledger down")
+
+    monkeypatch.setattr(ledger, "record_call", broken)
+    egress.script = [FakeTurn(error="server"), FakeTurn(error="server")]
+    with pytest.raises(ModelProviderUnavailable):
+        await gateway.complete(A, ASK, purpose=UsagePurpose.OWNER_TASK)
+    assert any(r.levelno == logging.ERROR and "记账失败" in r.getMessage()
+               for r in caplog.records)
+    with pytest.raises(RuntimeError, match="ledger down"):
+        await gateway.complete(A, ASK, purpose=UsagePurpose.OWNER_TASK)
+    assert [d.outcome for d in _model_decisions(gate)] == ["failed", "done"]  # type: ignore[attr-defined]
 
 
 async def test_base_url_checked_each_call(
@@ -337,8 +395,6 @@ async def test_verify_uses_given_key(
 async def test_metered_stream_unknown_tier(gateway: OwnerModelGateway,
                                            settings: ProviderSettings) -> None:
     """``metered_stream`` 遇到未知档位抛 ``ValueError``。"""
-    import taifeng
-
     await settings.save(A, OPENAI, KEY_A)
     stream = gateway.metered_stream(
         A, taifeng.ApiRequest(model="huge"), tier="huge", purpose=UsagePurpose.OWNER_TASK,

@@ -130,7 +130,6 @@ class _Folded:
     text: list[str] = field(default_factory=list)
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     citations: list[str] = field(default_factory=list)
-    errored: bool = False
 
     def add(self, event: taifeng.ResponseEvent) -> None:
         """并入一条事件。"""
@@ -145,8 +144,6 @@ class _Folded:
                 url = str(citation["url"])
                 if url not in self.citations:
                     self.citations.append(url)
-        elif event.kind == "error":
-            self.errored = True
 
 
 def _api_request(request: ModelRequest) -> taifeng.ApiRequest:
@@ -245,9 +242,10 @@ class OwnerModelGateway:
         async with aclosing(self._run(scope, api_request, call, target, sink)) as events:
             async for event in events:
                 folded.add(event)
-        if folded.errored:
-            raise ModelProviderUnavailable("模型服务商中途报错，请稍后再试")
         record = sink[-1]
+        if record.outcome != "ok":
+            # 流里报了错，或没收到 completed 就结束：已记 failed，不把半截回答当成功交出去
+            raise ModelProviderUnavailable("模型服务商没有正常收尾，请稍后再试")
         # 冻结的 Usage.cost_estimate 不可空：没价格时给 0，账本里仍记 null（第 8 节契约变更请求 2）
         cost = Decimal(0) if record.cost_estimate is None else record.cost_estimate
         return ModelResponse(text="".join(folded.text), tool_calls=folded.tool_calls,
@@ -262,6 +260,8 @@ class OwnerModelGateway:
         target, decision_id = await self._admit(scope, api_request, call, target)
         meter = _Meter()
         outcome: Outcome = "failed"
+        # 是否有异常（含取消、提前关流）正在往上抛；正常走完才置假
+        in_flight = True
         try:
             await check_base_url(target.config.base_url, allow_private=self._allow_private,
                                  resolve=self._egress.resolve)
@@ -271,6 +271,7 @@ class OwnerModelGateway:
                 async for event in events:
                     yield event
             outcome = "ok" if meter.completed and not meter.errored else "failed"
+            in_flight = False
         except anyio.get_cancelled_exc_class():
             # 上层取消：先让供应商那边停下来，再把取消往上抛
             call.cancel.cancel()
@@ -286,7 +287,7 @@ class OwnerModelGateway:
             raise await self._translate(scope, exc, target) from exc
         finally:
             await self._settle(scope, api_request, call, target, meter, outcome, decision_id,
-                               sink)
+                               sink, in_flight=in_flight)
 
     async def _admit(self, scope: Scope, api_request: taifeng.ApiRequest, call: _Call,
                      target: _Target | None) -> tuple[_Target, str]:
@@ -353,8 +354,12 @@ class OwnerModelGateway:
 
     async def _settle(self, scope: Scope, api_request: taifeng.ApiRequest, call: _Call,
                       target: _Target, meter: _Meter, outcome: Outcome, decision_id: str,
-                      sink: list[CallRecord] | None) -> None:
-        """第 8 步：连过供应商就记账，然后闸门留痕；屏蔽取消，保证取消时也记得下。"""
+                      sink: list[CallRecord] | None, *, in_flight: bool) -> None:
+        """第 8 步：连过供应商就记账，然后闸门留痕；屏蔽取消，保证取消时也记得下。
+
+        ``in_flight`` 为真（调用本身已在出错或被取消）时，记账失败只记错误日志，让原来的异常
+        继续往上抛，不被记账异常顶替；正常结束时记账失败照常抛出。
+        """
         with anyio.CancelScope(shield=True):
             try:
                 if meter.started:
@@ -362,6 +367,11 @@ class OwnerModelGateway:
                     await self._ledger.record_call(scope, record)
                     if sink is not None:
                         sink.append(record)
+            except Exception as exc:
+                if not in_flight:
+                    raise
+                logger.error("用量记账失败（调用本身已失败或取消）：owner=%s error=%s",
+                             scope.owner_id, type(exc).__name__)
             finally:
                 await self._gate.record(scope, decision_id,
                                         outcome="done" if outcome == "ok" else "failed",
