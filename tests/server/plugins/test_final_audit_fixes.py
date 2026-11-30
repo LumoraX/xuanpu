@@ -4,7 +4,7 @@
 1. 管家晨报 / 长期追踪投递经 PluginHost 事件总线（briefing.delivered）自动触发飞书/企微 IM 外推卡片；
 2. ImOutreachChannelPlugin HMAC 签名密钥按租户存在保管库，换插件实例后在途卡片仍可验签，旧密钥文件被删；
 3. BrowserSandboxBackendPlugin 在线管理员策略接口（PUT /policy）权限校验与跨重启持久化；
-4. ArtisanForgeService 全生命周期（create -> control -> gates -> review -> publish）实时镜像 ControlPlane；
+4. ArtisanForgeService 全生命周期（create -> control -> gates -> review）实时镜像 ControlPlane，被拒的 publish 不改镜像；
 5. L0 守护进程 CLI（migration_linter / golden_evals / worktree_evolve）可直接以 python -m 独立执行；
 6. 管家工具说明与 SKILL.md 准确覆盖全栈 ui/ 插件造匠与 doc-analyst 能力。
 """
@@ -15,12 +15,14 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
+import pytest
 
 from server.api.app import create_app
 from server.api.auth import caller
+from server.kernel.errors import PermissionDeniedError
 from server.kernel.owner.identity.models import UserRecord
 from server.kernel.owner.tenancy import Principal
 from server.kernel.plugins.builtin.browser_plugin import BrowserPolicy, BrowserSandboxBackendPlugin
@@ -28,6 +30,9 @@ from server.kernel.plugins.builtin.channel_plugins import (
     SIGNING_SECRET_NAME,
     ImOutreachChannelPlugin,
 )
+
+if TYPE_CHECKING:
+    from server.contexts.evolution.forge.models import ForgeDraftRecord
 
 
 class _RecordingTransport:
@@ -183,9 +188,13 @@ async def test_browser_policy_admin_update_and_restart_persistence(world: Any) -
 
 
 async def test_forge_mirrors_every_status_transition_to_controlplane(world: Any) -> None:
-    """验证 ArtisanForgeService 每次门禁、审核与发布均实时同步镜像到 ControlPlane，不再残留 editing。"""
+    """验证 ArtisanForgeService 每次门禁与审核的状态变化都实时镜像到 ControlPlane；被拒的发布不改镜像。"""
     platform = world.platform
     admin = Principal(role="tenant_admin", tenant_id="acme", user_id="usr_forge_sync", key_id=None)
+
+    async def mirrored() -> ForgeDraftRecord:
+        rows = {d.draft_id: d for d in await platform.forge.list_persisted_drafts(admin)}
+        return rows[draft.draft_id]
 
     draft = await platform.forge.create_draft(
         admin, package_name="sync-bot", description="镜像一致性验证匠人",
@@ -195,19 +204,31 @@ async def test_forge_mirrors_every_status_transition_to_controlplane(world: Any)
         {"name": "smoke", "entry": "main", "input": "你好", "contains": ["已收到"]},
     )
     l1 = await platform.forge.run_l1_validate(admin, draft.draft_id)
+    assert l1.passed
+    after_l1 = await mirrored()
+    assert after_l1.status == "validated" and after_l1.l1_report is not None
+
+    # L2 第一版一律不过（草稿不在主机上跑），状态回到 editing 并镜像出去
     l2 = await platform.forge.run_l2_unit_tests(admin, draft.draft_id)
+    assert not l2.passed
+    after_l2 = await mirrored()
+    assert after_l2.status == "editing" and after_l2.l2_report == l2
+
     l3 = await platform.forge.run_l3_eval_check(admin, draft.draft_id)
-    assert l1.passed and l2.passed and l3.passed
+    assert l3.passed
+    assert (await mirrored()).l3_report == l3
 
-    await platform.forge.review_draft(admin, draft.draft_id, summary="通过", approved=True)
-    mirrored_reviewed = {d.draft_id: d for d in await platform.forge.list_persisted_drafts(admin)}
-    assert mirrored_reviewed[draft.draft_id].status == "reviewed"
-    assert mirrored_reviewed[draft.draft_id].l1_report is not None
+    # 门禁没全过只能驳回；驳回结论同样镜像
+    await platform.forge.review_draft(admin, draft.draft_id, summary="L2 未过，驳回", approved=False)
+    after_review = await mirrored()
+    assert after_review.status == "editing"
+    assert after_review.review is not None and after_review.review.approved is False
 
-    await platform.forge.publish_draft(admin, draft.draft_id, activate=True)
-    mirrored_pub = {d.draft_id: d for d in await platform.forge.list_persisted_drafts(admin)}
-    assert mirrored_pub[draft.draft_id].status == "published"
-    assert mirrored_pub[draft.draft_id].published_version == "0.1.0"
+    # 发布一律拒绝，镜像不出现 published
+    with pytest.raises(PermissionDeniedError, match="造匠发布要经进化流水线"):
+        await platform.forge.publish_draft(admin, draft.draft_id, activate=True)
+    after_publish = await mirrored()
+    assert after_publish.status == "editing" and after_publish.published_version is None
 
 
 def test_l0_supervisor_cli_entrypoints_work_standalone(tmp_path: Path) -> None:

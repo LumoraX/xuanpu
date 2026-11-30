@@ -1,4 +1,7 @@
-"""能力市场接口：浏览匠人市场与通用技能市场、按依赖拓扑一键安装到租户。"""
+"""能力市场接口：浏览匠人市场与通用技能市场、按依赖拓扑一键安装到租户。
+
+第一版默认不挂载（``v1.baseline.marketplace_enabled=false`` 时全部 404，设计稿第 4 节）。
+"""
 
 from __future__ import annotations
 
@@ -24,8 +27,10 @@ class InstallMarketplaceBody(BaseModel):
 
 
 def marketplace_router(platform: Platform) -> APIRouter:
-    """挂载能力市场路由（匠人市场 + 通用技能市场）。"""
+    """挂载能力市场路由（匠人市场 + 通用技能市场）；市场开关关着时返回不带路由的空路由器。"""
     router = APIRouter()
+    if not platform.baseline.marketplace_enabled:
+        return router
 
     @router.get("/v1/marketplace/items")
     async def list_marketplace_items(

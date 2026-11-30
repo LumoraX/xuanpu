@@ -1,11 +1,19 @@
-"""管家造匠工作坊服务（Artisan Forge）：沙盒编写 → L1/L2/L3 门禁 → 管家审核 → 发版与回退（ADR 0025）。"""
+"""管家造匠工作坊服务（Artisan Forge）：草稿编写 → L1/L2/L3 门禁 → 审核 → 回退（ADR 0025）。
+
+第一版的底线（L14，设计稿 5.1–5.3）：
+
+- 建草稿、改草稿、跑门禁、看 diff、审核都只给租户管理员；
+- L2 一律不通过：草稿代码绝不在主机上执行，在沙盒里跑测试是第 4 波的事；
+- L3 只检查评测声明，不是行为评测；审核不能批准自己写的草稿；
+- 发布一律拒绝：造出来的包只能经进化流水线生效；
+- 回退先查权限与目标状态再写账本，激活失败时把账本恢复到写之前。
+"""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import shutil
-import sys
 import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
@@ -34,16 +42,19 @@ from server.contexts.evolution.forge.models import (
     GateCheckReport,
     ReleaseNode,
 )
-from server.kernel.errors import ConflictError, InvalidRequestError, NotFoundError
+from server.kernel.errors import (
+    ConflictError,
+    InvalidRequestError,
+    NotFoundError,
+    PermissionDeniedError,
+)
 from server.kernel.ids import new_id
 from server.kernel.owner.tenancy import tenant_directory
 from spec import (
     MANIFEST_FILENAME,
     PackageManifest,
-    archive_digest,
     dump_manifest,
     load_manifest,
-    pack_package,
     parse_manifest,
     validate_package,
 )
@@ -127,10 +138,10 @@ class ArtisanForgeService:
         return rec
 
     def _require_draft(self, who: Principal, draft_id: str) -> tuple[ForgeDraftRecord, Path]:
-        """校验租户与创建者归属，返回草稿记录与目录（内存未命中时自动从磁盘恢复）。"""
-        tenant = who.require_tenant()
+        """只给租户管理员：返回本租户的草稿记录与目录（内存未命中时自动从磁盘恢复）。"""
+        tenant = who.require_tenant_admin()
         rec = self._drafts.get((tenant, draft_id)) or self._load_persisted(tenant, draft_id)
-        if rec is None or (who.role != "tenant_admin" and rec.user_id != who.user_id):
+        if rec is None:
             raise NotFoundError("造匠草稿不存在")
         return rec, self._draft_dir(tenant, draft_id)
 
@@ -157,8 +168,8 @@ class ArtisanForgeService:
         entry: str = "main",
         display_name: str | None = None,
     ) -> ForgeDraftRecord:
-        """从最小规范骨架初始化一个全新的隔离造匠草稿（记录 built_by 血缘）。"""
-        tenant = who.require_tenant()
+        """从最小规范骨架初始化一个全新的隔离造匠草稿（记录 built_by 血缘；只给租户管理员）。"""
+        tenant = who.require_tenant_admin()
         user_id = who.user_id or who.actor
         draft_id = new_id("frg")
         draft_dir = self._draft_dir(tenant, draft_id)
@@ -213,8 +224,8 @@ class ArtisanForgeService:
     async def checkout_draft(
         self, who: Principal, *, package_name: str, version: str | None = None,
     ) -> ForgeDraftRecord:
-        """从已发布的不可变版本检出到隔离草稿目录做安全迭代，绝不修改线上缓存目录。"""
-        tenant = who.require_tenant()
+        """从已发布的不可变版本检出到隔离草稿目录做安全迭代，绝不修改线上缓存目录（只给租户管理员）。"""
+        tenant = who.require_tenant_admin()
         user_id = who.user_id or who.actor
         resolved = await self._platform.packages.resolve(tenant, package_name, version)
         draft_id = new_id("frg")
@@ -392,55 +403,44 @@ class ArtisanForgeService:
         }))
         return gate
 
+    async def run_gates(self, who: Principal, draft_id: str) -> dict[str, Any]:
+        """依次跑 L1、L2、L3，前一级不过就停：没跑的那一级在结果里是 ``None``。"""
+        l1 = await self.run_l1_validate(who, draft_id)
+        l2 = await self.run_l2_unit_tests(who, draft_id) if l1.passed else None
+        l3 = await self.run_l3_eval_check(who, draft_id) if l2 is not None and l2.passed else None
+        return {
+            "passed": l3 is not None and l3.passed,
+            "l1": l1.model_dump(mode="json"),
+            "l2": None if l2 is None else l2.model_dump(mode="json"),
+            "l3": None if l3 is None else l3.model_dump(mode="json"),
+        }
+
     async def run_l2_unit_tests(self, who: Principal, draft_id: str) -> GateCheckReport:
-        """L2 门禁：在独立子进程中运行草稿 ``tests/`` 下的单元测试脚本（限时强杀）。"""
+        """L2 门禁：第一版一律不通过，草稿代码绝不在主机上执行。
+
+        在沙盒里构建与跑测试要接沙盒的文件协议与断网策略，是第 4 波 M2 的事（设计稿 5.1）；
+        在那之前，没有测试的草稿与有测试的草稿都不通过，只是理由不同。
+        """
         rec, draft_dir = self._require_draft(who, draft_id)
         tests_dir = draft_dir / "tests"
-        test_files = sorted(tests_dir.glob("test_*.py")) if tests_dir.is_dir() else []
-        if not test_files:
-            gate = GateCheckReport(
-                level="L2", passed=True,
-                summary="草稿未声明额外脚本单测，L2 默认通过", checked_at=self._at(),
-            )
-            await self._save_and_mirror(who, rec.model_copy(update={"l2_report": gate, "updated_at": self._at()}))
-            return gate
 
-        errors: list[str] = []
-        for test_file in test_files:
-            proc = await asyncio.create_subprocess_exec(
-                sys.executable, str(test_file),
-                cwd=str(draft_dir),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            try:
-                _out, err = await asyncio.wait_for(proc.communicate(), timeout=15.0)
-            except TimeoutError:
-                proc.kill()
-                await proc.wait()
-                errors.append(f"{test_file.name} 运行超时（>15s）")
-                continue
-            if proc.returncode != 0:
-                msg = err.decode("utf-8", errors="replace").strip()[-500:]
-                errors.append(f"{test_file.name} 失败（exit={proc.returncode}）：{msg}")
+        def _has_tests() -> bool:
+            return tests_dir.is_dir() and any(tests_dir.glob("test_*.py"))
 
-        passed = not errors
-        gate = GateCheckReport(
-            level="L2",
-            passed=passed,
-            summary=f"L2 沙盒单测通过（{len(test_files)} 个测试文件）" if passed else f"L2 单测失败（{len(errors)} 项）",
-            errors=tuple(errors),
-            checked_at=self._at(),
+        summary = (
+            "L2 要在沙盒里跑，尚未接入" if await asyncio.to_thread(_has_tests)
+            else "草稿没有测试，L2 不通过"
         )
+        gate = GateCheckReport(level="L2", passed=False, summary=summary, checked_at=self._at())
         await self._save_and_mirror(who, rec.model_copy(update={
             "l2_report": gate,
-            "status": "tested" if passed else "editing",
+            "status": "editing",
             "updated_at": self._at(),
         }))
         return gate
 
     async def run_l3_eval_check(self, who: Principal, draft_id: str) -> GateCheckReport:
-        """L3 门禁：强制至少 1 条有效评测用例、验证内核可真实装载全部 Skill 且目标入口有效。"""
+        """L3 门禁：只检查评测声明（至少 1 条、入口有效）与内核能装载全部 Skill，不是行为评测。"""
         rec, draft_dir = self._require_draft(who, draft_id)
         manifest = await asyncio.to_thread(load_manifest, draft_dir / MANIFEST_FILENAME)
         errors: list[str] = []
@@ -464,8 +464,8 @@ class ArtisanForgeService:
             level="L3",
             passed=passed,
             summary=(
-                f"L3 评测契约与内核装载校验通过（{len(manifest.spec.evals)} 条用例）"
-                if passed else "L3 评测与装载门禁未通过"
+                f"L3 只检查评测声明（{len(manifest.spec.evals)} 条用例），不是行为评测"
+                if passed else "L3 评测声明检查未通过（只检查声明，不是行为评测）"
             ),
             errors=tuple(errors),
             checked_at=self._at(),
@@ -476,8 +476,10 @@ class ArtisanForgeService:
     async def review_draft(
         self, who: Principal, draft_id: str, *, summary: str, approved: bool,
     ) -> ForgeDraftRecord:
-        """管家审核：必须先通过 L1/L2/L3 才允许批准，自动记录变更文件清单与权限变化。"""
+        """管家审核：作者本人不能批准；必须先通过 L1/L2/L3 才允许批准，自动记录变更文件清单与权限变化。"""
         rec, draft_dir = self._require_draft(who, draft_id)
+        if approved and (who.user_id or who.actor) == rec.user_id:
+            raise PermissionDeniedError("审核不能批准自己写的草稿")
         l1_ok = bool(rec.l1_report and rec.l1_report.passed)
         l2_ok = bool(rec.l2_report and rec.l2_report.passed)
         l3_ok = bool(rec.l3_report and rec.l3_report.passed)
@@ -510,32 +512,14 @@ class ArtisanForgeService:
     async def publish_draft(
         self, who: Principal, draft_id: str, *, activate: bool = True,
     ) -> tuple[ForgeDraftRecord, ReleaseNode]:
-        """打包不可变归档并发布为新版本，同时登记 L1 不可变发布节点（带 built_by 血缘）。"""
-        rec, draft_dir = self._require_draft(who, draft_id)
-        if rec.review is None or not rec.review.approved:
-            raise ConflictError("草稿尚未通过管家审核，禁止发布")
-        tenant = who.require_tenant()
-        archive = await asyncio.to_thread(pack_package, draft_dir)
-        digest = archive_digest(archive)
-        manifest = await asyncio.to_thread(load_manifest, draft_dir / MANIFEST_FILENAME)
-        pkg_record = await self._platform.packages.publish(who, archive, activate=activate)
-        release = await self._releases.promote(
-            tenant,
-            layer="artisan",
-            target_name=pkg_record.name,
-            version=pkg_record.version,
-            artifact_digest=digest,
-            actor=who.user_id or who.actor,
-            built_by=rec.built_by,
-            evidence_ref=f"forge:{draft_id}",
-        )
-        updated = await self._save_and_mirror(who, rec.model_copy(update={
-            "status": "published",
-            "published_version": manifest.metadata.version,
-            "published_digest": digest,
-            "updated_at": self._at(),
-        }))
-        return updated, release
+        """造匠发布一律拒绝：造出来的包只能经进化流水线按评测发布（第 4 波 E1，设计稿 5.2）。
+
+        签名保留，调用方（HTTP 与管家工具）拿到的是明确的 403，而不是「接口不存在」。
+
+        Raises:
+            PermissionDeniedError: 总是抛出。
+        """
+        raise PermissionDeniedError("造匠发布要经进化流水线")
 
     async def rollback_artisan(
         self,
@@ -545,8 +529,15 @@ class ArtisanForgeService:
         to_release_id: str,
         mode: Literal["retired", "revoked"] = "retired",
     ) -> ReleaseNode:
-        """L1 匠人安全回退：先做制品活性快检，再追加新发布节点并切换 PackageRegistry 生效指针。"""
-        tenant = who.require_tenant()
+        """L1 匠人安全回退：查权限 → 查目标（存在、不是吊销）→ 活性快检 → 写账本 → 激活。
+
+        激活失败时把账本恢复到写之前（新节点吊销、原生效节点复原），再原样上抛。
+
+        Raises:
+            PermissionDeniedError: 调用者不是租户管理员（账本不动）。
+            ConflictError: 目标已被吊销、与层或名字不符、或制品已失效（账本不动）。
+        """
+        tenant = who.require_tenant_admin()
 
         async def _check_alive(target: ReleaseNode) -> bool:
             try:
@@ -564,5 +555,10 @@ class ArtisanForgeService:
             prior_state=mode,
             liveness_check=_check_alive,
         )
-        await self._platform.packages.activate(who, package_name, node.version)
+        try:
+            await self._platform.packages.activate(who, package_name, node.version)
+        except Exception:
+            # 账本已写、激活没成：恢复生效指针，不留指向未激活版本的 active
+            await self._releases.restore_after_failed_rollback(tenant, node)
+            raise
         return node

@@ -1,4 +1,8 @@
-"""管家造匠（Artisan Forge）与三层不可变发布节点 HTTP 路由（ADR 0025）。"""
+"""管家造匠（Artisan Forge）与三层不可变发布节点 HTTP 路由（ADR 0025）。
+
+第一版默认不挂载（``v1.baseline.forge_enabled=false`` 时全部 404）；打开时草稿与发布节点都只给
+租户管理员，``publish`` 一律 403（设计稿 5.1–5.3）。
+"""
 
 from __future__ import annotations
 
@@ -64,8 +68,10 @@ class RollbackBody(BaseModel):
 
 
 def forge_router(platform: Platform) -> APIRouter:
-    """挂载造匠工作坊与三层发布节点管理接口。"""
+    """挂载造匠工作坊与三层发布节点管理接口；造匠开关关着时返回不带路由的空路由器。"""
     router = APIRouter()
+    if not platform.baseline.forge_enabled:
+        return router
 
     @router.post("/v1/forge/drafts")
     async def create_draft(body: CreateDraftBody, who: Caller) -> dict[str, Any]:
@@ -110,16 +116,8 @@ def forge_router(platform: Platform) -> APIRouter:
 
     @router.post("/v1/forge/drafts/{draft_id}/gates")
     async def run_gates(draft_id: str, who: Caller) -> dict[str, Any]:
-        """依次执行 L1 静态校验、L2 沙盒单测与 L3 评测契约核验。"""
-        l1 = await platform.forge.run_l1_validate(who, draft_id)
-        l2 = await platform.forge.run_l2_unit_tests(who, draft_id)
-        l3 = await platform.forge.run_l3_eval_check(who, draft_id)
-        return {
-            "passed": l1.passed and l2.passed and l3.passed,
-            "l1": l1.model_dump(mode="json"),
-            "l2": l2.model_dump(mode="json"),
-            "l3": l3.model_dump(mode="json"),
-        }
+        """依次执行 L1 静态校验、L2、L3 评测声明检查；前一级不过就停，没跑的为 null。"""
+        return await platform.forge.run_gates(who, draft_id)
 
     @router.post("/v1/forge/drafts/{draft_id}/review")
     async def review_draft(
@@ -133,7 +131,7 @@ def forge_router(platform: Platform) -> APIRouter:
 
     @router.post("/v1/forge/drafts/{draft_id}/publish")
     async def publish_draft(draft_id: str, who: Caller) -> dict[str, Any]:
-        """冻结不可变归档、发布版本并生成 L1 不可变发布节点。"""
+        """造匠发布一律 403「造匠发布要经进化流水线」（服务层拒绝）。"""
         rec, release = await platform.forge.publish_draft(who, draft_id)
         return {"draft": rec.model_dump(mode="json"), "release": release.model_dump(mode="json")}
 
@@ -141,8 +139,8 @@ def forge_router(platform: Platform) -> APIRouter:
     async def list_releases(
         layer: ReleaseLayer, target_name: str, who: Caller,
     ) -> dict[str, Any]:
-        """查询指定层与目标的追加式不可变发布历史。"""
-        tenant = who.require_tenant()
+        """查询指定层与目标的追加式不可变发布历史（只给租户管理员）。"""
+        tenant = who.require_tenant_admin()
         items = await platform.releases.history(tenant, layer, target_name)
         return {"layer": layer, "target_name": target_name, "items": [i.model_dump(mode="json") for i in items]}
 
@@ -150,7 +148,7 @@ def forge_router(platform: Platform) -> APIRouter:
     async def rollback_artisan(
         package_name: str, body: RollbackBody, who: Caller,
     ) -> dict[str, Any]:
-        """将 L1 匠人安全回退到历史不可变发布节点。"""
+        """将 L1 匠人安全回退到历史不可变发布节点（只给租户管理员，服务层先查权限再写账本）。"""
         node = await platform.forge.rollback_artisan(
             who, package_name, to_release_id=body.to_release_id, mode=body.mode
         )
@@ -160,8 +158,8 @@ def forge_router(platform: Platform) -> APIRouter:
     async def disable_release(
         layer: ReleaseLayer, target_name: str, who: Caller, revoke: bool = True,
     ) -> dict[str, Any]:
-        """禁用或紧急熔断当前生效发布节点。"""
-        tenant = who.require_tenant()
+        """禁用或紧急熔断当前生效发布节点（只给租户管理员）。"""
+        tenant = who.require_tenant_admin()
         node = await platform.releases.disable(tenant, layer=layer, target_name=target_name, revoke=revoke)
         return node.model_dump(mode="json")
 
