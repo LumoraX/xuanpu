@@ -63,7 +63,7 @@
 - 第 0 波：[W0a 绿基线](superpowers/specs/2026-11-30-w0-green-baseline.md)（[计划](superpowers/plans/2026-11-30-w0-green-baseline.md)）· [W0b 契约与并行底座](superpowers/specs/2026-11-30-w0-contracts.md)（[计划](superpowers/plans/2026-11-30-w0-contracts.md)）
 - 第一版各线（实施计划在各线开工时写，写好后链接在这里）：
   - [L1 主人与账号](superpowers/specs/2026-11-30-v1-l01-owner.md)
-  - [L2 单人存储与部署](superpowers/specs/2026-11-30-v1-l02-selfhost-deploy.md)
+  - [L2 单人存储与部署](superpowers/specs/2026-11-30-v1-l02-selfhost-deploy.md)（[计划](superpowers/plans/2026-11-30-v1-l02-selfhost-deploy.md)）
   - [L3 事件骨干与委托](superpowers/specs/2026-11-30-v1-l03-events-commission.md)
   - [L4 事务](superpowers/specs/2026-11-30-v1-l04-agenda.md)
   - [L5 连接](superpowers/specs/2026-11-30-v1-l05-connections.md)
