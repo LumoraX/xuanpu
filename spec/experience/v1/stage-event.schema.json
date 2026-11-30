@@ -3,6 +3,7 @@
   "$id": "https://xuanpu.dev/spec/experience/v1/stage-event.schema.json",
   "title": "xuanpu stage event v1",
   "description": "舞台上的一条事件。舞台不编造：event_ref 必填，指向一条真实事件。",
+  "$comment": "format（date-time）只有在校验时启用 format checker 才生效，使用方必须启用。",
   "type": "object",
   "additionalProperties": false,
   "required": ["actor", "action", "commission_id", "at", "event_ref", "waiting_for_owner"],

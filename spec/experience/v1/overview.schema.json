@@ -3,6 +3,7 @@
   "$id": "https://xuanpu.dev/spec/experience/v1/overview.schema.json",
   "title": "xuanpu overview v1",
   "description": "概览板：今天、等我定、进行中、通知四块；某块这次没取到时列在 unavailable，不当作空。",
+  "$comment": "format（date-time）只有在校验时启用 format checker 才生效，使用方必须启用。",
   "type": "object",
   "additionalProperties": false,
   "required": ["today", "waiting", "in_progress", "notifications"],

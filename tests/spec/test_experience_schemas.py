@@ -22,7 +22,10 @@ NAMES = {
 def _validator(name: str) -> jsonschema.Draft202012Validator:
     """读出一份 schema 并建校验器。"""
     path = files("spec") / "experience" / "v1" / f"{name}.schema.json"
-    return jsonschema.Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
+    return jsonschema.Draft202012Validator(
+        json.loads(path.read_text(encoding="utf-8")),
+        format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER,
+    )
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -31,15 +34,44 @@ def test_schema_itself_valid(name: str) -> None:
     jsonschema.Draft202012Validator.check_schema(_validator(name).schema)
 
 
-@pytest.mark.parametrize("name", NAMES)
-def test_samples(name: str) -> None:
-    """合法样本通过，非法样本不通过。"""
-    valid, invalid = NAMES[name]
-    v = _validator(name)
-    for sample in valid:
-        v.validate(sample)
-    for sample in invalid:
-        assert not v.is_valid(sample)
+_VALID = [pytest.param(n, x, id=f"{n}-valid-{i}") for n, (vs, _) in NAMES.items()
+          for i, x in enumerate(vs)]
+_INVALID = [pytest.param(n, x, id=f"{n}-invalid-{i}") for n, (_, vs) in NAMES.items()
+            for i, x in enumerate(vs)]
+
+
+@pytest.mark.parametrize(("name", "sample"), _VALID)
+def test_valid_sample(name: str, sample: dict[str, Any]) -> None:
+    """合法样本通过。"""
+    _validator(name).validate(sample)
+
+
+@pytest.mark.parametrize(("name", "sample"), _INVALID)
+def test_invalid_sample(name: str, sample: dict[str, Any]) -> None:
+    """非法样本不通过。"""
+    assert not _validator(name).is_valid(sample)
+
+
+def test_format_checker_enforced() -> None:
+    """format checker 真在生效：畸形时间必须被拒（缺 rfc3339-validator 时会静默放过）。"""
+    ev = copy.deepcopy(s.STAGE_EVENT_VALID[0])
+    ev["at"] = "yesterday"
+    assert not _validator("stage-event").is_valid(ev)
+
+
+@pytest.mark.parametrize("card", s.INVALID_CARDS)
+def test_invalid_cards_rejected(card: dict[str, Any]) -> None:
+    """卡片按 kind 严格判别：串字段、未知种类、缺 kind 都不通过。"""
+    m = copy.deepcopy(s.CONVERSATION_MESSAGE_VALID[0])
+    m["cards"] = [card]
+    assert not _validator("conversation-message").is_valid(m)
+
+
+def test_concern_options_not_empty() -> None:
+    """concern 卡片至少一个选项。"""
+    m = copy.deepcopy(s.CONVERSATION_MESSAGE_VALID[0])
+    m["cards"] = [{"kind": "concern", "summary": "x", "options": []}]
+    assert not _validator("conversation-message").is_valid(m)
 
 
 def test_stage_event_requires_event_ref() -> None:

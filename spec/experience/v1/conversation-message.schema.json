@@ -3,6 +3,7 @@
   "$id": "https://xuanpu.dev/spec/experience/v1/conversation-message.schema.json",
   "title": "xuanpu conversation message v1",
   "description": "一场对话里的一条消息，带附件、关联委托与卡片。",
+  "$comment": "format（date-time）只有在校验时启用 format checker 才生效，使用方必须启用。",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "role", "text", "at", "attachments", "commission_ids", "cards"],
@@ -54,7 +55,7 @@
           "properties": {
             "kind": {"const": "concern"},
             "summary": {"type": "string"},
-            "options": {"type": "array", "items": {"type": "string"}}
+            "options": {"type": "array", "minItems": 1, "items": {"type": "string"}}
           }
         },
         {

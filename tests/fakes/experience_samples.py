@@ -19,6 +19,9 @@ STAGE_EVENT_INVALID: list[dict[str, Any]] = [
     # actor.kind 不在枚举里
     {"actor": {"kind": "alien", "id": "b"}, "action": "x", "commission_id": None,
      "at": "2026-11-30T09:00:00Z", "event_ref": "e", "waiting_for_owner": False},
+    # at 不是合法的 date-time
+    {"actor": {"kind": "butler", "id": "b"}, "action": "x", "commission_id": None,
+     "at": "yesterday", "event_ref": "e", "waiting_for_owner": False},
 ]
 
 _ITEM = {"id": "i-1", "kind": "todo", "title": "买牛奶", "ref": "todo:1"}
@@ -31,6 +34,9 @@ OVERVIEW_INVALID: list[dict[str, Any]] = [
     {"today": [], "waiting": [], "in_progress": []},
     {"today": [], "waiting": [], "in_progress": [], "notifications": [],
      "unavailable": ["weather"]},
+    # due_at 不是合法的 date-time
+    {"today": [{**_ITEM, "due_at": "tomorrow"}], "waiting": [], "in_progress": [],
+     "notifications": []},
 ]
 
 CONVERSATION_MESSAGE_VALID: list[dict[str, Any]] = [
@@ -55,4 +61,15 @@ CONVERSATION_MESSAGE_INVALID: list[dict[str, Any]] = [
     {"id": "m-4", "role": "butler", "text": "x", "at": "2026-11-30T09:00:00Z",
      "attachments": [], "commission_ids": [],
      "cards": [{"kind": "decision", "summary": "缺 decision_id"}]},
+    # at 不是合法的 date-time
+    {"id": "m-5", "role": "owner", "text": "x", "at": "yesterday",
+     "attachments": [], "commission_ids": [], "cards": []},
+]
+
+# 卡片判别：每一条都应被拒
+INVALID_CARDS: list[dict[str, Any]] = [
+    {"kind": "decision", "decision_id": "d-1", "summary": "s", "artifact_ids": ["a"]},
+    {"kind": "result", "title": "t", "artifact_ids": [], "decision_id": "d-1"},
+    {"kind": "poll", "summary": "未知种类"},
+    {"title": "t", "artifact_ids": []},
 ]
