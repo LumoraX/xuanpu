@@ -71,3 +71,17 @@ class TestFakeSchedulerPostgres(_FakeSchedulerMixin, SchedulerContract):
         """删掉 schema 与角色。"""
         assert self.env is not None
         await close_env(self.env)
+
+
+def test_fake_scheduler_exposes_its_clock() -> None:
+    """``FakeScheduler.clock`` 是只读属性，交回构造时给的那个时钟。"""
+    from datetime import UTC, datetime
+
+    from server.kernel.storage.memory import MemoryStorage
+    from tests.fakes.scheduler import FakeClock, FakeScheduler
+
+    clock = FakeClock(datetime(2026, 12, 1, tzinfo=UTC))
+    scheduler = FakeScheduler(clock, MemoryStorage())
+    assert scheduler.clock is clock
+    with pytest.raises(AttributeError):
+        scheduler.clock = FakeClock(datetime(2026, 12, 2, tzinfo=UTC))  # type: ignore[misc]
