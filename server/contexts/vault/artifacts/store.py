@@ -99,6 +99,12 @@ class MemoryTraceArtifactStore:
         self._lock = asyncio.Lock()
         self._records: dict[tuple[str, str], TraceArtifactRecord] = {}
 
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
+        async with self._lock:
+            for key1 in [k for k in self._records if k[0] == tenant_id]:
+                del self._records[key1]
+
     async def put(self, record: TraceArtifactRecord) -> TraceArtifactRecord:
         """写入一条产物索引。"""
         async with self._lock:

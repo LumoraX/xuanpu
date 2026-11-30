@@ -21,6 +21,7 @@ from server.kernel.owner.identity.models import (
     require_page_size,
     require_status_change,
 )
+from server.kernel.owner.identity.tables import IDENTITY_TABLES
 from server.kernel.storage.controlplane.schema import DEFAULT_NAMESPACE
 
 if TYPE_CHECKING:
@@ -37,16 +38,7 @@ if TYPE_CHECKING:
 
     Connection = asyncpg.Connection | PoolConnectionProxy
 
-_TABLES = (
-    "user",
-    "external_identity",
-    "identity_config",
-    "login_session",
-    "login_attempt",
-    "desktop_handoff",
-    "user_usage",
-    "identity_reconcile",
-)
+_TABLES = IDENTITY_TABLES
 _USER_FIELDS = (
     "tenant_id",
     "user_id",

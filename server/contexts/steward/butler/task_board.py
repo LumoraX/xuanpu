@@ -194,6 +194,14 @@ class MemoryTaskBoardStore:
         self._boards: dict[tuple[str, str], TaskBoardRecord] = {}
         self._by_trace: dict[tuple[str, str, str], str] = {}
 
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
+        async with self._lock:
+            for key1 in [k for k in self._boards if k[0] == tenant_id]:
+                del self._boards[key1]
+            for key2 in [k for k in self._by_trace if k[0] == tenant_id]:
+                del self._by_trace[key2]
+
     async def upsert(
         self, owner: TraceOwner, record: TaskBoardRecord, *, expected_version: int | None = None,
     ) -> TaskBoardRecord:

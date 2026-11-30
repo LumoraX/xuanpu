@@ -32,6 +32,7 @@ from server.kernel.owner.identity.models import (
     require_reconcile_window,
 )
 from server.kernel.owner.identity.postgres_users import PostgresUserTables, affected
+from server.kernel.owner.identity.tables import IDENTITY_ERASE_ORDER
 
 if TYPE_CHECKING:
     from server.kernel.owner.identity.models import ExternalIdentity, IdentityProvider
@@ -58,6 +59,20 @@ def _missing_tenant(tenant_id: str) -> NotFoundError:
 
 class PostgresIdentityStore(PostgresUserTables):
     """Postgres 里的身份存储。构造参数见 ``PostgresUserTables``。"""
+
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """先删凭据，再在一个事务里按外键顺序删身份表里这个租户的行。
+
+        控制面表里还有引用这些员工的行时抛 ``ConflictError``（先调控制面的 ``erase_tenant_data``）。
+        """
+        await self.credentials.erase_tenant(tenant_id)
+        try:
+            async with self._pool.acquire() as conn, conn.transaction():
+                for name in IDENTITY_ERASE_ORDER:
+                    await conn.execute(f"DELETE FROM {self._t[name]} WHERE tenant_id = $1",  # noqa: S608
+                                       tenant_id)
+        except asyncpg.ForeignKeyViolationError as exc:
+            raise ConflictError("控制面里还有引用这些员工的数据：先删控制面的租户数据") from exc
 
     # --- 租户身份配置 ---
 

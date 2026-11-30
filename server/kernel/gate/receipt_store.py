@@ -49,6 +49,12 @@ class MemoryReceiptStore:
         self._lock = asyncio.Lock()
         self._rows: dict[tuple[str, str, str], OperationReceipt] = {}
 
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
+        async with self._lock:
+            for key1 in [k for k in self._rows if k[0] == tenant_id]:
+                del self._rows[key1]
+
     async def claim(self, tenant: str, session: str, decisions: dict[str, Any], *, at: float) -> OperationReceipt:
         """相同请求标识永不因时间经过而自动重新执行。"""
         fingerprint = decision_fingerprint(decisions)

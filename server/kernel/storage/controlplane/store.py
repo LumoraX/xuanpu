@@ -174,10 +174,26 @@ class ControlPlaneStore(Protocol):
         """整体替换租户记录；不存在抛 ``NotFoundError``。"""
         ...
 
-    async def erase_tenant(self, tenant_id: str) -> None:
-        """删掉一个租户在控制面全部表里的行（含全部子存储）；租户不存在时什么都不做。
+    async def erase_tenant_data(self, tenant_id: str) -> None:
+        """删掉一个租户在控制面（本存储与 21 个子存储）里除租户行以外的全部数据。
 
-        注销时删影子租户用（规范第 7.5 节）。只删行；对象存储里的业务包归档等文件不在这里删。
+        只删控制面自己的数据：身份存储与凭据存储的数据由它们各自的 ``erase_tenant`` 删。
+        注销影子租户的顺序（Postgres 上控制面的表引用员工行、身份表又引用租户行，所以要分两步）：
+
+        1. ``ControlPlaneStore.erase_tenant_data``；
+        2. ``IdentityStore.erase_tenant``（先删它自己的 ``credentials``）；
+        3. ``ControlPlaneStore.erase_tenant``。
+
+        不删：对象存储里的文件（业务包归档等），以及 taifeng 按租户建的状态表（``t<hash>_*``）。
+        租户不存在时什么都不做；可以重跑。
+        """
+        ...
+
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """``erase_tenant_data`` 之后再删租户行。
+
+        身份存储或凭据存储里还有这个租户的数据时抛 ``ConflictError``（Postgres 是外键，内存版
+        由身份存储登记的查询判定），什么都不删。租户不存在时什么都不做。
         """
         ...
 

@@ -235,9 +235,13 @@ class PostgresControlPlane:
         if not changed:
             raise NotFoundError(f"租户 {tenant.tenant_id!r} 不存在")
 
+    async def erase_tenant_data(self, tenant_id: str) -> None:
+        """一个事务里删掉这个租户在控制面表里除租户行以外的行（不碰身份与凭据表）。"""
+        await erase_tenant_rows(self._pool, self._namespace, tenant_id, include_tenant_row=False)
+
     async def erase_tenant(self, tenant_id: str) -> None:
-        """一个事务里删掉这个租户在控制面全部表里的行；租户不存在时什么都不做。"""
-        await erase_tenant_rows(self._pool, self._namespace, tenant_id)
+        """一个事务里删掉这个租户在控制面表里的全部行；身份数据还在时抛 ``ConflictError``。"""
+        await erase_tenant_rows(self._pool, self._namespace, tenant_id, include_tenant_row=True)
 
     async def create_api_key(self, record: ApiKeyRecord) -> None:
         """登记一把 API key。"""

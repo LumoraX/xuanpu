@@ -213,6 +213,15 @@ class InMemoryReminderStore:
 
         return commit
 
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
+        for key1 in [k for k, value in self._reminders.items() if value.tenant_id == tenant_id]:
+            del self._reminders[key1]
+        for key2 in [k for k, value in self._notifications.items() if value.tenant_id == tenant_id]:
+            del self._notifications[key2]
+        for key3 in [k for k, value in self._deliveries.items() if value.tenant_id == tenant_id]:
+            del self._deliveries[key3]
+
     def bind_identity(self, user_active: Callable[[str, str], bool]) -> None:
         """绑定不让出执行权的身份查询。"""
         self._user_active = user_active

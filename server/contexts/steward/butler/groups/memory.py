@@ -21,6 +21,12 @@ class MemoryGroupStore:
         self._records: dict[tuple[str, str], GroupRecord] = {}
         self._lock = asyncio.Lock()
 
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
+        async with self._lock:
+            for key1 in [k for k in self._records if k[0] == tenant_id]:
+                del self._records[key1]
+
     async def create(self, owner: TraceOwner, record: GroupRecord) -> tuple[GroupRecord, bool]:
         """先查幂等再写入。"""
         check_owner(owner, record)

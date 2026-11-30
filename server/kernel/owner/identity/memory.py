@@ -45,8 +45,12 @@ class InMemoryIdentityStore:
     所有写操作在一把锁里完成；锁内没有让出点，所以读操作不需要加锁，判断与写入也天然原子
     （取出即删、租约认领、条件更新、保住最后一名管理员）。
 
-    租户是否存在以控制面为准（与 Postgres 实现的外键一致）：建记录前先向控制面查一次。租户只会
-    停用、不会删除，所以查完再进锁不会误判。
+    租户是否存在以控制面为准（与 Postgres 实现的外键一致）：建记录前先向控制面查一次。租户平时只会
+    停用；注销影子租户时才删除，顺序是控制面先删租户数据（``erase_tenant_data``）、再删本存储
+    （``erase_tenant``）、最后控制面删租户行，删除期间不会再给这个租户建记录。
+
+    与 Postgres 外键对应：本存储登记到内存控制面，控制面删租户行时若本存储里还有这个租户的数据，
+    同样抛 ``ConflictError``。
     """
 
     def __init__(self, control_plane: ControlPlaneStore) -> None:
@@ -69,11 +73,38 @@ class InMemoryIdentityStore:
         if not isinstance(reminders, InMemoryReminderStore):
             raise TypeError("内存身份存储要求内存提醒后端")
         self._reminders = reminders
+        from server.kernel.storage.controlplane.memory import InMemoryControlPlane
+
+        if isinstance(control_plane, InMemoryControlPlane):
+            control_plane.bind_tenant_holder(self._holds_tenant)
         reminders.bind_identity(
             lambda tenant, user: (
                 (tenant, user) in self._users and self._users[(tenant, user)].status == "active"
             )
         )
+
+    def _holds_tenant(self, tenant_id: str) -> bool:
+        """本存储（含凭据）里还有没有这个租户的数据（相当于 Postgres 里指向租户行的外键）。"""
+        keyed = (self._users, self._identities, self._configs, self._usage)
+        by_value = (self._logins, self._attempts, self._handoffs)
+        return (any(key[0] == tenant_id for table in keyed for key in table)
+                or any(v.tenant_id == tenant_id for table in by_value for v in table.values())
+                or tenant_id in self._reconcile or self.credentials.holds_tenant(tenant_id))
+
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """先删凭据，再删本存储里这个租户的全部数据。"""
+        await self.credentials.erase_tenant(tenant_id)
+        async with self._lock:
+            keyed: tuple[dict[Any, Any], ...] = (self._users, self._identities, self._configs,
+                                                 self._usage)
+            for table in keyed:
+                for key in [k for k in table if k[0] == tenant_id]:
+                    del table[key]
+            by_value: tuple[dict[str, Any], ...] = (self._logins, self._attempts, self._handoffs)
+            for table in by_value:
+                for key in [k for k, v in table.items() if v.tenant_id == tenant_id]:
+                    del table[key]
+            self._reconcile.pop(tenant_id, None)
 
     async def _user_exists(self, tenant_id: str, user_id: str) -> bool:
         """员工是否存在（供自有账号存储判断，相当于 Postgres 的外键）。"""

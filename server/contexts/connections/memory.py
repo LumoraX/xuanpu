@@ -23,6 +23,14 @@ class InMemoryConnectionStore:
         self._states: dict[str,ConnectionState] = {}
         self._locks: dict[str,asyncio.Lock] = {}
 
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
+        self._history[:] = [r for r in self._history if r.tenant_id != tenant_id]
+        for key1 in [k for k, value in self._attempts.items() if value['tenant_id'] == tenant_id]:
+            del self._attempts[key1]
+        self._states.pop(tenant_id, None)
+        self._locks.pop(tenant_id, None)
+
     @asynccontextmanager
     async def transaction(self,tenant: str) -> AsyncIterator[ConnectionState]:
         """所有回执、epoch和密文原子提交。"""

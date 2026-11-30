@@ -81,6 +81,12 @@ class MemoryContextStore:
         self._rows: dict[tuple[str, str, str], KnowledgeContext] = {}
         self._lock = asyncio.Lock()
 
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
+        async with self._lock:
+            for key1 in [k for k in self._rows if k[0] == tenant_id]:
+                del self._rows[key1]
+
     async def put(self, context: KnowledgeContext, *, expected_version: int | None) -> KnowledgeContext:
         """CAS 写入。"""
         key = (context.tenant_id, context.owner, context.id)

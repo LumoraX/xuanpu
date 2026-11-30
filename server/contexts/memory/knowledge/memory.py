@@ -104,6 +104,12 @@ class MemoryMemoryStore:
         self._rows: dict[tuple[str, str, str], WorkMemory] = {}
         self._lock = asyncio.Lock()
 
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
+        async with self._lock:
+            for key1 in [k for k in self._rows if k[0] == tenant_id]:
+                del self._rows[key1]
+
     async def put(self, memory: WorkMemory, *, expected_version: int | None) -> WorkMemory:
         """CAS 写入。"""
         key = (memory.tenant_id, memory.owner, memory.id)

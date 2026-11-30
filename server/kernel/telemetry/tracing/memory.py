@@ -48,6 +48,14 @@ class MemorySpanStore:
         self._traces: dict[str, _Entry] = {}
         self._lock = anyio.Lock()
 
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
+        async with self._lock:
+            doomed = [trace_id for trace_id, entry in self._traces.items()
+                      if entry.record.owner.tenant_id == tenant_id]
+            for trace_id in doomed:
+                del self._traces[trace_id]
+
     async def open_trace(
         self, owner: TraceOwner, *, trace_id: str, origin: TraceOrigin, title: str, at: datetime,
     ) -> TraceRecord:

@@ -102,6 +102,14 @@ class MemoryKnowledgeStore:
         self._chunks: dict[tuple[str, str], list[Chunk]] = {}
         self._lock = asyncio.Lock()
 
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
+        async with self._lock:
+            for key1 in [k for k in self._sources if k[0] == tenant_id]:
+                del self._sources[key1]
+            for key2 in [k for k in self._chunks if k[0] == tenant_id]:
+                del self._chunks[key2]
+
     async def add(self, source: KnowledgeSource, chunks: list[Chunk]) -> KnowledgeSource:
         """同一员工同一来源版本只登记一次（未删除时）。"""
         async with self._lock:

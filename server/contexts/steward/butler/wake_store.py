@@ -78,6 +78,14 @@ class MemoryWakeStore:
         self._pending: dict[tuple[str, str], PendingItem] = {}
         self._lock = asyncio.Lock()
 
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
+        async with self._lock:
+            for key1 in [k for k, value in self._events.items() if value.tenant_id == tenant_id]:
+                del self._events[key1]
+            for key2 in [k for k, value in self._pending.items() if value.tenant_id == tenant_id]:
+                del self._pending[key2]
+
     async def emit(self, event: ButlerEvent) -> tuple[ButlerEvent, bool]:
         """同键去重。"""
         async with self._lock:
