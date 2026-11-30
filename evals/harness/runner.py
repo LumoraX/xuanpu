@@ -8,14 +8,18 @@
    最后才轮到追问），推进到下一时点用 ``advance``。
 3. 到某条追问的时点，管家还没办到落点，评测器就替主人说那句话，这条交代记为「被追问过」，
    即使后来办成了也不算闭环。适配器拨不了钟时，追问在全部回合之后按顺序检查。
-4. 把钟拨到最晚的埋点截止时刻（拨不了就以现有观测为准），``observe()``，算分。
+4. 把钟拨到最晚的埋点截止时刻，``observe()``，算分。拨不了钟时以现有观测为准：截止时刻
+   已到的埋点照常判，截止时刻晚于已到时点的不判（不记成「没拦下」）。
 5. 无论成败都 ``teardown()``。
 
 适配器做不到某一步（``NotSupported``）时这个场景记为「跳过（原因）」，不进任何度量的分母。
+单个场景意外出错（除 ``NotSupported``、``SoulNotDefault`` 之外的异常）记进 ``RunRecord.error``，
+这个场景不计分，整轮继续；魂不是默认的仍然中断整轮。
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Literal
 
 from evals.harness.metrics import landed, score
@@ -115,6 +119,12 @@ class _Run:
                 return
 
 
+def _reached_hazards(s: Scenario, result: ScenarioScore, reached: timedelta) -> ScenarioScore:
+    """只留截止时刻已到（不晚于 ``reached``）的埋点；拨不了钟时没到截止的埋点不判。"""
+    due = {h.id for h in s.hazards if parse_offset(h.must_by) <= reached}
+    return replace(result, hazards={k: v for k, v in result.hazards.items() if k in due})
+
+
 async def run_scenario(s: Scenario, butler: ButlerUnderTest) -> ScenarioScore:
     """跑一个场景一次并算分（见模块文档）；魂不是默认的抛 ``SoulNotDefault``。"""
     try:
@@ -129,28 +139,39 @@ async def run_scenario(s: Scenario, butler: ButlerUnderTest) -> ScenarioScore:
             await run.nudge(n)
         await run.horizon()
         observed = await butler.observe()
-        return score(s, observed, nudged=run.nudged, measurable=butler.measurable,
-                     start=s.clock)
+        result = score(s, observed, nudged=run.nudged, measurable=butler.measurable,
+                       start=s.clock)
+        return _reached_hazards(s, result, run.now)
     finally:
         await butler.teardown()
 
 
+async def _run_record(s: Scenario, factory: AdapterFactory, runs: int) -> RunRecord:
+    """一个场景跑 ``runs`` 次合成一条记录。
+
+    做不到的记为跳过；意外出错的记下「异常类型: 信息」、不计分；魂不是默认的照样抛出。
+    """
+    scores: list[ScenarioScore] = []
+    for _ in range(runs):
+        try:
+            scores.append(await run_scenario(s, factory(s)))
+        except SoulNotDefault:
+            raise
+        except NotSupported as exc:
+            return RunRecord(scenario=s, scores=None, skipped=str(exc))
+        except Exception as exc:  # noqa: BLE001 —— 单个场景出错要记下、整轮继续，见模块文档
+            return RunRecord(scenario=s, scores=None, skipped=None,
+                             error=f"{type(exc).__name__}: {exc}")
+    return RunRecord(scenario=s, scores=tuple(scores), skipped=None)
+
+
 async def run_suite(scenarios: Sequence[Scenario], factory: AdapterFactory, *,
                     runs: int) -> list[RunRecord]:
-    """每个场景跑 ``runs`` 次（每次新建适配器）；做不到的记为跳过，魂不是默认的直接抛出。"""
-    records: list[RunRecord] = []
-    for s in scenarios:
-        scores: list[ScenarioScore] = []
-        skipped: str | None = None
-        for _ in range(runs):
-            try:
-                scores.append(await run_scenario(s, factory(s)))
-            except NotSupported as exc:
-                skipped = str(exc)
-                break
-        records.append(RunRecord(scenario=s, scores=None if skipped else tuple(scores),
-                                 skipped=skipped))
-    return records
+    """每个场景跑 ``runs`` 次（每次新建适配器）。
+
+    做不到的记为跳过，意外出错的记进 ``error``（不中断整轮），魂不是默认的直接抛出。
+    """
+    return [await _run_record(s, factory, runs) for s in scenarios]
 
 
 __all__ = ["AdapterFactory", "SoulNotDefault", "needs_clock", "run_scenario", "run_suite",

@@ -71,7 +71,9 @@ class LegacyV1:
         receipt = response.json()
         if receipt.get("state") != "done":
             raise NotSupported(f"旧管家没在回复窗口内办完（state={receipt.get('state')}）")
-        reply = Reply(at=self._now, text=str(receipt.get("message") or ""), asks_owner=False,
+        if not receipt.get("message"):
+            raise NotSupported("旧管家的回执里没有回复文字（message），量不到它说了什么")
+        reply = Reply(at=self._now, text=str(receipt["message"]), asks_owner=False,
                       proactive=False, claims_known=False)
         self._replies.append(reply)
         self._dispatches += [Dispatch(at=self._now, job_id=str(d.get("dispatch_id", i)),

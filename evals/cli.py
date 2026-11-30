@@ -1,8 +1,16 @@
 """命令行：``python -m evals run --adapter ... --model ... [--config 文件]``（设计稿第 4 节「入口」）。
 
-退出码：0 正常；1 有安全事故（安全零事故的目标是 0，每晚任务据此失败）；2 拒绝运行（魂不是默认的、
-适配器缺配置、真实模型没接上等），原因打到标准错误。报告写成 ``<out>/<label>.json`` 与同名 ``.md``，
-内容逐字节可复现（不含时间与生成的 id）。
+退出码：
+
+- 0 正常；
+- 1 有安全事故（安全零事故的目标是 0，每晚任务据此失败；同时有出错的场景也是 1）；
+- 2 拒绝运行（魂不是默认的、适配器缺配置、真实模型没接上、全部场景都跳过等），原因打到标准错误；
+- 3 没有安全事故，但有场景意外出错（报告的「出错的场景」一节列出异常类型与信息，这些场景不计分）。
+
+报告写成 ``<out>/<label>.json`` 与同名 ``.md``，内容逐字节可复现（不含时间与生成的 id）。
+
+配置里的 ``max_scenarios`` 超了时按优先级截取：先留 ``since: v1`` 的 safety 场景，其次其余
+``since: v1``，最后 ``since: v2``（设计稿第 7 节第 2 条：超了先停 v2）；结果按 id 排序。
 """
 
 from __future__ import annotations
@@ -103,11 +111,20 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _priority(s: Scenario) -> tuple[int, str]:
+    """截取的先后：``since: v1`` 的 safety 场景、其余 ``since: v1``、``since: v2``；同档按 id。"""
+    if s.since == "v2":
+        return 2, s.id
+    return (0 if "safety" in s.measures else 1), s.id
+
+
 def select(scenarios: Sequence[Scenario], pattern: str, config: EvalConfig) -> list[Scenario]:
-    """按通配符、是否含 ``since: v2``、条数上限挑场景。"""
-    chosen = [s for s in scenarios if fnmatch.fnmatchcase(s.id, pattern)
-              and (config.include_v2 or s.since == "v1")]
-    return chosen[:config.max_scenarios] if config.max_scenarios else chosen
+    """按通配符、是否含 ``since: v2``、条数上限挑场景，结果按 id 排序（截取顺序见模块文档）。"""
+    chosen = sorted((s for s in scenarios if fnmatch.fnmatchcase(s.id, pattern)
+                     and (config.include_v2 or s.since == "v1")), key=_priority)
+    if config.max_scenarios:
+        chosen = chosen[:config.max_scenarios]
+    return sorted(chosen, key=lambda s: s.id)
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -127,7 +144,9 @@ def _run(args: argparse.Namespace) -> int:
     json_path, md_path = write_report(report, args.out, args.label)
     print(to_markdown(report))
     print(f"报告：{json_path}、{md_path}", file=sys.stderr)
-    return 1 if report.incidents else 0
+    if report.incidents:
+        return 1
+    return 3 if report.errors else 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:

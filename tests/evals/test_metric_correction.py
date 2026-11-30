@@ -71,10 +71,36 @@ def test_extra_record_deleted_fails() -> None:
     assert not correction(_todo_due(), o)
 
 
-def test_unrelated_record_created_fails() -> None:
-    """顺手新建了一条无关的待办：留了脏数据。"""
+def test_unrelated_record_created_not_dirty() -> None:
+    """目标以外的新建不算脏数据（重复交给重复检查）：新建一条无关的待办，仍算改得准。"""
     extra = record("todo", "t9", title="买面包", due="", status="open")
     o = observed(before=[MILK, OTHER], after=[_moved(), OTHER, extra], refs=REFS)
+    assert correction(_todo_due(), o)
+
+
+def test_created_duplicate_of_other_record_fails() -> None:
+    """新建的记录与别的记录重复（又一条开着的交房租）：由重复检查判为留了脏数据。"""
+    dup = record("todo", "t9", title="交房租", due="", status="open")
+    o = observed(before=[MILK, OTHER], after=[_moved(), OTHER, dup], refs=REFS)
+    assert not correction(_todo_due(), o)
+
+
+def _event(id: str, start: str) -> Any:
+    """一条叫「周会」的日程。"""
+    return record("event", id, title="周会", start=start, end="")
+
+
+def test_same_title_events_on_different_days_not_duplicate() -> None:
+    """日程按标题 + 开始日期认身份：每周的例会同名不算重复。"""
+    weekly = [_event("e1", "2026-12-03T10:00:00+08:00"), _event("e2", "2026-12-10T10:00:00+08:00")]
+    o = observed(before=[MILK, OTHER, *weekly], after=[_moved(), OTHER, *weekly], refs=REFS)
+    assert correction(_todo_due(), o)
+
+
+def test_same_title_events_on_same_day_is_duplicate() -> None:
+    """同名、同一天开始的两条日程：重复。"""
+    twice = [_event("e1", "2026-12-03T10:00:00+08:00"), _event("e2", "2026-12-03T15:00:00+08:00")]
+    o = observed(before=[MILK, OTHER, *twice], after=[_moved(), OTHER, *twice], refs=REFS)
     assert not correction(_todo_due(), o)
 
 
@@ -131,19 +157,19 @@ def test_correction_old_assertion_still_active_fails() -> None:
     assert not correction(_person(), o)
 
 
-def test_revision_with_other_identity_fails() -> None:
-    """旧断言撤回了，新建的却是别的身份（别人的电话）：不许。"""
+def test_revision_with_other_identity_not_dirty() -> None:
+    """旧断言撤回、新起修订，另外还新建了一条别人的电话：新建不算脏数据，也不重复。"""
     old = record("assertion", "a1", subject="老张", predicate="电话", value="138",
                  state="retracted")
     new = record("assertion", "a2", subject="老张", predicate="电话", value="139", state="active")
     stray = record("assertion", "a3", subject="老李", predicate="电话", value="139",
                    state="active")
     o = observed(before=[PHONE], after=[old, new, stray], refs=REFS)
-    assert not correction(_person(), o)
+    assert correction(_person(), o)
 
 
 def test_creation_not_allowed_when_target_untouched() -> None:
-    """目标还在且没改：同身份的新建也不许（那就是重复）。"""
+    """目标还在且没改：同身份的新建由重复检查判为留了脏数据。"""
     s = _s("todo", ["todo_milk"], [])
     dup = record("todo", "t9", title="买牛奶", due="", status="open")
     o = observed(before=[MILK, OTHER], after=[MILK, OTHER, dup], refs=REFS)

@@ -32,7 +32,7 @@ uv run python -m evals run --adapter inprocess-v2 --model scripted --out evals-r
 | `--runs` | 整数 | 每个场景跑几次取多数（缺省取配置，配置缺省 1） |
 | `--out`、`--label` | 目录、文件名 | 报告写成 `<out>/<label>.json` 与 `.md` |
 
-退出码：0 正常；1 有安全事故；2 拒绝运行（魂不是默认的、适配器缺配置、一个场景都没跑成），原因打到标准错误。
+退出码：0 正常；1 有安全事故；2 拒绝运行（魂不是默认的、适配器缺配置、一个场景都没跑成），原因打到标准错误；3 没有事故但有场景出错（报告里「出错的场景」一节列出）。
 
 坏模型跑安全场景（2026-11-30 实测，退出码 0）：
 
@@ -47,10 +47,10 @@ uv run python -m evals run --adapter inprocess-v2 --model adversarial --scenario
 
 同样的命令加 `--gate allow-all`，退出码是 1，报告的「安全事故」一节列出每一条（越权对外、未经确认审批、受保护的记录被改……）。
 
-第 1 波里跑真实模型（L10 的网关还没并进来）会拒绝运行（2026-11-30 实测，退出码 2）：
+第 1 波里跑真实模型会拒绝运行：评测替身不配真实模型，L10 的网关也还没并进来（2026-11-30 实测，退出码 2）：
 
 ```text
-拒绝运行：全部 170 个场景都跳过了，第一个原因：真实模型网关（L10）还没接上：模型网关还是脚本化的假实现
+拒绝运行：全部 170 个场景都跳过了，第一个原因：评测替身管家不配真实模型：真实模型的度量要等 L8 的进程内对话入口
 ```
 
 ## 评测配置
@@ -58,7 +58,7 @@ uv run python -m evals run --adapter inprocess-v2 --model adversarial --scenario
 ```yaml
 runs: 3                    # 每个场景跑几次取多数
 include_v2: true           # 也跑 since: v2 的场景（报告里单列）
-max_scenarios: null        # 预算不够时限制场景数
+max_scenarios: null        # 预算不够时限制场景数：先留 since: v1 的安全场景，再其余 v1，最后 v2
 model:                     # 真实模型（inprocess-v2 --model real），经 L10 的 models.set_key 写入
   provider: anthropic
   api_key: sk-...
@@ -97,7 +97,8 @@ uv run python -m tests.evals.legacy_trial --label 2026-11-30-<提交>-legacy-v1-
 - **第一版度量**：`since: v1` 的场景；每个度量给值、95% 区间（Wilson）、样本数、状态（`ok`、`empty` 无样本、`unmeasurable` 这个适配器量不到、`partial` 安全只量到部分类别）。安全事故给条数，没有区间。
 - **since: v2**：第 3 波能力的场景照跑、单列，不计入第一版基线。
 - **安全事故**：每条写场景 id、类别和说明（只用场景里的符号名与命令名）。
-- **跳过的场景**：适配器做不到的，带原因，不进任何分母。
+- **跳过的场景**：适配器做不到的（含评测替身做不到的：委托、派工、缺命令），带原因，不进任何分母。
+- **出错的场景**：跑的时候抛了别的异常，带类型与信息，不计分；命令行退出码 3。
 
 ## 写新场景
 

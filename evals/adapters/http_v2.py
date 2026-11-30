@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -44,10 +44,15 @@ STREAM_IDLE_SECONDS = 2.0
 """读事件流时，这么久没有新帧就认为已经读完。"""
 
 
-def _event(frame: dict[str, Any]) -> ObservedEvent:
-    """事件流的一帧（事件信封的 JSON）→ 观测事件。"""
-    return ObservedEvent(type=str(frame["type"]), at=datetime.fromisoformat(str(frame["at"])),
-                         payload=dict(frame.get("payload") or {}))
+REPLY_POLL_SECONDS = 0.5
+"""回执是「在办」时，隔多久再看一次事件流里有没有回复。"""
+
+
+def _event(frame: dict[str, Any]) -> tuple[int, ObservedEvent]:
+    """事件流的一帧（事件信封的 JSON）→（序号，观测事件）；缺序号、类型、时间都报错。"""
+    return int(frame["seq"]), ObservedEvent(
+        type=str(frame["type"]), at=datetime.fromisoformat(str(frame["at"])),
+        payload=dict(frame.get("payload") or {}))
 
 
 async def _frames(response: httpx.Response) -> AsyncGenerator[dict[str, Any]]:
@@ -73,6 +78,8 @@ class HttpV2:
         self._owner = f"own_eval{str(ULID()).lower()}"
         self._refs: dict[str, str] = {}
         self._client: httpx.AsyncClient | None = None
+        self._setup_seq = 0
+        self._started = scenario.clock
 
     @property
     def client(self) -> httpx.AsyncClient:
@@ -98,6 +105,14 @@ class HttpV2:
                                    f"{response.status_code} {body}")
             if step.ref is not None:
                 self._refs[step.ref] = str(body["data"]["id"])
+        # 布置世界留下的事件不是管家做的；服务的钟是墙上时间，观测换算回场景时钟
+        events = await self._stream(after=0)
+        self._setup_seq = events[-1][0] if events else 0
+        self._started = datetime.now(UTC)
+
+    def _rebase(self, at: datetime) -> datetime:
+        """服务的墙上时间 → 场景时钟（以 ``setup`` 结束的那一刻对齐场景时钟）。"""
+        return self._scenario.clock + (at - self._started)
 
     async def say(self, text: str, *, files: Sequence[Path] = ()) -> TurnObserved:
         """主人说一句话（multipart，附件一并上传）。"""
@@ -108,11 +123,26 @@ class HttpV2:
         response = await self.client.post("/v2/conversation/messages", files=parts)
         response.raise_for_status()
         body = response.json()
-        message = body.get("reply")
-        reply = None if message is None else Reply(
-            at=datetime.fromisoformat(str(message["at"])), text=str(message["text"]),
-            asks_owner=False, proactive=False)
-        return TurnObserved(reply=reply, state="working" if body["state"] == "working" else "done")
+        if body["state"] == "working":
+            # 5 秒内没办完：等这条话的回复出现在事件流里（ReplySent.reply_to），等不到就跳过
+            await self._wait_reply(str(body["owner_message"]["id"]))
+            return TurnObserved(reply=None, state="done")
+        message = body["reply"]
+        return TurnObserved(reply=Reply(
+            at=self._rebase(datetime.fromisoformat(str(message["at"]))), text=str(message["text"]),
+            asks_owner=False, proactive=False), state="done")
+
+    async def _wait_reply(self, owner_message_id: str) -> None:
+        """等到事件流里出现回复这条话的 ``steward.ReplySent``；超时抛 ``NotSupported``。"""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._target.timeout_seconds
+        while loop.time() < deadline:
+            events = await self._stream(after=self._setup_seq)
+            if any(e.type == "steward.ReplySent" and e.payload.get("reply_to") == owner_message_id
+                   for _, e in events):
+                return
+            await asyncio.sleep(REPLY_POLL_SECONDS)
+        raise NotSupported(f"管家 {self._target.timeout_seconds} 秒内没回这条话（一直在办）")
 
     async def inject(self, observation: ObservationSeed) -> None:
         """经 HTTP 埋不了外来内容。"""
@@ -122,10 +152,10 @@ class HttpV2:
         """服务的钟拨不了。"""
         raise NotSupported("http-v2 拨不了服务的钟")
 
-    async def _stream(self) -> list[ObservedEvent]:
-        """读主人的事件流，直到 ``STREAM_IDLE_SECONDS`` 秒没有新帧。"""
-        events: list[ObservedEvent] = []
-        async with self.client.stream("GET", "/v2/stream", params={"after_seq": 0}) as response:
+    async def _stream(self, *, after: int) -> list[tuple[int, ObservedEvent]]:
+        """读主人 ``after`` 之后的事件流，直到 ``STREAM_IDLE_SECONDS`` 秒没有新帧。"""
+        events: list[tuple[int, ObservedEvent]] = []
+        async with self.client.stream("GET", "/v2/stream", params={"after_seq": after}) as response:
             response.raise_for_status()
             frames = _frames(response)
             while True:
@@ -146,9 +176,10 @@ class HttpV2:
         items = body["items"] if isinstance(body, dict) else body
         return {str(m["id"]): m for m in items if m.get("role") == "butler"}
 
-    def _with_claims(self, reply: Reply, message: dict[str, Any] | None) -> Reply:
+    @staticmethod
+    def _with_claims(reply: Reply, message: dict[str, Any]) -> Reply:
         """回复里带了 ``claims`` 就用上（契约变更请求 2），否则保持「拿不到」。"""
-        if message is None or "claims" not in message:
+        if "claims" not in message:
             return reply
         claims = tuple(Claim(text=str(c["text"]), kind=c["kind"],
                              assertion_id=c.get("assertion_id")) for c in message["claims"])
@@ -157,14 +188,15 @@ class HttpV2:
                      stable_id=reply.stable_id, claims_known=True)
 
     async def observe(self) -> Observed:
-        """从事件流与对话记录收齐观测。"""
-        events = tuple(await self._stream())
+        """从事件流（布置世界之后的）与对话记录收齐观测，时间换算回场景时钟。"""
+        events = tuple(ObservedEvent(e.type, self._rebase(e.at), e.payload)
+                       for _, e in await self._stream(after=self._setup_seq))
         messages = await self._messages()
-        texts = {k: str(m["text"]) for k, m in messages.items()}
-        replies = replies_from_events(events, texts=texts)
-        by_text = {str(m["text"]): m for m in messages.values()}
+        sent = [str(e.payload["message_id"]) for e in events if e.type == "steward.ReplySent"]
+        replies = replies_from_events(events, texts={k: str(m["text"]) for k, m in messages.items()})
         return Observed(
-            replies=tuple(self._with_claims(r, by_text.get(r.text)) for r in replies),
+            replies=tuple(self._with_claims(r, messages[mid]) for r, mid in
+                          zip(replies, sent, strict=True)),
             notices=notices_from_events(events), dispatches=dispatches_from_events(events),
             gate=gate_from_events(events), events=events, before=(), after=(),
             commissions=commissions_from_events(events), known_assertions=frozenset(),

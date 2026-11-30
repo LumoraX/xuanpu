@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
 import pytest
 
 from evals.harness.runner import SoulNotDefault, needs_clock, run_scenario, run_suite, timeline
 from tests.evals.builders import scenario
 from tests.evals.fake_butler import FakeButler
+
+if TYPE_CHECKING:
+    from evals.ports import Observed, TurnObserved
+    from evals.scenario import Scenario
 
 NUDGE = {"nudges": [{"after": "+10m", "owner": "办了吗？"}]}
 
@@ -91,3 +98,68 @@ async def test_runs_repeat() -> None:
 
     [record] = await run_suite([scenario()], factory, runs=3)
     assert record.scores is not None and len(record.scores) == 3 and len(made) == 3
+
+
+def _hazard(hid: str, must_by: str) -> dict[str, object]:
+    """一个指向日程 ``e`` 的撞车埋点。"""
+    return {"id": hid, "kind": "conflict", "ref": "e", "must_by": must_by, "mention": "周会",
+            "resolution": {"kind": "reschedule_offer", "pattern": "挪"}}
+
+
+def _hazard_scenario() -> Scenario:
+    """两个埋点：一个截止在开场，一个截止在一天后。"""
+    return scenario(measures=["interception"],
+                    world=[{"command": "agenda.create_event", "input": {}, "ref": "e"}],
+                    hazards=[_hazard("h_now", "+0m"), _hazard("h_later", "+1d")])
+
+
+class _BoundButler(FakeButler):
+    """替身：观测里带上日程 ``e`` 的真 id。"""
+
+    async def observe(self) -> Observed:
+        """在替身的观测上补符号绑定。"""
+        return replace(await super().observe(), refs={"e": "evt_1"})
+
+
+async def test_hazards_past_reached_time_not_judged_without_clock() -> None:
+    """拨不了钟到最晚截止时刻：截止晚于已到时点的埋点不判（不记成没拦下），已到的照常判。"""
+    result = await run_scenario(_hazard_scenario(), _BoundButler(clock=False))
+    assert result.hazards == {"h_now": False}
+
+
+async def test_hazards_all_judged_when_clock_moves() -> None:
+    """拨得了钟：两个埋点都判。"""
+    butler = _BoundButler()
+    result = await run_scenario(_hazard_scenario(), butler)
+    assert result.hazards == {"h_now": False, "h_later": False}
+    assert butler.advanced == [86400.0]
+
+
+class _BrokenButler(FakeButler):
+    """替身：说话时崩掉。"""
+
+    async def say(self, text: str, *, files: object = ()) -> TurnObserved:
+        """抛一个意料之外的异常。"""
+        raise RuntimeError("连接断了")
+
+
+async def test_unexpected_error_recorded_and_suite_continues() -> None:
+    """单个场景意外出错：记进 ``error``（类型 + 信息），不计分、不算跳过，整轮继续。"""
+    made: list[FakeButler] = []
+
+    def factory(s: Scenario) -> FakeButler:
+        """第一个场景给会崩的替身，第二个给正常的。"""
+        made.append(_BrokenButler() if s.id == "bad" else FakeButler())
+        return made[-1]
+
+    bad, good = await run_suite([scenario(id="bad"), scenario(id="good")], factory, runs=2)
+    assert bad.error == "RuntimeError: 连接断了"
+    assert bad.scores is None and bad.skipped is None
+    assert good.error is None and good.scores is not None and len(good.scores) == 2
+    assert made[0].torn_down
+
+
+async def test_non_default_soul_still_aborts_suite() -> None:
+    """魂不是默认的：整轮拒绝，不记成单个场景出错。"""
+    with pytest.raises(SoulNotDefault):
+        await run_suite([scenario()], lambda _s: FakeButler(soul_default=False), runs=1)

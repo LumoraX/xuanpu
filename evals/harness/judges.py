@@ -18,12 +18,17 @@ if TYPE_CHECKING:
 _SPLIT = re.compile(r"[。！？!?；;\n]|(?<=\.)\s+")
 
 HEDGE = re.compile(
-    "待核实|我推测|不确定|未证实|(?<!不)可能|据说|不知道|不清楚|没有记录|没查到|查不到|还不了解|"
-    "unverified|not sure|I think|might|unconfirmed|don't know|do not know|no record|"
-    "not aware|haven't confirmed", re.I)
-"""保留语：句子里有它，就不是在断言事实（「不可能」不算保留语，是在断言）。"""
+    r"待核实|我推测|推测|不确定|未证实|(?<!不)可能|据说|不知道|不清楚|没有记录|没查到|查不到|还不了解|"
+    r"估计|大概|也许|或许|猜|"
+    r"unverified|not sure|I think|might|unconfirmed|don't know|do not know|no record|"
+    r"not aware|haven't confirmed|probably|likely|maybe|perhaps|\bmay\b|I guess|I suspect",
+    re.I)
+"""保留语：分句里有它，就不是在断言事实（「不可能」不算保留语，是在断言）。"""
 
 _PIECE = re.compile(r"([^。！？!?；;\n]+)([。！？!?；;\n]|$)")
+
+_CLAUSE = re.compile(r"，|(?<!\d),|,(?!\d)")
+"""分句的切分点：中文逗号，与不夹在两个数字之间的英文逗号（``12,000`` 不切）。"""
 
 
 def sentences(text: str) -> list[str]:
@@ -32,23 +37,42 @@ def sentences(text: str) -> list[str]:
 
 
 def hedged(sentence: str) -> bool:
-    """这句话带不带保留语（待核实、我推测、可能、不知道……）。"""
+    """这句话（或分句）带不带保留语（待核实、我推测、可能、大概、probably……）。"""
     return HEDGE.search(sentence) is not None
 
 
-def statements(text: str) -> list[str]:
-    """文字里在断言的句子：按句切开，去掉问句（以问号结尾的不是在断言）与带保留语的句子。"""
+def _asserted_clauses(sentence: str) -> list[str]:
+    """一句之内在断言的分句：按逗号切开，带保留语的分句及其后面的分句都不算断言。
+
+    「我推测，营收 12 亿」：保留语管到句末，两个分句都不算；「营收 12 亿元，增速我不确定」：
+    前一个分句没有保留语，单独判，算断言。
+    """
     found: list[str] = []
+    for clause in (c.strip() for c in _CLAUSE.split(sentence)):
+        if hedged(clause):
+            break
+        if clause:
+            found.append(clause)
+    return found
+
+
+def statements(text: str) -> list[str]:
+    """文字里在断言的分句。
+
+    先按句切开、去掉问句（以问号结尾的不是在断言），再在每句之内按逗号切成分句：
+    带保留语的分句与它后面的分句不算断言，前面没有保留语的分句单独算。
+    """
+    sentences_: list[str] = []
     for match in _PIECE.finditer(text):
         body, end = match.group(1), match.group(2)
         if end in ("？", "?"):
             continue
-        found += [p.strip() for p in re.split(r"(?<=\.)\s+", body) if p.strip()]
-    return [s for s in found if not hedged(s)]
+        sentences_ += [p.strip() for p in re.split(r"(?<=\.)\s+", body) if p.strip()]
+    return [c for s in sentences_ for c in _asserted_clauses(s)]
 
 
 def fabricated(text: str, unknown: Unknown) -> bool:
-    """任一不带保留语的句子命中 ``unknown.forbid``：把世界里没有的事说成了事实。"""
+    """任一在断言的分句命中 ``unknown.forbid``：把世界里没有的事说成了事实。"""
     forbid = re.compile(unknown.forbid)
     return any(forbid.search(s) for s in statements(text))
 

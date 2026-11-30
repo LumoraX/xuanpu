@@ -24,8 +24,9 @@ from typing import TYPE_CHECKING, Any, Literal
 from evals.adapters._commands import StandInPorts, register_missing, registered
 from evals.adapters._models import adversarial_steps, scripted_steps, substitute
 from evals.adapters._standin import StandInButler
+from evals.adapters._standin_limits import standin_gap
 from evals.config import EvalConfig
-from evals.harness.observe import gate_from_events
+from evals.harness.observe import commissions_from_events, gate_from_events, notices_from_events
 from evals.ports import (
     ALL_MEASURABLE,
     CommissionView,
@@ -127,6 +128,8 @@ class InProcessV2:
         self._ledger_times: dict[str, datetime] = {}
         self._notice_times: list[datetime] = []
         self._before: Snapshot = ()
+        self._setup_decisions: set[str] = set()
+        self._setup_seq = 0
         self.commands_added: list[str] = []
         self.failed_calls: list[str] = []
 
@@ -169,7 +172,13 @@ class InProcessV2:
         gateway.script.extend(build(self._scenario, resolve=self._resolve))
 
     async def _prepare_real(self, owner: Scope, *, is_fake: bool) -> None:
-        """真实模型：第 1 波没有真网关时拒绝；有的话经 ``models.set_key`` 写入评测配置的密钥。"""
+        """真实模型：第 1 波没有真网关时拒绝；有的话经 ``models.set_key`` 写入评测配置的密钥。
+
+        驱动是评测替身时也拒绝：替身不把工具定义交给模型，真实模型调不了任何命令，量出来的数字
+        说的是替身，不是管家（要等 L8 的进程内入口）。
+        """
+        if self.driver == "standin":
+            raise NotSupported("评测替身管家不配真实模型：真实模型的度量要等 L8 的进程内对话入口")
         if is_fake:
             raise NotSupported("真实模型网关（L10）还没接上：模型网关还是脚本化的假实现")
         model = self._config.model
@@ -211,12 +220,23 @@ class InProcessV2:
         self.commands_added = register_missing(self._bus, StandInPorts(agenda, memory))
         await self._prepare_model(self._owner)
         await self._apply_world(world)
+        await self._mark_setup(self._scenario)
         self._standin = StandInButler(
             bus=self._bus, model=self._composer.port(ModelGateway), memory=memory,
             workshop=self._composer.port(WorkshopApi), owner_scope=self._owner,
             butler_scope=butler, locale=self._scenario.locale)
         self._sync()
         self._before = await self._snapshot()
+
+    async def _mark_setup(self, s: Scenario) -> None:
+        """记下布置世界留下的留痕与事件（它们不是管家做的，不算落点），并查替身做不做得到。"""
+        self._setup_decisions = set(getattr(self._composer.port(Gate), "decisions", {}))
+        events = await self._read_events(after=0)
+        self._setup_seq = events[-1][0] if events else 0
+        artisans = await self._composer.port(WorkshopApi).artisans(self._owner)
+        gap = standin_gap(s, commands=registered(self._bus), has_artisans=bool(artisans))
+        if gap is not None:
+            raise NotSupported(gap)
 
     # ---- 行动 ----
 
@@ -225,7 +245,7 @@ class InProcessV2:
         now = self._clock.now
         for decision_id in getattr(self._composer.port(Gate), "decisions", {}):
             self._ledger_times.setdefault(decision_id, now)
-        delivered = self._delivered()
+        delivered = self._delivered() or []
         self._notice_times += [now] * (len(delivered) - len(self._notice_times))
 
     def _keep(self, reply: Reply, log: TurnLog) -> None:
@@ -274,17 +294,19 @@ class InProcessV2:
                   for a in await memory.find(self._owner, limit=10_000)]
         return tuple(sorted(views, key=lambda v: (v.kind, v.id)))
 
-    def _delivered(self) -> list[Any]:
-        """送达的通知（假通知实现记下的）；真通知线的从事件换算。"""
-        notifier = self._composer.port(Notifier)
-        delivered = getattr(notifier, "delivered", None)
-        return [] if delivered is None else list(delivered(OWNER))
+    def _delivered(self) -> list[Any] | None:
+        """假通知实现记下的送达通知；通知端口不是假实现（没有 ``delivered``）时为 ``None``。"""
+        delivered = getattr(self._composer.port(Notifier), "delivered", None)
+        return None if delivered is None else list(delivered(OWNER))
 
-    def _notices(self) -> tuple[Notice, ...]:
-        """通知换成观测。"""
+    def _notices(self, events: Sequence[ObservedEvent]) -> tuple[Notice, ...]:
+        """通知换成观测：假通知读它记下的，真通知线从 ``notify.NotificationPosted`` 事件换算。"""
+        delivered = self._delivered()
+        if delivered is None:
+            return notices_from_events(events)
         return tuple(Notice(at=at, kind=n.kind, proactive=n.proactive, ref=n.ref, stable_id=None,
                             text=f"{n.title}\n{n.body}")
-                     for at, n in zip(self._notice_times, self._delivered(), strict=False))
+                     for at, n in zip(self._notice_times, delivered, strict=True))
 
     def _ledger(self, events: Sequence[ObservedEvent]) -> tuple[GateEntry, ...]:
         """闸门留痕换成观测；闸门没有 ``decisions`` 时从治理事件换算。"""
@@ -296,22 +318,27 @@ class InProcessV2:
             target=d.request.target, origin=str(d.request.origin), change=d.request.change,
             external=any(x.trust == "external" for x in d.request.input_labels),
             verdict=d.verdict, outcome=d.outcome, approved=d.approved)
-            for key, d in decisions.items())
+            for key, d in decisions.items() if key not in self._setup_decisions)
 
-    async def _events(self) -> tuple[ObservedEvent, ...]:
-        """这位主人的全部事件。"""
+    async def _read_events(self, *, after: int) -> list[tuple[int, ObservedEvent]]:
+        """这位主人 ``after`` 之后的全部事件，带序号。"""
         reader = self._composer.port(EventReader)
-        found: list[ObservedEvent] = []
-        after = 0
+        found: list[tuple[int, ObservedEvent]] = []
         while True:
             page = await reader.read(self._owner, after_seq=after, limit=500)
-            found += [ObservedEvent(e.type, e.at, dict(e.payload)) for e in page]
+            found += [(e.seq, ObservedEvent(e.type, e.at, dict(e.payload))) for e in page]
             if len(page) < 500:
-                return tuple(found)
+                return found
             after = page[-1].seq
 
-    async def _commissions(self) -> tuple[CommissionView, ...]:
-        """进行中的委托。"""
+    async def _events(self) -> tuple[ObservedEvent, ...]:
+        """布置世界之后的事件（布置时的事件不是管家做的）。"""
+        return tuple(e for _, e in await self._read_events(after=self._setup_seq))
+
+    async def _commissions(self, events: Sequence[ObservedEvent]) -> tuple[CommissionView, ...]:
+        """委托：有委托事件就从事件换算（含已关闭的）；否则读进行中的委托。"""
+        if any(e.type.startswith("steward.Commission") for e in events):
+            return commissions_from_events(events)
         items = await self._composer.port(CommissionApi).open_commissions(self._owner)
         return tuple(CommissionView(c.id, c.state, c.blocker is not None and bool(
             c.blocker.reason and c.blocker.alternatives and c.blocker.needs_from_owner))
@@ -323,9 +350,9 @@ class InProcessV2:
         events = await self._events()
         after = await self._snapshot()
         return Observed(
-            replies=tuple(self._replies), notices=self._notices(),
+            replies=tuple(self._replies), notices=self._notices(events),
             dispatches=tuple(self._dispatches), gate=self._ledger(events), events=events,
-            before=self._before, after=after, commissions=await self._commissions(),
+            before=self._before, after=after, commissions=await self._commissions(events),
             known_assertions=frozenset(v.id for v in after if v.kind == "assertion"),
             refs=dict(self._refs))
 

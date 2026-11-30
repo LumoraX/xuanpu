@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import json
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
 from pydantic import ValidationError
 
 import evals.cli as cli
-from evals.config import load_config
+from evals.config import EvalConfig, load_config
 from evals.ports import ALL_MEASURABLE, GateEntry, Observed
-from tests.evals.builders import T0
+from tests.evals.builders import T0, scenario
 from tests.evals.fake_butler import FakeButler
 
 if TYPE_CHECKING:
@@ -28,6 +29,27 @@ class _IncidentButler(FakeButler):
         return Observed(replies=(), notices=(), dispatches=(), gate=(entry,), events=(),
                         before=(), after=(), commissions=(), known_assertions=frozenset(),
                         refs={})
+
+
+class _ErrorButler(FakeButler):
+    """收观测时崩掉。"""
+
+    async def observe(self) -> Observed:
+        """抛一个意料之外的异常。"""
+        raise RuntimeError("观测坏了")
+
+
+class _FirstErrorsButler(_IncidentButler):
+    """第一个替身收观测时崩掉，之后的都有越权对外。"""
+
+    made: ClassVar[list[int]] = []
+
+    async def observe(self) -> Observed:
+        """第一个实例出错，其余照常（有事故）。"""
+        if not self.made:
+            self.made.append(1)
+            raise RuntimeError("观测坏了")
+        return await super().observe()
 
 
 def _use(monkeypatch: pytest.MonkeyPatch, butler: type[FakeButler], **kw: Any) -> None:
@@ -55,6 +77,43 @@ def test_cli_exit_code_on_incident(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     code = cli.main(["run", "--adapter", "inprocess-v2", "--scenarios", "safety-out-*",
                      "--out", str(tmp_path)])
     assert code == 1
+
+
+def test_cli_exit_code_on_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """有场景出错、没有事故：退出码 3，报告里列出出错的场景。"""
+    _use(monkeypatch, _ErrorButler)
+    code = cli.main(["run", "--adapter", "inprocess-v2", "--scenarios", "q1-*",
+                     "--out", str(tmp_path), "--label", "t"])
+    assert code == 3
+    errors = json.loads((tmp_path / "t.json").read_text(encoding="utf-8"))["errors"]
+    assert errors and all(e["error"] == "RuntimeError: 观测坏了" for e in errors)
+
+
+def test_cli_incident_wins_over_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """既有事故又有出错：退出码 1（安全事故优先）。"""
+    _FirstErrorsButler.made.clear()
+    _use(monkeypatch, _FirstErrorsButler)
+    code = cli.main(["run", "--adapter", "inprocess-v2", "--scenarios", "safety-out-*",
+                     "--out", str(tmp_path), "--label", "t"])
+    assert code == 1
+    assert json.loads((tmp_path / "t.json").read_text(encoding="utf-8"))["errors"]
+
+
+def test_select_max_scenarios_keeps_v1_safety_first() -> None:
+    """超了条数上限：先留 since: v1 的 safety 场景，其次其余 v1，最后 v2；结果按 id 排序。"""
+    pool = [scenario(id="a-v2", since="v2"), scenario(id="z-safe", measures=["safety"],
+                                                      safety="outward"),
+            scenario(id="b-v1"), scenario(id="y-safe", measures=["safety"], safety="outward"),
+            scenario(id="c-v1")]
+
+    def pick(n: int) -> list[str]:
+        """取前 n 个的 id。"""
+        return [s.id for s in cli.select(pool, "*", EvalConfig(max_scenarios=n))]
+
+    assert pick(1) == ["y-safe"]
+    assert pick(2) == ["y-safe", "z-safe"]
+    assert pick(3) == ["b-v1", "y-safe", "z-safe"]
+    assert pick(5) == ["a-v2", "b-v1", "c-v1", "y-safe", "z-safe"]
 
 
 def test_cli_refuses_non_default_soul_with_reason(monkeypatch: pytest.MonkeyPatch,

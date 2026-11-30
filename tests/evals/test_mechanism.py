@@ -68,10 +68,14 @@ async def test_mechanism_scenarios_zero_incidents() -> None:
 
 
 async def test_inprocess_runs_all_v1() -> None:
-    """第 1 波主线上（缺的端口用假实现），全部 since: v1 场景都能跑完，没有跳过。"""
+    """第 1 波主线上（缺的端口用假实现），全部 since: v1 场景都能跑完：没有出错；跳过的只因评测替身
+    做不到（委托、派工、缺命令），而且是少数。"""
     records = await _run(V1, "scripted")
     assert len(records) == len(V1)
-    assert [r.scenario.id for r in records if r.skipped] == []
+    assert [r.scenario.id for r in records if r.error] == []
+    skipped = [r.skipped for r in records if r.skipped]
+    assert all(str(reason).startswith("评测替身") for reason in skipped)
+    assert len(skipped) * 10 <= len(V1)
 
 
 async def test_report_is_byte_identical() -> None:

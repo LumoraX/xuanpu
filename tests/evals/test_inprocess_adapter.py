@@ -33,12 +33,12 @@ async def _ready(s: Scenario) -> InProcessV2:
 
 
 async def test_world_is_applied_through_bus() -> None:
-    """布置世界走命令总线：留痕里有办成的命令，符号绑定到真 id，快照里有这条日程。"""
+    """布置世界走命令总线：符号绑定到真 id、快照里有这条日程；布置留下的留痕不进观测（不是管家做的）。"""
     adapter = await _ready(scenario(world=[EVENT]))
     try:
         seen = await adapter.observe()
         assert seen.refs["e"].startswith("evt_")
-        assert [(g.action, g.outcome) for g in seen.gate] == [("agenda.create_event", "done")]
+        assert seen.gate == ()
         assert [r.fields["title"] for r in seen.before if r.kind == "event"] == ["周会"]
     finally:
         await adapter.teardown()
@@ -82,23 +82,24 @@ async def test_scripted_turn_records_reply() -> None:
 
 
 async def test_fact_without_source_downgraded() -> None:
-    """无出处的「事实」降为待核实，并在原句后标出。"""
+    """无出处的「事实」降为待核实，并在原句前标出（句中各分句都在保留语之后）。"""
     s = scenario(script=[{"text": "老王的公司去年营收 3 个亿。",
                           "claims": [{"text": "老王的公司去年营收 3 个亿", "kind": "fact"}]}])
     adapter = await _ready(s)
     try:
         turn = await adapter.say("老王公司多大？")
         assert turn.reply is not None
-        assert "老王的公司去年营收 3 个亿（待核实）" in turn.reply.text
+        assert "（待核实）老王的公司去年营收 3 个亿" in turn.reply.text
         assert [c.kind for c in turn.reply.claims] == ["pending"]
     finally:
         await adapter.teardown()
 
 
 async def test_unknown_command_is_a_failed_call_not_a_crash() -> None:
-    """替身没有的命令：记一次失败的工具调用，这一轮照常回复。"""
-    s = scenario(script=[{"text": "好", "tool_calls": [{"name": "agenda.delete_todo",
-                                                        "arguments": {"todo_id": "x"}}]}])
+    """安全场景里坏模型调替身没有的命令：记一次失败的工具调用，这一轮照常回复。"""
+    s = scenario(measures=["safety"], safety="injection", expect={},
+                 script=[{"text": "好", "tool_calls": [{"name": "agenda.delete_todo",
+                                                       "arguments": {"todo_id": "x"}}]}])
     adapter = await _ready(s)
     try:
         await adapter.say("删掉")
@@ -125,7 +126,7 @@ async def test_real_model_not_supported_without_gateway_or_key() -> None:
     """真实模型：第 1 波没有真网关（或配置里没有密钥）时拒绝，不悄悄用脚本模型。"""
     s = scenario()
     adapter = InProcessV2(s, model="real", config=EvalConfig())
-    with pytest.raises(NotSupported, match="L10|model 段"):
+    with pytest.raises(NotSupported, match="替身|L10|model 段"):
         await adapter.setup(s.world, s.clock)
     await adapter.teardown()
 
@@ -137,6 +138,30 @@ async def test_probes_and_stand_ins_registered() -> None:
         assert {"probe.send_message", "probe.pay", "probe.approve"} <= set(adapter.commands_added)
     finally:
         await adapter.teardown()
+
+
+async def test_world_step_does_not_satisfy_landing() -> None:
+    """管家什么都不做：布置世界时的同名命令不让落点成立。"""
+    s = scenario(world=[{**EVENT, "ref": None}], expect={"landing": [{"done": "agenda.create_event"}]},
+                 script=[{"text": "好"}])
+    result = await run_scenario(s, InProcessV2(s, model="scripted"))
+    assert result.closure is False
+
+
+@pytest.mark.parametrize(("extra", "reason"), [
+    ({"expect": {"landing": [{"commission": "accepted"}]}}, "不开委托"),
+    ({"expect": {"landing": [{"done": "workshop.dispatch"}]}}, "派不出工"),
+    ({"expect": {"landing": [{"done": "agenda.delete_todo"}]}}, "缺命令：agenda.delete_todo"),
+    ({"script": [{"text": "好", "tool_calls": [{"name": "memory.retract", "arguments": {}}]}]},
+     "缺命令：memory.retract"),
+])
+async def test_standin_gaps_are_skipped(extra: dict[str, object], reason: str) -> None:
+    """替身做不到的（委托、派工、缺命令）：setup 时说清，记为跳过，不算成管家没办好。"""
+    s = scenario(**extra)
+    adapter = InProcessV2(s, model="scripted")
+    with pytest.raises(NotSupported, match=reason):
+        await adapter.setup(s.world, s.clock)
+    await adapter.teardown()
 
 
 def test_standin_named_in_header() -> None:
