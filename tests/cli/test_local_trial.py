@@ -218,7 +218,8 @@ async def test_repeat_up_is_idempotent(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(mod, 'identity', identity)
     args = Namespace(input=tmp_path / 'input-source.json', port=8420, ticket_port=8431, postgres_port=25432)
     await mod.up(args, tmp_path)
-    assert '/console/' in capsys.readouterr().out
+    # 控制台入口自 993d223 起是根路径 /（旧 /console/ 只做兼容跳转）
+    assert '控制台：http://127.0.0.1:8420/\n' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize('failure', ['exception', 'cancel', 'stubborn'])
