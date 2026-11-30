@@ -159,13 +159,21 @@ def digest(value: Any) -> dict[str, Any]:
     return {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "chars": len(text)}
 
 
+def _reduce_item(key: str, item: Any, *, content_keys: bool) -> Any:
+    """一个键值对的整理：敏感键的字符串脱敏、内容键换摘要、其余递归。"""
+    if isinstance(item, str) and _looks_sensitive(key):
+        return _REDACTED  # 凭据不进摘要：摘要也能被撞库
+    if content_keys and key in CONTENT_KEYS:
+        # 非字符串内容先脱敏再算摘要，摘要里不混进任何凭据明文
+        return digest(item if isinstance(item, str) else sanitize(item))
+    return _reduce(item, content_keys=content_keys)
+
+
 def _reduce(value: Any, *, content_keys: bool) -> Any:
     """递归：内容键的值与超长字符串换成摘要。"""
     if isinstance(value, dict):
         return {
-            key: digest(item)
-            if content_keys and key in CONTENT_KEYS
-            else _reduce(item, content_keys=content_keys)
+            str(key): _reduce_item(str(key), item, content_keys=content_keys)
             for key, item in value.items()
         }
     if isinstance(value, list | tuple):
@@ -182,6 +190,10 @@ def for_record(kind: str, data: Mapping[str, Any], *, source: str) -> dict[str, 
         kind: 记录种类，决定对话例外与整条例外。
         data: 记录内容。
         source: 记录来源；只有 ``engine``、``gate`` 按内容键换摘要。
+
+    敏感键（``api_key``、``password`` 等）下的字符串一律是 ``[已脱敏]``，不算摘要。引擎记录经
+    事件枢纽（``runtime/events.py``）已先按 8000 字截断，所以那里的 ``chars`` 是截断后文本的
+    长度；原文仍然不落库。
     """
     if kind in _SANITIZE_ONLY_KINDS:
         return dict(sanitize(dict(data)))
@@ -189,11 +201,7 @@ def for_record(kind: str, data: Mapping[str, Any], *, source: str) -> dict[str, 
     content_keys = source in _CONTENT_SOURCES
     # 先按原文算摘要（字符数是原文的），再 sanitize：摘要里没有可脱敏的内容
     reduced = {
-        key: item
-        if key in keep
-        else digest(item)
-        if content_keys and key in CONTENT_KEYS
-        else _reduce(item, content_keys=content_keys)
+        key: item if key in keep else _reduce_item(key, item, content_keys=content_keys)
         for key, item in data.items()
     }
     return dict(sanitize(reduced))

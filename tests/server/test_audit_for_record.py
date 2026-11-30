@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from server.kernel.audit import AuditLog
+from server.kernel.audit import AuditLog, digest
 from server.kernel.owner.tenancy import system_principal
 from server.kernel.storage.controlplane import AuditQuery, AuditRecord, InMemoryControlPlane
 
@@ -106,3 +106,25 @@ async def test_turn_suspended_sanitize_only() -> None:
     d = {"pending": [{"detail": {"args": "a" * 1000}}]}
     await _engine(log, "turn_suspended", d)
     assert (await _read(store, "turn_suspended"))["pending"][0]["detail"]["args"] == "a" * 1000
+
+
+async def test_long_sensitive_string_redacted_not_digested() -> None:
+    """敏感键下的长字符串是 [已脱敏]，不是凭据的摘要。"""
+    log, store = _make()
+    await _engine(log, "e1", {"api_key": "k" * 300})
+    await log.control(system_principal("acme", "t"), "acme", "c1", {"api_key": "k" * 300})
+    await log.login("acme", "l1", {"password": "p" * 300}, user_id=None)
+    for kind in ("e1", "c1"):
+        assert (await _read(store, kind))["api_key"] == "[已脱敏]"
+    assert (await _read(store, "l1"))["password"] == "[已脱敏]"
+
+
+async def test_sensitive_inside_content_key_redacted_before_digest() -> None:
+    """内容键里的敏感键先脱敏再算摘要；非字符串内容也只留摘要。"""
+    log, store = _make()
+    await _engine(log, "e2", {"arguments": {"token": "t" * 50, "q": "x"}, "output": [1, 2]})
+    data = await _read(store, "e2")
+    redacted = digest({"token": "[已脱敏]", "q": "x"})
+    assert data["arguments"] == redacted
+    assert data["arguments"] != digest({"token": "t" * 50, "q": "x"})
+    assert data["output"] == digest([1, 2])
