@@ -14,7 +14,7 @@ from server.contexts.governance.adapters.documents import (
 )
 from server.contexts.governance.application.handlers import SWEEP_TOPIC, Sweeper, next_sweep_at
 from server.contexts.governance.application.undo_service import GovernedUndo
-from server.contexts.governance.domain.models import Decision
+from server.contexts.governance.domain.models import Decision, UndoEntry
 from server.kernel.events.envelope import EventEnvelope
 from server.kernel.events.memory import InMemoryEventBus
 from server.kernel.gate.ports import Origin
@@ -124,3 +124,30 @@ async def test_on_decided_skips_inactive_owner(caplog: pytest.LogCaptureFixture)
     with caplog.at_level("WARNING"):
         await env.sweeper.on_decided(envelope)
     assert "不是 active" in caplog.text
+
+
+async def _running_entry(env: Env, started_ago: timedelta) -> str:
+    """造一个已过期、停在 running 的撤回句柄，``started_at`` 在 ``started_ago`` 之前。"""
+    entry = UndoEntry(
+        id="und_run", command="notes.restore", inverse={"x": 1}, summary="改了",
+        status="running", created_at=START - timedelta(days=40),
+        expires_at=START - timedelta(days=10), started_at=START - started_ago)
+    async with env.storage.unit_of_work(A) as uow:
+        await DOCS.put_undo(uow, A, entry, expected_version=None)
+    return entry.id
+
+
+async def test_sweep_deletes_stale_running_undo() -> None:
+    """过期且 running 超过 1 天（进程崩溃遗留）：删掉，不让快照留过 30 天。"""
+    env = Env()
+    undo_id = await _running_entry(env, timedelta(days=2))
+    assert await env.sweeper.sweep(A) == (1, 0)
+    assert await env.storage.documents.get(A, UNDOS, undo_id) is None
+
+
+async def test_sweep_keeps_fresh_running_undo() -> None:
+    """过期但刚开始撤（1 分钟前）：留到下一次清理。"""
+    env = Env()
+    undo_id = await _running_entry(env, timedelta(minutes=1))
+    assert await env.sweeper.sweep(A) == (0, 0)
+    assert await env.storage.documents.get(A, UNDOS, undo_id) is not None

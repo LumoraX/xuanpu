@@ -19,7 +19,7 @@ from server.contexts.governance.adapters.documents import (
     GovernanceDocuments,
     label_for,
 )
-from server.contexts.governance.domain.models import RecordItem
+from server.contexts.governance.domain.models import RecordItem, UndoEntry
 from server.kernel.scope import OwnerInactive
 
 if TYPE_CHECKING:
@@ -86,6 +86,15 @@ def next_sweep_at(now: datetime, timezone: str, hour: int) -> datetime:
     return candidate
 
 
+_RUNNING_STALE = timedelta(days=1)
+"""``running`` 超过这么久还没结局，就当是进程崩溃遗留。"""
+
+
+def _stale_running(entry: UndoEntry, now: datetime) -> bool:
+    """过期的 ``running`` 句柄是否已是崩溃遗留（``started_at`` 在 1 天前；缺开始时间也算）。"""
+    return entry.started_at is None or now - entry.started_at > _RUNNING_STALE
+
+
 class Sweeper:
     """每日清理：排定时、到点清过期的撤回快照与旧判定。"""
 
@@ -143,14 +152,15 @@ class Sweeper:
     async def sweep(self, scope: Scope) -> tuple[int, int]:
         """删过期的撤回句柄与 30 天前已了结的判定；返回（撤回数，判定数）。
 
-        留痕行与事件不删。正在撤的句柄先留着，下次再清；与别的写者争用版本时抛
+        留痕行与事件不删。刚开始撤的 ``running`` 句柄先留着，下次再清；``running`` 超过 1 天
+        （真在撤的最多 ``undo_timeout_seconds``，只能是进程崩溃遗留）照删；与别的写者争用版本时抛
         ``VersionConflict``，由调用方决定重试。
         """
         now = self._clock()
         storage = self._storage()
         store = storage.documents
         undos = [(e, v) for e, v in await self._docs.expired_undos(store, scope, now)
-                 if e.status != "running"]
+                 if e.status != "running" or _stale_running(e, now)]
         decisions = [(d, v) for d, v in
                      await self._docs.old_decisions(store, scope, now - _DECISION_KEEP)
                      if d.is_settled]
