@@ -31,10 +31,12 @@ REQUEST = taifeng.ApiRequest.model_validate(
     {"model": "fast", "messages": [{"role": "user", "content": "你好"}]})
 
 
-async def _run(clients: OwnerMeteredClients, *, model: str | None = None,
-               **kwargs: object) -> list[taifeng.ResponseEvent]:
+async def _run(clients: OwnerMeteredClients, *, tier: str, purpose: UsagePurpose,
+               commission_id: str | None = None, input_labels: tuple[Label, ...] = (),
+               model: str | None = None) -> list[taifeng.ResponseEvent]:
     """造客户端、开会话、收完全部事件。"""
-    client = clients.client(A, **kwargs)  # type: ignore[arg-type]
+    client = clients.client(A, tier=tier, purpose=purpose, commission_id=commission_id,
+                            input_labels=input_labels)
     async with client.session(cancel=taifeng.CancellationToken(), model=model) as session:
         return [event async for event in session.stream(REQUEST)]
 

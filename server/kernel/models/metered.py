@@ -1,7 +1,9 @@
 """给 taifeng 引擎用的计量客户端：造出的每个流都过预算、闸门与计量（规范第 5.3 节）。
 
 ``OwnerMeteredClients`` 是 ``MeteredModelClients`` 的真实现，把每次 ``stream`` 委托给
-``OwnerModelGateway.metered_stream``。客户端不声明 ``capabilities``（taifeng 按纯文本处理）：
+``OwnerModelGateway.metered_stream``。``input_labels`` 里有 ``sensitivity="secret"`` 时，每次
+``stream`` 都在问预算、过闸、调用供应商之前就抛 ``SecretInputRefused``：什么都不发，也不记用量
+（W0b 第 7.2 节）。客户端不声明 ``capabilities``（taifeng 按纯文本处理）：
 造客户端时还不知道主人配的是哪家服务商。
 """
 
@@ -73,7 +75,12 @@ class _MeteredClient:
 
 
 class OwnerMeteredClients:
-    """``MeteredModelClients`` 的真实现：造出的客户端每个流都过预算、闸门与计量。"""
+    """``MeteredModelClients`` 的真实现：造出的客户端每个流都过预算、闸门与计量。
+
+    造客户端时给的 ``input_labels`` 里有 ``sensitivity="secret"`` 的标签，则造出的客户端每次
+    ``stream`` 都抛 ``SecretInputRefused``，且在问预算、过闸、调用供应商之前：什么都不发，
+    也不记用量（W0b 第 7.2 节）。
+    """
 
     def __init__(self, gateway: OwnerModelGateway) -> None:
         """
