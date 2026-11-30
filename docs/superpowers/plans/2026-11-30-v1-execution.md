@@ -119,8 +119,8 @@
 
 | 线 | 设计稿 | 实施计划 | 分支 | 合并提交 |
 | --- | --- | --- | --- | --- |
-| W0a 绿基线 | [设计稿](../specs/2026-11-30-w0-green-baseline.md) | [计划](2026-11-30-w0-green-baseline.md) | `v1/w0a-green-baseline` | |
-| W0b 契约与并行底座 | [设计稿](../specs/2026-11-30-w0-contracts.md) | [计划](2026-11-30-w0-contracts.md) | `v1/w0b-contracts` | |
+| W0a 绿基线 | [设计稿](../specs/2026-11-30-w0-green-baseline.md) | [计划](2026-11-30-w0-green-baseline.md) | `v1/w0a-green-baseline` | `819805e`（2026-11-30） |
+| W0b 契约与并行底座 | [设计稿](../specs/2026-11-30-w0-contracts.md) | [计划](2026-11-30-w0-contracts.md) | `v1/w0b-contracts` | `c7c7edf`（2026-11-30，标签 `v1-contracts-frozen`） |
 | L1 主人与账号 | [设计稿](../specs/2026-11-30-v1-l01-owner.md) | 开工时写 | `v1/l01-owner` | |
 | L2 单人存储与部署 | [设计稿](../specs/2026-11-30-v1-l02-selfhost-deploy.md) | 开工时写 | `v1/l02-selfhost-deploy` | |
 | L3 事件骨干与委托 | [设计稿](../specs/2026-11-30-v1-l03-events-commission.md) | 开工时写 | `v1/l03-events-commission` | |
