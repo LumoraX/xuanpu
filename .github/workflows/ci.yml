@@ -123,6 +123,55 @@ jobs:
           --durations=20 -o faulthandler_timeout=120
           ${{ matrix.shard.args }}
 
+  external-services:
+    # 外部服务专项：只跑带 postgres / docker / local_port / sandbox 标记的用例，且一项都不许跳过。
+    # 默认任务（上面的 tests）在没有这些服务的机器上会跳过它们，这里负责证明它们在服务齐全时真的绿。
+    name: 外部服务用例（postgres / docker / local_port / sandbox，跳过数必须为 0）
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --host 127.0.0.1 --username postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      XUANPU_TEST_PG_DSN: postgresql://postgres:test@127.0.0.1:5432/test
+    defaults:
+      run:
+        working-directory: xuanpu
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          path: xuanpu
+          submodules: true
+
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+
+      - name: 安装 bubblewrap 并放开用户命名空间
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: 跑外部服务用例并断言没有跳过
+        run: |
+          uv run --frozen --all-extras pytest -q -rs -o faulthandler_timeout=300 \
+            -m "postgres or docker or local_port or sandbox" | tee external.log
+          if grep -Eq "^SKIPPED|[0-9]+ skipped" external.log; then
+            echo "外部服务用例出现跳过：服务没配齐，这个任务不算过" >&2
+            exit 1
+          fi
+
   lint:
     # F 未用/未定义名 · S108 硬编码 /tmp · I 导入排序 · TC 仅类型用 import 进 TYPE_CHECKING。
     # I 与 TC 必须同时入闸：TC 挪动 import 会制造 I001，单卡任一条都会被另一条反弹。

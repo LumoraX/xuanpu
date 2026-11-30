@@ -140,6 +140,7 @@ async def test_cached_preflight_recovers_without_refetch_and_preserves_check_tim
         assert await restarted.preflight(request) == descriptor
 
 
+@pytest.mark.local_port
 async def test_actual_tcp_archive_and_restarted_query(tmp_path: Any) -> None:
     """真实回环HTTP上传ZIP，重建客户端后仍按原号逐版本查单。"""
     import asyncio

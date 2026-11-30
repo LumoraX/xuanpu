@@ -236,6 +236,7 @@ def output_of(events: list[Any], call_id: str = "c1") -> dict[str, Any]:
     )
 
 
+@pytest.mark.local_port
 async def test_read_operation_runs_with_injected_credentials(
     world: Any,
     step: Any,
@@ -269,6 +270,7 @@ async def test_read_operation_runs_with_injected_credentials(
     )  # fmt: skip
 
 
+@pytest.mark.local_port
 async def test_path_parameter_cannot_change_the_route(
     world: Any, step: Any, read_turn: Any, external: tuple[ExternalApi, str]
 ) -> None:
@@ -282,6 +284,7 @@ async def test_path_parameter_cannot_change_the_route(
     assert "管理接口" not in output_of(events)["output"]
 
 
+@pytest.mark.local_port
 async def test_write_operation_needs_approval(
     world: Any, step: Any, read_turn: Any, external: tuple[ExternalApi, str]
 ) -> None:
@@ -320,6 +323,7 @@ async def test_write_operation_needs_approval(
     assert "s3cret-token-value" not in everything
 
 
+@pytest.mark.local_port
 async def test_rejected_write_operation_leaves_a_gate_record(
     world: Any, step: Any, read_turn: Any, external: tuple[ExternalApi, str]
 ) -> None:
@@ -358,6 +362,7 @@ async def test_rejected_write_operation_leaves_a_gate_record(
         ("{type: query, secret: crm-token, name: api_key}", "k-2", {"query": {"api_key": "k-2"}}),
     ],
 )
+@pytest.mark.local_port
 async def test_auth_styles(
     world: Any,
     step: Any,
@@ -379,6 +384,7 @@ async def test_auth_styles(
     assert secret not in world.models.last_prompt()
 
 
+@pytest.mark.local_port
 async def test_no_auth_connector_sends_no_credentials(
     world: Any, step: Any, read_turn: Any, external: tuple[ExternalApi, str]
 ) -> None:
@@ -389,6 +395,7 @@ async def test_no_auth_connector_sends_no_credentials(
     assert (api.calls[0]["authorization"], api.calls[0]["api_key"]) == (None, None)
 
 
+@pytest.mark.local_port
 async def test_missing_secret_blocks_the_runtime(
     world: Any, step: Any, external: tuple[ExternalApi, str]
 ) -> None:
@@ -402,6 +409,7 @@ async def test_missing_secret_blocks_the_runtime(
     assert api.calls == []
 
 
+@pytest.mark.local_port
 async def test_secret_removed_mid_session_fails_the_call_not_the_turn(
     world: Any, step: Any, read_turn: Any, external: tuple[ExternalApi, str]
 ) -> None:
@@ -430,6 +438,7 @@ async def test_secret_removed_mid_session_fails_the_call_not_the_turn(
     assert [(r.data["is_error"], r.data["detail"]) for r in gate] == [(True, "secret_missing")]
 
 
+@pytest.mark.local_port
 async def test_secret_value_with_line_breaks_is_refused(
     world: Any, step: Any, read_turn: Any, external: tuple[ExternalApi, str]
 ) -> None:
@@ -447,6 +456,7 @@ async def test_secret_value_with_line_breaks_is_refused(
     assert [(r.data["is_error"], r.data["detail"]) for r in gate] == [(True, "invalid_request")]
 
 
+@pytest.mark.local_port
 async def test_redirects_errors_and_large_or_binary_bodies(
     world: Any, step: Any, read_turn: Any, external: tuple[ExternalApi, str]
 ) -> None:
@@ -479,6 +489,7 @@ async def test_redirects_errors_and_large_or_binary_bodies(
     assert binary["output"] == "HTTP 200\n[application/octet-stream，3 字节，未展示]"
 
 
+@pytest.mark.local_port
 async def test_undeclared_arguments_are_rejected_before_any_request(
     world: Any, step: Any, read_turn: Any, external: tuple[ExternalApi, str]
 ) -> None:
@@ -506,6 +517,7 @@ async def test_unreachable_api_reports_type_only(world: Any, step: Any, read_tur
     assert "s3cret" not in result["output"]
 
 
+@pytest.mark.local_port
 async def test_large_api_surface_only_exposes_what_the_skill_names(
     world: Any, step: Any, read_turn: Any, external: tuple[ExternalApi, str]
 ) -> None:

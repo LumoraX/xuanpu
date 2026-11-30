@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
+
 from server.kernel.owner.identity.models import UserRecord
 from server.kernel.owner.tenancy import Principal
 from server.kernel.telemetry.tracing.config import ExecutionTraceConfig
@@ -24,6 +26,7 @@ def _enable(world, *tenants: str) -> None:
         runtimes.defaults, execution_trace=ExecutionTraceConfig(enabled=True, tenants=tenants))
 
 
+@pytest.mark.sandbox
 async def test_employee_turn_becomes_a_trace(world, step, read_turn) -> None:
     """一轮对话 → 一条 trace：根执行 span 指向会话，用量完整，记录完整。"""
     _enable(world, "acme")
@@ -46,6 +49,7 @@ async def test_employee_turn_becomes_a_trace(world, step, read_turn) -> None:
     assert (await store.list(bob)).total == 0
 
 
+@pytest.mark.sandbox
 async def test_disabled_tenant_and_key_sessions_are_not_traced(world, step, read_turn) -> None:
     """未开启的租户、没有主人的 API key 会话都不产生记录。"""
     _enable(world, "globex")

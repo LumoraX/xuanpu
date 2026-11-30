@@ -38,6 +38,7 @@ async def traced(world: Any, step: Any, read_turn: Any) -> AsyncIterator[dict[st
                "session": session.session_id}
 
 
+@pytest.mark.sandbox
 async def test_owner_lists_reads_tree_and_waterfall(traced: dict[str, Any]) -> None:
     """本人：列表倒序分页、执行树、瀑布行。"""
     http, traced["as"]["who"] = traced["http"], traced["alice"]
@@ -57,6 +58,7 @@ async def test_owner_lists_reads_tree_and_waterfall(traced: dict[str, Any]) -> N
     assert rows[0]["depth"] == 0 and rows[0]["duration_ms"] is not None
 
 
+@pytest.mark.sandbox
 async def test_other_employee_sees_nothing(traced: dict[str, Any]) -> None:
     """同租户另一名员工：列表为空，读取 404，不暴露存在性。"""
     http = traced["http"]
@@ -68,6 +70,7 @@ async def test_other_employee_sees_nothing(traced: dict[str, Any]) -> None:
         assert (await http.get(path)).status_code == 404
 
 
+@pytest.mark.sandbox
 async def test_machine_identity_is_refused(traced: dict[str, Any]) -> None:
     """不代表员工的 API key 不能读执行记录。"""
     traced["as"]["who"] = traced["key"]
@@ -75,12 +78,14 @@ async def test_machine_identity_is_refused(traced: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 101}, {"cursor": "!!bad!!"}])
+@pytest.mark.sandbox
 async def test_bad_paging_is_rejected(traced: dict[str, Any], params: dict[str, Any]) -> None:
     """分页参数越界或游标损坏是请求错误。"""
     traced["as"]["who"] = traced["alice"]
     assert (await traced["http"].get("/v1/traces", params=params)).status_code in (400, 422)
 
 
+@pytest.mark.sandbox
 async def test_events_stream_for_finished_trace_and_isolation(traced: dict[str, Any]) -> None:
     """已结束的 trace：快照后立即 end；他人 404；游标损坏 400。"""
     http = traced["http"]

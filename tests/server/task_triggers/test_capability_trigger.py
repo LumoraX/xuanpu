@@ -5,9 +5,12 @@ import asyncio
 import time
 from datetime import UTC, datetime
 
+import pytest
+
 from ..work_tasks.test_capability_tasks import capability_world  # noqa: F401
 
 
+@pytest.mark.docker
 async def test_todo_completion_runs_one_readonly_capability(capability_world,step):  # noqa: F811
     """原生待办完成事务触发，真实工具回执证明成功，重复扫描不调用第二次。"""
     world=capability_world

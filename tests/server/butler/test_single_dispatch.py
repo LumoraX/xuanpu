@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+
 from server.kernel.telemetry.tracing.models import TraceOwner
 
 ALICE = TraceOwner(tenant_id="acme", user_id="usr_alice")
@@ -17,6 +19,7 @@ def _dispatch_call(call_id: str = "c2") -> tuple[str, str, dict[str, Any]]:
             {"package": "support-desk", "entry": "triage", "instruction": INSTRUCTION})
 
 
+@pytest.mark.sandbox
 async def test_dispatch_returns_without_waiting_for_artisan(
     butler: dict[str, Any], step: Any,
 ) -> None:
@@ -81,6 +84,7 @@ async def test_unavailable_artisan_is_refused(butler: dict[str, Any], step: Any)
     assert "not_found" in str(world.models.requests[-1])
 
 
+@pytest.mark.sandbox
 async def test_delivery_appends_narration_hint(butler: dict[str, Any], step: Any) -> None:
     """匠人收到的说明末尾带说话约定；派工记录里的说明与幂等指纹不变（R7-2）。"""
     from server.contexts.steward.butler.dispatcher import NARRATE_HINT

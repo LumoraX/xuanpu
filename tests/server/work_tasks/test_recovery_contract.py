@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 
+
+@pytest.mark.sandbox
 async def test_public_cold_resume_preserves_pending_and_decision(world: Any, step: Any, read_turn: Any) -> None:
     """关闭整个平台再恢复同一线程，原批准标识只执行一次。"""
     await world.publish()

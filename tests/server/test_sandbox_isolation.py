@@ -45,6 +45,7 @@ print(json.dumps(out))
 
 
 @pytest.mark.parametrize("world", ["local", "docker"], indirect=True)
+@pytest.mark.sandbox
 async def test_script_is_confined(
     request: pytest.FixtureRequest,
     world: Any,

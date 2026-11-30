@@ -120,6 +120,7 @@ def test_departure_window_script_calculates_exact_buffers() -> None:
     assert run("driving", "晴", 1800, now="2026-11-22T13:30:00+08:00")["status"] == "tight"
 
 
+@pytest.mark.local_port
 def test_demo_map_api_answers_amap_endpoints() -> None:
     """本地高德兼容地图服务：校验 key；支持 IP 定位、POI 检索、路线规划与天气。"""
     spec = importlib.util.spec_from_file_location("demo_map", EXAMPLES / "demo-map-api" / "server.py")

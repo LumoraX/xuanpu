@@ -34,6 +34,7 @@ async def capability_world(identity_stores, world_opener, office_image):
 
 
 @pytest.mark.parametrize('with_tool', [True, False])
+@pytest.mark.docker
 async def test_capability_needs_real_read_receipt_not_model_claim(capability_world, step, with_tool):
     """实际读取成功无需伪造文件；只有模型口头总结不能算业务完成。"""
     world = capability_world
@@ -59,6 +60,7 @@ async def test_capability_needs_real_read_receipt_not_model_claim(capability_wor
         assert usage.total_tokens == 240
 
 
+@pytest.mark.docker
 async def test_recomputed_turn_cannot_borrow_previous_read_receipt(capability_world, step):
     """首轮真实读取后停机，下一轮只有模型文字不能复用旧回执成功。"""
     from server.platform import Platform
@@ -91,6 +93,7 @@ async def test_recomputed_turn_cannot_borrow_previous_read_receipt(capability_wo
     assert len(world.calls()) == 1
 
 
+@pytest.mark.docker
 async def test_ordinary_turn_capacity_does_not_spend_background_attempt(capability_world,step,read_turn):
     """已知普通对话占满额度时，后台只持久排队，不提前消费次数。"""
     from dataclasses import replace

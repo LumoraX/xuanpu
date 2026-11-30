@@ -440,6 +440,7 @@ def test_optional_query_schema_accepts_null_required_ids_do_not() -> None:
         jsonschema.validate({'legal_entity_id': None}, claim.input_schema())
 
 
+@pytest.mark.local_port
 async def test_null_cursor_is_omitted_on_real_loopback_http() -> None:
     """真实HTTP仍没有cursor参数，坏空cursor继续按原财务语义拒绝。"""
     import sys

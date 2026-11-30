@@ -50,6 +50,7 @@ def _only_runtime(platform: Platform) -> Any:
     return runtimes[0]
 
 
+@pytest.mark.sandbox
 async def test_session_has_a_single_holder(world: Any, step: Any, read_turn: Any) -> None:
     """一个实例持有会话时，另一个实例不能同时对它写；提示里带上持有者。"""
     await world.publish()
@@ -67,6 +68,7 @@ async def test_session_has_a_single_holder(world: Any, step: Any, read_turn: Any
         await other.close()
 
 
+@pytest.mark.sandbox
 async def test_another_instance_takes_over_after_release(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -104,6 +106,7 @@ async def test_another_instance_takes_over_after_release(
     assert len({record.stream for record in completed}) == 2
 
 
+@pytest.mark.sandbox
 async def test_expired_lease_can_be_taken_over(world: Any, step: Any) -> None:
     """持有者没来得及放手就没了（崩溃）：租约到期后别的实例可以接手，到期前不行。"""
     await world.publish()
@@ -127,6 +130,7 @@ async def test_expired_lease_can_be_taken_over(world: Any, step: Any) -> None:
         await crashed.close()
 
 
+@pytest.mark.sandbox
 async def test_lapsed_lease_is_dropped_on_renewal(world: Any, step: Any, read_turn: Any) -> None:
     """租约到期之后才轮到续期：即使没人接手，也按丢失放手（中间可能有人写过），下次重新续接。"""
     await world.publish()
@@ -152,6 +156,7 @@ async def test_lapsed_lease_is_dropped_on_renewal(world: Any, step: Any, read_tu
         await stalled.close()
 
 
+@pytest.mark.sandbox
 async def test_lost_session_is_dropped_even_if_teardown_fails(
     world: Any, step: Any, read_turn: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -204,6 +209,7 @@ async def _assert_not_held(world: Any, holder: Platform, session_id: str) -> Non
     assert sent == []
 
 
+@pytest.mark.sandbox
 async def test_lease_lost_while_assembling_is_not_used(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -233,6 +239,7 @@ async def test_lease_lost_while_assembling_is_not_used(
         await slow.close()
 
 
+@pytest.mark.sandbox
 async def test_lease_lost_while_starting_the_engine_is_not_used(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -264,6 +271,7 @@ async def test_lease_lost_while_starting_the_engine_is_not_used(
         await slow.close()
 
 
+@pytest.mark.sandbox
 async def test_takeover_during_assembly_does_not_rebind_the_thread(
     world: Any, step: Any, read_turn: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -318,6 +326,7 @@ async def test_takeover_during_assembly_does_not_rebind_the_thread(
         await fast.close()
 
 
+@pytest.mark.sandbox
 async def test_session_closed_during_assembly_is_not_opened(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

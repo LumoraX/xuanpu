@@ -109,6 +109,7 @@ async def review_script(office_image, docker_user, docker_env, tmp_path):
         await environment.close()
 
 
+@pytest.mark.docker
 async def test_basic_sample_writes_four_results_matching_their_digests(review_script):
     """basic.csv：甲 170.00、乙 80.00、总计 250.00、有效行 3；四类成果与清单齐全，脚本回执摘要与文件一致。"""
     result = await review_script('summarize.py', _sample('basic.csv'), ARGS)
@@ -133,6 +134,7 @@ async def test_basic_sample_writes_four_results_matching_their_digests(review_sc
     assert formulas == 0 and ['分组', '甲', '未注明', '170.00'] in rows and ['币种合计', '未注明', '250.00'] in rows
 
 
+@pytest.mark.docker
 async def test_formula_prefixed_text_is_stored_as_text(review_script):
     """用户文本以 = + - @ 开头：XLSX 里是字符串单元格、没有任何公式；CSV 加单引号；证据保留原值。"""
     names = ['=1+1', '+SUM(A1)', '-2+3', '@cmd']
@@ -151,6 +153,7 @@ async def test_formula_prefixed_text_is_stored_as_text(review_script):
         assert f"分组,'{name}," in exported, exported
 
 
+@pytest.mark.docker
 async def test_invalid_sample_fails_listing_file_and_rows(review_script):
     """invalid.csv：脚本非零退出，按文件与行号列出缺金额与非法数字，不产生任何成功清单或归零的汇总。"""
     result = await review_script('summarize.py', _sample('invalid.csv'), ARGS)
@@ -275,6 +278,7 @@ async def _saved(company, task: dict) -> dict[str, bytes]:
     return contents
 
 
+@pytest.mark.docker
 async def test_employee_task_saves_four_verified_results(stage, step):
     """员工经能力入口交办 basic.csv：任务成功，四类成果保存到本人空间，数字、来源摘要与回执全部对得上。"""
     await _released(stage, stage.acme, '甲公司月度汇总', step)
@@ -293,6 +297,7 @@ async def test_employee_task_saves_four_verified_results(stage, step):
     assert formulas == 0 and ['币种合计', '未注明', '250.00'] in rows
 
 
+@pytest.mark.docker
 async def test_invalid_sample_fails_the_task_without_results(stage, step):
     """invalid.csv：脚本把异常行（文件、行号）交还模型，任务失败，没有成果、没有归零的汇总进入本人空间。"""
     from server.kernel.owner.tenancy import Principal
@@ -308,6 +313,7 @@ async def test_invalid_sample_fails_the_task_without_results(stage, step):
     assert len(await stage.platform.workspace.list(alice, kind='file')) == 1, '本人空间只有上传的原件'
 
 
+@pytest.mark.docker
 async def test_two_companies_each_get_their_own_250(stage, step):
     """两家合成企业各自安装同一归档、各自员工运行：各得 250.00；对方的任务与成果标识一律 404。"""
     records, tasks = {}, {}

@@ -1,9 +1,12 @@
 """先停止触发，再停止派发与执行，特性关闭保留管理能力。"""
 from __future__ import annotations
 
+import pytest
+
 from .conftest import request_for
 
 
+@pytest.mark.docker
 async def test_platform_closes_trigger_worker_before_task_registry(trigger_world,monkeypatch):
     """关闭顺序实测，避免任务执行器关闭后仍被触发扫描新受理。"""
     w=trigger_world
@@ -22,6 +25,7 @@ async def test_platform_closes_trigger_worker_before_task_registry(trigger_world
     assert order[:2]==['trigger','registry']
 
 
+@pytest.mark.docker
 async def test_disabled_feature_still_allows_read_pause_and_cancel(trigger_world):
     """开关不等于丢弃既有定义，旧事件和实例仍可追溯。"""
     w=trigger_world

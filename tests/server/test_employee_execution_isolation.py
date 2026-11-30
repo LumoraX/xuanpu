@@ -12,6 +12,7 @@ from server.kernel.owner.tenancy import Principal
 
 
 @pytest.mark.parametrize("world", ["local", "docker"], indirect=True)
+@pytest.mark.sandbox
 async def test_each_employee_session_owns_files_and_connector_processes(world, step, read_turn):
     """同包同版本实际构建三个独立运行时，文件工具与执行器都隔离。"""
     await world.publish()

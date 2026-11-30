@@ -87,6 +87,7 @@ async def test_real_r2_task_blocks_and_explicit_resume_preserves_budget(r3_world
         tasks.executor=executor
 
 
+@pytest.mark.docker
 async def test_inflight_task_revoke_blocks_before_terminal_result(r3_world,r3_http,r3_connected,r3_package,step):
     """真正内核工具在途撤权，任务保留可显式续接状态和已耗预算。"""
     import asyncio

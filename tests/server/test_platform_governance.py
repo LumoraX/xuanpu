@@ -118,6 +118,7 @@ async def test_invalid_tenant_id_rejected(world: Any, tenant_id: str) -> None:
 # --- 租户隔离 ---
 
 
+@pytest.mark.sandbox
 async def test_tenants_cannot_see_each_other(world: Any, step: Any, read_turn: Any) -> None:
     """另一个租户看不到 acme 的业务包、会话、密钥、审计、用量。"""
     await world.publish()
@@ -150,6 +151,7 @@ async def test_tenants_cannot_see_each_other(world: Any, step: Any, read_turn: A
     assert (await world.platform.store.get_usage("globex", day)).total_tokens == 0
 
 
+@pytest.mark.sandbox
 async def test_same_package_name_in_two_tenants(world: Any, step: Any, read_turn: Any) -> None:
     """两个租户各自发布同名同版本的业务包：文件、运行时、会话存储各在各的目录。"""
     await world.publish()
@@ -303,6 +305,7 @@ async def test_valid_minimal_package_publishes(world: Any) -> None:
 # --- 密钥 ---
 
 
+@pytest.mark.sandbox
 async def test_missing_secret_blocks_the_session(world: Any, step: Any) -> None:
     """业务包引用的密钥没配：对话起不来，并且说清楚缺哪条。"""
     await world.platform.delete_secret(world.admin, "crm-token")
@@ -401,6 +404,7 @@ async def test_session_quota(world: Any) -> None:
     await world.platform.sessions.create(world.member, package="support-desk")
 
 
+@pytest.mark.sandbox
 async def test_daily_token_quota(world: Any, step: Any, read_turn: Any) -> None:
     """当天用量到上限后不能再开新的一轮对话。"""
     await world.publish()
@@ -422,6 +426,7 @@ async def test_daily_token_quota(world: Any, step: Any, read_turn: Any) -> None:
     assert len(world.models.requests) == 2
 
 
+@pytest.mark.sandbox
 async def test_set_tenant_quota_replaces_it_and_applies_at_once(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -494,6 +499,7 @@ async def test_invalid_messages(world: Any, text: str) -> None:
         await world.platform.sessions.send_message(world.member, session.session_id, text)
 
 
+@pytest.mark.sandbox
 async def test_closed_session_rejects_messages(world: Any, step: Any, read_turn: Any) -> None:
     """关闭后的会话不能再对话；重复关闭无害。"""
     await world.publish()
@@ -515,6 +521,7 @@ async def test_closed_session_rejects_messages(world: Any, step: Any, read_turn:
     ] == []
 
 
+@pytest.mark.sandbox
 async def test_concurrent_sessions_do_not_mix(world: Any, step: Any, read_turn: Any) -> None:
     """多个会话并发对话：各自的事件流只有自己的事件，用量与审计都齐。"""
     await world.publish()

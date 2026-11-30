@@ -50,6 +50,7 @@ async def audit_kinds(world: Any, session_id: str) -> list[str]:
     return [record.kind for record in records]
 
 
+@pytest.mark.sandbox
 async def test_cancel_stops_the_running_turn(world: Any, step: Any, read_turn: Any) -> None:
     """在途的一轮被停下：以 turn_completed（end_reason=cancelled）收尾，会话还能继续用。"""
     await world.publish()
@@ -94,6 +95,7 @@ async def test_cancel_stops_the_running_turn(world: Any, step: Any, read_turn: A
     assert texts == ["写到一半", "下一轮"]
 
 
+@pytest.mark.sandbox
 async def test_cancel_with_nothing_running(world: Any, step: Any, read_turn: Any) -> None:
     """没有在途对话：返回空列表，不报错，不记审计，也不为了取消去打开引擎。"""
     await world.publish()
@@ -111,6 +113,7 @@ async def test_cancel_with_nothing_running(world: Any, step: Any, read_turn: Any
     assert "turn_cancel_requested" not in await audit_kinds(world, session.session_id)
 
 
+@pytest.mark.sandbox
 async def test_cancel_unknown_submission(world: Any, step: Any, read_turn: Any) -> None:
     """指定的 submission 不在途（已经结束的、根本没有的）：请求不合法。
 
@@ -133,6 +136,7 @@ async def test_cancel_unknown_submission(world: Any, step: Any, read_turn: Any) 
     assert "turn_cancel_requested" not in await audit_kinds(world, session.session_id)
 
 
+@pytest.mark.sandbox
 async def test_cancel_specific_submission(world: Any, step: Any) -> None:
     """给出在途的那个 submission 时只停它：排队的第二轮被停，正在跑的第一轮照常跑完。"""
     await world.publish()
@@ -191,6 +195,7 @@ async def test_cancel_when_another_instance_holds_the_session(world: Any) -> Non
     assert "turn_cancel_requested" not in await audit_kinds(world, session.session_id)
 
 
+@pytest.mark.sandbox
 async def test_cancel_respects_tenant_isolation(world: Any, step: Any) -> None:
     """别的租户的会话按不存在处理，在途的对话不受影响。"""
     await world.publish()
@@ -240,6 +245,7 @@ async def usage_of_turn(world: Any, last: Any) -> list[tuple[int, int, int]]:
     return [(record.turns, record.input_tokens, record.total_tokens) for record in usage]
 
 
+@pytest.mark.sandbox
 async def test_cancelled_turn_is_metered_with_an_estimate(world: Any, step: Any) -> None:
     """被停的一轮照样记一轮；被打断的那次采样内核报不出 token，按上下文估算计入输入。
 
@@ -257,6 +263,7 @@ async def test_cancelled_turn_is_metered_with_an_estimate(world: Any, step: Any)
     assert await usage_of_turn(world, events[-1]) == [(1, estimated, estimated)]
 
 
+@pytest.mark.sandbox
 async def test_metering_without_an_estimate_is_logged(
     world: Any, step: Any, monkeypatch: Any, caplog: Any
 ) -> None:
@@ -290,6 +297,7 @@ async def test_metering_without_an_estimate_is_logged(
     assert await usage_of_turn(world, events[-1]) == [(1, 0, 0)]
 
 
+@pytest.mark.sandbox
 async def test_cancel_over_http(world: Any, step: Any) -> None:
     """经 HTTP 与 SDK：在途的一轮被停下，事件流以 cancelled 收尾；不在途的 submission 是 400。"""
     await world.publish()
@@ -327,6 +335,7 @@ async def test_cancel_over_http(world: Any, step: Any) -> None:
     assert (response.status_code, response.json()) == (200, {"cancelled": []})
 
 
+@pytest.mark.sandbox
 async def test_cancel_right_after_sending(world: Any, step: Any, read_turn: Any) -> None:
     """发完消息立刻取消（中间没有让出点）也能停下。
 
@@ -346,6 +355,7 @@ async def test_cancel_right_after_sending(world: Any, step: Any, read_turn: Any)
     assert world.platform.sessions.in_flight_turns("acme") == 0
 
 
+@pytest.mark.sandbox
 async def test_cancel_the_resumed_turn(world: Any, step: Any, read_turn: Any) -> None:
     """审批通过之后续跑的那一轮也能停下，停在它的事件流上。"""
     await world.publish()
@@ -419,6 +429,7 @@ async def approve_and_finish(world: Any, session_id: str, read_turn: Any) -> Non
     assert [call["arguments"] for call in world.calls()] == [{"id": "T-1"}]
 
 
+@pytest.mark.sandbox
 async def test_cancel_skips_a_turn_that_just_suspended(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -432,6 +443,7 @@ async def test_cancel_skips_a_turn_that_just_suspended(
     await approve_and_finish(world, session.session_id, read_turn)
 
 
+@pytest.mark.sandbox
 async def test_cancel_gives_up_when_the_kernel_never_admits(
     world: Any, step: Any, read_turn: Any, monkeypatch: Any, caplog: Any
 ) -> None:
@@ -447,6 +459,7 @@ async def test_cancel_gives_up_when_the_kernel_never_admits(
     await approve_and_finish(world, session.session_id, read_turn)
 
 
+@pytest.mark.sandbox
 async def test_cancelling_a_queued_resume_is_not_a_backfill_failure(
     world: Any, step: Any, read_turn: Any, monkeypatch: Any, caplog: Any
 ) -> None:
@@ -520,6 +533,7 @@ async def assert_cut_off_call_recorded(world: Any, turn: Any) -> None:
     assert len(world.models.requests) == 1
 
 
+@pytest.mark.sandbox
 async def test_closing_the_session_mid_call_leaves_a_gate_record(world: Any, step: Any) -> None:
     """关闭会话时连接器调用还没回来：内核强行取消这一轮，调用照样留一条过闸记录，会话照常关闭。"""
     session, turn, task, _ = await hang_in_connector_call(world, step)
@@ -530,6 +544,7 @@ async def test_closing_the_session_mid_call_leaves_a_gate_record(world: Any, ste
     assert "session_closed" in await audit_kinds(world, session.session_id)
 
 
+@pytest.mark.sandbox
 async def test_shutdown_mid_call_leaves_a_gate_record(world: Any, step: Any) -> None:
     """停机（不等在途对话）时连接器调用还没回来：同样留一条过闸记录；会话保持活动。"""
     session, turn, task, _ = await hang_in_connector_call(world, step)

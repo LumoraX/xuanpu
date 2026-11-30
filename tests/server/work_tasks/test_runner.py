@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
 from server.contexts.workshop.work_tasks.decisions import OfficeActionsDecision
 from server.contexts.workshop.work_tasks.models import WorkTaskInput
 
@@ -18,6 +20,7 @@ async def wait_for(predicate):
     await asyncio.wait_for(poll(), 15)
 
 
+@pytest.mark.docker
 async def test_table_root_completion_saves_real_artifacts(office_world, step):
     """子skill完成后仍running；根轮结束、冻结及保存后才成功。"""
     world, gate = office_world, asyncio.Event()
@@ -51,6 +54,7 @@ async def test_table_root_completion_saves_real_artifacts(office_world, step):
     assert not platform.task_runner.inputs.directory(task).exists()
 
 
+@pytest.mark.docker
 async def test_meeting_waits_for_selected_native_action(office_world, step):
     """真实纪要文件和引用验证完成后等待人，确认原生待办不再调用模型。"""
     world, platform, who = office_world, office_world.platform, office_world.office_user
@@ -84,6 +88,7 @@ async def test_meeting_waits_for_selected_native_action(office_world, step):
     assert len(world.models.requests) == count
 
 
+@pytest.mark.docker
 async def test_table_modified_after_successful_script_cannot_be_saved(office_world, step):
     """真实脚本算完后模型改写报告，摘要回执不匹配，全部成果拒绝保存。"""
     world, platform, who = office_world, office_world.platform, office_world.office_user

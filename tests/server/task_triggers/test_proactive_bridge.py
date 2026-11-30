@@ -6,6 +6,7 @@ import pytest
 from server.kernel.errors import ConflictError
 
 
+@pytest.mark.docker
 async def test_evidenced_draft_is_read_only_and_requires_fresh_confirmation(trigger_world):
     """真实规则跟进有来源；生成草稿不改提醒、定义或任务。"""
     w=trigger_world

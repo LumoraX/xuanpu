@@ -5,10 +5,13 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from .conftest import employee, enable
 from .test_wakeup import ALICE, WAKE, _dispatch_record, _send, _until
 
 
+@pytest.mark.sandbox
 async def test_pending_items_are_owner_only(butler: dict[str, Any], step: Any) -> None:
     """Alice 的待处理项：Bob 列不出、答不了（404），答复也不会转给匠人。"""
     world = butler["world"]
@@ -35,6 +38,7 @@ async def test_pending_items_are_owner_only(butler: dict[str, Any], step: Any) -
         assert (await butler["http"].get(path)).status_code == 404
 
 
+@pytest.mark.sandbox
 async def test_proxy_cannot_quote_another_employee(butler: dict[str, Any], step: Any) -> None:
     """Bob 在他自己的对话里说过客户编号；Alice 没说过。管家拿 Bob 的原话代答 Alice 的匠人被拒，
     改为转问 Alice，编号不会发给匠人。"""

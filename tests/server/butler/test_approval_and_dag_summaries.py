@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+
 from server.contexts.steward.butler.approval_summary import (
     describe_pending_requests,
     format_approval_question,
@@ -93,6 +95,7 @@ def test_approval_summary_distinguishes_system_retry_and_redacts_args() -> None:
     assert "T-9" in question and "待确认" in question and "secret" not in question
 
 
+@pytest.mark.sandbox
 async def test_pending_approval_exposes_details_and_decide_endpoint_resumes(
     butler: dict[str, Any], step: Any,
 ) -> None:
@@ -177,6 +180,7 @@ async def test_pending_approval_exposes_details_and_decide_endpoint_resumes(
     assert any("T-9" in v.get("params", "") or "派工" in v.get("label", "") for v in summaries.values())
 
 
+@pytest.mark.sandbox
 async def test_system_retry_auto_retries_without_creating_user_approval(
     butler: dict[str, Any], step: Any, monkeypatch: Any,
 ) -> None:
@@ -242,6 +246,7 @@ async def test_system_retry_auto_retries_without_creating_user_approval(
     assert await world.platform.store.wake_store.list_pending(ALICE) == ()
 
 
+@pytest.mark.sandbox
 async def test_system_retry_abort_settles_dispatch_to_delivered(
     butler: dict[str, Any], step: Any, monkeypatch: Any,
 ) -> None:

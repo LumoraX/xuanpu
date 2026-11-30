@@ -190,6 +190,7 @@ def served(tmp_path: Path) -> Iterator[tuple[str, str]]:
             assert "Application shutdown complete" in output, output
 
 
+@pytest.mark.local_port
 def test_serve_end_to_end(served: tuple[str, str]) -> None:
     """真实进程：存活探测、用根凭据开通租户、租户凭据可用、错误凭据被拒。"""
     url, root_key = served

@@ -116,6 +116,7 @@ async def suspended(ident: Any, step: Any) -> tuple[str, dict[str, str], dict[st
 
 @pytest.mark.parametrize('cold', [False, True])
 @pytest.mark.parametrize('granted', [False, True])
+@pytest.mark.local_port
 async def test_nested_cookie_resume_normal_cold_deny_and_replay(
     identity_world: Any, step: Any, tmp_path: Path, cold: bool, granted: bool,
 ) -> None:
@@ -204,6 +205,7 @@ class ParentAppendGate:
         await self.inner.append(item)
 
 
+@pytest.mark.local_port
 async def test_leaf_sse_waits_for_parent_suspension_persistence(
     world_opener: Any, local_sandboxes: Any, step: Any, tmp_path: Path,
 ) -> None:
@@ -266,6 +268,7 @@ async def test_leaf_sse_waits_for_parent_suspension_persistence(
         await world.platform.close()
 
 
+@pytest.mark.local_port
 async def test_terminal_waits_for_pending_audit_flush(
     world_opener: Any, local_sandboxes: Any, step: Any, tmp_path: Path,
 ) -> None:
@@ -320,6 +323,7 @@ async def test_terminal_waits_for_pending_audit_flush(
         await world.platform.close()
 
 
+@pytest.mark.local_port
 async def test_three_level_resume_parent_dispatches_new_child_and_resuspends(
     identity_world: Any, step: Any, tmp_path: Path,
 ) -> None:
@@ -360,6 +364,7 @@ async def test_three_level_resume_parent_dispatches_new_child_and_resuspends(
         await assert_nested_usage(ident, done, 3)
 
 
+@pytest.mark.local_port
 async def test_nested_resume_ownership_unknown_batch_and_thread_injection(
     identity_world: Any, step: Any, tmp_path: Path,
 ) -> None:
@@ -398,6 +403,7 @@ def test_internal_wrapper_filter_preserves_mixed_human_pending_and_bad_thread() 
         suspension_thread({'thread_id': ''})
 
 
+@pytest.mark.local_port
 async def test_nested_sdk_terminal_boundary_live_and_audit_replay(
     identity_world: Any, step: Any, tmp_path: Path,
 ) -> None:
@@ -488,6 +494,7 @@ async def assert_nested_usage(ident: Any, result: list[dict[str, Any]], turns: i
     assert usage.total_tokens == len(ident.world.models.requests) * 120
 
 
+@pytest.mark.local_port
 async def test_resumed_leaf_itself_suspends_again_then_completes(
     identity_world: Any, step: Any, tmp_path: Path,
 ) -> None:
@@ -523,6 +530,7 @@ async def test_resumed_leaf_itself_suspends_again_then_completes(
         await assert_nested_usage(ident, result, 3)
 
 
+@pytest.mark.local_port
 async def test_nested_leaf_partial_resolution_then_remaining_batch(
     identity_world: Any, step: Any, tmp_path: Path,
 ) -> None:

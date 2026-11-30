@@ -71,6 +71,7 @@ async def test_missing_or_bad_credentials(
     assert response.json() == {"error": {"code": "unauthenticated", "message": "凭据无效"}}
 
 
+@pytest.mark.sandbox
 async def test_full_flow_over_http(world: Any, step: Any, client: httpx.AsyncClient) -> None:
     """建租户 → 签发凭据 → 配密钥 → 发布业务包 → 建会话 → 对话 → 审批 → 查审计与用量。"""
     root = bearer(world.root_key)
@@ -444,6 +445,7 @@ async def test_console_is_served_when_configured(world: Any, tmp_path: Any) -> N
         assert (await http.get("/console/")).status_code == 404
 
 
+@pytest.mark.sandbox
 async def test_user_messages_are_audited(world: Any, step: Any, client: httpx.AsyncClient) -> None:
     """用户发的消息记进审计（超长截断），审批送回也有记录。"""
     await world.publish()

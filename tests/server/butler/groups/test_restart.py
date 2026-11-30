@@ -7,6 +7,8 @@ import asyncio
 import time
 from typing import Any
 
+import pytest
+
 from server.contexts.steward.butler.groups.runner import GroupRunner
 
 from ..conftest import enable
@@ -39,6 +41,7 @@ def _restarted(world: Any) -> GroupRunner:
     return GroupRunner(world.platform, butler.dispatcher, butler.group_store, now=time.time)
 
 
+@pytest.mark.sandbox
 async def test_crash_between_launch_and_save_does_not_relaunch(
     butler: dict[str, Any], step: Any, monkeypatch: Any,
 ) -> None:
@@ -71,6 +74,7 @@ async def test_crash_between_launch_and_save_does_not_relaunch(
     assert len(await summaries(butler)) == 1
 
 
+@pytest.mark.sandbox
 async def test_crash_after_summary_before_marker_does_not_resummarize(
     butler: dict[str, Any], step: Any, monkeypatch: Any,
 ) -> None:

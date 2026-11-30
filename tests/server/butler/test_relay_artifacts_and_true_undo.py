@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from server.contexts.steward.butler.personal_actions import (
     execute_personal_action,
     undo_executed_action,
@@ -70,6 +72,7 @@ async def test_capture_bundle_update_true_undo_and_merge_people_undo(
     assert (await platform.people.get_person(alice, p2["id"]))["person"]["merged_into_id"] is None
 
 
+@pytest.mark.sandbox
 async def test_relay_group_publishes_step_and_summary_artifacts(
     butler: dict[str, Any], step: Any,
 ) -> None:
