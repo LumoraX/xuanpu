@@ -76,18 +76,13 @@ class ActiveTx:
         self.check_open()
         self.on_rollback.append(action)
 
-    def discard(self, action: Callable[[], Awaitable[None]]) -> None:
-        """撤回已登记的善后动作（语句没能执行时用）。"""
-        for actions in (self.on_commit, self.on_rollback):
-            if action in actions:
-                actions.remove(action)
-
     async def finish(self, committed: bool) -> None:
         """跑善后动作；单个动作出错只记日志（善后是清理文件，不应让已定的提交失败）。
 
+        遍历的是登记表的副本：动作执行期间有 ``await``，登记表不应在遍历中被改动影响。
         善后期间被取消：照样把剩下的动作跑完，最后再重抛取消。
         """
-        actions = self.on_commit if committed else self.on_rollback
+        actions = list(self.on_commit if committed else self.on_rollback)
         cancelled = False
         for action in actions:
             try:

@@ -8,6 +8,10 @@
   回滚时删掉新文件；
 - ``delete``：只删元数据行，提交后才删文件，回滚则文件与行都原样。
 
+改元数据的语句一旦可能入队，文件的去留就只由「语句是否执行成功」与「事务提交还是回滚」决定
+（``enqueue_with_cleanup``），调用方被取消或吞掉取消都不提前删文件：并入事务的写被取消时，
+已入队的语句仍会随事务提交，提前删就会让已提交的行指向不存在的文件。
+
 崩溃窗口：库已提交、旧文件还没清理（或回滚前新文件还没清理）时进程退出，会留下无人引用的孤儿
 文件，只占磁盘，不影响读写；已提交的行从不指向不存在的文件。事务外的调用自带一个小事务。
 
@@ -30,10 +34,14 @@ from server.kernel.storage.ports import BlobRef, NotFound
 from server.kernel.storage.sqlite.documents import dump_label
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Sequence
+
+    import aiosqlite
 
     from server.kernel.scope import Label, Scope
     from server.kernel.storage.sqlite.connection import ActiveTx, SqliteDb
+
+    Action = Callable[[], Awaitable[None]]
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +80,41 @@ def _write_atomic(path: Path, tmp_dir: Path, data: bytes) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def enqueue_with_cleanup(tx: ActiveTx, sql: str, params: Sequence[object], *,
+                         if_applied: Action | None, if_dropped: Action | None,
+                         ) -> asyncio.Task[aiosqlite.Cursor]:
+    """把一条改对象元数据的语句交给事务执行，文件善后交给「语句结局 + 事务结局」决定。
+
+    先同步登记提交后、回滚后两个动作，再建任务把语句入队，中间没有 ``await``。之后不论调用方
+    是否被取消、是否吞掉了取消，语句执行成功且事务提交才跑 ``if_applied``，其余情况（语句失败、
+    没来得及入队、事务回滚）跑 ``if_dropped``；调用方不得再自行删文件。事务已结束时登记就抛
+    ``RuntimeError``，什么都没登记、语句也不入队。返回语句的任务，调用方 ``shield`` 着等它。
+    """
+    stmt: list[asyncio.Task[aiosqlite.Cursor]] = []
+
+    async def applied() -> bool:
+        """等语句落定（提交前已入队，很快），返回它是否执行成功。"""
+        await asyncio.gather(stmt[0], return_exceptions=True)
+        return not stmt[0].cancelled() and stmt[0].exception() is None
+
+    async def after_commit() -> None:
+        """提交后：语句成功则 ``if_applied``，否则 ``if_dropped``。"""
+        action = if_applied if await applied() else if_dropped
+        if action is not None:
+            await action()
+
+    async def after_rollback() -> None:
+        """回滚后：语句不论成败都作废，跑 ``if_dropped``。"""
+        await applied()
+        if if_dropped is not None:
+            await if_dropped()
+
+    tx.add_commit(after_commit)  # 两次登记都只同步检查事务开着，要么都登记上、要么都没有
+    tx.add_rollback(after_rollback)
+    stmt.append(asyncio.create_task(tx.execute(sql, params)))
+    return stmt[0]
+
+
 class SqliteBlobs:
     """``Storage.blobs``。"""
 
@@ -100,38 +143,25 @@ class SqliteBlobs:
         await asyncio.to_thread(_write_atomic, blob_file(self._dir, owner, name),
                                 self._dir / ".tmp", bytes(data))
         discard_new = self._remover(owner, name)
-        remove_old: Callable[[], Awaitable[None]] | None = None
-        joined: ActiveTx | None = None
-        committed = False
-
-        async def mark_committed() -> None:
-            """事务提交了：新文件已被元数据引用，不能再清。"""
-            nonlocal committed
-            committed = True
-
+        registered = False
         try:
             async with self._db.write() as tx:
-                joined = tx
-                tx.add_rollback(discard_new)
                 cur = await tx.execute(
                     "SELECT file FROM xp_blobs WHERE owner_id = ? AND key = ?", (owner, key))
                 old = await cur.fetchone()
-                if old is not None:  # 登记与下面的写之间没有 await：登记上了，写就一定排在提交前
-                    remove_old = self._remover(owner, old[0])
-                    tx.add_commit(remove_old)
-                tx.add_commit(mark_committed)  # 与写之间没有 await：登记了才算「这次写随事务提交」
-                await tx.execute(
+                stmt = enqueue_with_cleanup(
+                    tx,
                     "INSERT INTO xp_blobs (owner_id, key, file, size, content_type, label) "
                     "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (owner_id, key) DO UPDATE SET "
                     "file = excluded.file, size = excluded.size, "
                     "content_type = excluded.content_type, label = excluded.label",
-                    (owner, key, name, len(data), content_type, dump_label(label)))
+                    (owner, key, name, len(data), content_type, dump_label(label)),
+                    if_applied=self._remover(owner, old[0]) if old is not None else None,
+                    if_dropped=discard_new)
+                registered = True  # 从此新文件的去留只由语句与事务的结局决定，这里不再动它
+                await asyncio.shield(stmt)
         except BaseException:
-            if joined is not None and not committed:
-                joined.discard(mark_committed)  # 写没成：别让事务的提交误标成「已提交」
-                if remove_old is not None:
-                    joined.discard(remove_old)  # 写没成：旧文件仍被引用，不能因提交而删
-            if not committed:  # 事务没提交成：新文件无人引用，立刻清掉（回滚路径上已清过也无妨）
+            if not registered:  # 善后没登记上（事务没开成、已结束或查旧行失败）：新文件无人引用
                 await asyncio.shield(discard_new())
             raise
         return BlobRef(key, len(data), content_type)
@@ -166,11 +196,7 @@ class SqliteBlobs:
             row = await cur.fetchone()
             if row is None:
                 raise NotFound(f"对象 {ref.key} 不存在")
-            remove = self._remover(owner, row[0])
-            tx.add_commit(remove)  # 登记与下面的删之间没有 await
-            try:
-                await tx.execute("DELETE FROM xp_blobs WHERE owner_id = ? AND key = ?",
-                                 (owner, ref.key))
-            except BaseException:
-                tx.discard(remove)
-                raise
+            stmt = enqueue_with_cleanup(
+                tx, "DELETE FROM xp_blobs WHERE owner_id = ? AND key = ?", (owner, ref.key),
+                if_applied=self._remover(owner, row[0]), if_dropped=None)
+            await asyncio.shield(stmt)

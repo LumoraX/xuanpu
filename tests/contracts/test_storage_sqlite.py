@@ -15,6 +15,7 @@ from server.kernel.storage.sqlite.blobs import check_key
 from tests.contracts.storage_suite import A, B, StorageContract, commit_one_event, put
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
     from pathlib import Path
 
     from server.kernel.storage.ports import Storage
@@ -265,6 +266,65 @@ async def test_child_write_straddling_parent_commit_is_rejected(tmp_path: Path) 
         cur = await storage._db.reader.execute("SELECT COUNT(*) FROM xp_blobs")  # noqa: SLF001
         assert (await cur.fetchone()) == (0,)
         assert list((tmp_path / "blobs" / "own_a").iterdir()) == []  # 孤儿文件已清
+    finally:
+        writer.execute = real_execute  # type: ignore[method-assign]
+        await storage.close()
+
+
+async def _blob_rows_and_files(storage: SqliteStorage, owner_dir: Path) -> tuple[set[str],
+                                                                                 set[str]]:
+    """xp_blobs 里各行指向的文件名，与主人目录里实际存在的文件名。"""
+    cur = await storage._db.reader.execute("SELECT file FROM xp_blobs")  # noqa: SLF001
+    rows = {r[0] for r in await cur.fetchall()}
+    files = {p.name for p in owner_dir.iterdir()} if owner_dir.exists() else set()
+    return rows, files
+
+
+async def test_cancelled_blob_write_in_joined_unit_of_work_keeps_rows_and_files_aligned(
+        tmp_path: Path) -> None:
+    """事务里的对象写在语句已执行后被取消、调用方吞掉取消、事务照常提交：已提交的行都指向存在的
+    文件，也不留无人引用的文件（覆盖与删除各走一遍）。"""
+    storage = await SqliteStorage.open(tmp_path / "x.db", blob_dir=tmp_path / "blobs")
+    owner_dir = tmp_path / "blobs" / "own_a"
+    writer = storage._db.writer  # noqa: SLF001 —— 测试要把取消落在语句执行之后
+    real_execute = writer.execute
+    executed, gate = asyncio.Event(), asyncio.Event()
+
+    async def gated_execute(sql: str, *args: object) -> object:
+        """改对象元数据的语句真正执行完后停住，等测试先取消调用方。"""
+        result = await real_execute(sql, *args)  # type: ignore[arg-type]
+        if sql.startswith(("INSERT INTO xp_blobs", "DELETE FROM xp_blobs")):
+            executed.set()
+            await gate.wait()
+        return result
+
+    async def cancelled_inside_uow(op: Callable[[], Awaitable[object]]) -> None:
+        """在事务里跑 op，语句执行后取消它并吞掉取消，然后提交。"""
+        executed.clear()
+        gate.clear()
+        async with storage.unit_of_work(A):
+            task = asyncio.create_task(op())
+            await asyncio.wait_for(executed.wait(), 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            gate.set()
+
+    try:
+        await storage.blobs.put(A, "k", b"old", content_type="text/plain", label=OWNER_LABEL)
+        writer.execute = gated_execute  # type: ignore[method-assign,assignment]
+        await asyncio.wait_for(cancelled_inside_uow(lambda: storage.blobs.put(
+            A, "k", b"new", content_type="text/plain", label=OWNER_LABEL)), 5)
+        rows, files = await _blob_rows_and_files(storage, owner_dir)
+        assert rows == files and len(rows) == 1  # 行指向存在的文件，旧文件已清
+        assert await storage.blobs.get(A, BlobRef("k", 3, "text/plain")) == b"new"
+        await asyncio.wait_for(cancelled_inside_uow(lambda: storage.blobs.delete(
+            A, BlobRef("k", 3, "text/plain"))), 5)
+        writer.execute = real_execute  # type: ignore[method-assign]
+        rows, files = await _blob_rows_and_files(storage, owner_dir)
+        assert rows == set() and files == set()  # 删除已提交，文件也清了
+        with pytest.raises(NotFound):
+            await storage.blobs.get(A, BlobRef("k", 3, "text/plain"))
     finally:
         writer.execute = real_execute  # type: ignore[method-assign]
         await storage.close()
