@@ -27,7 +27,7 @@ import aiosqlite
 from server.kernel.storage.migrations.runner import apply_sqlite
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
     from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -37,24 +37,67 @@ _BEGIN_DEADLINE = 10.0
 _BEGIN_RETRY = 0.01
 
 
-class ActiveTx:
-    """一个进行中的写事务：写连接，加提交后与回滚后的善后动作。"""
+_TX_ENDED = "事务已结束：不能再经它读写（在事务里派生的任务不能活得比事务还长）"
 
-    def __init__(self, conn: aiosqlite.Connection) -> None:
-        """记下写连接。"""
+
+class ActiveTx:
+    """一个进行中的写事务：写连接，加提交后与回滚后的善后动作。
+
+    并入事务的任务只能经 ``execute`` 与 ``add_*`` 用它：每次先看事务是否还开着，已结束就抛
+    ``RuntimeError``，绝不在没持锁的共享写连接上执行（那会落进别人的事务或自己提交）。
+    检查与入队之间没有 ``await``，所以通过检查的语句一定排在事务的 ``COMMIT`` 之前。
+    """
+
+    def __init__(self, conn: aiosqlite.Connection, owner_id: str | None = None) -> None:
+        """记下写连接与事务主人（单次写的小事务没有固定主人，为 None）。"""
         self.conn = conn
+        self.owner_id = owner_id
         self.is_open = False
         self.on_commit: list[Callable[[], Awaitable[None]]] = []
         self.on_rollback: list[Callable[[], Awaitable[None]]] = []
 
+    def check_open(self) -> None:
+        """事务已结束就抛 ``RuntimeError``。"""
+        if not self.is_open:
+            raise RuntimeError(_TX_ENDED)
+
+    async def execute(self, sql: str, params: Sequence[object] = ()) -> aiosqlite.Cursor:
+        """在事务里执行一条语句；事务已结束抛 ``RuntimeError``。"""
+        self.check_open()
+        return await self.conn.execute(sql, params)
+
+    def add_commit(self, action: Callable[[], Awaitable[None]]) -> None:
+        """登记提交后的善后动作；事务已结束抛 ``RuntimeError``。"""
+        self.check_open()
+        self.on_commit.append(action)
+
+    def add_rollback(self, action: Callable[[], Awaitable[None]]) -> None:
+        """登记回滚后的善后动作；事务已结束抛 ``RuntimeError``。"""
+        self.check_open()
+        self.on_rollback.append(action)
+
+    def discard(self, action: Callable[[], Awaitable[None]]) -> None:
+        """撤回已登记的善后动作（语句没能执行时用）。"""
+        for actions in (self.on_commit, self.on_rollback):
+            if action in actions:
+                actions.remove(action)
+
     async def finish(self, committed: bool) -> None:
-        """跑善后动作；单个动作出错只记日志（善后是清理文件，不应让已定的提交失败）。"""
+        """跑善后动作；单个动作出错只记日志（善后是清理文件，不应让已定的提交失败）。
+
+        善后期间被取消：照样把剩下的动作跑完，最后再重抛取消。
+        """
         actions = self.on_commit if committed else self.on_rollback
+        cancelled = False
         for action in actions:
             try:
                 await action()
+            except asyncio.CancelledError:
+                cancelled = True
             except Exception:
                 logger.exception("事务善后动作出错（committed=%s）", committed)
+        if cancelled:
+            raise asyncio.CancelledError
 
 
 class SqliteDb:
@@ -90,6 +133,12 @@ class SqliteDb:
         """关闭两条连接。"""
         await self.reader.close()
         await self.writer.close()
+
+    def check_owner(self, owner_id: str) -> None:
+        """当前上下文有事务且主人不同就抛 ``ValueError``（与文档写入一致）。"""
+        tx = self.current_tx()
+        if tx is not None and tx.owner_id is not None and tx.owner_id != owner_id:
+            raise ValueError("作用域与事务的主人不符：事务开给谁，就只能写谁的数据")
 
     def current_tx(self) -> ActiveTx | None:
         """当前上下文里仍开着的写事务；没有或已结束返回 None。"""

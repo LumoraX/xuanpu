@@ -228,6 +228,86 @@ async def test_cancel_during_commit_still_commits(tmp_path: Path) -> None:
         await storage.close()
 
 
+async def test_child_write_straddling_parent_commit_is_rejected(tmp_path: Path) -> None:
+    """子任务的对象写跨过父事务的提交：抛 RuntimeError，不落进别人的事务，不留被引用的孤儿。"""
+    storage = await SqliteStorage.open(tmp_path / "x.db", blob_dir=tmp_path / "blobs")
+    writer = storage._db.writer  # noqa: SLF001 —— 测试要把子任务停在两条语句之间
+    real_execute = writer.execute
+    after_select, gate = asyncio.Event(), asyncio.Event()
+
+    async def gated_execute(sql: str, *args: object) -> object:
+        """子任务查完旧元数据后停住，等测试放行。"""
+        result = await real_execute(sql, *args)  # type: ignore[arg-type]
+        if sql.startswith("SELECT file FROM xp_blobs"):
+            after_select.set()
+            await gate.wait()
+        return result
+
+    async def child() -> None:
+        """未被等待的子任务：存一个对象。"""
+        await storage.blobs.put(A, "k", b"late", content_type="text/plain", label=OWNER_LABEL)
+
+    try:
+        writer.execute = gated_execute  # type: ignore[method-assign,assignment]
+        async with storage.unit_of_work(A):
+            task = asyncio.create_task(child())
+            await asyncio.wait_for(after_select.wait(), 5)
+        with pytest.raises(RuntimeError, match="事务已结束"):
+            async with storage.unit_of_work(B) as uow_b:
+                await uow_b.documents.put(B, "c", "x", {}, label=OWNER_LABEL,
+                                          expected_version=None)
+                gate.set()
+                await asyncio.wait_for(task, 5)
+        writer.execute = real_execute  # type: ignore[method-assign]
+        assert await storage.documents.get(B, "c", "x") is None  # B 的事务没被牵连，已回滚
+        with pytest.raises(NotFound):
+            await storage.blobs.get(A, BlobRef("k", 4, "text/plain"))
+        cur = await storage._db.reader.execute("SELECT COUNT(*) FROM xp_blobs")  # noqa: SLF001
+        assert (await cur.fetchone()) == (0,)
+        assert list((tmp_path / "blobs" / "own_a").iterdir()) == []  # 孤儿文件已清
+    finally:
+        writer.execute = real_execute  # type: ignore[method-assign]
+        await storage.close()
+
+
+async def test_cancel_during_post_commit_cleanup_still_notifies(tmp_path: Path) -> None:
+    """提交后的善后期间被取消：提交回调已触发、善后动作照跑完，取消随后抛出，库仍可写。"""
+    storage = await SqliteStorage.open(tmp_path / "x.db", blob_dir=tmp_path / "blobs")
+    calls: list[int] = []
+    storage.on_commit(lambda owner, seq: calls.append(seq))
+    in_cleanup, ran = asyncio.Event(), []
+
+    async def slow_cleanup() -> None:
+        """模拟慢的善后（如删文件）。"""
+        in_cleanup.set()
+        await asyncio.sleep(0.2)
+
+    async def second_cleanup() -> None:
+        """第二个善后动作：取消后也要跑到。"""
+        ran.append("second")
+
+    async def tx() -> None:
+        """带事件的事务，登记两个提交后动作。"""
+        async with storage.unit_of_work(A) as uow:
+            await uow.documents.put(A, "c", "x", {}, label=OWNER_LABEL, expected_version=None)
+            uow.events.append("test.Happened", {}, label=OWNER_LABEL)
+            uow.tx.add_commit(slow_cleanup)
+            uow.tx.add_commit(second_cleanup)
+
+    try:
+        task = asyncio.create_task(tx())
+        await asyncio.wait_for(in_cleanup.wait(), 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert calls == [1]
+        assert ran == ["second"]
+        assert await storage.documents.get(A, "c", "x") is not None
+        await asyncio.wait_for(put(storage, A, "c", "after", {}), 5)
+    finally:
+        await storage.close()
+
+
 async def test_blob_rejects_traversal_key_end_to_end(tmp_path: Path) -> None:
     """经存储接口写 ``../`` 的 key 抛 ValueError，目录外不会多出文件；读也一样。"""
     storage = await SqliteStorage.open(tmp_path / "x.db", blob_dir=tmp_path / "blobs")

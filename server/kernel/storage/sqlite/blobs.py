@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from server.kernel.scope import Label, Scope
-    from server.kernel.storage.sqlite.connection import SqliteDb
+    from server.kernel.storage.sqlite.connection import ActiveTx, SqliteDb
 
 logger = logging.getLogger(__name__)
 
@@ -95,10 +95,13 @@ class SqliteBlobs:
         """存一个对象；同一主人同名覆盖。属于当前事务时随事务提交或回滚。"""
         owner = scope.owner_id
         check_key(owner, key)
+        self._db.check_owner(owner)
         name = str(ULID())
         await asyncio.to_thread(_write_atomic, blob_file(self._dir, owner, name),
                                 self._dir / ".tmp", bytes(data))
         discard_new = self._remover(owner, name)
+        remove_old: Callable[[], Awaitable[None]] | None = None
+        joined: ActiveTx | None = None
         committed = False
 
         async def mark_committed() -> None:
@@ -108,20 +111,26 @@ class SqliteBlobs:
 
         try:
             async with self._db.write() as tx:
-                tx.on_rollback.append(discard_new)
-                tx.on_commit.append(mark_committed)
-                cur = await tx.conn.execute(
+                joined = tx
+                tx.add_rollback(discard_new)
+                cur = await tx.execute(
                     "SELECT file FROM xp_blobs WHERE owner_id = ? AND key = ?", (owner, key))
                 old = await cur.fetchone()
-                await tx.conn.execute(
+                if old is not None:  # 登记与下面的写之间没有 await：登记上了，写就一定排在提交前
+                    remove_old = self._remover(owner, old[0])
+                    tx.add_commit(remove_old)
+                tx.add_commit(mark_committed)  # 与写之间没有 await：登记了才算「这次写随事务提交」
+                await tx.execute(
                     "INSERT INTO xp_blobs (owner_id, key, file, size, content_type, label) "
                     "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (owner_id, key) DO UPDATE SET "
                     "file = excluded.file, size = excluded.size, "
                     "content_type = excluded.content_type, label = excluded.label",
                     (owner, key, name, len(data), content_type, dump_label(label)))
-                if old is not None:
-                    tx.on_commit.append(self._remover(owner, old[0]))
         except BaseException:
+            if joined is not None and not committed:
+                joined.discard(mark_committed)  # 写没成：别让事务的提交误标成「已提交」
+                if remove_old is not None:
+                    joined.discard(remove_old)  # 写没成：旧文件仍被引用，不能因提交而删
             if not committed:  # 事务没提交成：新文件无人引用，立刻清掉（回滚路径上已清过也无妨）
                 await asyncio.shield(discard_new())
             raise
@@ -132,10 +141,10 @@ class SqliteBlobs:
         owner = scope.owner_id
         check_key(owner, ref.key)
         tx = self._db.current_tx()
-        conn = tx.conn if tx is not None else self._db.reader
         for _ in range(_READ_RETRIES):
-            cur = await conn.execute(
-                "SELECT file FROM xp_blobs WHERE owner_id = ? AND key = ?", (owner, ref.key))
+            sql = "SELECT file FROM xp_blobs WHERE owner_id = ? AND key = ?"
+            cur = await (tx.execute(sql, (owner, ref.key)) if tx is not None
+                         else self._db.reader.execute(sql, (owner, ref.key)))
             row = await cur.fetchone()
             if row is None:
                 raise NotFound(f"对象 {ref.key} 不存在")
@@ -150,12 +159,18 @@ class SqliteBlobs:
         """删一个对象；不存在抛 NotFound。文件在提交后才删，回滚则原样保留。"""
         owner = scope.owner_id
         check_key(owner, ref.key)
+        self._db.check_owner(owner)
         async with self._db.write() as tx:
-            cur = await tx.conn.execute(
+            cur = await tx.execute(
                 "SELECT file FROM xp_blobs WHERE owner_id = ? AND key = ?", (owner, ref.key))
             row = await cur.fetchone()
             if row is None:
                 raise NotFound(f"对象 {ref.key} 不存在")
-            await tx.conn.execute("DELETE FROM xp_blobs WHERE owner_id = ? AND key = ?",
-                                  (owner, ref.key))
-            tx.on_commit.append(self._remover(owner, row[0]))
+            remove = self._remover(owner, row[0])
+            tx.add_commit(remove)  # 登记与下面的删之间没有 await
+            try:
+                await tx.execute("DELETE FROM xp_blobs WHERE owner_id = ? AND key = ?",
+                                 (owner, ref.key))
+            except BaseException:
+                tx.discard(remove)
+                raise

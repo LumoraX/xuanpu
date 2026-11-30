@@ -626,6 +626,29 @@ class StorageContract:
 
         await asyncio.wait_for(scenario(), 5)
 
+    async def test_index_and_blob_writes_for_other_owner_in_unit_of_work_raise(self) -> None:
+        """事务开给 A，事务里用 B 的作用域写索引或对象：抛 ValueError，什么都没写进去。"""
+
+        async def scenario() -> None:
+            """B 的作用域写进 A 的事务。"""
+            storage = await self.new_storage()
+            ref = await storage.blobs.put(B, "k", b"b", content_type="text/plain",
+                                          label=OWNER_LABEL)
+            async with storage.unit_of_work(A):
+                with pytest.raises(ValueError):
+                    await storage.index.upsert(B, "memory", "m1", "预算", fields={})
+                with pytest.raises(ValueError):
+                    await storage.index.remove(B, "memory", "m1")
+                with pytest.raises(ValueError):
+                    await storage.blobs.put(B, "k2", b"x", content_type="text/plain",
+                                            label=OWNER_LABEL)
+                with pytest.raises(ValueError):
+                    await storage.blobs.delete(B, ref)
+            assert await storage.index.search(B, "memory", "预算") == []
+            assert await storage.blobs.get(B, ref) == b"b"
+
+        await asyncio.wait_for(scenario(), 5)
+
     async def test_blob_keys_differing_in_case_or_prefix_are_distinct(self) -> None:
         """``Report`` 与 ``report``、``a`` 与 ``a/b`` 是不同的 key，各存各的。"""
         storage = await self.new_storage()

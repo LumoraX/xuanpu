@@ -337,11 +337,12 @@ class MemoryUnitOfWork:
         """当前时间（取自存储的时钟）。"""
         return self._storage.now()
 
-    def check(self, scope: Scope | None) -> None:
-        """事务必须在进行中；给了作用域时必须是同一位主人。"""
+    def check(self, scope: Scope | None, owner_id: OwnerId | None = None) -> None:
+        """事务必须在进行中；给了作用域（或主人 id）时必须是同一位主人。"""
         if self._phase != "open":
             raise RuntimeError("事务不在进行中：只能在 async with storage.unit_of_work(...) 里用")
-        if scope is not None and scope.owner_id != self.scope.owner_id:
+        who = scope.owner_id if scope is not None else owner_id
+        if who is not None and who != self.scope.owner_id:
             raise ValueError("作用域与事务的主人不符：事务开给谁，就只能写谁的数据")
 
     async def __aenter__(self) -> MemoryUnitOfWork:
@@ -394,9 +395,10 @@ class _MemoryBlobs:
         return self._blobs.get((owner_id, key))
 
     def _write(self, owner_id: OwnerId, key: str, blob: _Blob | None) -> None:
-        """事务里记进事务（提交时才生效），事务外立刻生效。"""
+        """事务里记进事务（提交时才生效），事务外立刻生效；事务开给别的主人抛 ``ValueError``。"""
         uow = self._current()
         if uow is not None:
+            uow.check(None, owner_id)
             uow.blob_ops[(owner_id, key)] = blob
         elif blob is None:
             self._blobs.pop((owner_id, key), None)
@@ -426,6 +428,9 @@ class _MemoryBlobs:
 
     async def delete(self, scope: Scope, ref: BlobRef) -> None:
         """删一个对象；不存在抛 NotFound。"""
+        uow = self._current()
+        if uow is not None:
+            uow.check(None, scope.owner_id)
         if self._lookup(scope.owner_id, ref.key) is None:
             raise NotFound(f"对象 {ref.key} 不存在")
         self._write(scope.owner_id, ref.key, None)
@@ -439,10 +444,11 @@ class _MemoryIndex:
         self._entries: dict[tuple[OwnerId, str], dict[str, tuple[str, dict[str, str]]]] = {}
         self._current = current
 
-    def _run(self, op: Callable[[], None]) -> None:
-        """事务里把改动记进事务（提交时才生效），事务外立刻生效。"""
+    def _run(self, owner_id: OwnerId, op: Callable[[], None]) -> None:
+        """事务里把改动记进事务（提交时才生效），事务外立刻生效；事务开给别的主人抛 ``ValueError``。"""
         uow = self._current()
         if uow is not None:
+            uow.check(None, owner_id)
             uow.index_ops.append(op)
         else:
             op()
@@ -456,7 +462,7 @@ class _MemoryIndex:
             """落下这条索引。"""
             self._entries.setdefault((scope.owner_id, namespace), {})[id] = entry
 
-        self._run(apply)
+        self._run(scope.owner_id, apply)
 
     async def search(self, scope: Scope, namespace: str, query: str, *,
                      limit: int = 20) -> list[Hit]:
@@ -481,7 +487,7 @@ class _MemoryIndex:
             """删掉这条索引。"""
             self._entries.get((scope.owner_id, namespace), {}).pop(id, None)
 
-        self._run(apply)
+        self._run(scope.owner_id, apply)
 
 
 # ---- 存储 ----

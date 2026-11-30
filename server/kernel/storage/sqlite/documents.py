@@ -203,7 +203,7 @@ class SqliteUnitOfWork:
         self._now = now
         self._notify = notify
         self._phase: Literal["new", "open", "closed"] = "new"
-        self.tx = ActiveTx(db.writer)
+        self.tx = ActiveTx(db.writer, scope.owner_id)
         self._pending: list[tuple[str, dict[str, Any], Label, str | None, str | None]] = []
         self.documents: DocumentStore = _TxDocuments(self)
         self.events: EventAppender = _TxEvents(self)
@@ -251,19 +251,19 @@ class SqliteUnitOfWork:
         try:
             if failed:
                 await self._db.rollback()
-                return
-            try:
-                max_seq = await self._write_events()
-                cancelled = await self._db.commit()
-                committed = True
-            except BaseException:
-                await self._db.rollback()
-                raise
+            else:
+                try:
+                    max_seq = await self._write_events()
+                    cancelled = await self._db.commit()
+                    committed = True
+                except BaseException:
+                    await self._db.rollback()
+                    raise
         finally:
             self._db.lock.release()
+            if committed and max_seq is not None:
+                self._notify(self.scope.owner_id, max_seq)  # 先通知，再做可能被取消的善后
             await self.tx.finish(committed)
-        if max_seq is not None:
-            self._notify(self.scope.owner_id, max_seq)
         if cancelled:
             raise asyncio.CancelledError
 
@@ -339,6 +339,7 @@ class _TxDocuments:
                                       f"不是 {expected_version}")
         version = 1 if current is None else current.version + 1
         at = self._uow.now()
+        self._uow.check(scope)  # 上面读过一次，写之前再确认事务还开着
         await self._uow.conn.execute(
             "INSERT INTO xp_documents (owner_id, collection, id, version, body, label, "
             "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (owner_id, collection, id) "
@@ -357,6 +358,7 @@ class _TxDocuments:
         if current.version != expected_version:
             raise VersionConflict(f"文档 {collection}/{id} 版本是 {current.version}，"
                                   f"不是 {expected_version}")
+        self._uow.check(scope)
         await self._uow.conn.execute(
             "DELETE FROM xp_documents WHERE owner_id = ? AND collection = ? AND id = ?",
             (scope.owner_id, collection, id))
