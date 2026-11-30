@@ -125,6 +125,7 @@ async def read_extended_personal(
                 "size": f["data"].get("size", 0),
                 "current_revision": f["data"].get("current_revision", 0),
                 "matter_id": f["data"].get("matter_id"),
+                "person_ids": list(f["data"].get("person_ids", [])),
                 "parent_id": f["data"].get("parent_id"),
                 "source_url": f["data"].get("source_url"),
             }

@@ -191,11 +191,29 @@ class WorkspaceService:
             item = get_item(state, item_id, active=True)
             check_version(item, version)
             if item["kind"] == "file" and any(
-                k in data for k in ("mime_type", "size", "current_revision", "source_url")
+                k in data for k in ("mime_type", "size", "current_revision", "source_url", "person_ids")
             ):
-                raise InvalidRequestError("文件内容字段只能通过文件上传修改")
+                raise InvalidRequestError("文件内容和人物关联字段必须通过专用入口修改")
             apply_todo_change(state, item, data, self._now())
             audit(state, who.actor, "updated", self._now(), item)
+            return public(item)
+
+    async def associate_people(
+        self,
+        who: Principal,
+        item_id: str,
+        person_ids: builtins.list[str],
+        version: int,
+    ) -> dict[str, Any]:
+        """显式设置 Markdown 或附件的人物关联，历史版本不会因新输入自动改绑。"""
+        if len(person_ids) > 30 or len(person_ids) != len(set(person_ids)):
+            raise InvalidRequestError("人物关联最多30个且不能重复")
+        checked_ids = [str(person_id) for person_id in person_ids]
+        async with self._transaction(who) as state:
+            item = get_item(state, item_id, kind="file", active=True)
+            check_version(item, version)
+            apply_todo_change(state, item, {"person_ids": checked_ids}, self._now())
+            audit(state, who.actor, "people_associated", self._now(), item)
             return public(item)
 
     async def trash(self, who: Principal, item_id: str, version: int) -> dict[str, Any]:
@@ -228,10 +246,17 @@ class WorkspaceService:
         request_id: str,
         parent_id: str | None = None,
         *, matter_id: str | None = None,
+        person_ids: builtins.list[str] | None = None,
     ) -> dict[str, Any]:
         """保存第一版正本，名称不能成为对象存储路径。"""
         checked = validate_data(
-            "file", {"name": name, "parent_id": parent_id, "mime_type": mime_type, "matter_id": matter_id}
+            "file", {
+                "name": name,
+                "parent_id": parent_id,
+                "mime_type": mime_type,
+                "matter_id": matter_id,
+                "person_ids": person_ids or [],
+            }
         )
         return await self._write_content(who, content, mime_type, request_id, checked=checked)
 

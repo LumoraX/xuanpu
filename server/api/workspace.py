@@ -10,7 +10,7 @@ from pydantic import Field
 
 from server.api.auth import Caller  # noqa: TC001 — FastAPI运行时解析
 from server.contexts.agenda.workspace.models import SettingsData, StrictModel
-from server.kernel.errors import InvalidRequestError
+from server.kernel.errors import InvalidRequestError, NotFoundError
 
 if TYPE_CHECKING:
     from server.platform import Platform
@@ -28,6 +28,13 @@ class UpdateBody(StrictModel):
     """修改携带明确版本，仅接受该类型的可编辑字段。"""
 
     data: dict[str, Any]
+    version: int = Field(ge=1)
+
+
+class PersonLinksBody(StrictModel):
+    """文档或附件的显式人物关联，必须携带当前记录版本。"""
+
+    person_ids: list[str] = Field(default_factory=list, max_length=30)
     version: int = Field(ge=1)
 
 
@@ -81,6 +88,16 @@ def workspace_router(platform: Platform) -> APIRouter:
     async def update_item(item_id: str, body: UpdateBody, who: Caller) -> dict[str, Any]:
         """部分修改记录并检查版本：只改本次带上的字段，没带的保持原值。"""
         return await service.update(who, item_id, body.data, body.version)
+
+    @router.put("/files/{item_id}/people")
+    async def associate_people(item_id: str, body: PersonLinksBody, who: Caller) -> dict[str, Any]:
+        """显式设置文件的人物关联，保存后不会被后续同名输入自动替换。"""
+        for person_id in body.person_ids:
+            try:
+                await platform.people.get_person(who, person_id)
+            except NotFoundError as exc:
+                raise InvalidRequestError("人物关联必须指向本人已有的人物") from exc
+        return await service.associate_people(who, item_id, body.person_ids, body.version)
 
     @router.put("/items/{item_id}", deprecated=True)
     async def update_item_put(item_id: str, body: UpdateBody, who: Caller) -> dict[str, Any]:

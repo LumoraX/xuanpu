@@ -216,6 +216,57 @@ async def test_avatar_upload_security_and_photo_attachments(env) -> None:
     assert (await client.get(f"/v1/people/{pid}/avatar", headers=env.users["usr_a"])).status_code == 404
 
 
+async def test_mentions_return_stable_candidates_for_fixed_associations(env) -> None:
+    """输入识别只返回候选，已保存的原始记录仍持有原人物 ID。"""
+    client = env.client
+    first = (
+        await client.post(
+            "/v1/people",
+            headers=hdr(env),
+            json={"request_id": "mention-p1", "profile": {"name": "赵总", "organization": "甲公司"}},
+        )
+    ).json()
+    second = (
+        await client.post(
+            "/v1/people",
+            headers=hdr(env),
+            json={"request_id": "mention-p2", "profile": {"name": "赵总", "organization": "乙公司"}},
+        )
+    ).json()
+    mentions = await client.post(
+        "/v1/people/mentions",
+        headers=hdr(env),
+        json={"text": "赵总确认了报价"},
+    )
+    assert mentions.status_code == 200, mentions.text
+    items = mentions.json()["items"]
+    assert len(items) == 1 and items[0]["text"] == "赵总"
+    assert {candidate["person_id"] for candidate in items[0]["candidates"]} == {first["id"], second["id"]}
+
+    note = await client.post(
+        "/v1/people/notes",
+        headers=hdr(env),
+        json={
+            "request_id": "mention-note",
+            "data": {"content": "赵总确认了报价", "person_ids": [first["id"]]},
+        },
+    )
+    assert note.status_code == 201, note.text
+    assert note.json()["person_ids"] == [first["id"]]
+
+    third = (
+        await client.post(
+            "/v1/people",
+            headers=hdr(env),
+            json={"request_id": "mention-p3", "profile": {"name": "赵总", "organization": "丙公司"}},
+        )
+    ).json()
+    old_note = (await client.get("/v1/people/notes?person_id=" + first["id"], headers=hdr(env))).json()["items"]
+    assert len(old_note) == 1 and old_note[0]["person_ids"] == [first["id"]]
+    latest = (await client.post("/v1/people/mentions", headers=hdr(env), json={"text": "赵总"})).json()["items"]
+    assert {candidate["person_id"] for candidate in latest[0]["candidates"]} == {first["id"], second["id"], third["id"]}
+
+
 async def test_relations_graph_matter_link_merge_unmerge_and_trash(env) -> None:
     """对称关系防重、事项关联反查、2 跳图展开、可逆软合并与批量回收恢复。"""
     client = env.client

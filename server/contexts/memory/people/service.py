@@ -51,6 +51,7 @@ from server.contexts.memory.people.rules import (
     check_quota,
     check_version,
     expand_graph,
+    find_person_mentions,
     find_similar_candidates,
     get_note,
     get_person,
@@ -172,6 +173,18 @@ class PeopleService:
         tenant, user = await self._workspace.require_employee(who)
         state = await self._store.snapshot(tenant, user)
         return find_similar_candidates(state, profile, limit=limit)
+
+    async def resolve_mentions(
+        self, who: Principal, text: str, *, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        """定位输入中的已有姓名或别名，返回可供文档固定关联的候选人物。
+
+        同名人物会全部返回，由用户或管家在上下文中选择。此方法只读，不会因为
+        后续新增同名人物而改写任何已经保存的文档或原始记录关联。
+        """
+        tenant, user = await self._workspace.require_employee(who)
+        state = await self._store.snapshot(tenant, user)
+        return find_person_mentions(state, text, limit=limit)
 
     async def get_person(
         self, who: Principal, person_id: str, *, include_history: bool = False

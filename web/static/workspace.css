@@ -32,6 +32,16 @@
 .workspace-form .row { margin-top: 6px; }
 .workspace-form button { padding: 8px 16px; }
 .workspace-detail { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }
+.markdown-editor { display: grid; gap: 10px; min-width: 0; }
+.markdown-editor h3 { margin: 0; overflow-wrap: anywhere; }
+.markdown-editor-input { width: 100%; min-height: min(58dvh, 620px); box-sizing: border-box; resize: vertical; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font: 14px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.markdown-editor-preview { border: 1px solid var(--line); border-radius: 10px; padding: 14px; overflow-wrap: anywhere; }
+.markdown-editor-preview h1, .markdown-editor-preview h2, .markdown-editor-preview h3 { margin: 0 0 10px; }
+.markdown-editor-preview p, .markdown-editor-preview li { margin: 7px 0; white-space: pre-wrap; }
+.markdown-person-links { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.markdown-person-title { margin: 0 0 6px; }
+.markdown-person-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 0; border-top: 1px solid var(--line); }
+.markdown-person-row .meta { margin-right: auto; }
 .workspace-breadcrumb { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; width: 100%; }
 .workspace-breadcrumb button { padding: 4px 8px; }
 .file-drop-active { outline: 2px dashed var(--accent); outline-offset: -6px; }

@@ -118,6 +118,13 @@ async def test_http_item_patch_merges_and_put_alias(api):
 
 async def test_http_upload_versions_and_safe_download(api):
     """上传正本、版本读回和浏览器强制附件响应。"""
+    person = await api.client.post(
+        "/v1/people",
+        json={"request_id": "upload-person", "profile": {"name": "赵总"}},
+        headers=headers(api),
+    )
+    assert person.status_code == 201, person.text
+    person_id = person.json()["id"]
     created = await api.client.post(
         "/v1/workspace/files",
         params={"name": "报告.html", "request_id": "upload"},
@@ -143,6 +150,21 @@ async def test_http_upload_versions_and_safe_download(api):
             f"/v1/workspace/files/{item['id']}/versions", headers=api.users["usr_a"]
         )
     ).json()["items"][0]["revision"] == 1
+    linked = await api.client.put(
+        f"/v1/workspace/files/{item['id']}/people",
+        json={"person_ids": [person_id], "version": item["version"]},
+        headers={**headers(api), **api.users["usr_a"]},
+    )
+    assert linked.status_code == 200, linked.text
+    assert linked.json()["data"]["person_ids"] == [person_id]
+    unchanged = await api.client.put(
+        f"/v1/workspace/files/{item['id']}/content",
+        params={"version": linked.json()["version"], "request_id": "md-v2"},
+        content=b"# updated",
+        headers={**headers(api), "Content-Type": "text/markdown"},
+    )
+    assert unchanged.status_code == 200
+    assert unchanged.json()["data"]["person_ids"] == [person_id]
     assert (
         await api.client.post(
             "/v1/workspace/messages",
@@ -160,6 +182,27 @@ async def test_http_upload_versions_and_safe_download(api):
         headers=headers(api),
     )
     assert invalid.status_code == 400
+
+
+async def test_http_upload_common_attachment_types(api):
+    """PDF、Office 和图片附件均作为个人文件保存并可列出。"""
+    attachments = (
+        ("材料.pdf", "application/pdf"),
+        ("方案.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        ("演示.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+        ("现场.png", "image/png"),
+    )
+    for index, (name, mime) in enumerate(attachments):
+        response = await api.client.post(
+            "/v1/workspace/files",
+            params={"name": name, "request_id": f"attachment-{index}"},
+            content=b"attachment",
+            headers={**headers(api), "Content-Type": mime},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["mime_type"] == mime
+    listed = (await api.client.get("/v1/workspace/items?kind=file", headers=headers(api))).json()["items"]
+    assert {item["data"]["name"] for item in listed} >= {name for name, _ in attachments}
 
 
 async def test_history_before_cursor_http_bounds(api):

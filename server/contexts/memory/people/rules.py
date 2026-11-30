@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 from collections import deque
 from copy import deepcopy
@@ -16,6 +17,72 @@ from server.contexts.memory.people.models import (
     public_relation,
 )
 from server.kernel.errors import ConflictError, InvalidRequestError, NotFoundError
+
+
+def find_person_mentions(
+    state: PeopleState, text: str, *, limit: int = 50
+) -> list[dict[str, Any]]:
+    """在原文中定位已有人物姓名或别名，并返回稳定的人物候选。
+
+    这里只做确定性的字面匹配，不根据上下文擅自选择同名人物。返回的 ``person_id``
+    是后续文档或原始记录应持久化的稳定关联，后续新增同名档案不会改写已有关联。
+    """
+    if not isinstance(text, str) or not text.strip():
+        return []
+    if not isinstance(limit, int) or not 1 <= limit <= 200:
+        raise InvalidRequestError("mention limit 必须在 1 到 200 之间")
+    candidates: dict[str, list[dict[str, Any]]] = {}
+    for record in state.persons.values():
+        if record.get("trashed_at") is not None or record.get("merged_into_id") is not None:
+            continue
+        profile = record.get("profile") or {}
+        labels: list[tuple[str, str]] = [(str(record.get("name") or ""), "name")]
+        labels.extend((str(alias), "alias") for alias in profile.get("aliases", []))
+        for label, source in labels:
+            clean = label.strip()
+            if not clean or len(clean) < 2:
+                continue
+            key = clean.casefold()
+            refs = candidates.setdefault(key, [])
+            if not any(ref["person_id"] == record["id"] for ref in refs):
+                refs.append({"person_id": record["id"], "label": clean, "source": source})
+
+    matches: list[dict[str, Any]] = []
+    lowered = text.casefold()
+    for key, refs in candidates.items():
+        start = 0
+        while True:
+            position = lowered.find(key, start)
+            if position < 0:
+                break
+            end = position + len(key)
+            # 拉丁词只在词边界命中，中文和混合姓名按原文连续片段处理。
+            if key.isascii() and re.search(r"[a-z0-9_]", key):
+                before = lowered[position - 1] if position else " "
+                after = lowered[end] if end < len(lowered) else " "
+                if (before.isalnum() or before == "_") or (after.isalnum() or after == "_"):
+                    start = position + 1
+                    continue
+            matches.append({
+                "start": position,
+                "end": end,
+                "text": text[position:end],
+                "candidates": [dict(item) for item in refs],
+            })
+            start = end
+
+    # 长词优先，重叠时只保留最长命中，避免“王”覆盖“王建国”。
+    matches.sort(key=lambda item: (item["start"], -(item["end"] - item["start"])))
+    selected: list[dict[str, Any]] = []
+    occupied_until = -1
+    for match in matches:
+        if match["start"] < occupied_until:
+            continue
+        selected.append(match)
+        occupied_until = match["end"]
+        if len(selected) >= limit:
+            break
+    return selected
 
 
 def request_key(value: str) -> str:

@@ -119,6 +119,29 @@ async def test_versions_quota_and_concurrent_cas(env):
     assert (await service.summary(who))["counts"]["file"] == 0
 
 
+async def test_file_person_association_is_explicit_and_versioned(env):
+    """文件人物关联只能显式设置，后续新输入不会自动改写既有绑定。"""
+    service, who, _, _ = env
+    file = await service.upload(
+        who, "会议.md", "赵总确认下周报价".encode(), "text/markdown", "markdown"
+    )
+    linked = await service.associate_people(who, file["id"], ["person_a"], file["version"])
+    assert linked["data"]["person_ids"] == ["person_a"]
+    newer = await service.replace_content(
+        who,
+        file["id"],
+        "赵总补充预算信息".encode(),
+        "text/markdown",
+        linked["version"],
+        "markdown-v2",
+    )
+    assert newer["data"]["person_ids"] == ["person_a"]
+    with pytest.raises(ConflictError):
+        await service.associate_people(who, file["id"], ["person_b"], linked["version"])
+    with pytest.raises(InvalidRequestError):
+        await service.update(who, file["id"], {"person_ids": ["person_b"]}, newer["version"])
+
+
 async def test_links_settings_messages_and_minimal_audit(env):
     """关联、设置和主对话均持久保存且审计不泄露正文。"""
     from server.kernel.storage.controlplane.models import AuditQuery

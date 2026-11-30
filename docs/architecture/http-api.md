@@ -945,6 +945,7 @@ xuanpu_connector_calls_total{decision="allowed",transport="http"} 1.0
 | POST /items/{id}/restore?version= | 恢复同一批回收，冲突整体回滚 |
 | POST /files?name=&parent_id=&request_id= | 原始字节上传，Content-Type为类型；20MiB上限 |
 | PUT /files/{id}/content?version=&request_id= | 增加内容版本；id和名称不变 |
+| PUT /files/{id}/people | 携带当前 `version` 和 `person_ids` 显式固定文件人物关联；人物必须属于当前主人 |
 | GET /files/{id}/content?revision= | 当前或指定历史版本，安全下载响应 |
 | GET /files/{id}/versions | 返回 items，含revision、size、mime_type、created_at |
 | GET /settings | 本人助手偏好，初始版本1；含舞台皮肤的 `stage_skin`（皮肤插件 ID，空为小院）、`stage_mode`（`normal` / `dev` 天眼）、`stage_prefs`（每个皮肤一份设置，≤ 4 KB，最多 32 份） |
@@ -952,7 +953,9 @@ xuanpu_connector_calls_total{decision="allowed",transport="http"} 1.0
 | GET /summary | counts、used_bytes、quota_bytes、max_file_bytes |
 | GET /messages?after_id=&before_id=&limit=&latest=&matter_id= | 主对话历史；默认100、上限100，latest选择最近窗口，before_id为排他上界，用于向前分页；客户端不能伪造助手消息 |
 
-`data` 按 kind 严格验证：folder含name/parent_id；file含name/parent_id/matter_id/tags/source_url，mime_type/size/current_revision由上传派生且不可修改；matter含title/description/status（active/completed/archived）；todo含title/description/status（open/done）/due_at/matter_id；event含title/description/start_at/end_at/timezone/matter_id；skill含title/description/instructions/enabled。时间使用UTC秒，时区为IANA标识，关联必须属于本人。
+`data` 按 kind 严格验证：folder含name/parent_id；file含name/parent_id/matter_id/person_ids/tags/source_url，mime_type/size/current_revision由上传派生且不可修改；matter含title/description/status（active/completed/archived）；todo含title/description/status（open/done）/due_at/matter_id；event含title/description/start_at/end_at/timezone/matter_id；skill含title/description/instructions/enabled。时间使用UTC秒，时区为IANA标识，关联必须属于本人。文件人物关联通过专用接口显式更新，版本内容替换会保留该字段。
+
+`POST /v1/people/mentions` 接收 `text` 和可选 `limit`，只读识别本人已有的人物姓名或别名。重名返回全部候选及原文位置，不自动选择，也不会写入或改写已有关联。
 
 `POST /v1/assistant/route` 增加可选request_id、attachments（本人文件id最多8个）、matter_id。返回可能含workspace_draft、open_workspace、proposal_id；这些都是建议，不是已执行结果。request_id稳定重试复用已持久选择、业务会话或结果；跨实例认领有60秒租约。模型响应尚未持久化时硬崩溃，租约过期后可能重新采样，不承诺供应商调用严格一次。主对话输入与输出由服务器记录。
 

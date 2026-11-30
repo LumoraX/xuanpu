@@ -20,6 +20,14 @@ module.exports=async function workspaceJourney(page,other,out) {
   await page.getByLabel('上传新版本',{exact:true}).setInputFiles({name:'new.txt',mimeType:'text/plain',buffer:Buffer.from('验收附件正文：订单三十单。')});
   await page.locator('.workspace-record').filter({hasText:'版本 2'}).waitFor();
   assert.equal(await page.evaluate(async id=>await (await fetch(`/v1/workspace/files/${id}/content?revision=1`)).text(),file.id),'验收附件正文：订单二十单。');
+  page.once('dialog',dialog=>{assert.equal(dialog.type(),'prompt');dialog.accept('会议.md');});
+  await page.getByRole('button',{name:'新建 Markdown',exact:true}).click();
+  await page.locator('.markdown-editor').waitFor();
+  await page.getByLabel('Markdown 文档正文',{exact:true}).fill('# 会议\n\n王总确认周五前发报价。');
+  await page.getByRole('button',{name:'保存新版本',exact:true}).click();
+  await page.getByText('已保存为版本 2',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'返回文件',exact:true}).click();
+  await page.locator('.workspace-record').filter({hasText:'会议.md'}).getByRole('button',{name:'编辑',exact:true}).waitFor();
   await module('matter');await page.getByRole('button',{name:'新建事项',exact:true}).click();
   await page.getByLabel('标题',{exact:true}).fill('周报整理');await page.getByLabel('说明',{exact:true}).fill('把资料和工作放在一起');await save();
   const matter=(await items('matter'))[0];

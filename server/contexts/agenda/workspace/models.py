@@ -64,6 +64,7 @@ class FileData(FolderData):
     """文件元数据；内容派生字段只由上传流程设置。"""
 
     matter_id: Identifier | None = None
+    person_ids: list[Identifier] = Field(default_factory=list, max_length=30)
     tags: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
         default_factory=list, max_length=30
     )
@@ -90,6 +91,14 @@ class FileData(FolderData):
                 or re.search(r"[\x00-\x20\x7f]", value)
             ):
                 raise ValueError("仅支持不含凭据的 HTTPS 文件链接")
+        return value
+
+    @field_validator("person_ids")
+    @classmethod
+    def unique_person_ids(cls, value: list[str]) -> list[str]:
+        """保留文档的明确人物关联，拒绝重复标识以避免图谱产生重复边。"""
+        if len(value) != len(set(value)):
+            raise ValueError("人物关联不能重复")
         return value
 
 

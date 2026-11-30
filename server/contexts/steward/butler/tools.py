@@ -59,7 +59,7 @@ PROPOSE_DESCRIPTION = (
     "- @workspace/create：加 workspace_draft {kind, data}："
     "kind=todo {title,description?,due_at?,matter_id?}；kind=event {title,description?,start_at,end_at,timezone,matter_id?}；"
     "kind=matter {title,description?}；kind=folder {name,parent_id?}；kind=skill {title,description?,instructions,enabled}；"
-    "kind=file {name,source_url,parent_id?,tags?,matter_id?}。打开管理页用 @workspace/<file|matter|todo|event|skill|settings>。\n"
+    "kind=file {name,source_url,parent_id?,tags?,matter_id?,person_ids?}。打开管理页用 @workspace/<file|matter|todo|event|skill|settings>。\n"
     "- @people/record：加 people_draft（结构同 act_personal.capture_bundle 的 bundle）；打开图谱用 @people/manage。\n"
     "- @task-definitions/create（到时自动后台执行）：加 task_definition "
     "{title, text, trigger:{kind:'time',repeat:'once'|'daily'|'weekly',at:ISO8601}, timezone, valid_until?, input_policy?}；"
