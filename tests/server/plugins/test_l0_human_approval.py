@@ -112,6 +112,41 @@ def test_ledger_promote_requires_approval_directly(tmp_path: Path) -> None:
     assert not ledger_path.exists()
 
 
+def test_ledger_promote_rejects_mismatched_digest_directly(tmp_path: Path) -> None:
+    """直接调账本 promote，批准摘要对不上也拒绝，已有账本逐字节不变。"""
+    ledger_path = tmp_path / "l3_ledger.json"
+    ledger = KernelReleaseLedger(ledger_path)
+    ledger.promote(
+        platform_commit=_PLATFORM, kernel_commit=_KERNEL, migration_version=_MIGRATION,
+        approval=_approval(),
+    )
+    before = ledger_path.read_bytes()
+    with pytest.raises(ApprovalError, match="对不上"):
+        ledger.promote(
+            platform_commit="ffff9999eeee", kernel_commit=_KERNEL, migration_version=_MIGRATION + 1,
+            approval=_approval(),
+        )
+    assert ledger_path.read_bytes() == before
+
+
+def test_cli_promote_blank_approver_refused_before_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """批准人为空白时在要确认码之前就拒绝，账本不动。"""
+    monkeypatch.setattr(l3_blue_green_release, "_git_rev", _fake_git_rev)
+    ledger_path = tmp_path / "l3_ledger.json"
+
+    def _never(prompt: str) -> str:
+        raise AssertionError(f"不该要确认码：{prompt}")
+
+    code = l3_blue_green_release.main(
+        ["--ledger", str(ledger_path), "promote", "--migration", str(_MIGRATION), "--approved-by", "  "],
+        input_fn=_never,
+    )
+    assert code == 2
+    assert not ledger_path.exists()
+
+
 def test_old_ledger_without_approved_by_still_loads(tmp_path: Path) -> None:
     """旧账本节点没有 approved_by 字段，照常读出为 None。"""
     ledger_path = tmp_path / "l3_ledger.json"

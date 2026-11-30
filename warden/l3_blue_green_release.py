@@ -199,6 +199,9 @@ def _promote_with_confirmation(
     input_fn: Callable[[str], str],
 ) -> int:
     """命令行切流：打印候选摘要，要求批准人输入前 8 位确认，对上才带批准调 ``promote``。"""
+    if not approver.strip():
+        print("批准人不能为空，未切流")
+        return 2
     root = Path(__file__).resolve().parents[1]
     platform_commit = _git_rev(root)
     kernel_commit = _git_rev(root / "external/taifeng")
