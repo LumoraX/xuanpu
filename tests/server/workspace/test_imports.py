@@ -11,11 +11,11 @@ import pytest
 @pytest.mark.parametrize(
     "module",
     [
-        "workspace.memory",
-        "workspace.postgres",
-        "workspace.service",
-        "controlplane.memory",
-        "controlplane.postgres",
+        "server.contexts.agenda.workspace.memory",
+        "server.contexts.agenda.workspace.postgres",
+        "server.contexts.agenda.workspace.service",
+        "server.kernel.storage.controlplane.memory",
+        "server.kernel.storage.controlplane.postgres",
     ],
 )
 async def test_standalone_workspace_import(module):
@@ -23,7 +23,7 @@ async def test_standalone_workspace_import(module):
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-c",
-        f"import server.{module}",
+        f"import {module}",
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
