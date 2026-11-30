@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from server.kernel.events.envelope import EventEnvelope
+    from server.kernel.events.ports import EventReader
     from server.kernel.scope import OwnerId, Scope
     from server.kernel.storage.ports import BlobStore, DocumentStore, Storage, TextIndex
 
@@ -74,9 +75,9 @@ class SqliteStorage:
             except Exception:
                 logger.exception("提交回调出错（主人 %s，seq %s）", owner_id, max_seq)
 
-    async def read_events(self, scope: Scope, *, after_seq: int = 0, limit: int = 500,
-                          types: Collection[str] | None = None) -> list[EventEnvelope]:
-        """读某主人 ``after_seq`` 之后的事件，按 seq 升序（Task 6 收进 ``EventReader``）。"""
+    async def read(self, scope: Scope, *, after_seq: int = 0, limit: int = 500,
+                   types: Collection[str] | None = None) -> list[EventEnvelope]:
+        """``EventReader``：读某主人 ``after_seq`` 之后的已提交事件，按 seq 升序。"""
         return await read_events(self._db.reader, scope, after_seq=after_seq, limit=limit,
                                  types=types)
 
@@ -85,6 +86,10 @@ if TYPE_CHECKING:
 
     def _conforms(storage: SqliteStorage) -> Storage:
         """静态检查：``SqliteStorage`` 满足 ``Storage`` 端口。"""
+        return storage
+
+    def _conforms_reader(storage: SqliteStorage) -> EventReader:
+        """静态检查：``SqliteStorage`` 满足 ``EventReader`` 端口。"""
         return storage
 
 

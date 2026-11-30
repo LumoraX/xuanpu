@@ -48,7 +48,7 @@ class EventAppender(Protocol):
 def check_event_type(type: str) -> None:
     """校验事件名形如 ``<上下文>.<事件名>``，不合就抛 ``ValueError``。
 
-    W0b 只校验名字的形状；Task 6 起再按登记的事件模型校验 payload。
+    只管名字的形状；payload 按登记的模型校验见 ``server.kernel.events.registry``。
     """
     if not EVENT_TYPE_PATTERN.fullmatch(type):
         raise ValueError(

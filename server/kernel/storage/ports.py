@@ -46,6 +46,11 @@
     时，已提交的元数据行仍总指向存在的文件。Postgres 另有一条：事务里任何一条语句在库里失败，
     整个事务就已中止，之后的语句与提交都抛 ``RuntimeError``（不会假装提交成功）；预期之内的结果
     （已存在、版本不符、不存在、含 NUL 的值）都在发给库之前或不靠库报错来判定，不会中止事务。
+15. 事件：``append`` 当场按 ``server.kernel.events.registry`` 登记的模型校验——名字不合形状抛
+    ``ValueError``，没登记抛 ``UnknownEventType``，payload 不合模型抛 ``pydantic.ValidationError``；
+    异常从 ``async with`` 块里抛出，整个事务回滚。落库的是模型的 JSON 形状（缺省值补齐）。
+    三份存储都实现 ``EventReader.read``：只读事务主人自己的已提交事件；``types`` 必须是字符串的
+    集合，直接传字符串抛 ``TypeError``，空集合返回空列表。
 """
 
 from __future__ import annotations

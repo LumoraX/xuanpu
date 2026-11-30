@@ -16,7 +16,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ulid import ULID
 
-from server.kernel.events.envelope import EventEnvelope, check_event_type
+from server.kernel.events.envelope import EventEnvelope
+from server.kernel.events.ports import check_types
+from server.kernel.events.registry import validate_payload
 from server.kernel.storage.ports import BlobRef, Document, Hit, NotFound, Page, VersionConflict
 from server.kernel.storage.query import (
     Condition,
@@ -35,6 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping
 
     from server.kernel.events.envelope import EventAppender
+    from server.kernel.events.ports import EventReader
     from server.kernel.scope import Label, OwnerId, Scope
     from server.kernel.storage.ports import BlobStore, DocumentStore, Storage, TextIndex
 
@@ -304,11 +307,10 @@ class _UnitOfWorkEvents:
 
     def append(self, type: str, payload: Mapping[str, Any], *, label: Label,
                commission_id: str | None = None, causation_id: str | None = None) -> None:
-        """登记一条事件；名字不合规抛 ``ValueError``。"""
+        """登记一条事件；名字不合规、没登记、payload 不合模型都在这里抛错（事务随之回滚）。"""
         self._uow.check(None)
-        check_event_type(type)
-        self.pending.append(_PendingEvent(type, _json_copy(dict(payload)), label,
-                                          commission_id, causation_id))
+        body = _json_copy(validate_payload(type, payload))
+        self.pending.append(_PendingEvent(type, body, label, commission_id, causation_id))
 
 
 class MemoryUnitOfWork:
@@ -583,14 +585,15 @@ class MemoryStorage:
             except Exception:
                 logger.exception("提交回调出错（主人 %s，seq %s）", owner_id, max_seq)
 
-    async def read_events(self, scope: Scope, *, after_seq: int = 0, limit: int = 500,
-                          types: Collection[str] | None = None) -> list[EventEnvelope]:
-        """读某主人 ``after_seq`` 之后的事件，按 seq 升序（Task 6 收进 ``EventReader``）。"""
+    async def read(self, scope: Scope, *, after_seq: int = 0, limit: int = 500,
+                   types: Collection[str] | None = None) -> list[EventEnvelope]:
+        """``EventReader``：读某主人 ``after_seq`` 之后的事件，按 seq 升序。"""
         check_limit(limit)
+        wanted = check_types(types)
         selected = [
             replace(e, payload=_json_copy(e.payload))
             for e in self.state.events.get(scope.owner_id, [])
-            if e.seq > after_seq and (types is None or e.type in types)
+            if e.seq > after_seq and (wanted is None or e.type in wanted)
         ]
         return selected[:limit]
 
@@ -599,4 +602,8 @@ if TYPE_CHECKING:
 
     def _conforms(storage: MemoryStorage) -> Storage:
         """静态检查：``MemoryStorage`` 满足 ``Storage`` 端口（门禁的 mypy 不查 tests/）。"""
+        return storage
+
+    def _conforms_reader(storage: MemoryStorage) -> EventReader:
+        """静态检查：``MemoryStorage`` 满足 ``EventReader`` 端口。"""
         return storage

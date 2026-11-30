@@ -55,7 +55,7 @@ async def test_commit_time_version_check_rejects_interleaved_write() -> None:
     got = await storage.documents.get(A, "c", "x")
     assert got is not None
     assert (got.version, got.body) == (2, {"v": "fast"})
-    assert await storage.read_events(A) == []
+    assert await storage.read(A) == []
 
 
 async def test_unit_of_work_unusable_after_exit() -> None:
@@ -80,4 +80,4 @@ async def test_failing_listener_does_not_break_commit_or_others() -> None:
     async with storage.unit_of_work(A) as uow:
         uow.events.append("test.Happened", {}, label=OWNER_LABEL)
     assert calls == [1]
-    assert [e.seq for e in await storage.read_events(A)] == [1]
+    assert [e.seq for e in await storage.read(A)] == [1]

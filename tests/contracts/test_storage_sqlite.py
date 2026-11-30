@@ -51,7 +51,7 @@ async def test_reopen_keeps_data_and_seq(tmp_path: Path) -> None:
         assert got is not None
         assert got.body == {"v": 1}
         await commit_one_event(second, A)
-        assert [e.seq for e in await second.read_events(A)] == [1, 2]
+        assert [e.seq for e in await second.read(A)] == [1, 2]
     finally:
         await second.close()
 
@@ -220,7 +220,7 @@ async def test_cancel_during_commit_still_commits(tmp_path: Path) -> None:
         with pytest.raises(asyncio.CancelledError):
             await task
         assert await storage.documents.get(A, "c", "x") is not None
-        assert [e.seq for e in await storage.read_events(A)] == [1]
+        assert [e.seq for e in await storage.read(A)] == [1]
         assert calls == [1]
         writer.execute = real_execute  # type: ignore[method-assign]
         await asyncio.wait_for(put(storage, A, "c", "after", {}), 5)  # 锁已释放、库仍可写

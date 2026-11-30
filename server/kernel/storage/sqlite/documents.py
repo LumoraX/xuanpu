@@ -15,7 +15,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ulid import ULID
 
-from server.kernel.events.envelope import EventEnvelope, check_event_type
+from server.kernel.events.envelope import EventEnvelope
+from server.kernel.events.ports import check_types
+from server.kernel.events.registry import validate_payload
 from server.kernel.scope import Actor, Compartment, Label, OwnerId
 from server.kernel.storage.ports import Document, NotFound, Page, VersionConflict
 from server.kernel.storage.query import (
@@ -291,10 +293,12 @@ class SqliteUnitOfWork:
 
     def add_event(self, type: str, payload: Mapping[str, Any], label: Label,
                   commission_id: str | None, causation_id: str | None) -> None:
-        """登记一条事件；名字不合规抛 ``ValueError``，payload 立刻按 JSON 往返取副本。"""
+        """登记一条事件；名字不合规、没登记、payload 不合模型都在这里抛错（事务随之回滚）。
+
+        落下的是模型的 JSON 形状，立刻按 JSON 往返取副本。
+        """
         self.check(None)
-        check_event_type(type)
-        copied = json.loads(dump_json(dict(payload)))
+        copied = json.loads(dump_json(validate_payload(type, payload)))
         self._pending.append((type, copied, label, commission_id, causation_id))
 
 
@@ -374,14 +378,15 @@ class _TxDocuments:
 
 async def read_events(conn: aiosqlite.Connection, scope: Scope, *, after_seq: int,
                       limit: int, types: Collection[str] | None) -> list[EventEnvelope]:
-    """读某主人 ``after_seq`` 之后的事件，按 seq 升序。"""
+    """读某主人 ``after_seq`` 之后的事件，按 seq 升序；``types`` 先经 ``check_types`` 校验。"""
     check_limit(limit)
+    wanted = check_types(types)
     sql = ("SELECT seq, event_id, type, actor_kind, actor_id, label, at, commission_id, "
            "causation_id, payload FROM xp_events WHERE owner_id = ? AND seq > ?")
     params: list[Any] = [scope.owner_id, after_seq]
-    if types is not None:
-        sql += f" AND type IN ({', '.join('?' * len(types))})"
-        params += list(types)
+    if wanted is not None:
+        sql += f" AND type IN ({', '.join('?' * len(wanted))})"
+        params += list(wanted)
     cur = await conn.execute(sql + " ORDER BY seq LIMIT ?", [*params, limit])
     return [EventEnvelope(r[1], scope.owner_id, r[0], r[2], Actor(r[3], r[4]), load_label(r[5]),
                           datetime.fromisoformat(r[6]), r[7], r[8], json.loads(r[9]))

@@ -1,8 +1,8 @@
 """存储端口的契约测试主体：内存、SQLite、Postgres 三份实现共用。
 
-子类只实现 ``make_storage``；可选覆盖两个钩子：``read_events``（Task 6 补上 ``EventReader``
-之后，子类可改成走正式的读端口，不必改每条用例）与 ``close_storage``（每条用例结束后收尾，
-如关连接、删临时库）。本类名不以 ``Test`` 开头，pytest 不会单独收集它。
+子类只实现 ``make_storage``；可选覆盖 ``close_storage``（每条用例结束后收尾，如关连接、删临时库）。
+存储同时要实现 ``EventReader``（``read``），事件用例经它读。用例里的事件类型 ``test.Happened``、
+``test.Linked`` 在 ``tests.fakes.events`` 登记。本类名不以 ``Test`` 开头，pytest 不会单独收集它。
 """
 
 from __future__ import annotations
@@ -11,15 +11,19 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from pydantic import ValidationError
 
+from server.kernel.events.registry import UnknownEventType
 from server.kernel.scope import OWNER_LABEL, OwnerId
 from server.kernel.storage.ports import BlobRef, NotFound, VersionConflict
+from tests.fakes import events as _registered_test_events  # noqa: F401 —— 导入即登记测试事件
 from tests.fakes.scope import scope_for
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
     from server.kernel.events.envelope import EventEnvelope
+    from server.kernel.events.ports import EventReader
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Document, Storage
 
@@ -52,7 +56,7 @@ async def ids_of(storage: Storage, scope: Scope, collection: str, **kw: Any) -> 
 
 
 class StorageContract:
-    """存储端口的契约：子类实现 ``make_storage``，必要时覆盖 ``read_events``、``close_storage``。"""
+    """存储端口的契约：子类实现 ``make_storage``，必要时覆盖 ``close_storage``。"""
 
     async def make_storage(self) -> Storage:
         """造一个空的存储实例。"""
@@ -76,10 +80,9 @@ class StorageContract:
             await self.close_storage(storage)
 
     async def read_events(self, storage: Storage, scope: Scope, **kw: Any) -> list[EventEnvelope]:
-        """读某主人的事件；默认调实现上的 ``read_events``。"""
-        reader = storage.read_events  # type: ignore[attr-defined]
-        result: list[EventEnvelope] = await reader(scope, **kw)
-        return result
+        """经存储实现的 ``EventReader.read`` 读某主人的事件。"""
+        reader: EventReader = storage  # type: ignore[assignment]
+        return await reader.read(scope, **kw)
 
     # ---- 主人隔离 ----
 
@@ -295,12 +298,12 @@ class StorageContract:
         """提交后的事件带主人、seq、执行者、标签与关联 id。"""
         storage = await self.new_storage()
         async with storage.unit_of_work(A) as uow:
-            uow.events.append("agenda.TodoCreated", {"todo_id": "t1"}, label=OWNER_LABEL,
+            uow.events.append("test.Linked", {"todo_id": "t1"}, label=OWNER_LABEL,
                               commission_id="com_1", causation_id="evt_0")
         [event] = await self.read_events(storage, A)
         assert event.owner_id == A.owner_id
         assert event.seq == 1
-        assert event.type == "agenda.TodoCreated"
+        assert event.type == "test.Linked"
         assert event.actor == A.actor
         assert event.label == OWNER_LABEL
         assert (event.commission_id, event.causation_id) == ("com_1", "evt_0")
@@ -315,6 +318,63 @@ class StorageContract:
         with pytest.raises(ValueError, match="事件"):
             async with storage.unit_of_work(A) as uow:
                 uow.events.append(bad, {}, label=OWNER_LABEL)
+
+    async def test_unregistered_type_rejected(self) -> None:
+        """没登记的类型抛 ``UnknownEventType``，整个事务回滚（同事务的文档也不落）。"""
+        storage = await self.new_storage()
+        with pytest.raises(UnknownEventType, match="nope.X"):
+            async with storage.unit_of_work(A) as uow:
+                await uow.documents.put(A, "c", "x", {}, label=OWNER_LABEL, expected_version=None)
+                uow.events.append("nope.X", {}, label=OWNER_LABEL)
+        assert await storage.documents.get(A, "c", "x") is None
+        assert await self.read_events(storage, A) == []
+
+    @pytest.mark.parametrize("payload", [{}, {"todo_id": 3}, {"todo_id": "t", "extra": 1}])
+    async def test_payload_validated(self, payload: dict[str, Any]) -> None:
+        """payload 不合登记的模型（缺字段、类型不对、多字段）→ ``ValidationError``，事务回滚。"""
+        storage = await self.new_storage()
+        with pytest.raises(ValidationError):
+            async with storage.unit_of_work(A) as uow:
+                await uow.documents.put(A, "c", "x", {}, label=OWNER_LABEL, expected_version=None)
+                uow.events.append("test.Linked", payload, label=OWNER_LABEL)
+        assert await storage.documents.get(A, "c", "x") is None
+        assert await self.read_events(storage, A) == []
+
+    async def test_payload_stored_as_model_json(self) -> None:
+        """落库的是模型的 JSON 形状：缺省值补上，宽松类型按模型规整。"""
+        storage = await self.new_storage()
+        async with storage.unit_of_work(A) as uow:
+            uow.events.append("test.Happened", {}, label=OWNER_LABEL)
+            uow.events.append("test.Happened", {"k": "7"}, label=OWNER_LABEL)
+        assert [e.payload for e in await self.read_events(storage, A)] == [{"k": 0}, {"k": 7}]
+
+    async def test_read_filters_by_types(self) -> None:
+        """``types`` 只要列出的类型；空集合什么都不要；直接传字符串抛 ``TypeError``。"""
+        storage = await self.new_storage()
+        async with storage.unit_of_work(A) as uow:
+            uow.events.append("test.Happened", {}, label=OWNER_LABEL)
+            uow.events.append("test.Linked", {"todo_id": "t"}, label=OWNER_LABEL)
+            uow.events.append("test.Happened", {"k": 1}, label=OWNER_LABEL)
+        linked = await self.read_events(storage, A, types=["test.Linked"])
+        assert [(e.seq, e.type) for e in linked] == [(2, "test.Linked")]
+        both = await self.read_events(storage, A, types={"test.Linked", "test.Happened"})
+        assert [e.seq for e in both] == [1, 2, 3]
+        assert await self.read_events(storage, A, types=()) == []
+        with pytest.raises(TypeError, match="types"):
+            await self.read_events(storage, A, types="test.Linked")
+        with pytest.raises(TypeError, match="types"):
+            await self.read_events(storage, A, types=[1])
+
+    async def test_owner_b_never_reads_owner_a_events(self) -> None:
+        """A 的事件，B 怎么读都读不到（不论 after_seq、types）。"""
+        storage = await self.new_storage()
+        await commit_one_event(storage, A)
+        await commit_one_event(storage, A)
+        assert await self.read_events(storage, B) == []
+        assert await self.read_events(storage, B, types=["test.Happened"]) == []
+        await commit_one_event(storage, B)
+        [event] = await self.read_events(storage, B)
+        assert (event.owner_id, event.seq) == (B.owner_id, 1)
 
     async def test_seq_contiguous_after_rollback(self) -> None:
         """提交、回滚、提交：seq 是 [1, 2]，回滚不占号。"""

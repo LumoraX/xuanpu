@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from taifeng_stores import SqlNamespace
 
     from server.kernel.events.envelope import EventEnvelope
+    from server.kernel.events.ports import EventReader
     from server.kernel.scope import Scope
     from server.kernel.storage.objectstore.base import ObjectStore
     from server.kernel.storage.ports import BlobStore, DocumentStore, Storage, TextIndex
@@ -109,9 +110,9 @@ class PostgresStorage:
             except Exception:
                 logger.exception("提交回调出错（主人 %s，seq %s）", owner_id, max_seq)
 
-    async def read_events(self, scope: Scope, *, after_seq: int = 0, limit: int = 500,
-                          types: Collection[str] | None = None) -> list[EventEnvelope]:
-        """读某主人 ``after_seq`` 之后的事件，按 seq 升序（Task 6 收进 ``EventReader``）。"""
+    async def read(self, scope: Scope, *, after_seq: int = 0, limit: int = 500,
+                   types: Collection[str] | None = None) -> list[EventEnvelope]:
+        """``EventReader``：读某主人 ``after_seq`` 之后的已提交事件，按 seq 升序。"""
         async with self._db.read(scope.owner_id) as conn:
             return await read_events(conn.fetch, self._db.tables, scope, after_seq=after_seq,
                                      limit=limit, types=types)
@@ -121,6 +122,10 @@ if TYPE_CHECKING:
 
     def _conforms(storage: PostgresStorage) -> Storage:
         """静态检查：``PostgresStorage`` 满足 ``Storage`` 端口。"""
+        return storage
+
+    def _conforms_reader(storage: PostgresStorage) -> EventReader:
+        """静态检查：``PostgresStorage`` 满足 ``EventReader`` 端口。"""
         return storage
 
 

@@ -25,7 +25,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ulid import ULID
 
-from server.kernel.events.envelope import EventEnvelope, check_event_type
+from server.kernel.events.envelope import EventEnvelope
+from server.kernel.events.ports import check_types
+from server.kernel.events.registry import validate_payload
 from server.kernel.scope import Actor, Compartment, Label, OwnerId
 from server.kernel.storage.ports import Document, NotFound, Page, VersionConflict
 from server.kernel.storage.postgres.sql import (
@@ -255,11 +257,13 @@ class PostgresUnitOfWork:
 
     def add_event(self, type: str, payload: Mapping[str, Any], label: Label,
                   commission_id: str | None, causation_id: str | None) -> None:
-        """登记一条事件；名字不合规抛 ``ValueError``，payload 立刻按 JSON 往返取副本。"""
+        """登记一条事件；名字不合规、没登记、payload 不合模型都在这里抛错（事务随之回滚）。
+
+        落下的是模型的 JSON 形状，立刻按 JSON 往返取副本。
+        """
         self.check(None)
-        check_event_type(type)
+        copied = json.loads(dump_json(validate_payload(type, payload)))
         check_params([commission_id, causation_id])
-        copied = json.loads(dump_json(dict(payload)))
         self._pending.append((type, copied, label, commission_id, causation_id))
 
 
@@ -346,14 +350,15 @@ class _TxDocuments:
 
 async def read_events(fetch: Fetch, tables: Tables, scope: Scope, *, after_seq: int,
                       limit: int, types: Collection[str] | None) -> list[EventEnvelope]:
-    """读某主人 ``after_seq`` 之后的事件，按 seq 升序。"""
+    """读某主人 ``after_seq`` 之后的事件，按 seq 升序；``types`` 先经 ``check_types`` 校验。"""
     check_limit(limit)
+    wanted = check_types(types)
     params = Params([scope.owner_id, after_seq])
     sql = (f"SELECT seq, event_id, type, actor_kind, actor_id, label::text AS label, at, "  # noqa: S608
            f"commission_id, causation_id, payload::text AS payload FROM {tables.events} "
            "WHERE owner_id = $1 AND seq > $2")
-    if types is not None:
-        sql += f" AND type = ANY({params.add(list(types))}::text[])"
+    if wanted is not None:
+        sql += f" AND type = ANY({params.add(list(wanted))}::text[])"
     sql += f" ORDER BY seq LIMIT {params.add(limit)}"
     return [EventEnvelope(r["event_id"], scope.owner_id, r["seq"], r["type"],
                           Actor(r["actor_kind"], r["actor_id"]), load_label(r["label"]), r["at"],
