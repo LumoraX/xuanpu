@@ -184,6 +184,11 @@ def system_principal(tenant_id: str, name: str) -> Principal:
     return Principal(role="tenant_admin", tenant_id=tenant_id, key_id=None, system=name)
 
 
+def is_owner_id(tenant_id: str) -> bool:
+    """租户标识是否是主人 id 的形状（``own_`` 加 26 位 ULID），即影子租户。"""
+    return _OWNER_ID.match(tenant_id) is not None
+
+
 def validate_tenant_id(tenant_id: str) -> str:
     """租户标识会出现在目录名、表名前缀里，字符集必须受限。
 
@@ -273,6 +278,7 @@ def verify_metrics_token(presented: str, token_hash: str) -> bool:
 
 
 __all__ = [
+    "is_owner_id",
     "API_KEY_PREFIX",
     "METRICS_TOKEN_PREFIX",
     "ROOT_KEY_PREFIX",
