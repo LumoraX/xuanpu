@@ -238,9 +238,12 @@ async def _serve(config: ServerConfig) -> int:
 
     from server.api import create_app
     from server.bootstrap import open_platform
+    from server.composition import compose_all
 
+    # 先接第一版的组合根：缺端口在连库之前就报出来；开关关着时什么都不接
+    composer = compose_all(config)
     async with open_platform(config) as platform:
-        app = create_app(platform, console_dir=_console_dir())
+        app = create_app(platform, console_dir=_console_dir(), composer=composer)
         server = uvicorn.Server(uvicorn_config(app, config))
         await server.serve()
     return EXIT_OK
@@ -346,6 +349,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_collaboration_commands(commands)
     from cli.knowledge_commands import add_knowledge_commands
     add_knowledge_commands(commands)
+    # 第一版各线的子命令：cli/commands/*.py 里的 register(subparsers)，加文件即可，不改这里
+    from cli.commands import discover
+    discover(commands)
     return parser
 
 

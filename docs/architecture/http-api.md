@@ -1226,3 +1226,28 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 `GET /v1/integration-gateway/files/{id}?revision=<整数>&sha256=<64位摘要>` 按本人文件权限返回指定不可变修订的原字节。必须显式绑定版本和摘要，错误引用或无权访问失败关闭，不接受任意URL或存储对象key。响应包含安全 `Content-Disposition` 和原始 MIME；不缓存。本桥要求与工作台相同的身份与文件授权，不能绕过撤回、停用员工或跨租户限制。
 
 此桥不含业务规则。集成服务只持有受限 API 凭据，不取得平台数据库或对象存储凭据；独立业务系统保存自己的材料副本及责任回执。
+
+## 第一版接口 `/v2`
+
+第一版（`product_v1`）的接口都在 `/v2/` 下，由配置 `v1.enabled` 控制（见[运维手册的第一版配置](../guides/operations.md#第一版配置v1)）。开关关着时 `/v2` 与 `/v2/…` 下任何路径、任何方法都返回 404；开着时没有的路径（含方法不对）也是 404，响应体 `{"error": {"code": "not_found", …}}`。
+
+路由由 `server/api/v2/__init__.py` 的 `mount` 在现有路由之后挂上：按文件名找 `server/api/v2/*.py` 里的 `router(composer)`（`deps.py` 是辅助模块），挂在 `/v2` 前缀下；各线加文件即可，不改 `server/api/app.py`。
+
+**认证**：现在只有测试用的假认证——`v1.test_auth` 为真时认请求头 `X-Test-Owner` 里的主人 id，经组合根的 `ScopeIssuer` 签发主人本人的作用域；否则 401（`unauthenticated`）。主人与账号线接上真的登录后替换。
+
+### 「更多」的手动兜底（命令总线）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/forms?locale=` | 全部登记命令的表单：`{"forms": [...]}`，每份合 `spec/forms/v1.schema.json`，按命令名排序。`locale` 默认 `zh`，支持 `zh`、`en`（`zh-CN` 之类归到主语言），别的 400 |
+| `POST /v2/commands/{name}` | 执行一条命令。请求体是 JSON 对象（可以没有，按空对象算）；命令的表单里有 `file` 字段时也收 `multipart/form-data`：文件字段各给正好一个文件（单个至多 25 MB，一次至多 8 个），先存进主人名下的对象存储，再以 `BlobRef`（`key`、`size`、`content_type`）交给处理函数；其余字段是文本，多选字段可重复给。可带 `Idempotency-Key` 请求头，原样交给闸门。没登记的命令 404 |
+| `GET /v2/queries/{name}` | 执行一条查询，查询串就是参数（同名参数取最后一个），返回 `{"data": …}`。参数不合法 400，没登记的查询 404 |
+
+`POST /v2/commands/{name}` 总是 200，响应体是 `CommandResult`：
+
+```json
+{"ok": true, "data": {}, "undo": {"undo_id": "undo_…", "expires_at": "2026-12-31T09:00:00Z"},
+ "decision_id": "dec_…", "reason": null}
+```
+
+入参不合法、被闸门拦下时 `ok` 为 `false`，`reason` 是给主人看的一句话（不回显入参），停在闸门前时带 `decision_id`；这时这次上传的文件会被删掉。权限、闸门、留痕都在命令总线的 `dispatch` 里做一次，接口只做翻译。
