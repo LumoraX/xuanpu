@@ -113,6 +113,13 @@ class GovernanceDocuments:
                           where={"expires_at": {"$lt": stamp(now)}})
         return [(UndoEntry.from_body(d.id, d.body), d.version) for d in docs]
 
+    async def available_undos(self, store: DocumentStore, scope: Scope,
+                              now: datetime) -> list[UndoEntry]:
+        """还能撤的句柄：``status="available"`` 且 ``expires_at`` 晚于 ``now``，新的在前。"""
+        docs = await _all(store, scope, UNDOS, order_by="-created_at",
+                          where={"status": "available", "expires_at": {"$gt": stamp(now)}})
+        return [UndoEntry.from_body(d.id, d.body) for d in docs]
+
     async def old_decisions(self, store: DocumentStore, scope: Scope,
                             cutoff: datetime) -> list[tuple[Decision, int]]:
         """``created_at`` 早于 ``cutoff`` 的判定（连版本），翻完所有页。"""
