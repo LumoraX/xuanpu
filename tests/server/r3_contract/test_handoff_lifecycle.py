@@ -87,7 +87,7 @@ async def test_unrelated_disabled_operator_does_not_block_target_unit(handoff_ht
     """停用员工异步职责尚未收尾，不阻塞无关部门有资格的接收人。"""
     http = handoff_http
     admin = http['tenant_admin']
-    from server.domains.identity.models import UserRecord
+    from server.kernel.owner.identity.models import UserRecord
     await r3_world.platform.identity.store.create_user(UserRecord(
         'acme', 'usr_carol', '另一位员工', 100))
     for user, unit in [('usr_bob',organization_ids['a']),('usr_carol',organization_ids['b'])]:
@@ -156,7 +156,7 @@ async def test_source_employee_disabled_closes_purpose_shared_entry(handoff_http
 
 async def test_lock_expansion_stops_at_actual_source_not_other_employee_handoffs(handoff_http, shared_id, r3_world):
     """锁集合算法的独立反例：互不相干的资料不构成递归来源链。"""
-    from server.domains.collaboration.locks import purpose_participants
+    from server.contexts.organization.collaboration.locks import purpose_participants
     http = handoff_http
     created = await submit(http, shared_id)
     assert (await act(http['bob'], created.json()['id'], 'accept', 1, 'lock-base')).status_code == 200

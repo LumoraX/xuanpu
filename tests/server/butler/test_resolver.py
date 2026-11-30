@@ -7,10 +7,10 @@ from typing import Any
 
 import pytest
 
-from server.core.errors import NotFoundError, PermissionDeniedError
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
-from server.domains.work_tasks.config import DurableExecutionConfig
+from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+from server.kernel.errors import NotFoundError, PermissionDeniedError
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
 
 
 async def _alice(world: Any) -> Principal:
@@ -70,7 +70,7 @@ async def test_disabled_employee_and_machine_identity_refused(world: Any) -> Non
 
 async def test_durable_tenant_and_offline_package_use_tasks(world: Any) -> None:
     """持久执行开启且包断网时由任务承载，与 from-capability 同口径。"""
-    from server.engine.butler.resolver import CatalogArtisanResolver
+    from server.contexts.steward.butler.resolver import CatalogArtisanResolver
 
     await world.publish()
     alice = await _alice(world)
@@ -85,8 +85,8 @@ async def test_durable_tenant_and_offline_package_use_tasks(world: Any) -> None:
 
 def test_wake_messages_use_display_name_and_fall_back() -> None:
     """回报里的匠人名用显示名；旧派工记录没有显示名时用包名。"""
-    from server.engine.butler.models import ArtisanRef
-    from server.engine.butler.wake_apply import _name
+    from server.contexts.steward.butler.models import ArtisanRef
+    from server.contexts.steward.butler.wake_apply import _name
 
     base = {"package": "support-desk", "version": "1.0.0", "digest": "a" * 64, "entry": "triage",
             "decision_ref": "catalog:support-desk@1.0.0"}

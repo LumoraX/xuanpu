@@ -5,14 +5,14 @@ from __future__ import annotations
 import subprocess
 from typing import TYPE_CHECKING
 
-from scripts.l0_supervisor.golden_evals import (
+from warden.golden_evals import (
     EvalExecutionResult,
     GoldenEvalCase,
     load_golden_cases,
     run_golden_suite,
 )
-from scripts.l0_supervisor.supervisor import L0Policy, L0Supervisor
-from scripts.l0_supervisor.worktree_evolve import (
+from warden.supervisor import L0Policy, L0Supervisor
+from warden.worktree_evolve import (
     SlotEndpoints,
     create_isolated_worktree,
     evolve_kernel_from_worktree,

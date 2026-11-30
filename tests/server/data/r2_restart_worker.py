@@ -11,15 +11,15 @@ from pathlib import Path
 import asyncpg
 from taifeng_stores import SqlNamespace
 
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.core.objectstore import LocalObjectStore
-from server.core.secrets import EncryptedVault, generate_master_key
-from server.core.tenancy import Principal
-from server.domains.identity.config import IdentityConfig
-from server.domains.identity.postgres import PostgresIdentityStore
-from server.domains.identity.service import IdentitySettings
-from server.domains.work_tasks.config import DurableExecutionConfig
-from server.engine.runtime.sandbox import DockerSandboxProvider, _container_name
+from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+from server.kernel.owner.identity.config import IdentityConfig
+from server.kernel.owner.identity.postgres import PostgresIdentityStore
+from server.kernel.owner.identity.service import IdentitySettings
+from server.kernel.owner.tenancy import Principal
+from server.kernel.runtime.sandbox import DockerSandboxProvider, _container_name
+from server.kernel.secrets import EncryptedVault, generate_master_key
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.objectstore import LocalObjectStore
 from server.platform import Platform
 
 

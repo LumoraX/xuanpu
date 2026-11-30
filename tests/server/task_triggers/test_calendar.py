@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from server.core.errors import InvalidRequestError
+from server.kernel.errors import InvalidRequestError
 
 
 def stamp(value):
@@ -15,9 +15,9 @@ def stamp(value):
 
 def calendar():
     """失败先指出缺少触发日历，而不把导入错误当业务断言。"""
-    path=Path(__file__).resolve().parents[3]/'server/domains/task_triggers/calendar.py'
+    path=Path(__file__).resolve().parents[3]/'server/contexts/agenda/task_triggers/calendar.py'
     assert path.exists(), 'R2-B尚无日历触发契约'
-    from server.domains.task_triggers import calendar as module
+    from server.contexts.agenda.task_triggers import calendar as module
     return module
 
 

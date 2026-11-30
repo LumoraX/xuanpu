@@ -14,8 +14,8 @@ import pytest
 
 from server.api.app import create_app
 from server.api.auth import caller
-from server.core.controlplane.models import AuditQuery
-from server.core.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.controlplane.models import AuditQuery
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
 
 from ..conftest import employee, enable
 from .helpers import ALICE, WAKE, group, member, member_dispatches, plan, submit, summaries, until

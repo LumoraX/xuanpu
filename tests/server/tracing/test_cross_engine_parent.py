@@ -6,9 +6,9 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from server.engine.butler.service import ButlerMessageBody
-from server.engine.butler.trace_link import dispatch_span
-from server.engine.tracing.models import TraceOwner
+from server.contexts.steward.butler.service import ButlerMessageBody
+from server.contexts.steward.butler.trace_link import dispatch_span
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 from .test_platform_tracing import _employee
 
@@ -17,8 +17,8 @@ def enable(world: Any) -> None:
     """测试内装配：追踪与管家都对 acme 开启。"""
     from dataclasses import replace
 
-    from server.engine.butler.config import ButlerConfig
-    from server.engine.tracing.config import ExecutionTraceConfig
+    from server.contexts.steward.butler.config import ButlerConfig
+    from server.kernel.telemetry.tracing.config import ExecutionTraceConfig
 
     platform = world.platform
     platform.runtimes._defaults = replace(  # noqa: SLF001 —— 测试内装配

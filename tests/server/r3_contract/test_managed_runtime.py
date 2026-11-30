@@ -8,8 +8,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
-from server.core.tenancy import Principal
-from server.domains.connections.providers.wecom import WeComClient
+from server.contexts.connections.providers.wecom import WeComClient
+from server.kernel.owner.tenancy import Principal
 from spec import pack_package
 
 

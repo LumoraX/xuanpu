@@ -1,5 +1,5 @@
 # 样例业务包：自带一个舞台皮肤（「值班看板」）。
-# 皮肤怎么写见 docs/guides/writing-stage-skins.md；协议见 docs/superpowers/specs/2026-11-28-stage-skins-design.md。
+# 皮肤怎么写见 docs/guides/writing-stage-skins.md；协议见 docs/architecture/stage-skins.md。
 apiVersion: xuanpu/v1
 kind: Package
 metadata:

@@ -17,19 +17,20 @@ from typing import Any
 
 import asyncpg
 from taifeng_stores import SqlNamespace
-from server.engine.butler.config import ButlerConfig
-from server.engine.butler.groups.runner import GroupRunner
-from server.engine.butler.groups.trace import TracedGroupStore
-from server.engine.butler.pending import PendingService
-from server.engine.butler.trace_link import TracedDispatchStore
-from server.engine.butler.wake_apply import WakeEffects
-from server.engine.butler.wakeup import Wakeup
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.domains.identity.postgres import PostgresIdentityStore
-from server.core.objectstore import LocalObjectStore
-from server.engine.tracing.config import ExecutionTraceConfig
-from server.engine.tracing.models import TraceOwner
-from server.domains.workspace.service import WorkspaceService
+
+from server.contexts.agenda.workspace.service import WorkspaceService
+from server.contexts.steward.butler.config import ButlerConfig
+from server.contexts.steward.butler.groups.runner import GroupRunner
+from server.contexts.steward.butler.groups.trace import TracedGroupStore
+from server.contexts.steward.butler.pending import PendingService
+from server.contexts.steward.butler.trace_link import TracedDispatchStore
+from server.contexts.steward.butler.wake_apply import WakeEffects
+from server.contexts.steward.butler.wakeup import Wakeup
+from server.kernel.owner.identity.postgres import PostgresIdentityStore
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.objectstore import LocalObjectStore
+from server.kernel.telemetry.tracing.config import ExecutionTraceConfig
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 
 async def _no_turns(_tenant: str) -> int:

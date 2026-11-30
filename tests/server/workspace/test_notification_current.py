@@ -6,12 +6,12 @@ from dataclasses import asdict, replace
 
 import pytest
 
-from server.core.objectstore import LocalObjectStore
-from server.core.tenancy import Principal, Tenant
-from server.domains.identity.models import UserRecord
-from server.domains.reminders.models import NotificationRecord, ReminderRecord
-from server.domains.reminders.worker import ReminderWorker
-from server.domains.workspace.service import WorkspaceService
+from server.contexts.agenda.reminders.models import NotificationRecord, ReminderRecord
+from server.contexts.agenda.reminders.worker import ReminderWorker
+from server.contexts.agenda.workspace.service import WorkspaceService
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal, Tenant
+from server.kernel.storage.objectstore import LocalObjectStore
 
 
 async def guard():

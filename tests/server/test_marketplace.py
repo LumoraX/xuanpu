@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 
 from server.api.app import create_app
-from server.domains.marketplace import MarketplaceConfig, MarketplaceService
+from server.kernel.plugins.marketplace import MarketplaceConfig, MarketplaceService
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 CATALOG = Path(__file__).resolve().parents[3] / "lumorax-catalog"

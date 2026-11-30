@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from server.domains.identity.cookies import login_attempt_cookie_name
+from server.kernel.owner.identity.cookies import login_attempt_cookie_name
 
 EVENTS = "/v1/identity/feishu/events/acme"
 BASE = {"app_id": "cli_test_app", "app_secret_ref": "feishu-app-secret"}

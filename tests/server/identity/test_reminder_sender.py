@@ -8,14 +8,14 @@ from typing import Any
 import httpx
 import pytest
 
-from server.core.tenancy import Principal
-from server.domains.identity.models import ExternalIdentity
-from server.domains.reminders.models import DeliveryError, NotificationRecord
+from server.contexts.agenda.reminders.models import DeliveryError, NotificationRecord
+from server.kernel.owner.identity.models import ExternalIdentity
+from server.kernel.owner.tenancy import Principal
 
 
 async def test_feishu_sender_uses_mapping_and_stable_key(identity_world: Any) -> None:
     """只用本人映射发送，重试保持uuid；配置不全时明确不可用。"""
-    from server.domains.reminders.feishu import FeishuNotificationSender
+    from server.contexts.agenda.reminders.feishu import FeishuNotificationSender
     async with identity_world() as ident:
         p = ident.world.platform
         user = await ident.user()
@@ -70,7 +70,7 @@ async def test_feishu_sender_uses_mapping_and_stable_key(identity_world: Any) ->
 
 async def test_feishu_proactive_body_without_due_time(identity_world: Any) -> None:
     """主动通知复用同一发送器和通知幂等键，无截止时间不编造时间行。"""
-    from server.domains.reminders.feishu import FeishuNotificationSender
+    from server.contexts.agenda.reminders.feishu import FeishuNotificationSender
 
     async with identity_world() as ident:
         platform = ident.world.platform

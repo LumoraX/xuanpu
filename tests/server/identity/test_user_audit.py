@@ -15,16 +15,16 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import taifeng
 
-from server.core.controlplane.models import AuditQuery
-from server.engine.runtime.connectors import ConnectorGate
-from server.engine.runtime.events import SessionRef, SubmissionIndex
-from server.engine.runtime.gate_audit import ConnectorToolInfo
+from server.kernel.connectors.connectors import ConnectorGate
+from server.kernel.gate.gate_audit import ConnectorToolInfo
+from server.kernel.runtime.events import SessionRef, SubmissionIndex
+from server.kernel.storage.controlplane.models import AuditQuery
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
-    from server.core.controlplane.models import AuditRecord
-    from server.core.tenancy import Principal
+    from server.kernel.owner.tenancy import Principal
+    from server.kernel.storage.controlplane.models import AuditRecord
 
 WRITE = {"X-Requested-By": "xuanpu"}
 

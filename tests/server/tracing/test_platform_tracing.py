@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
-from server.engine.tracing.config import ExecutionTraceConfig
-from server.engine.tracing.models import TraceOwner
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
+from server.kernel.telemetry.tracing.config import ExecutionTraceConfig
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 
 async def _employee(world, user_id: str) -> Principal:

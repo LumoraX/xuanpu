@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from server.engine.butler.personal_actions import execute_personal_action, undo_executed_action
-from server.engine.butler.turn import ButlerTurn
-from server.engine.tracing.models import TraceOwner
+from server.contexts.steward.butler.personal_actions import (
+    execute_personal_action,
+    undo_executed_action,
+)
+from server.contexts.steward.butler.turn import ButlerTurn
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 
 async def test_capture_bundle_update_true_undo_and_merge_people_undo(

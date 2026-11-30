@@ -4,13 +4,13 @@ from __future__ import annotations
 import pytest
 import taifeng
 
-from server.core.errors import PermissionDeniedError
-from server.engine.runtime.capability_guard import (
+from server.kernel.errors import PermissionDeniedError
+from server.kernel.gate.capability_guard import (
     CapabilityModelClient,
     CapabilityPermissionPolicy,
     capability_check,
 )
-from server.engine.runtime.execution_scope import ExecutionScope
+from server.kernel.runtime.execution_scope import ExecutionScope
 
 
 async def test_scope_maps_to_binding_kind_and_ref() -> None:

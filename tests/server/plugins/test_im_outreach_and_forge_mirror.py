@@ -8,9 +8,9 @@ import httpx
 
 from server.api.app import create_app
 from server.api.auth import caller
-from server.core.plugins.channel_plugins import ImOutreachChannelPlugin
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
+from server.kernel.plugins.builtin.channel_plugins import ImOutreachChannelPlugin
 
 
 class _RecordingChannelTransport:

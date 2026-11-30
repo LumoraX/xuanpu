@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from server.core.tenancy import Principal
+from server.kernel.owner.tenancy import Principal
 
 from .test_shared_context import context_for, invite
 

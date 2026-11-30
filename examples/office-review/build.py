@@ -11,9 +11,9 @@ import json
 import sys
 from pathlib import Path
 
-from server.domains.capabilities.delivery import fingerprint
-from server.domains.capabilities.models import EvaluationSuite
-from server.engine.packages import archive_digest
+from server.contexts.workshop.capabilities.delivery import fingerprint
+from server.contexts.workshop.capabilities.models import EvaluationSuite
+from server.kernel.plugins.packages import archive_digest
 from spec import pack_package
 
 ROOT = Path(__file__).resolve().parent

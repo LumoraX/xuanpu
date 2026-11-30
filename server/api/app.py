@@ -57,8 +57,9 @@ from server.api.transcripts import transcripts_router
 from server.api.wecom import wecom_router
 from server.api.work_tasks import work_tasks_router
 from server.api.workspace import workspace_router
-from server.core.audit import SENSITIVE_KINDS
-from server.core.errors import (
+from server.contexts.steward.assistant.workspace import prepare_business_message
+from server.kernel.audit import SENSITIVE_KINDS
+from server.kernel.errors import (
     ApprovalConflictError,
     AuthenticationError,
     InvalidRequestError,
@@ -68,18 +69,17 @@ from server.core.errors import (
     PlatformError,
     SessionBusyError,
 )
-from server.domains.identity.cookies import clear_login_cookie
-from server.engine.assistant.workspace import prepare_business_message
-from server.engine.runtime.cancellation import CancellationRequest
-from server.engine.runtime.content_access import can_read_content
-from server.engine.runtime.receipt_watch import ReplayedTurn
+from server.kernel.gate.content_access import can_read_content
+from server.kernel.gate.receipt_watch import ReplayedTurn
+from server.kernel.owner.identity.cookies import clear_login_cookie
+from server.kernel.runtime.cancellation import CancellationRequest
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from pathlib import Path
 
-    from server.core.controlplane.models import SessionRecord
-    from server.engine.runtime.sessions import Turn
+    from server.kernel.runtime.sessions import Turn
+    from server.kernel.storage.controlplane.models import SessionRecord
     from server.platform import Platform
 
 logger = logging.getLogger(__name__)

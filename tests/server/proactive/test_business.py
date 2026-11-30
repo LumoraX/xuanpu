@@ -7,13 +7,13 @@ from dataclasses import replace
 
 import pytest
 
-from server.core.errors import ConflictError, NotFoundError
-from server.core.objectstore import LocalObjectStore
-from server.core.tenancy import Principal, Tenant
-from server.domains.identity.models import UserRecord
-from server.domains.proactive.models import ActionInput
-from server.domains.proactive.service import ProactiveService
-from server.domains.workspace.service import WorkspaceService
+from server.contexts.agenda.workspace.service import WorkspaceService
+from server.contexts.steward.proactive.models import ActionInput
+from server.contexts.steward.proactive.service import ProactiveService
+from server.kernel.errors import ConflictError, NotFoundError
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal, Tenant
+from server.kernel.storage.objectstore import LocalObjectStore
 
 
 @pytest.fixture
@@ -213,7 +213,7 @@ async def test_postponed_rule_task_has_single_attention_at_new_time(business):
 
 async def test_business_commitment_source_survives_incremental_cursor(business):
     """业务会话审计消费后，周期核实仍恢复本人原承诺。"""
-    from server.core.controlplane.models import AuditRecord, SessionRecord
+    from server.kernel.storage.controlplane.models import AuditRecord, SessionRecord
 
     service,_,control,_,who,clock,outputs,sampled=business
     await control.create_session(SessionRecord('quote-session','acme','support','1.0.0','main',
@@ -261,7 +261,7 @@ async def test_semantic_refresh_keeps_user_arrangement_and_cancel_link(business)
     """到期后语义复查仍保留用户安排，完成能撤销已积压的原生投递。"""
     from dataclasses import asdict
 
-    from server.domains.reminders.models import ReminderRecord
+    from server.contexts.agenda.reminders.models import ReminderRecord
 
     service,workspace,control,_,who,clock,outputs,_=business
     await workspace.append_message(who,'user','下午把报价发给客户','linked:user')
@@ -319,7 +319,7 @@ async def test_large_item_and_item_backlog_eventually_read(business):
 
 async def test_restore_business_reads_latest_source_session_outside_scan_page(business):
     """续扫另一会话时，原承诺关联会话的新完成消息仍必须送入复查。"""
-    from server.core.controlplane.models import AuditRecord, SessionRecord
+    from server.kernel.storage.controlplane.models import AuditRecord, SessionRecord
 
     service,_,control,_,who,clock,outputs,sampled=business
     for index in range(6):

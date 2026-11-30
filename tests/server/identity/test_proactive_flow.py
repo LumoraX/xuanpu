@@ -5,7 +5,7 @@ import json
 import time
 from datetime import UTC, datetime
 
-from server.core.controlplane.models import AuditQuery
+from server.kernel.storage.controlplane.models import AuditQuery
 
 
 async def test_proactive_chat_to_native_reminder_and_complete(identity_world, step):

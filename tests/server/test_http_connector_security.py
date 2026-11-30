@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from server.engine.runtime.http_api import build_request
+from server.kernel.connectors.http_api import build_request
 from spec.openapi import Operation, Parameter
 
 

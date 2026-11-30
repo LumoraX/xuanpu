@@ -9,9 +9,9 @@ import pytest
 import yaml
 
 from server.bootstrap import _sandboxes, object_store, open_platform
-from server.core.config import ConfigError, expand, load_config, parse_config
-from server.core.objectstore import LocalObjectStore, S3ObjectStore
-from server.engine.runtime import DockerSandboxProvider, LocalSandboxProvider
+from server.kernel.config import ConfigError, expand, load_config, parse_config
+from server.kernel.runtime import DockerSandboxProvider, LocalSandboxProvider
+from server.kernel.storage.objectstore import LocalObjectStore, S3ObjectStore
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -408,7 +408,7 @@ async def test_connector_startup_limit_reaches_the_runtime(tmp_path: Path) -> No
 
 async def test_metrics_token_reaches_the_platform(tmp_path: Path) -> None:
     """metrics.token_hash：缺省不开指标端点；给了就由平台按它校验抓取令牌。"""
-    from server.core.tenancy import generate_metrics_token
+    from server.kernel.owner.tenancy import generate_metrics_token
 
     token, digest = generate_metrics_token()
     plain = edited(data_dir=str(tmp_path / "plain"))

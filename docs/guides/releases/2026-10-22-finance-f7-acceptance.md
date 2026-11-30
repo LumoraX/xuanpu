@@ -48,7 +48,7 @@ full入口清除隐式PG地址与测试选择后实际执行当前解释器`pyth
 
 证据位于[evidence/finance-f7-2026-10-22/](evidence/finance-f7-2026-10-22/)，包含backend/frontend红绿、维护/CLI/cookie、静态、构建、源约束、业务包校验及实际制品清册。镜像ID为`sha256:a13c6ed0e6171061c9bc0ec5f726130c6762b9b529e267d5d0f5c5d22e7e596d`。可安装业务包为`/tmp/xuanpu-finance-f7-build/finance-0.8.0-f7.zip`，SHA-256 `be346fb05d9ff378232196174512435f9bef59e48d8237d1bc3587b216decac5`；wheel/sdist路径与SHA见证据artifacts.json。
 
-设计见[F7规格](../../superpowers/specs/2026-10-22-finance-f7-design.md)，执行见[实施计划](../../superpowers/plans/2026-10-22-finance-f7.md)，操作见[F7指南](../finance-f7.md)，范围之外的历史能力见[缺口台账](../finance-gap-register.md)。
+设计见F7规格，执行见实施计划，操作见[F7指南](../finance-f7.md)，范围之外的历史能力见[缺口台账](../finance-gap-register.md)。
 
 ## 清理与本地交付
 

@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from server.engine.butler.proactive_briefing import (
+from server.contexts.steward.butler.proactive_briefing import (
     AttentionBudgetGate,
     AttentionBudgetPolicy,
     HabitCalibration,

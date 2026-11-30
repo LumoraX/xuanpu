@@ -68,7 +68,7 @@ async def test_proxy_cannot_quote_another_employee(butler: dict[str, Any], step:
 
 def _sent(session: str | None) -> Any:
     """匠人会话里发给匠人的消息。"""
-    from server.core.controlplane.models import AuditQuery
+    from server.kernel.storage.controlplane.models import AuditQuery
 
     return AuditQuery(session_id=session, kind="message_sent", limit=100)
 
@@ -81,7 +81,7 @@ async def test_model_disabled_keeps_overview_notifications_decisions_and_more(
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
 
-    from server.core.errors import RuntimeUnavailableError
+    from server.kernel.errors import RuntimeUnavailableError
 
     world, http = butler["world"], butler["http"]
     enable(world, wake_interval_seconds=300)

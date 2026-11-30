@@ -3,9 +3,9 @@ from dataclasses import replace
 
 import pytest
 
-from server.core.controlplane.models import SessionRecord
-from server.core.tenancy import Principal
-from server.engine.runtime.content_access import can_read_content
+from server.kernel.gate.content_access import can_read_content
+from server.kernel.owner.tenancy import Principal
+from server.kernel.storage.controlplane.models import SessionRecord
 
 
 @pytest.mark.parametrize("role", ["tenant_admin", "tenant_member"])

@@ -16,7 +16,7 @@ from fastapi import APIRouter, Query
 
 from server.api import schemas  # noqa: TC001 —— FastAPI 运行时解析请求体的标注
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析路由标注
-from server.domains.identity.models import MAX_PAGE_SIZE, UserQuery
+from server.kernel.owner.identity.models import MAX_PAGE_SIZE, UserQuery
 
 if TYPE_CHECKING:
     from server.platform import Platform

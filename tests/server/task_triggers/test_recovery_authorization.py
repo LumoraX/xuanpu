@@ -5,11 +5,11 @@ from dataclasses import replace
 
 import pytest
 
-from server.core.errors import NotFoundError
-from server.core.tenancy import ApiKeyRecord, Principal, generate_api_key
-from server.domains.task_triggers.service import TaskDefinitionService
-from server.domains.task_triggers.worker import TriggerWorker
-from server.domains.work_tasks.execution_store import ExecutionStore
+from server.contexts.agenda.task_triggers.service import TaskDefinitionService
+from server.contexts.agenda.task_triggers.worker import TriggerWorker
+from server.contexts.workshop.work_tasks.execution_store import ExecutionStore
+from server.kernel.errors import NotFoundError
+from server.kernel.owner.tenancy import ApiKeyRecord, Principal, generate_api_key
 
 from .conftest import request_for
 
@@ -67,7 +67,7 @@ async def test_definition_owner_boundary_and_shared_attempt_limit(trigger_world)
     body['max_attempts']=1
     first=await service.create(w.who,body)
     stranger=Principal(role='tenant_admin',tenant_id='acme',user_id='usr_foreign',key_id=None)
-    from server.domains.identity.models import UserRecord
+    from server.kernel.owner.identity.models import UserRecord
     await w.platform.identity.store.create_user(UserRecord(tenant_id='acme',user_id=stranger.user_id,display_name='其他管理员',created_at=w.now))
     with pytest.raises(NotFoundError):await service.get(stranger,first.definition_id)
     assert await service.list(stranger)==[]

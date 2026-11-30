@@ -11,8 +11,8 @@ if TYPE_CHECKING:
 import asyncpg
 import pytest
 
-from server.core.errors import ConflictError
-from server.engine.runtime.instance_guard import FileInstanceGuard, PostgresInstanceGuard
+from server.kernel.errors import ConflictError
+from server.kernel.runtime.instance_guard import FileInstanceGuard, PostgresInstanceGuard
 
 
 async def test_file_guard_excludes_second_owner(tmp_path: Path) -> None:
@@ -162,8 +162,8 @@ async def test_postgres_guard_excludes_separate_os_process(postgres_dsn: str) ->
     first = PostgresInstanceGuard(connect, scope)
     code = '''
 import asyncio, asyncpg, sys
-from server.engine.runtime.instance_guard import PostgresInstanceGuard
-from server.core.errors import ConflictError
+from server.kernel.runtime.instance_guard import PostgresInstanceGuard
+from server.kernel.errors import ConflictError
 async def main():
     async def connect():
         return await asyncpg.connect(sys.argv[1])

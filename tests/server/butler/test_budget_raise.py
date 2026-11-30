@@ -7,11 +7,11 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from server.core.controlplane.models import AuditQuery
-from server.engine.butler.config import ButlerConfig
-from server.engine.butler.limits import budget_config
-from server.engine.butler.service import ButlerMessageBody
-from server.engine.tracing.models import TraceOwner
+from server.contexts.steward.butler.config import ButlerConfig
+from server.contexts.steward.butler.limits import budget_config
+from server.contexts.steward.butler.service import ButlerMessageBody
+from server.kernel.storage.controlplane.models import AuditQuery
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 from .conftest import employee, enable
 

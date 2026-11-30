@@ -11,15 +11,15 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.core.controlplane.models import AuditQuery
+from server.kernel.storage.controlplane.models import AuditQuery
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
     import httpx
 
-    from server.core.controlplane.models import AuditRecord
-    from server.domains.identity import UserRecord
+    from server.kernel.owner.identity import UserRecord
+    from server.kernel.storage.controlplane.models import AuditRecord
 
 WRITE = {"X-Requested-By": "xuanpu"}
 USER_FIELDS = {

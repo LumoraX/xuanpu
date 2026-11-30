@@ -14,24 +14,24 @@ from typing import TYPE_CHECKING, Any, get_args
 import pytest
 from prometheus_client.parser import text_string_to_metric_families
 
-from server.core.controlplane import InMemoryControlPlane
-from server.core.controlplane.models import AuditQuery, SessionRecord
-from server.core.errors import ConflictError
-from server.core.metrics import DISABLE_REASONS
-from server.core.tenancy import Principal, Tenant, system_principal
-from server.domains.identity import DisabledReason
-from server.domains.identity.cookies import login_token_hash
-from server.domains.identity.disable import FEISHU_EVENT_ACTOR
-from server.domains.identity.listeners import (
+from server.kernel.errors import ConflictError
+from server.kernel.owner.identity import DisabledReason
+from server.kernel.owner.identity.cookies import login_token_hash
+from server.kernel.owner.identity.disable import FEISHU_EVENT_ACTOR
+from server.kernel.owner.identity.listeners import (
     CLEANUP_ACTOR,
     CloseUserSessions,
     SessionCleanupError,
 )
+from server.kernel.owner.tenancy import Principal, Tenant, system_principal
+from server.kernel.storage.controlplane import InMemoryControlPlane
+from server.kernel.storage.controlplane.models import AuditQuery, SessionRecord
+from server.kernel.telemetry.metrics import DISABLE_REASONS
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from server.core.controlplane.models import AuditRecord
+    from server.kernel.storage.controlplane.models import AuditRecord
 
 WRITE = {"X-Requested-By": "xuanpu"}
 

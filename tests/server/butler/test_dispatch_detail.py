@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from server.engine.tracing.models import TraceOwner
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 from .conftest import employee, enable
 

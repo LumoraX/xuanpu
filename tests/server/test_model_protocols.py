@@ -11,8 +11,8 @@ import pytest
 import taifeng
 
 from server.bootstrap import open_platform
-from server.core.config import ConfigError, ModelsConfig, parse_config
-from server.engine.runtime.models import (
+from server.kernel.config import ConfigError, ModelsConfig, parse_config
+from server.kernel.models.routing import (
     GatewayConfig,
     GatewayModelClientFactory,
     ModelProfile,

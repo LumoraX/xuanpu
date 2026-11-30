@@ -9,8 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.core.controlplane import AuditQuery
-from server.core.errors import (
+from server.kernel.errors import (
     AuthenticationError,
     ConflictError,
     InvalidRequestError,
@@ -20,16 +19,17 @@ from server.core.errors import (
     QuotaExceededError,
     SecretMissingError,
 )
-from server.core.secrets import (
+from server.kernel.owner.tenancy import QuotaLimits
+from server.kernel.secrets import (
     EncryptedVault,
     SecretCorruptedError,
     generate_master_key,
 )
-from server.core.tenancy import QuotaLimits
+from server.kernel.storage.controlplane import AuditQuery
 from server.platform import ROOT_PRINCIPAL
 
 if TYPE_CHECKING:
-    from server.core.tenancy import Principal
+    from server.kernel.owner.tenancy import Principal
 
 
 async def second_tenant(world: Any) -> Principal:
@@ -338,7 +338,7 @@ async def test_invalid_secret_names(world: Any, name: str) -> None:
 
 async def test_secret_ciphertext_is_bound_to_tenant_and_name(world: Any) -> None:
     """密文被挪到别的租户或别的名字下就解不开；被改动过也解不开。"""
-    from server.core.controlplane import SecretRecord
+    from server.kernel.storage.controlplane import SecretRecord
 
     await world.platform.create_tenant(ROOT_PRINCIPAL, tenant_id="globex", name="Globex")
     original = await world.platform.store.get_secret("acme", "crm-token")

@@ -50,7 +50,7 @@ async def test_preview_foreign_id_unknown_config_and_plaintext(r4_http, r4_ids):
 
 async def test_preview_expiry_and_disabled_switch(r4_http, r4_ids, r4_world):
     """过期预检或关闭新受理后，旧确认不能安装。"""
-    from server.domains.capabilities.config import CapabilityDeliveryConfig
+    from server.contexts.workshop.capabilities.config import CapabilityDeliveryConfig
     cap = await register(r4_http['admin'], r4_ids)
     response = await r4_http['admin'].post(f'/v1/capabilities/{cap}/install-previews',
         json={'request_id': 'expires', 'revision': 1})

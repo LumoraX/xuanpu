@@ -25,20 +25,20 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
 from server.api.localization import request_locale
-from server.core.errors import NotFoundError
-from server.engine.butler.approval_summary import load_pending_approval_details
-from server.engine.butler.grant_converger import (
+from server.contexts.steward.butler.approval_summary import load_pending_approval_details
+from server.contexts.steward.butler.grant_converger import (
     MAX_BUDGET_TOKENS,
     MIN_BUDGET_TOKENS,
     converge_grant_from_trace,
 )
-from server.engine.butler.pending import view
-from server.engine.butler.personal_actions import undo_executed_action
-from server.engine.butler.service import (
+from server.contexts.steward.butler.pending import view
+from server.contexts.steward.butler.personal_actions import undo_executed_action
+from server.contexts.steward.butler.service import (
     ButlerMessageBody,  # noqa: TC001 —— FastAPI 运行时解析
 )
-from server.engine.butler.topic_watch import evaluate_watch_signal
-from server.engine.tracing.models import TraceOwner
+from server.contexts.steward.butler.topic_watch import evaluate_watch_signal
+from server.kernel.errors import NotFoundError
+from server.kernel.telemetry.tracing.models import TraceOwner
 from spec.localization import display_name_for
 
 if TYPE_CHECKING:
@@ -151,8 +151,8 @@ def butler_router(platform: Platform) -> APIRouter:
     @router.get("/v1/assistant/task-boards")
     async def task_boards(who: Caller, active_only: bool = False, limit: int = 20) -> dict[str, Any]:
         """本人跨轮持久任务板列表（供纯 Web Live Focus 与 Aux Pane 展示）。"""
-        from server.engine.butler.pending import owner_of
-        from server.engine.butler.task_board import board_view
+        from server.contexts.steward.butler.pending import owner_of
+        from server.contexts.steward.butler.task_board import board_view
 
         await platform.workspace.require_employee(who)
         owner = owner_of(who)

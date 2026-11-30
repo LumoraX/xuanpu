@@ -49,9 +49,9 @@ async def account(
     """
     import time
 
-    from server.core.errors import InvalidRequestError
-    from server.domains.identity.passwords import validate_new_password
-    from server.core.tenancy import Principal
+    from server.kernel.errors import InvalidRequestError
+    from server.kernel.owner.identity.passwords import validate_new_password
+    from server.kernel.owner.tenancy import Principal
 
     admin = Principal(role="tenant_admin", tenant_id="acme", key_id="r7-dev", user_id=None)
     accounts = platform.identity.accounts  # type: ignore[attr-defined]
@@ -82,6 +82,7 @@ async def publish_demo(origin: str, key: str, work_dir: Path, *, demo_map: bool 
     import shutil
 
     import yaml
+
     from sdk import XuanpuClient
     from spec.archive import pack_package
 
@@ -108,11 +109,10 @@ async def publish_demo(origin: str, key: str, work_dir: Path, *, demo_map: bool 
 
 async def serve(args: argparse.Namespace) -> None:
     """起平台、开通环境与账号，然后一直服务到 Ctrl-C。"""
-    from web import static_dir
-    from server.api.app import create_app
-
     from scripts.acceptance import r5_real_model_harness as harness
     from scripts.acceptance.finance_browser import listen
+    from server.api.app import create_app
+    from web import static_dir
 
     env = harness.load_model_env(args.model_env)
     origin = f"http://127.0.0.1:{args.port}"
@@ -127,7 +127,7 @@ async def serve(args: argparse.Namespace) -> None:
             async with AsyncExitStack() as resources:
                 platform, root_key = await harness.assemble(Path(raw), env, resources, origin=origin,
                                                            default_tenant="acme")
-                from server.domains.marketplace import MarketplaceConfig, MarketplaceService
+                from server.kernel.plugins.marketplace import MarketplaceConfig, MarketplaceService
 
                 platform.marketplace = MarketplaceService(
                     platform.packages,

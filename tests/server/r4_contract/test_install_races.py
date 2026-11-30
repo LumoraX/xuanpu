@@ -39,7 +39,7 @@ async def test_capability_history_rolls_back_on_exception(r4_world, r4_ids, r4_h
 
 async def test_committed_revision_cannot_be_deleted(r4_world, r4_ids, r4_http):
     """绕过HTTP也不能删除不可变记录。"""
-    from server.core.errors import ConflictError
+    from server.kernel.errors import ConflictError
     result = await r4_http['admin'].post('/v1/capabilities', json={
         'request_id': 'register', 'delivery': r4_ids['delivery']})
     assert result.status_code == 201

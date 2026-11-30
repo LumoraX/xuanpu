@@ -6,8 +6,8 @@ import time
 import httpx
 
 from server.api.app import create_app
-from server.domains.identity.cookies import login_token_hash
-from server.domains.identity.models import LoginSession, UserRecord
+from server.kernel.owner.identity.cookies import login_token_hash
+from server.kernel.owner.identity.models import LoginSession, UserRecord
 
 
 async def employee_client(platform, tenant: str, user: str, role: str):

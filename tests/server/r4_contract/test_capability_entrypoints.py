@@ -2,8 +2,8 @@
 撤权、停用、缺绑定都在续跑时被拒；开关关闭不新建、已绑定的可收尾。内存与 PG 各跑一遍。"""
 from __future__ import annotations
 
-from server.core.tenancy import Principal
-from server.domains.capabilities.config import CapabilityDeliveryConfig
+from server.contexts.workshop.capabilities.config import CapabilityDeliveryConfig
+from server.kernel.owner.tenancy import Principal
 
 from .test_assignments import _assign, _epoch, _ready
 

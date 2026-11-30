@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from pydantic import JsonValue  # noqa: TC002 —— FastAPI响应类型
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI依赖
-from server.domains.shared_matters.schemas import (  # noqa: TC001 —— 请求模型
+from server.contexts.organization.shared_matters.schemas import (  # noqa: TC001 —— 请求模型
     CreateSharedContext,
     SharedChange,
 )

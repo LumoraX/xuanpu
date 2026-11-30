@@ -13,18 +13,64 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from server.core.audit import AuditLog
-from server.core.errors import (
+from server.contexts.agenda.reminders.feishu import FeishuNotificationSender
+from server.contexts.agenda.reminders.service import ReminderService
+from server.contexts.agenda.task_triggers.models import TriggerConfig
+from server.contexts.agenda.task_triggers.service import TaskDefinitionService
+from server.contexts.agenda.task_triggers.worker import TriggerWorker
+from server.contexts.agenda.workspace.service import WorkspaceService
+from server.contexts.connections.broker import CredentialBroker
+from server.contexts.connections.managed_http import ManagedHttpTools
+from server.contexts.connections.providers.wecom import WeComClient
+from server.contexts.connections.service import ConnectionService
+from server.contexts.connections.tokens import TokenBroker
+from server.contexts.evolution.evals import EvalRunner
+from server.contexts.experience.dashboard.config import MinimalEntryConfig
+from server.contexts.experience.dashboard.service import DashboardService
+from server.contexts.organization.approvals.service import ApprovalService
+from server.contexts.organization.collaboration.lifecycle import CollaborationLifecycle
+from server.contexts.organization.collaboration.notifications import CollaborationNotifications
+from server.contexts.organization.directory.lifecycle import OrganizationLifecycle
+from server.contexts.organization.directory.service import OrganizationService
+from server.contexts.organization.directory.sync import OrganizationSync
+from server.contexts.organization.handoffs.service import HandoffService
+from server.contexts.organization.shared_matters.context_guard import SharedContexts
+from server.contexts.organization.shared_matters.materials import SharedMaterials
+from server.contexts.organization.shared_matters.notifications import SharedNotifications
+from server.contexts.organization.shared_matters.object_recovery import PublicationRecovery
+from server.contexts.organization.shared_matters.service import SharedMatterService
+from server.contexts.steward.assistant.service import AssistantRouter
+from server.contexts.steward.butler.config import ButlerConfig
+from server.contexts.steward.butler.resolver import CatalogArtisanResolver
+from server.contexts.steward.butler.service import ButlerService
+from server.contexts.steward.butler.trace_link import DispatchTraceBinder, TracedDispatchStore
+from server.contexts.steward.proactive.service import ProactiveService
+from server.contexts.steward.proactive.worker import ProactiveWorker
+from server.contexts.workshop.capabilities.bootstrap import build_capabilities
+from server.contexts.workshop.work_tasks.activity import ActivityConfig
+from server.contexts.workshop.work_tasks.artifacts import ArtifactService
+from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+from server.contexts.workshop.work_tasks.inputs import InputSnapshotService
+from server.contexts.workshop.work_tasks.proposals import ActionProposalService
+from server.contexts.workshop.work_tasks.registry import TaskRegistry
+from server.contexts.workshop.work_tasks.runner import TaskRunner
+from server.contexts.workshop.work_tasks.service import WorkTaskService
+from server.kernel.audit import AuditLog
+from server.kernel.connectors.connector_process import install_kernel_mcp_log_guard
+from server.kernel.connectors.manual import ManualConnectorService
+from server.kernel.errors import (
     AuthenticationError,
     ConflictError,
     NotFoundError,
     PermissionDeniedError,
 )
-from server.core.ids import new_id
-from server.core.metrics import PlatformMetrics
-from server.core.objectstore import LocalObjectStore
-from server.core.quota import QuotaGuard
-from server.core.tenancy import (
+from server.kernel.gate.call_context import CallContextSigner, HumanContextSigner
+from server.kernel.ids import new_id
+from server.kernel.owner.identity.feishu import DEFAULT_TIMEOUT_SECONDS, FeishuClient
+from server.kernel.owner.identity.listeners import CLOSE_SESSIONS, CloseUserSessions
+from server.kernel.owner.identity.service import IdentityService
+from server.kernel.owner.identity.wecom_login import WeComLogin
+from server.kernel.owner.tenancy import (
     ApiKeyRecord,
     Principal,
     QuotaLimits,
@@ -37,64 +83,18 @@ from server.core.tenancy import (
     verify_root_key,
     verify_secret,
 )
-from server.domains.approvals.service import ApprovalService
-from server.domains.capabilities.bootstrap import build_capabilities
-from server.domains.collaboration.lifecycle import CollaborationLifecycle
-from server.domains.collaboration.notifications import CollaborationNotifications
-from server.domains.connections.broker import CredentialBroker
-from server.domains.connections.managed_http import ManagedHttpTools
-from server.domains.connections.providers.wecom import WeComClient
-from server.domains.connections.service import ConnectionService
-from server.domains.connections.tokens import TokenBroker
-from server.domains.dashboard.config import MinimalEntryConfig
-from server.domains.dashboard.service import DashboardService
-from server.domains.handoffs.service import HandoffService
-from server.domains.identity.feishu import DEFAULT_TIMEOUT_SECONDS, FeishuClient
-from server.domains.identity.listeners import CLOSE_SESSIONS, CloseUserSessions
-from server.domains.identity.service import IdentityService
-from server.domains.identity.wecom_login import WeComLogin
-from server.domains.organization.lifecycle import OrganizationLifecycle
-from server.domains.organization.service import OrganizationService
-from server.domains.organization.sync import OrganizationSync
-from server.domains.proactive.service import ProactiveService
-from server.domains.proactive.worker import ProactiveWorker
-from server.domains.reminders.feishu import FeishuNotificationSender
-from server.domains.reminders.service import ReminderService
-from server.domains.shared_matters.context_guard import SharedContexts
-from server.domains.shared_matters.materials import SharedMaterials
-from server.domains.shared_matters.notifications import SharedNotifications
-from server.domains.shared_matters.object_recovery import PublicationRecovery
-from server.domains.shared_matters.service import SharedMatterService
-from server.domains.task_triggers.models import TriggerConfig
-from server.domains.task_triggers.service import TaskDefinitionService
-from server.domains.task_triggers.worker import TriggerWorker
-from server.domains.work_tasks.activity import ActivityConfig
-from server.domains.work_tasks.artifacts import ArtifactService
-from server.domains.work_tasks.config import DurableExecutionConfig
-from server.domains.work_tasks.inputs import InputSnapshotService
-from server.domains.work_tasks.proposals import ActionProposalService
-from server.domains.work_tasks.registry import TaskRegistry
-from server.domains.work_tasks.runner import TaskRunner
-from server.domains.work_tasks.service import WorkTaskService
-from server.domains.workspace.service import WorkspaceService
-from server.engine.assistant.service import AssistantRouter
-from server.engine.butler.config import ButlerConfig
-from server.engine.butler.resolver import CatalogArtisanResolver
-from server.engine.butler.service import ButlerService
-from server.engine.butler.trace_link import DispatchTraceBinder, TracedDispatchStore
-from server.engine.evals import EvalRunner
-from server.engine.manual_connectors import ManualConnectorService
-from server.engine.packages import PackageRegistry
-from server.engine.runtime.assembler import (
+from server.kernel.plugins.packages import PackageRegistry
+from server.kernel.quota import QuotaGuard
+from server.kernel.runtime.assembler import (
     LocalStateBackends,
     RuntimeAssembler,
     RuntimeDefaults,
     StateBackendFactory,
 )
-from server.engine.runtime.call_context import CallContextSigner, HumanContextSigner
-from server.engine.runtime.connector_process import install_kernel_mcp_log_guard
-from server.engine.runtime.events import SubmissionIndex
-from server.engine.runtime.sessions import SessionManager
+from server.kernel.runtime.events import SubmissionIndex
+from server.kernel.runtime.sessions import SessionManager
+from server.kernel.storage.objectstore import LocalObjectStore
+from server.kernel.telemetry.metrics import PlatformMetrics
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -102,25 +102,25 @@ if TYPE_CHECKING:
 
     import httpx
 
-    from server.core.config import CallContextConfig
-    from server.core.controlplane.store import ControlPlaneStore
-    from server.core.objectstore import ObjectStore
-    from server.core.secrets import SecretVault
-    from server.domains.capabilities.config import CapabilityDeliveryConfig
-    from server.domains.collaboration.models import CollaborationConfig
-    from server.domains.connections.models import ConnectionConfig
-    from server.domains.identity.service import IdentitySettings
-    from server.domains.identity.store import IdentityStore
-    from server.domains.knowledge.service import KnowledgeConfig
-    from server.domains.marketplace.config import MarketplaceConfig
-    from server.domains.organization.config import OrganizationConfig
-    from server.domains.people.google_client import GoogleContactsClient
-    from server.domains.people.google_config import GoogleContactsConfig
-    from server.domains.shared_matters.models import SharedMatterConfig
-    from server.engine.butler.resolver import ArtisanResolver
-    from server.engine.runtime.instance_guard import InstanceGuard
-    from server.engine.runtime.models import ModelClientFactory
-    from server.engine.runtime.sandbox import SandboxProvider
+    from server.contexts.connections.models import ConnectionConfig
+    from server.contexts.memory.knowledge.service import KnowledgeConfig
+    from server.contexts.memory.people.google_client import GoogleContactsClient
+    from server.contexts.memory.people.google_config import GoogleContactsConfig
+    from server.contexts.organization.collaboration.models import CollaborationConfig
+    from server.contexts.organization.directory.config import OrganizationConfig
+    from server.contexts.organization.shared_matters.models import SharedMatterConfig
+    from server.contexts.steward.butler.resolver import ArtisanResolver
+    from server.contexts.workshop.capabilities.config import CapabilityDeliveryConfig
+    from server.kernel.config import CallContextConfig
+    from server.kernel.models.routing import ModelClientFactory
+    from server.kernel.owner.identity.service import IdentitySettings
+    from server.kernel.owner.identity.store import IdentityStore
+    from server.kernel.plugins.marketplace.config import MarketplaceConfig
+    from server.kernel.runtime.instance_guard import InstanceGuard
+    from server.kernel.runtime.sandbox import SandboxProvider
+    from server.kernel.secrets import SecretVault
+    from server.kernel.storage.controlplane.store import ControlPlaneStore
+    from server.kernel.storage.objectstore import ObjectStore
 
 ROOT_PRINCIPAL = Principal(role="platform_admin", tenant_id=None, key_id="root")
 
@@ -133,7 +133,7 @@ class IssuedKey:
     record: ApiKeyRecord
 
 
-from server.engine.runtime.instance_guard import FileInstanceGuard
+from server.kernel.runtime.instance_guard import FileInstanceGuard
 
 logger = logging.getLogger(__name__)
 
@@ -234,7 +234,7 @@ class Platform:
         self._now = now
         import hashlib
 
-        from server.engine.transcripts.reader import NodeTicketSigner, TranscriptReader
+        from server.kernel.telemetry.transcripts.reader import NodeTicketSigner, TranscriptReader
 
         # 节点间签名票据密钥派生自平台根哈希，同集群配置下多节点自动一致
         ticket_secret = hashlib.sha256(f"xuanpu-node-ticket:{root_key_hash}".encode()).digest()
@@ -308,7 +308,7 @@ class Platform:
         self.packages = PackageRegistry(
             store, self.audit, data_dir=data_dir, objects=self.objects, now=now
         )
-        from server.domains.marketplace.service import MarketplaceService
+        from server.kernel.plugins.marketplace.service import MarketplaceService
 
         self.marketplace = MarketplaceService(self.packages, vault, config=marketplace)
         self.connections.packages=self.packages
@@ -353,10 +353,10 @@ class Platform:
         # 一轮内每次模型调用前复核能力依据（纳管包；未纳管照旧放行）
         self.runtimes.capability_admission = self.capabilities.admission.check
         self.capabilities.evaluations.sessions = self.sessions
-        from server.domains.knowledge.service import KnowledgeService
+        from server.contexts.memory.knowledge.service import KnowledgeService
 
         self.knowledge = KnowledgeService(self.workspace, store.knowledge_store, config=knowledge, now=now)
-        from server.domains.people.service import PeopleService
+        from server.contexts.memory.people.service import PeopleService
 
         self.people = PeopleService(
             store=store.people_store,
@@ -365,8 +365,8 @@ class Platform:
             reminders=self.reminders,
             now=now,
         )
-        from server.domains.people.google_config import GoogleContactsConfig as _GConfig
-        from server.domains.people.google_service import GoogleContactsService
+        from server.contexts.memory.people.google_config import GoogleContactsConfig as _GConfig
+        from server.contexts.memory.people.google_service import GoogleContactsService
 
         self.google_contacts = GoogleContactsService(
             config=google_contacts or _GConfig(),
@@ -380,17 +380,17 @@ class Platform:
         )
         # 共享事项材料也可登记为知识来源，每次使用都按当前共享授权复核
         self.knowledge.shared = self.shared_materials
-        from server.domains.knowledge.memory import WorkMemoryService
+        from server.contexts.memory.knowledge.memory import WorkMemoryService
 
         self.work_memory = WorkMemoryService(self.knowledge, store.memory_store)
-        from server.domains.outcomes.service import OutcomeService
+        from server.contexts.workshop.outcomes.service import OutcomeService
 
         self.outcomes = OutcomeService(self.capabilities, self.workspace, store.binding_store, now=now)
-        from server.domains.outcomes.acceptance import AcceptanceService
+        from server.contexts.workshop.outcomes.acceptance import AcceptanceService
 
         self.acceptance = AcceptanceService(self.capabilities, store.binding_store)
         self.packages.managed_guard = self.capabilities.admission.managed
-        from server.engine.tracing.retention import TraceRetention
+        from server.kernel.telemetry.tracing.retention import TraceRetention
 
         self.trace_retention = TraceRetention(
             store.trace_store, self.runtimes.defaults.execution_trace, now=now, data_dir=data_dir)
@@ -411,25 +411,25 @@ class Platform:
         self.task_definitions=TaskDefinitionService(self.work_tasks,now=now,config=task_triggers or TriggerConfig())
         self.trigger_worker=TriggerWorker(self.task_definitions)
         self.assistant = AssistantRouter(self, models, now=now)
-        from server.domains.knowledge.contexts import KnowledgeContexts
+        from server.contexts.memory.knowledge.contexts import KnowledgeContexts
 
         # 受保护知识问答：采样走助理路由同一配额与计量，来源删除即时使依赖上下文失效
         self.knowledge_contexts = KnowledgeContexts(self.knowledge, store.context_store, self.assistant.sample_protected)
         self.knowledge.removal_listeners.append(self.knowledge_contexts.source_removed)
-        from server.core.plugins.browser_plugin import BrowserSandboxBackendPlugin
-        from server.core.plugins.builtins import CustomRecordsPlugin
-        from server.core.plugins.channel_plugins import ImOutreachChannelPlugin
-        from server.core.plugins.domain_plugins import (
+        from server.kernel.plugins.builtin.browser_plugin import BrowserSandboxBackendPlugin
+        from server.kernel.plugins.builtin.channel_plugins import ImOutreachChannelPlugin
+        from server.kernel.plugins.builtins import CustomRecordsPlugin
+        from server.kernel.plugins.domain_plugins import (
             PeopleGraphBackendPlugin,
             ProactiveBriefingBackendPlugin,
             TopicWatchBackendPlugin,
         )
-        from server.core.plugins.host import PluginHost
-        from server.core.plugins.taxonomy_plugin import DocTaxonomyBackendPlugin
+        from server.kernel.plugins.host import PluginHost
+        from server.kernel.plugins.taxonomy_plugin import DocTaxonomyBackendPlugin
 
         self.plugins = PluginHost(self, data_dir=data_dir, now=now)
         self.butler = ButlerService(self, models, data_dir=data_dir, now=now)
-        from server.engine.artifacts.service import TraceArtifactService
+        from server.contexts.vault.artifacts.service import TraceArtifactService
 
         self.trace_artifacts = TraceArtifactService(
             store=store.trace_artifact_store,
@@ -439,8 +439,8 @@ class Platform:
             now=now,
         )
         self.task_runner.trace_artifacts = self.trace_artifacts
-        from server.engine.forge.releases import ReleaseLedgerService
-        from server.engine.forge.service import ArtisanForgeService
+        from server.contexts.evolution.forge.releases import ReleaseLedgerService
+        from server.contexts.evolution.forge.service import ArtisanForgeService
 
         self.releases = ReleaseLedgerService(store.release_store, now=now)
         self.forge = ArtisanForgeService(self, self.releases, data_dir=data_dir, now=now)
@@ -476,7 +476,7 @@ class Platform:
         self, submissions: SubmissionIndex, lease_seconds: float
     ) -> SessionManager:
         """会话管理：用上已经建好的控制面部件、身份存储、运行时组装器、指标与本地 Transcript 落盘器。"""
-        from server.engine.transcripts.recorder import TranscriptSinkConfig
+        from server.kernel.telemetry.transcripts.recorder import TranscriptSinkConfig
 
         sink = TranscriptSinkConfig(
             data_dir=self.data_dir,

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import taifeng
 
-from server.engine.runtime.sandbox import ProcessTrackingExecutor
+from server.kernel.runtime.sandbox import ProcessTrackingExecutor
 
 
 class Process:
@@ -79,7 +79,7 @@ async def test_cancelling_start_reaps_process_created_after_cancellation():
 
 async def test_stuck_start_does_not_skip_existing_process_cleanup(monkeypatch):
     """另一个启动挂住时，关闭失败也必须终止所有已知进程。"""
-    from server.engine.runtime import sandbox
+    from server.kernel.runtime import sandbox
 
     entered, release = asyncio.Event(), asyncio.Event()
     existing, late = Process(), Process()

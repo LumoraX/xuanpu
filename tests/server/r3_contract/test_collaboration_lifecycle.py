@@ -9,7 +9,7 @@ from .test_handoff_claim import act, submit
 
 async def test_deadline_is_once_across_parallel_scans_and_new_scanner(handoff_http,shared_id,r3_world,monkeypatch):
     """期限只追加通用站内提示，业务仍处于submitted。"""
-    from server.domains.collaboration.lifecycle import CollaborationLifecycle
+    from server.contexts.organization.collaboration.lifecycle import CollaborationLifecycle
     http=handoff_http;platform=r3_world.platform
     due=time.time()+20
     created=await submit(http,shared_id,due_at=due);assert created.status_code==201

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from server.core.audit import AuditLog
-from server.core.tenancy import Principal, Tenant
-from server.domains.identity.models import UserRecord
-from server.domains.reminders.models import ReminderInput
-from server.domains.reminders.service import ReminderService
+from server.contexts.agenda.reminders.models import ReminderInput
+from server.contexts.agenda.reminders.service import ReminderService
+from server.kernel.audit import AuditLog
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal, Tenant
 
 
 async def test_unread_count_and_latest(identity_stores: Any) -> None:

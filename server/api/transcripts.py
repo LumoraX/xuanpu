@@ -7,12 +7,14 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Header, Query
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
-from server.core.errors import AuthenticationError
-from server.engine.transcripts.models import TranscriptMode  # noqa: TC001 —— FastAPI 运行时解析
-from server.engine.transcripts.reader import TICKET_HEADER
+from server.kernel.errors import AuthenticationError
+from server.kernel.telemetry.transcripts.models import (
+    TranscriptMode,  # noqa: TC001 —— FastAPI 运行时解析
+)
+from server.kernel.telemetry.transcripts.reader import TICKET_HEADER
 
 if TYPE_CHECKING:
-    from server.engine.transcripts.models import TranscriptIndexRecord
+    from server.kernel.telemetry.transcripts.models import TranscriptIndexRecord
     from server.platform import Platform
 
 
@@ -62,7 +64,7 @@ def transcripts_router(platform: Platform) -> APIRouter:
             start_line=start_line, end_line=end_line,
         )
         if sliced.trace_id != trace_id:
-            from server.core.errors import NotFoundError
+            from server.kernel.errors import NotFoundError
 
             raise NotFoundError("Transcript 索引不存在")
         return sliced.model_dump(mode="json")

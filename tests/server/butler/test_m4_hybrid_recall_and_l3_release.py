@@ -9,14 +9,14 @@ from typing import Any
 
 import pytest
 
-from server.domains.people.hybrid_recall import hybrid_recall_personal
-from server.engine.butler.proactive_briefing import AttentionBudgetGate
-from server.engine.butler.topic_watch import TopicWatchItem, evaluate_watch_signal
+from server.contexts.memory.people.hybrid_recall import hybrid_recall_personal
+from server.contexts.steward.butler.proactive_briefing import AttentionBudgetGate
+from server.contexts.steward.butler.topic_watch import TopicWatchItem, evaluate_watch_signal
 
 
 def _load_l3_module() -> Any:
-    """按路径加载 scripts/release/l3_blue_green_release.py 供契约测试验证。"""
-    script = Path(__file__).resolve().parents[3] / "scripts/release/l3_blue_green_release.py"
+    """按路径加载 warden/l3_blue_green_release.py 供契约测试验证。"""
+    script = Path(__file__).resolve().parents[3] / "warden/l3_blue_green_release.py"
     spec = importlib.util.spec_from_file_location("l3_blue_green_release", script)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)

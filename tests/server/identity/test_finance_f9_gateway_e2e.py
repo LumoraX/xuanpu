@@ -11,8 +11,8 @@ from finance.api import create_app as create_finance_app
 from finance.expenses.models import ExpenseDraft
 from finance.gateway import PlatformGateway
 from server.api import create_app
-from server.engine.manual_connectors import ManualConnectorService
-from server.engine.runtime.call_context import HumanContextSigner
+from server.kernel.connectors.manual import ManualConnectorService
+from server.kernel.gate.call_context import HumanContextSigner
 
 from .test_finance_f7_gateway_e2e import record_people
 from .test_finance_gateway_e2e import (

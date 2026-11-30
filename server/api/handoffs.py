@@ -8,9 +8,8 @@ from pydantic import JsonValue  # noqa: TC002 —— FastAPI响应模型
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI依赖
 from server.api.handoff_results import handoff_results_router
-from server.core.errors import InvalidRequestError
-from server.domains.handoffs.actions import mutate
-from server.domains.handoffs.schemas import (  # noqa: TC001 —— FastAPI请求模型
+from server.contexts.organization.handoffs.actions import mutate
+from server.contexts.organization.handoffs.schemas import (  # noqa: TC001 —— FastAPI请求模型
     DeliverHandoff,
     ExplainHandoff,
     ProvideInformation,
@@ -18,7 +17,10 @@ from server.domains.handoffs.schemas import (  # noqa: TC001 —— FastAPI请�
     SubmitHandoff,
     TransferHandoff,
 )
-from server.domains.shared_matters.schemas import SharedChange  # noqa: TC001 —— 请求模型
+from server.contexts.organization.shared_matters.schemas import (
+    SharedChange,  # noqa: TC001 —— 请求模型
+)
+from server.kernel.errors import InvalidRequestError
 
 if TYPE_CHECKING:
     from server.platform import Platform

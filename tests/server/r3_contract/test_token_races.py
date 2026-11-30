@@ -8,8 +8,8 @@ import httpx
 
 async def test_token_refresh_singleflight_and_ciphertext(r3_http,r3_world):
     """并发读取相同应用仅更新一次，数据库看不到明文token。"""
-    from server.domains.connections.providers.wecom import WeComClient
-    from server.domains.connections.tokens import TokenBroker
+    from server.contexts.connections.providers.wecom import WeComClient
+    from server.contexts.connections.tokens import TokenBroker
     calls=[]
     async def handler(request):
         calls.append(request)

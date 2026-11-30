@@ -33,26 +33,26 @@ from server.api.desktop_login import (
 )
 from server.api.login_http import login_response, read_bounded
 from server.api.users import users_router
-from server.core.errors import PlatformError
-from server.domains.identity.cookies import (
+from server.kernel.errors import PlatformError
+from server.kernel.owner.identity.cookies import (
     clear_login_cookie,
     cookie_values,
     login_attempt_cookie_name,
     login_cookie_name,
     read_login_cookie,
 )
-from server.domains.identity.events import (
+from server.kernel.owner.identity.events import (
     MAX_EVENT_BODY_BYTES,
     NONCE_HEADER,
     SIGNATURE_HEADER,
     TIMESTAMP_HEADER,
 )
-from server.domains.identity.urls import callback_url, event_url
+from server.kernel.owner.identity.urls import callback_url, event_url
 
 if TYPE_CHECKING:
-    from server.core.tenancy import Principal
-    from server.domains.identity.models import TenantIdentityConfig, UserRecord
-    from server.domains.identity.service import IdentitySettings
+    from server.kernel.owner.identity.models import TenantIdentityConfig, UserRecord
+    from server.kernel.owner.identity.service import IdentitySettings
+    from server.kernel.owner.tenancy import Principal
     from server.platform import Platform
 
 logger = logging.getLogger(__name__)

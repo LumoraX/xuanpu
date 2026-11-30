@@ -9,11 +9,11 @@ import httpx
 import pytest
 
 from server.api import create_app
-from server.core.controlplane import InMemoryControlPlane
-from server.domains.identity import LoginSession, UserRecord
-from server.domains.identity.config import IdentityConfig
-from server.domains.identity.cookies import login_cookie_name, new_login_token
-from server.domains.identity.service import IdentitySettings
+from server.kernel.owner.identity import LoginSession, UserRecord
+from server.kernel.owner.identity.config import IdentityConfig
+from server.kernel.owner.identity.cookies import login_cookie_name, new_login_token
+from server.kernel.owner.identity.service import IdentitySettings
+from server.kernel.storage.controlplane import InMemoryControlPlane
 
 
 @pytest.fixture
@@ -286,12 +286,12 @@ async def finance_bridge_client(api, store, objects):
     from finance.auth import FinanceAuthenticator
     from finance.gateway import PlatformGateway
     from finance.invoices.worker import FinanceWorker
-    from server.core.config import CallContextConfig
-    from server.engine.runtime.call_context import CallContextSigner
-    from server.engine.runtime.connectors import ConnectorGate
-    from server.engine.runtime.events import SubmissionIndex
-    from server.engine.runtime.gate_audit import ConnectorToolInfo
-    from server.engine.runtime.http_api import HttpApiClient
+    from server.kernel.config import CallContextConfig
+    from server.kernel.connectors.connectors import ConnectorGate
+    from server.kernel.connectors.http_api import HttpApiClient
+    from server.kernel.gate.call_context import CallContextSigner
+    from server.kernel.gate.gate_audit import ConnectorToolInfo
+    from server.kernel.runtime.events import SubmissionIndex
     from server.platform import ROOT_PRINCIPAL
     from spec.manifest import HttpAuth
     from spec.openapi import Operation, Parameter

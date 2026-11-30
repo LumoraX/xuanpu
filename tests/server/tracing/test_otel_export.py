@@ -17,8 +17,8 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from server.bootstrap import _otel_export
-from server.engine.tracing.config import ExecutionTraceConfig
-from server.engine.tracing.otel import OtelConfig, OtelExport
+from server.kernel.telemetry.tracing.config import ExecutionTraceConfig
+from server.kernel.telemetry.tracing.otel import OtelConfig, OtelExport
 
 from .test_platform_tracing import _employee
 

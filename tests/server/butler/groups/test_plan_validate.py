@@ -6,16 +6,16 @@ from typing import Any
 
 import pytest
 
-from server.core.errors import InvalidRequestError
-from server.engine.butler.budget import ButlerBudgetError, TraceUsage
-from server.engine.butler.config import ButlerConfig
-from server.engine.butler.groups.plan import (
+from server.contexts.steward.butler.budget import ButlerBudgetError, TraceUsage
+from server.contexts.steward.butler.config import ButlerConfig
+from server.contexts.steward.butler.groups.plan import (
     GroupRecord,
     MemberRun,
     next_step,
     step_outcome,
 )
-from server.engine.butler.groups.validate import check_group_budget, parse_plan
+from server.contexts.steward.butler.groups.validate import check_group_budget, parse_plan
+from server.kernel.errors import InvalidRequestError
 
 from .helpers import ALICE, member, plan, submit
 
@@ -54,7 +54,7 @@ def test_plan_level_error_states_reason_without_values() -> None:
 
 def test_explicit_null_when_is_accepted_and_schema_allows_it() -> None:
     """严格模式下模型必须填满字段：第一步 when 显式为 null 可以通过，工具结构也允许 null。"""
-    from server.engine.butler.groups.tools import GROUP_PLAN_SCHEMA
+    from server.contexts.steward.butler.groups.tools import GROUP_PLAN_SCHEMA
 
     raw = plan({"mode": "consult", "members": [member("A")], "when": None},
                {"mode": "relay", "members": [member("B")], "when": "completed"})

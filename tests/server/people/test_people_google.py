@@ -9,20 +9,20 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 
 from server.api import create_app
-from server.core.controlplane import AuditQuery, InMemoryControlPlane
-from server.core.tenancy import Principal
-from server.domains.identity import LoginSession, UserRecord
-from server.domains.identity.config import IdentityConfig
-from server.domains.identity.cookies import login_cookie_name, new_login_token
-from server.domains.identity.service import IdentitySettings
-from server.domains.people.google_client import (
+from server.contexts.memory.people.google_client import (
     GoogleConnectionsPage,
     GoogleSyncTokenExpiredError,
     GoogleTokenBundle,
     GoogleUserInfo,
     google_person_to_profile,
 )
-from server.domains.people.google_config import GoogleContactsConfig
+from server.contexts.memory.people.google_config import GoogleContactsConfig
+from server.kernel.owner.identity import LoginSession, UserRecord
+from server.kernel.owner.identity.config import IdentityConfig
+from server.kernel.owner.identity.cookies import login_cookie_name, new_login_token
+from server.kernel.owner.identity.service import IdentitySettings
+from server.kernel.owner.tenancy import Principal
+from server.kernel.storage.controlplane import AuditQuery, InMemoryControlPlane
 
 
 class FakeGoogleClient:

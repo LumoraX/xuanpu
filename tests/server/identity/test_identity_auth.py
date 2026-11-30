@@ -17,24 +17,24 @@ import pytest
 from taifeng_stores import SqlNamespace
 
 from server.bootstrap import open_platform
-from server.core.config import parse_config
-from server.core.controlplane.schema import apply_migrations
-from server.core.errors import CsrfRejectedError, PermissionDeniedError
-from server.core.tenancy import Principal, lower_role
-from server.domains.identity import (
+from server.kernel.config import parse_config
+from server.kernel.errors import CsrfRejectedError, PermissionDeniedError
+from server.kernel.owner.identity import (
     InMemoryIdentityStore,
     LoginSession,
     UserRecord,
     new_user_id,
 )
-from server.domains.identity.config import IdentityConfig
-from server.domains.identity.cookies import (
+from server.kernel.owner.identity.config import IdentityConfig
+from server.kernel.owner.identity.cookies import (
     check_cookie_request,
     login_token_hash,
     new_login_token,
 )
-from server.domains.identity.postgres import PostgresIdentityStore
-from server.domains.identity.service import LAST_SEEN_INTERVAL_SECONDS, IdentitySettings
+from server.kernel.owner.identity.postgres import PostgresIdentityStore
+from server.kernel.owner.identity.service import LAST_SEEN_INTERVAL_SECONDS, IdentitySettings
+from server.kernel.owner.tenancy import Principal, lower_role
+from server.kernel.storage.controlplane.schema import apply_migrations
 from server.platform import ROOT_PRINCIPAL
 
 if TYPE_CHECKING:

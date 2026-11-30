@@ -7,9 +7,9 @@ import os
 import stat
 from typing import TYPE_CHECKING, Any
 
-from server.domains.work_tasks.models import WorkTaskRecord
-from server.engine.forge.service import ArtisanForgeService
-from server.engine.tracing.models import TraceOwner
+from server.contexts.evolution.forge.service import ArtisanForgeService
+from server.contexts.workshop.work_tasks.models import WorkTaskRecord
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 if TYPE_CHECKING:
     from pathlib import Path

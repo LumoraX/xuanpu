@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from server.core.errors import ConflictError
+from server.kernel.errors import ConflictError
 
 
 @pytest.mark.parametrize("world", ["local", "docker"], indirect=True)

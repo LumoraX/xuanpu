@@ -64,4 +64,4 @@ finance wheel/sdist `2026.10.22.1`与console wheel/sdist `2026.10.22.2`已实际
 
 ## 复核与源码交付
 
-最终规格与质量复核均为Approved，无剩余本地验收阻断，详见[复核记录](evidence/finance-f5-2026-10-22/reviews.json)。[实施计划](../../superpowers/plans/2026-10-22-finance-f5.md)五项任务已全部勾选。本记录随F5源码一并本地中文提交，提交标识由`git log -1 --oneline`核对；保留`feat/finance-f5`及工作目录，未推送、合并或部署生产。
+最终规格与质量复核均为Approved，无剩余本地验收阻断，详见[复核记录](evidence/finance-f5-2026-10-22/reviews.json)。实施计划五项任务已全部勾选。本记录随F5源码一并本地中文提交，提交标识由`git log -1 --oneline`核对；保留`feat/finance-f5`及工作目录，未推送、合并或部署生产。

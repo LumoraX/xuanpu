@@ -62,7 +62,7 @@ uv run pytest tests/cli/test_examples_and_docs.py tests/spec -q
 
 当前完成的是内部记录流程及隔离使用验收。真实公司人员/制度部署、正式标准/签名/票据验真、企业微信或飞书审批、生产独立凭据/IAM、异机灾备和生产负载均未验收；支付、记账、税务和法定档案不在本轮范围。未推送、合并或部署生产。
 
-规格见[F8设计](../../superpowers/specs/2026-10-22-finance-f8-design.md)，实施见[计划](../../superpowers/plans/2026-10-22-finance-f8.md)，操作见[指南](../finance-f8.md)，范围见[缺口台账](../finance-gap-register.md)。
+规格见F8设计，实施见计划，操作见[指南](../finance-f8.md)，范围见[缺口台账](../finance-gap-register.md)。
 
 ## 固定快速验收与清理
 

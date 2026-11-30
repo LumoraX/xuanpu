@@ -22,15 +22,15 @@ from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from prometheus_client.parser import text_string_to_metric_families
 
-from server.core.controlplane.models import AuditQuery
-from server.domains.identity import ExternalIdentity, UserRecord, new_user_id
+from server.kernel.owner.identity import ExternalIdentity, UserRecord, new_user_id
+from server.kernel.storage.controlplane.models import AuditQuery
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
     import httpx
 
-    from server.core.tenancy import TenantRole
+    from server.kernel.owner.tenancy import TenantRole
 
 EVENTS = "/v1/identity/feishu/events/acme"
 """租户 acme 的事件地址。"""

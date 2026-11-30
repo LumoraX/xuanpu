@@ -24,7 +24,7 @@
 
 真实公司/制度/人员、生产SSO/独立凭据/IAM/网络、真实模型语义、生产负载、S3/异机恢复仍not_verified。崩溃测试只覆盖对象写完成后的产品进程强退，不宣称写入中临时文件修复、主机掉电或正式灾备指标。
 
-[F12规格](../../superpowers/specs/2026-10-23-finance-f12-design.md) · [实施计划](../../superpowers/plans/2026-10-23-finance-f12.md) · [使用指南](../finance-f12.md) · [缺口台账](../finance-gap-register.md)
+F12规格 · 实施计划 · [使用指南](../finance-f12.md) · [缺口台账](../finance-gap-register.md)
 
 
 [Skill/契约校验](evidence/finance-f12-2026-10-23/skill-contract-validation.json)使用实际xuanpu_spec和taifeng registry读取7个Skill，finance72+catalog5=77 API，内部24，shell=false；没有添加真人执行或维护工具。[设计及阶段审查](evidence/finance-f12-2026-10-23/reviews.json)区分静态审查与独立PG复测，不将实施者报告当独立证据。

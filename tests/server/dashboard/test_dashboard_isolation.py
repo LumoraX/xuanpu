@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from server.domains.reminders.models import ReminderInput
+from server.contexts.agenda.reminders.models import ReminderInput
 
 from .conftest import overview
 

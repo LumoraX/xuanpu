@@ -11,14 +11,14 @@ import asyncio
 import json
 from typing import TYPE_CHECKING, Any
 
-from server.core.errors import PlatformError
-from server.engine.tracing.views import span_view, trace_view
+from server.kernel.errors import PlatformError
+from server.kernel.telemetry.tracing.views import span_view, trace_view
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
 
-    from server.engine.tracing.models import TraceOwner, TraceView
-    from server.engine.tracing.store import SpanStore
+    from server.kernel.telemetry.tracing.models import TraceOwner, TraceView
+    from server.kernel.telemetry.tracing.store import SpanStore
 
 POLL_SECONDS = 1.0
 

@@ -12,13 +12,13 @@ from starlette.requests import Request
 
 from server.api import create_app
 from server.api.reminders import notification_events
-from server.core.controlplane import InMemoryControlPlane
-from server.core.tenancy import Principal
-from server.domains.identity import LoginSession, UserRecord
-from server.domains.identity.config import IdentityConfig
-from server.domains.identity.cookies import login_cookie_name, new_login_token
-from server.domains.identity.service import IdentitySettings
-from server.domains.reminders.models import ReminderInput
+from server.contexts.agenda.reminders.models import ReminderInput
+from server.kernel.owner.identity import LoginSession, UserRecord
+from server.kernel.owner.identity.config import IdentityConfig
+from server.kernel.owner.identity.cookies import login_cookie_name, new_login_token
+from server.kernel.owner.identity.service import IdentitySettings
+from server.kernel.owner.tenancy import Principal
+from server.kernel.storage.controlplane import InMemoryControlPlane
 
 
 @pytest.fixture

@@ -13,9 +13,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from server.core.errors import ConflictError, NotFoundError
-from server.core.tenancy import Tenant
-from server.domains.identity import (
+from server.kernel.errors import ConflictError, NotFoundError
+from server.kernel.owner.identity import (
     DesktopHandoff,
     ExternalIdentity,
     IdentityStore,
@@ -27,9 +26,10 @@ from server.domains.identity import (
     UserRecord,
     new_user_id,
 )
+from server.kernel.owner.tenancy import Tenant
 
 if TYPE_CHECKING:
-    from server.core.controlplane import ControlPlaneStore
+    from server.kernel.storage.controlplane import ControlPlaneStore
 
 
 @pytest.fixture

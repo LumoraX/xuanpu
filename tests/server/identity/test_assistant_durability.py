@@ -9,10 +9,10 @@ import json
 
 import pytest
 
-from server.core.errors import ConflictError
-from server.core.quota import usage_day
-from server.core.tenancy import Principal
-from server.engine.assistant.service import AssistantRouter, RouteBody
+from server.contexts.steward.assistant.service import AssistantRouter, RouteBody
+from server.kernel.errors import ConflictError
+from server.kernel.owner.tenancy import Principal
+from server.kernel.quota import usage_day
 
 
 @pytest.fixture

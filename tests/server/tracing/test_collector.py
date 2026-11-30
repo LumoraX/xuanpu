@@ -15,17 +15,17 @@ import pytest
 import taifeng
 from taifeng import RoutingSimClient, SimTurn
 
-from server.engine.tracing.collector import TraceCollector, tracer_for
-from server.engine.tracing.config import ExecutionTraceConfig, TraceWiring
-from server.engine.tracing.memory import MemorySpanStore
-from server.engine.tracing.waterfall import waterfall
+from server.kernel.telemetry.tracing.collector import TraceCollector, tracer_for
+from server.kernel.telemetry.tracing.config import ExecutionTraceConfig, TraceWiring
+from server.kernel.telemetry.tracing.memory import MemorySpanStore
+from server.kernel.telemetry.tracing.waterfall import waterfall
 
 from .helpers import ALICE
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from server.engine.tracing.store import SpanStore
+    from server.kernel.telemetry.tracing.store import SpanStore
 
 CONFIG = ExecutionTraceConfig(enabled=True, tenants=("acme",))
 SKILLS = {

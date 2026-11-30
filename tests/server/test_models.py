@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 import taifeng
 
-from server.core.errors import RuntimeUnavailableError, SecretMissingError
-from server.engine.runtime.models import (
+from server.kernel.errors import RuntimeUnavailableError, SecretMissingError
+from server.kernel.models.routing import (
     GatewayConfig,
     GatewayModelClientFactory,
     ModelProfile,

@@ -8,13 +8,16 @@ from typing import Any
 
 import pytest
 
-from server.core.errors import InvalidRequestError
-from server.engine.butler.config import ButlerConfig
-from server.engine.butler.grant_converger import ConvergedGrantProposal, converge_grant_from_trace
-from server.engine.butler.models import ArtisanRef, DispatchRecord
-from server.engine.butler.personal_actions import execute_personal_action
-from server.engine.butler.turn import ButlerTurn, WakeContext
-from server.engine.tracing.models import (
+from server.contexts.steward.butler.config import ButlerConfig
+from server.contexts.steward.butler.grant_converger import (
+    ConvergedGrantProposal,
+    converge_grant_from_trace,
+)
+from server.contexts.steward.butler.models import ArtisanRef, DispatchRecord
+from server.contexts.steward.butler.personal_actions import execute_personal_action
+from server.contexts.steward.butler.turn import ButlerTurn, WakeContext
+from server.kernel.errors import InvalidRequestError
+from server.kernel.telemetry.tracing.models import (
     AttemptUsage,
     SpanRecord,
     TraceOwner,

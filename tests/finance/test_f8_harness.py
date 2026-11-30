@@ -408,8 +408,8 @@ async def test_blocked_background_assessment_records_failure_and_manual_work_con
     """真实后台评估保留拒绝错误，普通人工记录仍可创建且无模型成功请求。"""
     from taifeng import ModelClient
 
-    from server.core.tenancy import Principal
-    from server.engine.runtime.models import ModelClientFactory
+    from server.kernel.models.routing import ModelClientFactory
+    from server.kernel.owner.tenancy import Principal
 
     async with AsyncExitStack() as resources:
         world, _, people, _, blocker = await browser.bootstrap_people(

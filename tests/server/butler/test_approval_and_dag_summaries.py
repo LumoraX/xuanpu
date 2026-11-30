@@ -5,13 +5,13 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from server.engine.butler.approval_summary import (
+from server.contexts.steward.butler.approval_summary import (
     describe_pending_requests,
     format_approval_question,
     is_system_retry_only,
 )
-from server.engine.tracing.models import TraceOwner
-from server.engine.tracing.tool_summary import summarize_tool_call
+from server.kernel.telemetry.tracing.models import TraceOwner
+from server.kernel.telemetry.tracing.tool_summary import summarize_tool_call
 
 from .conftest import enable
 
@@ -181,7 +181,7 @@ async def test_system_retry_auto_retries_without_creating_user_approval(
     butler: dict[str, Any], step: Any, monkeypatch: Any,
 ) -> None:
     """内核遇到 system_retry 挂起时，唤醒器应自动提交 retry 而不生成待员工盖章的审批项。"""
-    from server.engine.runtime.session_history import PendingSuspension
+    from server.kernel.runtime.session_history import PendingSuspension
 
     enable(butler["world"], wake_interval_seconds=300)
     world = butler["world"]
@@ -231,8 +231,8 @@ async def test_system_retry_auto_retries_without_creating_user_approval(
         resumed_calls.append({"session_id": session_id, "resolutions": resolutions})
         return None
 
-    monkeypatch.setattr("server.engine.butler.wakeup.pending_suspension", fake_pending_suspension)
-    monkeypatch.setattr("server.engine.butler.wake_apply.pending_suspension", fake_pending_suspension)
+    monkeypatch.setattr("server.contexts.steward.butler.wakeup.pending_suspension", fake_pending_suspension)
+    monkeypatch.setattr("server.contexts.steward.butler.wake_apply.pending_suspension", fake_pending_suspension)
     monkeypatch.setattr(world.platform.sessions, "resume", fake_resume)
 
     await world.platform.butler.wakeup.run_once()
@@ -248,8 +248,8 @@ async def test_system_retry_abort_settles_dispatch_to_delivered(
     """P0 回归：system_retry 达上限自动中止后必须干净结算派工到 delivered 并通知员工，不能永久卡在 running。"""
     from datetime import UTC, datetime
 
-    from server.engine.butler.wake_models import ButlerEvent, WakeDecision
-    from server.engine.runtime.session_history import PendingSuspension
+    from server.contexts.steward.butler.wake_models import ButlerEvent, WakeDecision
+    from server.kernel.runtime.session_history import PendingSuspension
 
     enable(butler["world"], wake_interval_seconds=300)
     world = butler["world"]
@@ -314,8 +314,8 @@ async def test_system_retry_abort_settles_dispatch_to_delivered(
         resumed_calls.append({"session_id": session_id, "resolutions": resolutions})
         return None
 
-    monkeypatch.setattr("server.engine.butler.wakeup.pending_suspension", fake_pending_suspension)
-    monkeypatch.setattr("server.engine.butler.wake_apply.pending_suspension", fake_pending_suspension)
+    monkeypatch.setattr("server.contexts.steward.butler.wakeup.pending_suspension", fake_pending_suspension)
+    monkeypatch.setattr("server.contexts.steward.butler.wake_apply.pending_suspension", fake_pending_suspension)
     monkeypatch.setattr(world.platform.sessions, "resume", fake_resume)
 
     await world.platform.butler.wakeup.run_once()
@@ -335,7 +335,7 @@ async def test_decide_rejects_form_suspension_without_mutating_pending(
     """对 form / tool_outcome_unknown 挂起调 /decide 必须 409 拒绝且不篡改 PendingItem 状态。"""
     from datetime import UTC, datetime
 
-    from server.engine.butler.wake_models import PendingItem
+    from server.contexts.steward.butler.wake_models import PendingItem
 
     world = butler["world"]
     now = datetime.now(UTC)
@@ -357,7 +357,7 @@ async def test_decide_rejects_form_suspension_without_mutating_pending(
     async def fake_pending_requests(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         return [{"request_id": "form_1", "reason": "form", "detail": {"target": "collect"}}]
 
-    monkeypatch.setattr("server.engine.butler.pending.pending_requests", fake_pending_requests)
+    monkeypatch.setattr("server.contexts.steward.butler.pending.pending_requests", fake_pending_requests)
     resp = await butler["http"].post(
         "/v1/assistant/pending/pnd_form_guard/decide",
         json={"request_id": "dec_form_1", "decision": "approve"},
@@ -373,8 +373,8 @@ async def test_already_settled_wake_event_does_not_resolve_open_approval(
     """过期的 already_settled 唤醒事件必须严格空操作，不得误核销新轮次仍打开的审批项。"""
     from datetime import UTC, datetime
 
-    from server.engine.butler.models import ArtisanRef, DispatchRecord
-    from server.engine.butler.wake_models import ButlerEvent, PendingItem, WakeDecision
+    from server.contexts.steward.butler.models import ArtisanRef, DispatchRecord
+    from server.contexts.steward.butler.wake_models import ButlerEvent, PendingItem, WakeDecision
 
     platform = butler["world"].platform
     now = datetime.now(UTC)

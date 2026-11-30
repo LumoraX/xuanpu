@@ -38,7 +38,7 @@ async def test_revoked_publisher_cannot_finish_copied_material(shared_http, shar
 
 async def test_canceled_copy_is_recovered_from_durable_object(shared_http, shared_id, r3_world, monkeypatch):
     """请求取消后以新恢复器读取持久意图；这里只证明取消窗口，SIGKILL另验。"""
-    from server.domains.shared_matters.object_recovery import PublicationRecovery
+    from server.contexts.organization.shared_matters.object_recovery import PublicationRecovery
     path = '/v1/shared-matters/' + shared_id
     materials = r3_world.platform.shared_materials
     objects = r3_world.platform.objects
@@ -109,7 +109,7 @@ async def test_source_change_during_copy_aborts_publish(shared_http, shared_id, 
 
 async def test_upload_limit_and_invalid_name_leave_no_intent(shared_http, shared_id, r3_world):
     """流式上限、空间预留和文件名称在意图落库前拒绝无效请求。"""
-    from server.domains.shared_matters.models import SharedMatterConfig
+    from server.contexts.organization.shared_matters.models import SharedMatterConfig
     r3_world.platform.shared_matters.config = SharedMatterConfig(enabled=True, tenants=('acme',), max_material_bytes=4, max_storage_bytes=4)
     path = '/v1/shared-matters/' + shared_id
     query = {'name': '小.txt', 'request_id': 'too-large', 'confirmed': 'true', 'expected_version': 1}

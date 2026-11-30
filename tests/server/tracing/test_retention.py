@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from server.engine.tracing.config import ExecutionTraceConfig
-from server.engine.tracing.memory import MemorySpanStore
-from server.engine.tracing.retention import TraceRetention
+from server.kernel.telemetry.tracing.config import ExecutionTraceConfig
+from server.kernel.telemetry.tracing.memory import MemorySpanStore
+from server.kernel.telemetry.tracing.retention import TraceRetention
 
 from .helpers import ALICE, OTHER_TENANT_ALICE, T0
 

@@ -10,20 +10,20 @@ import asyncpg
 import pytest
 from taifeng_stores import SqlNamespace
 
-from server.core.controlplane import AuditQuery, AuditRecord, SessionRecord
-from server.core.controlplane import schema as schema_module
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.core.controlplane.schema import (
+from server.kernel.errors import SchemaError
+from server.kernel.owner.identity import UserQuery, UserRecord
+from server.kernel.owner.identity.postgres import PostgresIdentityStore
+from server.kernel.owner.tenancy import ApiKeyRecord
+from server.kernel.storage.controlplane import AuditQuery, AuditRecord, SessionRecord
+from server.kernel.storage.controlplane import schema as schema_module
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.controlplane.schema import (
     apply_migrations,
     current_version,
     ensure_current,
     latest_version,
     load_migrations,
 )
-from server.core.errors import SchemaError
-from server.core.tenancy import ApiKeyRecord
-from server.domains.identity import UserQuery, UserRecord
-from server.domains.identity.postgres import PostgresIdentityStore
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator

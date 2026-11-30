@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import pytest
-from server.core.errors import ConflictError
+from server.kernel.errors import ConflictError
 
 
 async def test_cancel_during_engine_preparation_does_not_start_model(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:

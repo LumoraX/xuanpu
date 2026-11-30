@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.engine.runtime import RuntimeDefaults
+from server.kernel.runtime import RuntimeDefaults
 
 if TYPE_CHECKING:
     from server.platform import Platform

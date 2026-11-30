@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.core.errors import InvalidRequestError
-from server.domains.workspace.patch import TextPatchEdit, apply_exact_edits
-from server.engine.tracing.models import TraceOwner
+from server.contexts.agenda.workspace.patch import TextPatchEdit, apply_exact_edits
+from server.kernel.errors import InvalidRequestError
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 from .conftest import employee
 

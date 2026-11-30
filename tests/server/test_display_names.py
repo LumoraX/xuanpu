@@ -8,7 +8,7 @@ import httpx
 
 from server.api.app import create_app
 from server.api.schemas import package_view
-from server.core.controlplane.models import PackageVersionRecord
+from server.kernel.storage.controlplane.models import PackageVersionRecord
 
 
 async def test_session_package_and_pending_carry_display_names(world: Any, step: Any, read_turn: Any) -> None:

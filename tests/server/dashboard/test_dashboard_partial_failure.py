@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from server.core.errors import RuntimeUnavailableError
+from server.kernel.errors import RuntimeUnavailableError
 
 from .conftest import overview
 

@@ -48,7 +48,7 @@ async def test_stream_json_mode_unchanged(butler: dict[str, Any], step: Any) -> 
 
 async def test_stream_errors_before_stream_keep_status(butler: dict[str, Any]) -> None:
     """不是在职员工：建流前就 403，不会先回 200 再在流里报错。"""
-    from server.core.tenancy import Principal
+    from server.kernel.owner.tenancy import Principal
 
     butler["as"]["who"] = Principal(role="tenant_member", tenant_id="acme", key_id=None,
                                     user_id="usr_ghost")

@@ -7,18 +7,18 @@ from fastapi import APIRouter
 from pydantic import JsonValue  # noqa: TC002 —— FastAPI 解析响应类型
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 解析认证依赖
-from server.domains.knowledge.context_store import (  # noqa: TC001 —— FastAPI 解析请求模型
+from server.contexts.memory.knowledge.context_store import (  # noqa: TC001 —— FastAPI 解析请求模型
     AskInput,
     ContextChange,
     CreateContext,
 )
-from server.domains.knowledge.memory import (  # noqa: TC001 —— FastAPI 解析请求模型
+from server.contexts.memory.knowledge.memory import (  # noqa: TC001 —— FastAPI 解析请求模型
     AssertInput,
     CorrectInput,
     DecideInput,
     ProposeInput,
 )
-from server.domains.knowledge.service import (  # noqa: TC001 —— FastAPI 解析请求模型
+from server.contexts.memory.knowledge.service import (  # noqa: TC001 —— FastAPI 解析请求模型
     RegisterSource,
     SearchInput,
     SourceChange,

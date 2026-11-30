@@ -7,16 +7,16 @@ from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from server.engine.butler.models import ArtisanRef, DispatchRecord
-from server.engine.butler.topic_watch import TopicWatchStore
-from server.engine.tracing.config import ExecutionTraceConfig
-from server.engine.tracing.models import (
+from server.contexts.steward.butler.models import ArtisanRef, DispatchRecord
+from server.contexts.steward.butler.topic_watch import TopicWatchStore
+from server.kernel.telemetry.tracing.config import ExecutionTraceConfig
+from server.kernel.telemetry.tracing.models import (
     AttemptUsage,
     SpanFact,
     TraceOwner,
 )
-from server.engine.tracing.retention import TraceRetention
-from server.engine.transcripts.writer import LocalTranscriptWriter
+from server.kernel.telemetry.tracing.retention import TraceRetention
+from server.kernel.telemetry.transcripts.writer import LocalTranscriptWriter
 
 
 async def test_trace_retention_prunes_expired_local_transcripts(

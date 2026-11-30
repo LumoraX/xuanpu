@@ -1,4 +1,4 @@
-// 舞台皮肤宿主（stage-skin 槽位，设计见 docs/superpowers/specs/2026-11-28-stage-skins-design.md）。
+// 舞台皮肤宿主（stage-skin 槽位，协议见 docs/architecture/stage-skins.md）。
 // 入口页上「管家和匠人此刻在做什么」的画法是插件：小院是一个皮肤，控制中心是另一个，匠人包也可以自带。
 // 宿主（courtyard-stage.js）只管事实；这里负责选哪个皮肤、按什么视图画、把事实交给它、把它的点击交回宿主。
 // 内置皮肤在页面里运行；匠人包的皮肤只能在 sandbox="allow-scripts" 的 iframe 里运行，事实经 postMessage 推过去。

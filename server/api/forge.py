@@ -8,7 +8,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
-from server.engine.forge.models import ReleaseLayer  # noqa: TC001 —— FastAPI 运行时解析
+from server.contexts.evolution.forge.models import ReleaseLayer  # noqa: TC001 —— FastAPI 运行时解析
 
 if TYPE_CHECKING:
     from server.platform import Platform

@@ -10,10 +10,10 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.core.controlplane.models import AuditQuery
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.engine.butler.service import ButlerMessageBody
-from server.engine.tracing.models import TraceOwner
+from server.contexts.steward.butler.service import ButlerMessageBody
+from server.kernel.storage.controlplane.models import AuditQuery
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 from .conftest import employee, enable
 
@@ -110,6 +110,6 @@ async def test_sigkill_mid_wake_delivers_exactly_once(
 
 async def employee_principal() -> Any:
     """Alice 的员工身份。"""
-    from server.core.tenancy import Principal
+    from server.kernel.owner.tenancy import Principal
 
     return Principal(role="tenant_member", tenant_id="acme", key_id=None, user_id="usr_alice")

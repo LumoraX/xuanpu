@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from cli.main import build_parser
 from sdk import XuanpuClient
 from sdk.client import Admin, Packages, Secrets, Sessions
-from server.core.config import ServerConfig, load_config
+from server.kernel.config import ServerConfig, load_config
 from spec import (
     PackageManifest,
     load_openapi,
@@ -136,12 +136,14 @@ def test_document_links_resolve(path: Path) -> None:
 
 
 def test_roadmap_covers_every_plan_and_spec() -> None:
-    """规划总览是全部规划的唯一汇总入口：specs/ 与 plans/ 下每份文档都要在 docs/roadmap.md 里有链接。"""
+    """规划总览是全部规划的唯一汇总入口：specs/ 与 plans/ 下每份文档都要在 docs/roadmap.md 里有链接。
+
+    2026-11-29 旧设计稿与计划已全部删除，目录可以为空；之后新写的设计稿与计划同样要汇总进规划总览。
+    """
     roadmap = (REPO / "docs" / "roadmap.md").read_text(encoding="utf-8")
     linked = set(_LINK.findall(_FENCE.sub("", roadmap)))
     superpowers = REPO / "docs" / "superpowers"
     documents = sorted([*(superpowers / "specs").glob("*.md"), *(superpowers / "plans").glob("*.md")])
-    assert documents, "应能找到规划文档"
     missing = [str(d.relative_to(REPO)) for d in documents if d.relative_to(REPO / "docs").as_posix() not in linked]
     assert missing == [], "这些规划没有汇总进 docs/roadmap.md：" + "、".join(missing)
 
@@ -210,8 +212,8 @@ def test_every_route_is_documented() -> None:
 
 def test_every_error_code_is_documented() -> None:
     """HTTP 接口文档覆盖全部错误码。"""
-    codes = set(re.findall(r'^\s+code = "([a-z_]+)"', _read_source("core/errors.py"), re.MULTILINE))
-    codes |= set(re.findall(r'^\s+code = "([a-z_]+)"', _read_source("core/secrets.py"), re.MULTILINE))
+    codes = set(re.findall(r'^\s+code = "([a-z_]+)"', _read_source("kernel/errors.py"), re.MULTILINE))
+    codes |= set(re.findall(r'^\s+code = "([a-z_]+)"', _read_source("kernel/secrets.py"), re.MULTILINE))
     assert "session_busy" in codes
     assert _missing(codes, _read("docs/architecture/http-api.md")) == []
 

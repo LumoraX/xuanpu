@@ -42,7 +42,7 @@ def load_model_env(path: Path) -> dict[str, str]:
 
 def gateway(env: dict[str, str], vault: Any) -> Any:
     """按私有配置建真实模型网关；三档都用同一个模型。"""
-    from server.engine.runtime.models import GatewayConfig, GatewayModelClientFactory, ModelProfile
+    from server.kernel.models.routing import GatewayConfig, GatewayModelClientFactory, ModelProfile
 
     profile = ModelProfile(env["LLM_BOOTSTRAP_MODEL"], timeout_seconds=300)
     config = GatewayConfig(
@@ -62,19 +62,19 @@ async def assemble(directory: Path, env: dict[str, str], resources: AsyncExitSta
     ``connections`` 为真时 acme 开启企业连接（R3），对话里才能打开本人连接页。
     ``default_tenant`` 给了时登录页不带 ``?tenant=`` 也登录到这个租户（本机试用服务用）。
     """
-    from server.engine.butler.config import ButlerConfig
-    from server.domains.connections.models import ConnectionConfig
-    from server.core.controlplane import InMemoryControlPlane
-    from server.domains.dashboard.config import MinimalEntryConfig
-    from server.domains.identity import InMemoryIdentityStore
-    from server.domains.identity.config import IdentityConfig
-    from server.domains.identity.service import IdentitySettings
-    from server.core.objectstore import LocalObjectStore
+    from server.contexts.connections.models import ConnectionConfig
+    from server.contexts.experience.dashboard.config import MinimalEntryConfig
+    from server.contexts.steward.butler.config import ButlerConfig
+    from server.kernel.owner.identity import InMemoryIdentityStore
+    from server.kernel.owner.identity.config import IdentityConfig
+    from server.kernel.owner.identity.service import IdentitySettings
+    from server.kernel.owner.tenancy import generate_root_key
+    from server.kernel.runtime import LocalSandboxProvider, RuntimeDefaults
+    from server.kernel.secrets import EncryptedVault, generate_master_key
+    from server.kernel.storage.controlplane import InMemoryControlPlane
+    from server.kernel.storage.objectstore import LocalObjectStore
+    from server.kernel.telemetry.tracing.config import ExecutionTraceConfig
     from server.platform import Platform
-    from server.engine.runtime import LocalSandboxProvider, RuntimeDefaults
-    from server.core.secrets import EncryptedVault, generate_master_key
-    from server.core.tenancy import generate_root_key
-    from server.engine.tracing.config import ExecutionTraceConfig
 
     store = InMemoryControlPlane()
     root_key, root_hash = generate_root_key()
@@ -114,7 +114,7 @@ async def provision(platform: Any, base_url: str, root_key: str) -> tuple[str, s
 
 async def new_employee(platform: Any, name: str) -> str:
     """建一名启用的成员员工（员工只由飞书登录产生，验收环境直接经身份存储建）。"""
-    from server.domains.identity import UserRecord, new_user_id
+    from server.kernel.owner.identity import UserRecord, new_user_id
 
     user = UserRecord(tenant_id="acme", user_id=new_user_id(), display_name=name,
                       created_at=time.time(), role="tenant_member")
@@ -174,9 +174,8 @@ def run_script(name: str, base_url: str, key_file: Path, user_id: str, out: Path
 
 async def run(args: argparse.Namespace) -> dict[str, Any]:
     """起平台与工单替身，开通环境，依次跑选定的验收脚本。"""
-    from server.api.app import create_app
-
     from scripts.acceptance.finance_browser import free_port, listen
+    from server.api.app import create_app
 
     env = load_model_env(args.model_env)
     args.out.mkdir(parents=True, exist_ok=True)

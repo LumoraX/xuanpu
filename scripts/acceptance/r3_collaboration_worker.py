@@ -11,29 +11,30 @@ from typing import TYPE_CHECKING, Any
 import asyncpg
 from r3_shared_worker import config_file
 from taifeng_stores import SqlNamespace
-from server.domains.approvals.decisions import decide
-from server.domains.approvals.schemas import ApprovalDecisionInput
-from server.domains.approvals.service import ApprovalService
-from server.domains.collaboration.models import CollaborationConfig
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.core.coordination.postgres import PostgresCoordinationStore
-from server.domains.handoffs.actions import mutate
-from server.domains.handoffs.schemas import DeliverHandoff, SignOffHandoff
-from server.domains.handoffs.service import HandoffService
-from server.domains.identity.postgres import PostgresIdentityStore
-from server.core.objectstore import LocalObjectStore
-from server.domains.organization.service import OrganizationService
-from server.domains.shared_matters.materials import SharedMaterials
-from server.domains.shared_matters.models import SharedMatterConfig
-from server.domains.shared_matters.schemas import SharedChange
-from server.domains.shared_matters.service import SharedMatterService
-from server.core.tenancy import Principal
-from server.domains.workspace.postgres import PostgresWorkspaceStore
+
+from server.contexts.agenda.workspace.postgres import PostgresWorkspaceStore
+from server.contexts.organization.approvals.decisions import decide
+from server.contexts.organization.approvals.schemas import ApprovalDecisionInput
+from server.contexts.organization.approvals.service import ApprovalService
+from server.contexts.organization.collaboration.models import CollaborationConfig
+from server.contexts.organization.coordination.postgres import PostgresCoordinationStore
+from server.contexts.organization.directory.service import OrganizationService
+from server.contexts.organization.handoffs.actions import mutate
+from server.contexts.organization.handoffs.schemas import DeliverHandoff, SignOffHandoff
+from server.contexts.organization.handoffs.service import HandoffService
+from server.contexts.organization.shared_matters.materials import SharedMaterials
+from server.contexts.organization.shared_matters.models import SharedMatterConfig
+from server.contexts.organization.shared_matters.schemas import SharedChange
+from server.contexts.organization.shared_matters.service import SharedMatterService
+from server.kernel.owner.identity.postgres import PostgresIdentityStore
+from server.kernel.owner.tenancy import Principal
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.objectstore import LocalObjectStore
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from server.core.coordination.models import CoordinationTransaction
+    from server.contexts.organization.coordination.models import CoordinationTransaction
 
 
 class PausedCoordination(PostgresCoordinationStore):

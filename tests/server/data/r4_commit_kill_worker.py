@@ -25,16 +25,20 @@ from typing import Any
 import asyncpg
 from taifeng_stores import SqlNamespace
 
-from server.core.controlplane.models import SessionRecord
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.core.tenancy import Principal
-from server.domains.capabilities.config import CapabilityDeliveryConfig
-from server.domains.capabilities.resolver import CapabilityDecision
-from server.domains.capabilities.schemas import ReleaseInput, ReleaseStateInput, RevokeInput
-from server.domains.capabilities.service import CapabilityService
-from server.domains.identity.postgres import PostgresIdentityStore
-from server.domains.organization.service import OrganizationService
-from server.domains.outcomes.acceptance import AcceptanceService, ObservationInput
+from server.contexts.organization.directory.service import OrganizationService
+from server.contexts.workshop.capabilities.config import CapabilityDeliveryConfig
+from server.contexts.workshop.capabilities.resolver import CapabilityDecision
+from server.contexts.workshop.capabilities.schemas import (
+    ReleaseInput,
+    ReleaseStateInput,
+    RevokeInput,
+)
+from server.contexts.workshop.capabilities.service import CapabilityService
+from server.contexts.workshop.outcomes.acceptance import AcceptanceService, ObservationInput
+from server.kernel.owner.identity.postgres import PostgresIdentityStore
+from server.kernel.owner.tenancy import Principal
+from server.kernel.storage.controlplane.models import SessionRecord
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
 
 
 @dataclass

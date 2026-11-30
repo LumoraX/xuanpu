@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from server.domains.knowledge.service import KnowledgeConfig
+from server.contexts.memory.knowledge.service import KnowledgeConfig
 
 SECRET = '结算口径-丙九号'
 

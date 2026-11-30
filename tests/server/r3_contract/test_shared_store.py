@@ -25,7 +25,7 @@ async def test_shared_cas_replay_and_explicit_owner_transfer(shared_http, shared
 
 async def test_shared_feature_off_keeps_reads_and_revocation(shared_http, shared_id, r3_world):
     """关闭新共享保留已有读取与撤销，不回退私有reader。"""
-    from server.domains.shared_matters.models import SharedMatterConfig
+    from server.contexts.organization.shared_matters.models import SharedMatterConfig
 
     path = '/v1/shared-matters/' + shared_id
     member = await shared_http['alice'].post(path + '/members', json={

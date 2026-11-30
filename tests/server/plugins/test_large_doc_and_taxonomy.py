@@ -13,20 +13,23 @@ import httpx
 
 from server.api.app import create_app
 from server.api.auth import caller
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
-from server.domains.knowledge.service import chunk as kb_chunk
-from server.domains.work_tasks.formats import validate_content
-from server.domains.workspace.document_io import (
+from server.contexts.agenda.workspace.document_io import (
     inspect_document_outline,
     read_text_window,
     search_document,
 )
-from server.domains.workspace.patch import replace_line_range
-from server.domains.workspace.taxonomy import classify_document_sample
-from server.engine.butler.personal_actions import execute_personal_action, undo_executed_action
-from server.engine.butler.personal_reads import read_extended_personal
-from server.engine.butler.turn import ButlerTurn
+from server.contexts.agenda.workspace.patch import replace_line_range
+from server.contexts.agenda.workspace.taxonomy import classify_document_sample
+from server.contexts.memory.knowledge.service import chunk as kb_chunk
+from server.contexts.steward.butler.personal_actions import (
+    execute_personal_action,
+    undo_executed_action,
+)
+from server.contexts.steward.butler.personal_reads import read_extended_personal
+from server.contexts.steward.butler.turn import ButlerTurn
+from server.contexts.workshop.work_tasks.formats import validate_content
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
 from spec import validate_package
 
 

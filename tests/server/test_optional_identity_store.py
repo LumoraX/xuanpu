@@ -10,19 +10,19 @@ import asyncpg
 import pytest
 from taifeng_stores import SqlNamespace
 
-from server.core.controlplane import schema as schema_module
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.core.controlplane.schema import (
+from server.kernel.owner.identity import IdentityStore, TenantIdentityConfig
+from server.kernel.owner.identity.postgres import PostgresIdentityStore
+from server.kernel.owner.tenancy import Tenant
+from server.kernel.storage.controlplane import schema as schema_module
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.controlplane.schema import (
     apply_migrations,
     current_version,
     load_migrations,
 )
-from server.core.tenancy import Tenant
-from server.domains.identity import IdentityStore, TenantIdentityConfig
-from server.domains.identity.postgres import PostgresIdentityStore
 
 if TYPE_CHECKING:
-    from server.core.controlplane import ControlPlaneStore
+    from server.kernel.storage.controlplane import ControlPlaneStore
 
 
 def test_event_refs_default_to_none_and_empty_normalizes() -> None:

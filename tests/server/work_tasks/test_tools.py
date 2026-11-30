@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 import taifeng
 
-from server.domains.work_tasks.tools import office_tools
-from server.engine.runtime.approval import build_policy
+from server.contexts.workshop.work_tasks.tools import office_tools
+from server.kernel.gate.approval import build_policy
 
 
 def context():

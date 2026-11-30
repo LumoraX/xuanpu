@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from server.core.controlplane.models import AuditRecord
+from server.kernel.storage.controlplane.models import AuditRecord
 from server.platform import ROOT_PRINCIPAL
 
 

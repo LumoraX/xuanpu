@@ -53,7 +53,7 @@ uv run python docker/finance/build_image.py
 
 测试使用独占loopback PostgreSQL、明确测试身份/文件网关和local密文。真实公司/人员/制度、生产SSO、独立凭据/IAM/网络、真实模型语义、生产负载、S3/异机恢复仍not_verified。未推送、合并或部署。
 
-设计见[F11规格](../../superpowers/specs/2026-10-23-finance-f11-design.md)，步骤见[实施计划](../../superpowers/plans/2026-10-23-finance-f11.md)，使用见[F11指南](../finance-f11.md)，剩余边界见[缺口台账](../finance-gap-register.md)。
+设计见F11规格，步骤见实施计划，使用见[F11指南](../finance-f11.md)，剩余边界见[缺口台账](../finance-gap-register.md)。
 
 
 [原始日志格式说明](evidence/finance-f11-2026-10-23/log-whitespace.json)：pytest红测试跟踪和Docker输出自带行尾空格，原样保全。首次本地提交未因该格式检查退出2而停下，随后已确认全部告警仅在三份原始日志；源码和文档的非日志diff检查退出0。产品、测试和制品未因此改动。

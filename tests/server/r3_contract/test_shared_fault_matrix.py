@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from server.core.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
 
 from .test_shared_context import context_for, invite
 
@@ -49,7 +49,7 @@ async def test_sigkill_after_real_object_copy_recovers_once(shared_http, shared_
             pending = next(iter(tx.shared.publications.values()))
             assert pending.status == 'pending' and not tx.shared.revisions
         assert hashlib.sha256(await r3_world.objects.get(pending.object_key)).hexdigest() == pending.expected_sha256
-        from server.domains.shared_matters.object_recovery import PublicationRecovery
+        from server.contexts.organization.shared_matters.object_recovery import PublicationRecovery
         monkeypatch.setattr(service, 'now', lambda: pending.lease_until + 1)
         recovery = PublicationRecovery(r3_world.platform.shared_materials)
         assert await recovery.recover('acme') == 1

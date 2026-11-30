@@ -6,10 +6,10 @@ import json
 
 import pytest
 
-from server.core.errors import RuntimeUnavailableError
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
-from server.engine.assistant.service import AssistantRouter, RouteBody
+from server.contexts.steward.assistant.service import AssistantRouter, RouteBody
+from server.kernel.errors import RuntimeUnavailableError
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
 
 
 async def test_route_restarts_after_session_commit_without_resampling(

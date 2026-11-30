@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from server.domains.identity.feishu import (
+from server.kernel.owner.identity.feishu import (
     MAX_BATCH_USERS,
     MAX_RESPONSE_BYTES,
     AccessToken,

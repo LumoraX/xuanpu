@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from server.domains.work_tasks.config import DurableExecutionConfig
-from server.domains.work_tasks.registry import TaskRegistry
+from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+from server.contexts.workshop.work_tasks.registry import TaskRegistry
 
 from .test_execution_store import prepared
 
@@ -81,7 +81,7 @@ async def test_smaller_attempt_limit_applies_after_hard_loss(task_env):
 @pytest.mark.parametrize('callback', ['cancelled','failed'])
 async def test_old_callback_never_settles_new_epoch(task_env, callback):
     """旧取消/失败回调不能借最新记录的身份终结新attempt。"""
-    from server.core.errors import ConflictError
+    from server.kernel.errors import ConflictError
 
     tasks, execution, task = await prepared(task_env)
     old = await execution.claim(task_env.who,task.task_id,owner='old',now=1000.)

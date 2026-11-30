@@ -90,12 +90,12 @@ select = ["E", "F", "W", "I", "N", "UP", "ASYNC", "S", "B", "C4", "RET", "SIM", 
 ignore = ["S101"]
 
 [tool.ruff.lint.per-file-ignores]
-"server/core/controlplane/postgres.py" = ["S608"]
-"server/core/controlplane/postgres_audit.py" = ["S608"]
-"server/core/controlplane/schema.py" = ["S608"]
-"server/domains/identity/postgres.py" = ["S608"]
-"server/domains/identity/postgres_users.py" = ["S608"]
-"server/engine/tracing/postgres.py" = ["S608"]
+"server/kernel/storage/controlplane/postgres.py" = ["S608"]
+"server/kernel/storage/controlplane/postgres_audit.py" = ["S608"]
+"server/kernel/storage/controlplane/schema.py" = ["S608"]
+"server/kernel/owner/identity/postgres.py" = ["S608"]
+"server/kernel/owner/identity/postgres_users.py" = ["S608"]
+"server/kernel/telemetry/tracing/postgres.py" = ["S608"]
 "tests/**" = ["S108"]
 
 [tool.pytest.ini_options]

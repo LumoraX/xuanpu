@@ -68,9 +68,9 @@ async def test_revoked_context_never_reaches_underlying_model(shared_http, share
     import pytest
     import taifeng
 
-    from server.core.errors import SharedAccessRevokedError
-    from server.core.tenancy import Principal
-    from server.engine.runtime.source_guard import SourceModelClient
+    from server.kernel.errors import SharedAccessRevokedError
+    from server.kernel.gate.source_guard import SourceModelClient
+    from server.kernel.owner.tenancy import Principal
     grant = (await invite(shared_http, shared_id, 'model-reader', 1)).json()
     created = (await context_for(shared_http['bob'], shared_id, 'model-context', 2)).json()
     who = Principal(role='tenant_member', tenant_id='acme', user_id='usr_bob', key_id=None)
@@ -103,9 +103,9 @@ async def test_runtime_reads_only_selected_sources_and_blocks_after_revocation(s
 
     import pytest
 
-    from server.core.controlplane.models import AuditQuery
-    from server.core.errors import SharedAccessRevokedError
-    from server.core.tenancy import Principal
+    from server.kernel.errors import SharedAccessRevokedError
+    from server.kernel.owner.tenancy import Principal
+    from server.kernel.storage.controlplane.models import AuditQuery
     platform = r3_world.platform
     from pathlib import Path
 
@@ -119,7 +119,7 @@ async def test_runtime_reads_only_selected_sources_and_blocks_after_revocation(s
         'request_id': 'runtime-source', 'confirmed': True, 'expected_version': 2,
         'shared_id': shared_id, 'kind': 'runtime_session', 'runtime_session_id': record.session_id})
     assert created.status_code == 201, created.text
-    from server.core.errors import PermissionDeniedError
+    from server.kernel.errors import PermissionDeniedError
     with pytest.raises(PermissionDeniedError):
         await platform.sessions.content(replace(r3_world.admin, user_id=who.user_id), record.session_id)
     monkeypatch.setattr(platform.runtimes, '_defaults', replace(platform.runtimes.defaults, capture_requests=True))

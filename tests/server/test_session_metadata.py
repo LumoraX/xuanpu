@@ -9,8 +9,8 @@ import pytest
 
 from sdk import XuanpuClient
 from server.api import create_app
-from server.core.controlplane import AuditQuery
-from server.core.errors import InvalidRequestError
+from server.kernel.errors import InvalidRequestError
+from server.kernel.storage.controlplane import AuditQuery
 
 
 async def test_metadata_round_trips_and_is_audited(world: Any) -> None:

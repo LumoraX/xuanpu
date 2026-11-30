@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from server.core.errors import ConflictError
-from server.domains.work_tasks.models import WorkTaskInput, WorkTaskRecord
-from server.domains.work_tasks.rules import advance, input_fingerprint
+from server.contexts.workshop.work_tasks.models import WorkTaskInput, WorkTaskRecord
+from server.contexts.workshop.work_tasks.rules import advance, input_fingerprint
+from server.kernel.errors import ConflictError
 
 
 def record() -> WorkTaskRecord:

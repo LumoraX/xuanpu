@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from server.core.errors import ConflictError
+from server.kernel.errors import ConflictError
 
 from .conftest import request_for
 

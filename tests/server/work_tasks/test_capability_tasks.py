@@ -5,10 +5,10 @@ import asyncio
 
 import pytest
 
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
-from server.domains.work_tasks.config import DurableExecutionConfig
-from server.domains.work_tasks.models import CapabilityTaskInput
+from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+from server.contexts.workshop.work_tasks.models import CapabilityTaskInput
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
 
 from ..conftest import docker_host_env, docker_test_user
 
@@ -17,7 +17,7 @@ from ..conftest import docker_host_env, docker_test_user
 async def capability_world(identity_stores, world_opener, office_image):
     """真实双后端、公开内核和已发布的合成能力。"""
 
-    from server.engine.runtime.sandbox import DockerSandboxProvider
+    from server.kernel.runtime.sandbox import DockerSandboxProvider
 
     control, identity = identity_stores
     world = await world_opener(store=control, identity_store=identity, sandboxes=DockerSandboxProvider(user=docker_test_user(), image=office_image, memory_mb=512,
@@ -95,7 +95,7 @@ async def test_ordinary_turn_capacity_does_not_spend_background_attempt(capabili
     """已知普通对话占满额度时，后台只持久排队，不提前消费次数。"""
     from dataclasses import replace
 
-    from server.core.tenancy import QuotaLimits
+    from server.kernel.owner.tenancy import QuotaLimits
 
     world = capability_world
     tenant = await world.platform.store.get_tenant('acme')
@@ -124,7 +124,7 @@ async def test_ordinary_turn_capacity_does_not_spend_background_attempt(capabili
 
 def test_capability_summary_consumes_public_kernel_text_event():
     """真实内核发assistant_text/delta，不能误用网关text_delta协议。"""
-    from server.domains.work_tasks.capability_runner import CapabilityEvidence
+    from server.contexts.workshop.work_tasks.capability_runner import CapabilityEvidence
     evidence=CapabilityEvidence()
     evidence.observe('assistant_text',{'delta':'客户C-R2已验证'},'root-submission')
     assert evidence.texts==['客户C-R2已验证']

@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.core.secrets import SecretCorruptedError
-from server.domains.identity.events import MAX_CHALLENGE_LENGTH, MAX_EVENT_BODY_BYTES
+from server.kernel.owner.identity.events import MAX_CHALLENGE_LENGTH, MAX_EVENT_BODY_BYTES
+from server.kernel.secrets import SecretCorruptedError
 from server.platform import ROOT_PRINCIPAL
 
 if TYPE_CHECKING:
@@ -144,7 +144,7 @@ async def test_missing_secret_is_404(callback: Any, caplog: Any) -> None:
     日志告警。"""
     world = callback.ident.world
     await world.platform.delete_secret(world.admin, "feishu-encrypt-key")
-    with caplog.at_level(logging.WARNING, logger="server.domains.identity.callback"):
+    with caplog.at_level(logging.WARNING, logger="server.kernel.owner.identity.callback"):
         body = callback.samples.sealed(callback.samples.url_verification())
         response = await callback.post(body, signed=False)
     assert response.status_code == 404

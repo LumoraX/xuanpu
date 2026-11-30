@@ -15,7 +15,7 @@ from .test_platform_tracing import _employee, _enable
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from server.core.tenancy import Principal
+    from server.kernel.owner.tenancy import Principal
 
 
 @pytest.fixture

@@ -11,9 +11,9 @@ import yaml
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from server.core.controlplane import AuditQuery
-from server.core.errors import SecretMissingError
-from server.engine.runtime.http_api import build_request
+from server.kernel.connectors.http_api import build_request
+from server.kernel.errors import SecretMissingError
+from server.kernel.storage.controlplane import AuditQuery
 from spec import pack_package, parse_openapi
 
 if TYPE_CHECKING:

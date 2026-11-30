@@ -8,7 +8,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
-from server.engine.artifacts.store import artifact_view
+from server.contexts.vault.artifacts.store import artifact_view
 
 if TYPE_CHECKING:
     from server.platform import Platform

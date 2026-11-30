@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI运行时解析员工身份依赖
-from server.domains.connections.account_bindings import bind
-from server.domains.connections.models import (  # noqa: TC001 —— FastAPI运行时解析请求体
+from server.contexts.connections.account_bindings import bind
+from server.contexts.connections.models import (  # noqa: TC001 —— FastAPI运行时解析请求体
     AccountBindingInput,
     ChangeInput,
     ConsentInput,
@@ -16,7 +16,7 @@ from server.domains.connections.models import (  # noqa: TC001 —— FastAPI运
     ReadInput,
     RevokeInput,
 )
-from server.domains.connections.package_bindings import bind as bind_package
+from server.contexts.connections.package_bindings import bind as bind_package
 
 if TYPE_CHECKING:
     from server.platform import Platform

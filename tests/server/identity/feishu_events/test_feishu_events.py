@@ -17,8 +17,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.domains.identity import events as feishu_events
-from server.domains.identity.events import EventFormatError, reason_from_status
+from server.kernel.owner.identity import events as feishu_events
+from server.kernel.owner.identity.events import EventFormatError, reason_from_status
 
 if TYPE_CHECKING:
     import httpx
@@ -116,7 +116,7 @@ async def test_plain_url_verification_is_refused(callback: Any, caplog: Any) -> 
     """不加密的 URL 验证（飞书后台没配 Encrypt Key 时才会这样发）：平台要求加密，401，不回
     challenge；日志里提示去配 Encrypt Key——否则验证通过了，之后的事件却全都验不了签。"""
     body = json.dumps(callback.samples.url_verification()).encode()
-    with caplog.at_level(logging.WARNING, logger="server.domains.identity.callback"):
+    with caplog.at_level(logging.WARNING, logger="server.kernel.owner.identity.callback"):
         response = await callback.post(body, signed=False)
     assert callback.unauthenticated(response)
     assert "Encrypt Key" in caplog.text
@@ -179,7 +179,7 @@ async def test_unbound_tenant_key_is_not_trusted(unbound_callback: Any, caplog: 
     并记日志，也不拿事件去绑定（绑定只能由真实的登录建立）。"""
     async with unbound_callback() as unbound:
         alice = await unbound.employee("on_alice")
-        with caplog.at_level(logging.INFO, logger="server.domains.identity.callback"):
+        with caplog.at_level(logging.INFO, logger="server.kernel.owner.identity.callback"):
             response = await unbound.post(
                 unbound.samples.sealed(unbound.samples.deleted("on_alice"))
             )

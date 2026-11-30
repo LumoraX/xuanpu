@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from server.domains.capabilities.delivery import Delivery
-from server.engine.packages import archive_digest
+from server.contexts.workshop.capabilities.delivery import Delivery
+from server.kernel.plugins.packages import archive_digest
 from spec import pack_package
 
 SAMPLE = Path(__file__).resolve().parents[3] / 'examples' / 'office-review'
@@ -97,7 +97,7 @@ def _handoff_paths() -> list[str]:
     """平台交办消息里「固定输入」给模型的路径（与 runner 同一函数生成，不手抄格式）。"""
     from types import SimpleNamespace
 
-    from server.domains.work_tasks.runner import TaskRunner
+    from server.contexts.workshop.work_tasks.runner import TaskRunner
 
     entry = SimpleNamespace(relative_name='input_1.csv', sha256='0' * 64, mime_type='text/csv')
     task = SimpleNamespace(execution_kind='office', inputs=(entry,), timezone='Asia/Shanghai',

@@ -5,9 +5,9 @@ from dataclasses import replace
 
 import pytest
 
-from server.core.errors import ConflictError
-from server.domains.work_tasks.config import DurableExecutionConfig
-from server.domains.work_tasks.registry import TaskRegistry
+from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+from server.contexts.workshop.work_tasks.registry import TaskRegistry
+from server.kernel.errors import ConflictError
 
 from .test_execution_store import prepared
 

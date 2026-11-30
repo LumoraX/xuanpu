@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from server.domains.knowledge.service import KnowledgeConfig
+from server.contexts.memory.knowledge.service import KnowledgeConfig
 
 WORKER = Path(__file__).resolve().parents[1] / 'data' / 'r4_kill_worker.py'
 

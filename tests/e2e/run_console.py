@@ -19,8 +19,8 @@ from pathlib import Path
 
 import httpx
 
-from server.core.secrets import generate_master_key
-from server.core.tenancy import generate_root_key
+from server.kernel.owner.tenancy import generate_root_key
+from server.kernel.secrets import generate_master_key
 from spec import pack_package
 
 ROOT = Path(__file__).resolve().parents[2]

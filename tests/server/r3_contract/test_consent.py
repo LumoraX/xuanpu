@@ -64,7 +64,7 @@ async def test_consent_bounds_and_cas(r3_http):
 
 async def test_full_metadata_still_allows_revoke_and_disable(r3_world,r3_http,r3_connected,monkeypatch):
     """创建配额耗尽不能阻止任何收紧权限操作。"""
-    from server.domains.connections import rules
+    from server.contexts.connections import rules
     monkeypatch.setattr(rules,'MAX_RECORDS',12)
     cid,consent=r3_connected
     for number in range(20):
@@ -85,7 +85,7 @@ async def test_full_metadata_still_allows_revoke_and_disable(r3_world,r3_http,r3
 
 async def test_connection_audit_survives_read_transactions(r3_world,r3_http,r3_connected):
     """两种存储的连接审计均进入平台正式审计查询，读事务不清除历史。"""
-    from server.core.controlplane.models import AuditQuery
+    from server.kernel.storage.controlplane.models import AuditQuery
     cid,_=r3_connected
     for _ in range(2):
         assert (await r3_http['alice'].get('/v1/me/connections')).status_code==200

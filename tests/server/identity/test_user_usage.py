@@ -11,16 +11,16 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from prometheus_client.parser import text_string_to_metric_families
 
-from server.core.audit import AuditLog
-from server.core.controlplane import InMemoryControlPlane
-from server.core.controlplane.models import AuditQuery
-from server.core.metrics import PlatformMetrics
-from server.engine.runtime.events import EngineEventHub
+from server.kernel.audit import AuditLog
+from server.kernel.runtime.events import EngineEventHub
+from server.kernel.storage.controlplane import InMemoryControlPlane
+from server.kernel.storage.controlplane.models import AuditQuery
+from server.kernel.telemetry.metrics import PlatformMetrics
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
-    from server.core.tenancy import Principal
+    from server.kernel.owner.tenancy import Principal
 
 WRITE = {"X-Requested-By": "xuanpu"}
 EVER = {"since": "2000-01-01", "until": "2999-12-31"}
@@ -205,7 +205,7 @@ async def test_user_usage_write_failure_is_logged_and_counted(
     sessions = ident.world.platform.sessions
     session = await sessions.create(who, package="support-desk")
     ident.world.models.script(step(text="你好"))
-    with caplog.at_level(logging.ERROR, logger="server.engine.runtime.events"):
+    with caplog.at_level(logging.ERROR, logger="server.kernel.runtime.events"):
         events = await read_turn(await sessions.send_message(who, session.session_id, "你好"))
     assert events[-1].msg.kind == "turn_completed"
     assert totals(await ident.world.platform.store.list_usage("acme", **EVER)) == (100, 20, 120, 1)
@@ -228,7 +228,7 @@ async def test_tenant_usage_failure_skips_the_user_usage(
     sessions = ident.world.platform.sessions
     session = await sessions.create(who, package="support-desk")
     ident.world.models.script(step(text="你好"))
-    with caplog.at_level(logging.ERROR, logger="server.engine.runtime.events"):
+    with caplog.at_level(logging.ERROR, logger="server.kernel.runtime.events"):
         events = await read_turn(await sessions.send_message(who, session.session_id, "你好"))
     assert events[-1].msg.kind == "turn_completed"
     assert await ident.store.list_user_usage("acme", **EVER) == []

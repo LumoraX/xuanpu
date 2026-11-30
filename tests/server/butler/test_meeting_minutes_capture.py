@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
-from server.domains.work_tasks.models import InputFile
-from server.domains.workspace.taxonomy import classify_document_sample
-from server.engine.butler.personal_actions import execute_personal_action, undo_executed_action
-from server.engine.butler.personal_reads import read_extended_personal
-from server.engine.butler.turn import ButlerTurn
+from server.contexts.agenda.workspace.taxonomy import classify_document_sample
+from server.contexts.steward.butler.personal_actions import (
+    execute_personal_action,
+    undo_executed_action,
+)
+from server.contexts.steward.butler.personal_reads import read_extended_personal
+from server.contexts.steward.butler.turn import ButlerTurn
+from server.contexts.workshop.work_tasks.models import InputFile
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
 
 
 def _make_asr_transcript(*, turns: int = 280) -> str:

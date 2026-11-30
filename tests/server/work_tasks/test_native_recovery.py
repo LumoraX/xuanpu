@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from server.domains.work_tasks.decisions import OfficeActionsDecision
-from server.domains.work_tasks.models import WorkTaskInput
+from server.contexts.workshop.work_tasks.decisions import OfficeActionsDecision
+from server.contexts.workshop.work_tasks.models import WorkTaskInput
 
 
 @pytest.mark.parametrize('choice',['confirm','empty','cancel'])

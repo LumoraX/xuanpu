@@ -7,16 +7,16 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from server.core.audit import AuditLog
-from server.core.controlplane import InMemoryControlPlane
-from server.core.metrics import PlatformMetrics
-from server.engine.runtime.events import EngineEventHub
-from server.engine.runtime.gate_audit import (
+from server.kernel.audit import AuditLog
+from server.kernel.gate.gate_audit import (
     ConnectorToolInfo,
     PendingRejections,
     RejectionAudit,
 )
-from server.engine.runtime.resolutions import ResolutionLedger
+from server.kernel.gate.resolutions import ResolutionLedger
+from server.kernel.runtime.events import EngineEventHub
+from server.kernel.storage.controlplane import InMemoryControlPlane
+from server.kernel.telemetry.metrics import PlatformMetrics
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -114,7 +114,7 @@ async def test_cancelled_without_a_conclusion_is_dropped_not_abandoned(
 ) -> None:
     """这次送回以取消结束、又没有结论（排队中被停，内核没处理它）：丢掉登记、记 info 日志，
     不告诉等待方「等不到」（那会算一次补记失败）；之后的结论也找不到它。"""
-    caplog.set_level(logging.INFO, logger="server.engine.runtime.resolutions")
+    caplog.set_level(logging.INFO, logger="server.kernel.gate.resolutions")
     ledger = ResolutionLedger("ses_1")
     queued = Recorder()
     ledger.watch("sub_q", queued)

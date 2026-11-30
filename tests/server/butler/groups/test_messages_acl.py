@@ -12,24 +12,24 @@ import asyncpg
 import pytest
 from taifeng_stores import SqlNamespace
 
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.core.controlplane.schema import apply_migrations
-from server.core.errors import NotFoundError
-from server.core.tenancy import Tenant
-from server.domains.identity.models import UserRecord
-from server.domains.identity.postgres import PostgresIdentityStore
-from server.engine.butler.groups.message_postgres import PostgresMessageStore
-from server.engine.butler.groups.messages import GroupMessage, MemoryMessageStore
-from server.engine.butler.groups.plan import GroupPlan, GroupRecord
-from server.engine.butler.groups.postgres import PostgresGroupStore
-from server.engine.tracing.models import TraceOwner
+from server.contexts.steward.butler.groups.message_postgres import PostgresMessageStore
+from server.contexts.steward.butler.groups.messages import GroupMessage, MemoryMessageStore
+from server.contexts.steward.butler.groups.plan import GroupPlan, GroupRecord
+from server.contexts.steward.butler.groups.postgres import PostgresGroupStore
+from server.kernel.errors import NotFoundError
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.identity.postgres import PostgresIdentityStore
+from server.kernel.owner.tenancy import Tenant
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.controlplane.schema import apply_migrations
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 from ..conftest import employee
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from server.engine.butler.groups.messages import MessageStore
+    from server.contexts.steward.butler.groups.messages import MessageStore
 
 T0 = datetime(2026, 11, 14, 8, tzinfo=UTC)
 ALICE = TraceOwner(tenant_id="acme", user_id="usr_alice")

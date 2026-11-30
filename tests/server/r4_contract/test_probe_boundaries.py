@@ -9,7 +9,7 @@ import pytest
 
 async def test_cancelled_connector_close_retains_remaining_closers():
     """一次取消后显式重试必须继续回收当前及剩余连接。"""
-    from server.engine.runtime.connectors import ConnectorSet
+    from server.kernel.connectors.connectors import ConnectorSet
     calls = []
 
     async def interrupted():
@@ -32,9 +32,9 @@ async def test_cancelled_connector_close_retains_remaining_closers():
 
 async def test_local_unknown_probe_keeps_cold_recovery_evidence(tmp_path):
     """本机没有持久进程身份时不能把未知目录当作已清理。"""
-    from server.core.errors import RuntimeCleanupRequiredError
-    from server.domains.capabilities.probe_resources import ProbeResources
-    from server.engine.runtime.sandbox import LocalSandboxProvider
+    from server.contexts.workshop.capabilities.probe_resources import ProbeResources
+    from server.kernel.errors import RuntimeCleanupRequiredError
+    from server.kernel.runtime.sandbox import LocalSandboxProvider
     root = tmp_path / 'probe_unknown'
     (root / 'connectors').mkdir(parents=True)
     resources = ProbeResources(tmp_path, LocalSandboxProvider())
@@ -45,8 +45,8 @@ async def test_local_unknown_probe_keeps_cold_recovery_evidence(tmp_path):
 
 async def test_connection_underlying_credential_changes_evidence(r4_world, r4_ids):
     """连接本身未改版本时，秘密缺失仍阻断，覆盖仍改变预检依据。"""
-    from server.domains.capabilities.delivery import Delivery
-    from server.domains.capabilities.schemas import PreviewInput
+    from server.contexts.workshop.capabilities.delivery import Delivery
+    from server.contexts.workshop.capabilities.schemas import PreviewInput
     service = r4_world.platform.capabilities.installations.preflight
     data = r4_ids['delivery']
     data['permissions']['connections'] = [{'connector': 'directory', 'kind': 'wecom', 'operations': ['self_profile.read']}]
@@ -68,7 +68,7 @@ async def test_connection_underlying_credential_changes_evidence(r4_world, r4_id
 @pytest.mark.parametrize('failure', [OSError, asyncio.CancelledError])
 async def test_remote_transport_retry_after_interrupted_close(failure):
     """真实凭据传输包装不能在底层关闭前提前标记成功。"""
-    from server.engine.runtime.remote_mcp import VaultAuthTransport
+    from server.kernel.connectors.remote_mcp import VaultAuthTransport
     calls = []
 
     class Transport:

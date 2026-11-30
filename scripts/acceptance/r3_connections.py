@@ -10,7 +10,8 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 import httpx
-from server.domains.connections.providers.wecom import WeComClient, WeComError
+
+from server.contexts.connections.providers.wecom import WeComClient, WeComError
 
 
 def private_config(path: Path) -> dict[str,Any]:

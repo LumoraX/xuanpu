@@ -8,8 +8,8 @@ from fastapi import APIRouter, Query
 from pydantic import Field
 
 from server.api.auth import Caller  # noqa: TC001 — FastAPI解析
-from server.domains.work_tasks.decisions import TaskDecision  # noqa: TC001 — FastAPI解析
-from server.domains.work_tasks.models import (  # noqa: TC001 — FastAPI解析
+from server.contexts.workshop.work_tasks.decisions import TaskDecision  # noqa: TC001 — FastAPI解析
+from server.contexts.workshop.work_tasks.models import (  # noqa: TC001 — FastAPI解析
     CapabilityTaskInput,
     FrozenModel,
     Identifier,
@@ -86,8 +86,8 @@ def work_tasks_router(platform: Platform) -> APIRouter:
     @router.post('/{task_id}/connection-authorization')
     async def connection_authorization(task_id: str,body: ReconcileRequest,who: Caller) -> dict[str,Any]:
         """本人原生确认新连接引用，不自动替代工具批准。"""
-        from server.domains.connections.models import RevokeInput
-        from server.domains.connections.task_resume import resume
+        from server.contexts.connections.models import RevokeInput
+        from server.contexts.connections.task_resume import resume
         task=await resume(service,who,task_id,RevokeInput(**body.model_dump()))
         return await service.public_record(who,task)
 

@@ -5,13 +5,13 @@ import asyncio
 
 import pytest
 
-from server.core.errors import ConflictError
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
-from server.domains.work_tasks.config import DurableExecutionConfig
-from server.domains.work_tasks.decisions import ToolApprovalDecision
-from server.domains.work_tasks.models import CapabilityTaskInput
-from server.engine.runtime.sandbox import DockerSandboxProvider
+from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+from server.contexts.workshop.work_tasks.decisions import ToolApprovalDecision
+from server.contexts.workshop.work_tasks.models import CapabilityTaskInput
+from server.kernel.errors import ConflictError
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
+from server.kernel.runtime.sandbox import DockerSandboxProvider
 from server.platform import Platform
 from spec import pack_package
 
@@ -148,7 +148,7 @@ async def test_kernel_caught_budget_failure_stays_blocked_and_native_cancel_work
     """实际租户额度拒绝采样，即使内核转成turn_failed仍保存预算阻塞。"""
     from dataclasses import replace
 
-    from server.core.tenancy import QuotaLimits
+    from server.kernel.owner.tenancy import QuotaLimits
     world=http_world
     tenant=await world.platform.store.get_tenant('acme')
     await world.platform.store.update_tenant(replace(tenant,quota=QuotaLimits(max_daily_tokens=1)))

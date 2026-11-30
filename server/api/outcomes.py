@@ -8,7 +8,7 @@ from fastapi.responses import Response
 from pydantic import JsonValue  # noqa: TC002 —— FastAPI 解析响应类型
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 解析认证依赖
-from server.domains.outcomes.acceptance import (  # noqa: TC001 —— FastAPI 解析请求模型
+from server.contexts.workshop.outcomes.acceptance import (  # noqa: TC001 —— FastAPI 解析请求模型
     BatchInput,
     ObservationInput,
 )
@@ -35,14 +35,14 @@ def outcomes_router(platform: Platform) -> APIRouter:
     @router.get('/v1/me/capability-outcomes/export')
     async def mine_export(who: Caller, since: float | None = None, until: float | None = None) -> Response:
         """本人能力任务导出为 CSV（字段白名单，不含正文）。"""
-        from server.domains.outcomes.export import mine_csv
+        from server.contexts.workshop.outcomes.export import mine_csv
 
         return _csv(await mine_csv(platform.outcomes, who, since=since, until=until), 'my-capability-outcomes.csv')
 
     @router.get('/v1/admin/capability-outcomes/export')
     async def admin_export(who: Caller, since: float | None = None, until: float | None = None) -> Response:
         """按能力与修订的汇总导出为 CSV（仅管理员，不含任务或员工）。"""
-        from server.domains.outcomes.export import admin_csv
+        from server.contexts.workshop.outcomes.export import admin_csv
 
         return _csv(await admin_csv(platform.outcomes, who, since=since, until=until), 'capability-outcomes.csv')
 
@@ -66,7 +66,7 @@ def outcomes_router(platform: Platform) -> APIRouter:
 
 def _csv(content: bytes, filename: str) -> Response:
     """CSV 下载响应：不缓存，口径版本写在响应头。"""
-    from server.domains.outcomes.service import AGGREGATION_VERSION
+    from server.contexts.workshop.outcomes.service import AGGREGATION_VERSION
 
     return Response(content=content, media_type='text/csv; charset=utf-8', headers={
         'Content-Disposition': f'attachment; filename="{filename}"', 'Cache-Control': 'no-store',

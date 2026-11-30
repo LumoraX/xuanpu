@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 
-from server.domains.identity import ExternalIdentity
-from server.domains.identity.feishu import FeishuClient
+from server.kernel.owner.identity import ExternalIdentity
+from server.kernel.owner.identity.feishu import FeishuClient
 
 
 @pytest.mark.parametrize(
@@ -95,9 +95,9 @@ async def test_normal_and_missing_status(identity_world: Any, status: dict[str, 
 import asyncio
 from contextlib import asynccontextmanager
 
-from server.core.controlplane.models import AuditQuery
-from server.core.errors import ConflictError, RuntimeUnavailableError
-from server.domains.identity.reconcile import IdentityReconcile
+from server.kernel.errors import ConflictError, RuntimeUnavailableError
+from server.kernel.owner.identity.reconcile import IdentityReconcile
+from server.kernel.storage.controlplane.models import AuditQuery
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -413,7 +413,7 @@ async def test_step_timeout_releases_lease(
     """单步超时中断运行释放租约，下轮仍可认领。"""
     async with identity_world() as ident:
         await prepared(ident)
-        monkeypatch.setattr("server.domains.identity.reconcile.STEP_SECONDS", 0.01)
+        monkeypatch.setattr("server.kernel.owner.identity.reconcile.STEP_SECONDS", 0.01)
 
         async def handle(request: httpx.Request) -> httpx.Response:
             """永不返回的飞书请求必须可取消。"""
@@ -446,7 +446,7 @@ async def test_cancel_cleanup_is_bounded(
             await asyncio.Event().wait()
 
         async with directory(ident, handle) as runner:
-            monkeypatch.setattr("server.domains.identity.reconcile.STEP_SECONDS", 0.02)
+            monkeypatch.setattr("server.kernel.owner.identity.reconcile.STEP_SECONDS", 0.02)
             task = asyncio.create_task(runner.run("acme"))
             await entered.wait()
             monkeypatch.setattr(runner._audit, "control", stuck)
@@ -466,7 +466,7 @@ async def test_preflight_timeout(identity_world: Any, monkeypatch: pytest.Monkey
             """模拟不可达存储。"""
             await asyncio.Event().wait()
 
-        monkeypatch.setattr("server.domains.identity.reconcile.STEP_SECONDS", 0.01)
+        monkeypatch.setattr("server.kernel.owner.identity.reconcile.STEP_SECONDS", 0.01)
         monkeypatch.setattr(runner.store, "get_identity_config", stuck)
         key = await ident.system_key()
         response = await asyncio.wait_for(

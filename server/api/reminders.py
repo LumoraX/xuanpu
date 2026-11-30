@@ -17,17 +17,17 @@ from server.api.shared_notifications import (
     SharedNotificationCursor,
     shared_notification_frames,
 )
-from server.core.errors import InvalidRequestError, PlatformError
-from server.domains.reminders.models import ReminderInput
+from server.contexts.agenda.reminders.models import ReminderInput
+from server.kernel.errors import InvalidRequestError, PlatformError
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from server.core.tenancy import Principal
-    from server.domains.collaboration.notifications import CollaborationNotifications
-    from server.domains.reminders.models import NotificationRecord, ReminderRecord
-    from server.domains.reminders.service import ReminderService
-    from server.domains.shared_matters.notifications import SharedNotifications
+    from server.contexts.agenda.reminders.models import NotificationRecord, ReminderRecord
+    from server.contexts.agenda.reminders.service import ReminderService
+    from server.contexts.organization.collaboration.notifications import CollaborationNotifications
+    from server.contexts.organization.shared_matters.notifications import SharedNotifications
+    from server.kernel.owner.tenancy import Principal
     from server.platform import Platform
 
 

@@ -8,12 +8,12 @@ from dataclasses import replace
 import pytest
 from pydantic import ValidationError
 
-from server.core.errors import InvalidRequestError
-from server.core.objectstore import LocalObjectStore
-from server.core.tenancy import Principal, Tenant
-from server.domains.identity.models import UserRecord
-from server.domains.workspace.models import SettingsData
-from server.domains.workspace.service import WorkspaceService
+from server.contexts.agenda.workspace.models import SettingsData
+from server.contexts.agenda.workspace.service import WorkspaceService
+from server.kernel.errors import InvalidRequestError
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal, Tenant
+from server.kernel.storage.objectstore import LocalObjectStore
 
 
 async def guard():
@@ -228,7 +228,7 @@ async def test_followup_notifications_persist_and_rebuild(env):
 
 async def test_notification_lock_serializes_reminder_and_proactive(env):
     """工作区事务持有员工锁时提醒不能抢先提交通知。"""
-    from server.domains.reminders.models import ReminderRecord
+    from server.contexts.agenda.reminders.models import ReminderRecord
 
     control, _, service, who, _ = env
     item = await service.create(who, "todo", {"title": "待办"}, "todo")
@@ -296,7 +296,7 @@ async def test_disable_closes_records_and_skips_deliveries(env):
 
 async def test_legacy_progress_and_explicit_progress(env):
     """旧记录保留未知标记，显式确认进展才推进跟进目标。"""
-    from server.domains.workspace.rules import apply_todo_change
+    from server.contexts.agenda.workspace.rules import apply_todo_change
 
     _, _, service, who, _ = env
     item = await service.create(who, "todo", {"title": "报价"}, "todo")
@@ -315,9 +315,9 @@ async def test_prepared_reminder_and_followup_commit_atomically(env):
     """准备提醒不写库，关注决定与原生提醒共享一次提交和幂等身份。"""
     from dataclasses import asdict
 
-    from server.core.audit import AuditLog
-    from server.domains.reminders.models import ReminderInput
-    from server.domains.reminders.service import ReminderService
+    from server.contexts.agenda.reminders.models import ReminderInput
+    from server.contexts.agenda.reminders.service import ReminderService
+    from server.kernel.audit import AuditLog
 
     control, identity, service, who, _ = env
     reminders = ReminderService(
@@ -365,7 +365,7 @@ async def test_reminder_queue_rejects_foreign_owner_and_past_due(env):
     """协调事务内提醒仍需员工归属、未来时间和活动额度校验。"""
     from dataclasses import asdict
 
-    from server.domains.reminders.models import ReminderRecord
+    from server.contexts.agenda.reminders.models import ReminderRecord
 
     control, _, service, _, _ = env
     prepared = ReminderRecord(
@@ -410,7 +410,7 @@ async def test_workspace_completion_cancels_linked_native_reminder(env):
     """待办普通完成入口同样取消已安排的关联提醒并推进关注版本。"""
     from dataclasses import asdict
 
-    from server.domains.reminders.models import ReminderRecord
+    from server.contexts.agenda.reminders.models import ReminderRecord
 
     control, _, service, who, _ = env
     item = await service.create(who, "todo", {"title": "报价"}, "todo")
@@ -473,7 +473,7 @@ async def test_outbox_audit_failure_rolls_back_all_domains(env, monkeypatch):
     """真实写入流程到审计失败时，提醒、通知和业务决定一起回滚。"""
     from dataclasses import asdict
 
-    from server.domains.reminders.models import ReminderRecord
+    from server.contexts.agenda.reminders.models import ReminderRecord
 
     control, _, service, who, _ = env
     item = await service.create(who, "todo", {"title": "报价"}, "todo")
@@ -527,7 +527,7 @@ async def test_queued_request_replays_after_native_reminder_completed(env):
     """协调提交重放已经完成的原生提醒时保留原记录，不重新创建。"""
     from dataclasses import asdict
 
-    from server.domains.reminders.models import ReminderRecord
+    from server.contexts.agenda.reminders.models import ReminderRecord
 
     control, _, service, _, _ = env
     record = ReminderRecord(
@@ -556,7 +556,7 @@ async def test_queued_request_replays_after_native_reminder_completed(env):
 
 async def test_memory_disable_reenable_fences_open_snapshot(env):
     """内存停用再启用也不能让旧快照覆盖已经关闭的关注。"""
-    from server.core.errors import ConflictError
+    from server.kernel.errors import ConflictError
 
     control, identity, service, who, _ = env
     if hasattr(control, "_pool"):
@@ -593,7 +593,7 @@ async def test_linked_native_reminder_respects_proactive_quiet_hours(
     from dataclasses import asdict
     from datetime import datetime
 
-    from server.domains.reminders.models import ReminderRecord
+    from server.contexts.agenda.reminders.models import ReminderRecord
 
     control, _, service, who, clock = env
     due_at = datetime.fromisoformat(time_text).timestamp()

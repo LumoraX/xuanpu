@@ -8,7 +8,7 @@ import pytest
 
 async def test_bound_credential_uses_one_versioned_record(r4_world, monkeypatch):
     """校验后不能另读一次Secret并取得已经换掉的值。"""
-    from server.core.errors import ConflictError, SecretMissingError
+    from server.kernel.errors import ConflictError, SecretMissingError
     vault = r4_world.platform.vault
     assert hasattr(vault, 'get_bound'), '尚未实现绑定密文版本读取'
     control = r4_world.platform.store

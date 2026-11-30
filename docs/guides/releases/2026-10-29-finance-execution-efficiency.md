@@ -31,7 +31,7 @@
 
 已保留RED/GREEN、实际HTTP前置fixture、源冻结、两次原始模型事件、预算恢复与原计数历史。此前全量因独立审查要求收紧判定而受控取消，单独保留，不计最终通过。
 
-[设计](../../superpowers/specs/2026-10-29-finance-f15-execution-efficiency-design.md)、[实现审查](evidence/finance-f15-execution-2026-10-29/implementation-review.json)和[原判定问题审查](evidence/finance-f15-execution-2026-10-29/zero-label-review.json)可核查。本轮没有运行第三次模型测试。完整新源双轮、09/10负向模型验收，以及[正式公司制度与人员资料](../finance-company-readiness.md)仍未完成。
+设计、[实现审查](evidence/finance-f15-execution-2026-10-29/implementation-review.json)和[原判定问题审查](evidence/finance-f15-execution-2026-10-29/zero-label-review.json)可核查。本轮没有运行第三次模型测试。完整新源双轮、09/10负向模型验收，以及[正式公司制度与人员资料](../finance-company-readiness.md)仍未完成。
 
 ## 最终工程验证与清理
 

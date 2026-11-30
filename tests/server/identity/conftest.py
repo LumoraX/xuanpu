@@ -22,26 +22,26 @@ import pytest
 from prometheus_client.parser import text_string_to_metric_families
 
 from server.api import create_app
-from server.core.controlplane import InMemoryControlPlane
-from server.core.controlplane.models import AuditQuery
-from server.domains.identity import LoginSession, UserRecord, new_user_id
-from server.domains.identity.config import IdentityConfig
-from server.domains.identity.cookies import (
+from server.kernel.owner.identity import LoginSession, UserRecord, new_user_id
+from server.kernel.owner.identity.config import IdentityConfig
+from server.kernel.owner.identity.cookies import (
     login_attempt_cookie_name,
     login_cookie_name,
     new_login_token,
 )
-from server.domains.identity.feishu import FeishuClient
-from server.domains.identity.service import IdentitySettings
+from server.kernel.owner.identity.feishu import FeishuClient
+from server.kernel.owner.identity.service import IdentitySettings
+from server.kernel.storage.controlplane import InMemoryControlPlane
+from server.kernel.storage.controlplane.models import AuditQuery
 from server.platform import ROOT_PRINCIPAL
 
 if TYPE_CHECKING:
     import asyncio
     from collections.abc import AsyncIterator
 
-    from server.core.controlplane.models import AuditRecord
-    from server.core.tenancy import TenantRole
-    from server.domains.identity import IdentityStore
+    from server.kernel.owner.identity import IdentityStore
+    from server.kernel.owner.tenancy import TenantRole
+    from server.kernel.storage.controlplane.models import AuditRecord
 
 PUBLIC_URL = "https://xuanpu.example.com"
 """员工身份用例里平台的对外地址。"""

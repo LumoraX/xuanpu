@@ -7,8 +7,8 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from server.engine.butler.tools import TOOL_NAMES
-from server.engine.tracing.models import TraceOwner
+from server.contexts.steward.butler.tools import TOOL_NAMES
+from server.kernel.telemetry.tracing.models import TraceOwner
 
 ALICE = TraceOwner(tenant_id="acme", user_id="usr_alice")
 

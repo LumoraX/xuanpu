@@ -41,17 +41,17 @@ def model_config(path: Path) -> dict[str, Any]:
 async def platform_for(directory: Path, origin: str, finance_url: str, model: dict[str, Any],
                        budget: Budget, evidence: Evidence, resources: AsyncExitStack) -> Any:
     """构造生产平台并在首次运行时组装前注入真实模型和agent签名。"""
-    from server.core.config import CallContextConfig
-    from server.core.controlplane import InMemoryControlPlane
-    from server.domains.identity import InMemoryIdentityStore
-    from server.domains.identity.config import IdentityConfig
-    from server.domains.identity.service import IdentitySettings
-    from server.core.objectstore import LocalObjectStore
+    from server.kernel.config import CallContextConfig
+    from server.kernel.models.routing import GatewayConfig, GatewayModelClientFactory, ModelProfile
+    from server.kernel.owner.identity import InMemoryIdentityStore
+    from server.kernel.owner.identity.config import IdentityConfig
+    from server.kernel.owner.identity.service import IdentitySettings
+    from server.kernel.owner.tenancy import QuotaLimits, generate_root_key
+    from server.kernel.runtime import LocalSandboxProvider, RuntimeDefaults
+    from server.kernel.secrets import EncryptedVault, generate_master_key
+    from server.kernel.storage.controlplane import InMemoryControlPlane
+    from server.kernel.storage.objectstore import LocalObjectStore
     from server.platform import ROOT_PRINCIPAL, Platform
-    from server.engine.runtime import LocalSandboxProvider, RuntimeDefaults
-    from server.engine.runtime.models import GatewayConfig, GatewayModelClientFactory, ModelProfile
-    from server.core.secrets import EncryptedVault, generate_master_key
-    from server.core.tenancy import QuotaLimits, generate_root_key
 
     store = InMemoryControlPlane()
     vault = EncryptedVault(store, keys={'k1': generate_master_key()}, primary='k1')
@@ -127,9 +127,8 @@ async def assemble(directory: Path, dsn: str, model: dict[str, Any], budget: Bud
     """真实TCP财务、独立PG/密文和实际平台Skill连接器装配。"""
     import httpx
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    from finance.runtime import open_runtime
-    from server.api import create_app
 
+    from finance.runtime import open_runtime
     from scripts.acceptance.finance_browser import (
         configure_finance,
         configure_gateway,
@@ -137,6 +136,7 @@ async def assemble(directory: Path, dsn: str, model: dict[str, Any], budget: Bud
         free_port,
         listen,
     )
+    from server.api import create_app
 
     scope = scenario_metadata(scenario)
     await ensure_empty_database(dsn)

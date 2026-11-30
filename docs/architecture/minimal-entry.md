@@ -1,6 +1,6 @@
 # 极简入口（活文档）
 
-> R5-E。为什么这么定见 [ADR 0017](../decisions/0017-butler-artisan-orchestration.md) 决策 8；设计与计划见 [R5-E 设计](../superpowers/specs/2026-11-14-r5e-minimal-entry-design.md)、[R5-E 计划](../superpowers/plans/2026-11-14-r5e-minimal-entry.md)。已随 2026-11-15 生产发布部署，所有租户默认关闭（见[R5 生产发布记录](../guides/releases/2026-11-15-r5-production.md)）。
+> R5-E。为什么这么定见 [ADR 0036](../decisions/0036-butler-cognitive-loop.md) 决策 8；设计与计划见 R5-E 设计、R5-E 计划。已随 2026-11-15 生产发布部署，所有租户默认关闭（见[R5 生产发布记录](../guides/releases/2026-11-15-r5-production.md)）。
 
 ## 概览（`dashboard/`、`api/dashboard.py`）
 
@@ -27,14 +27,14 @@
 
 ## 小院（R7，`courtyard-*.js`、`courtyard.css`）
 
-为什么这么定见 [ADR 0023](../decisions/0023-execution-story.md)；设计见 [R7 设计](../superpowers/specs/2026-11-19-r7-courtyard-design.md)。
+为什么这么定见 [ADR 0039](../decisions/0039-four-surfaces-and-stage.md)；设计见 R7 设计。
 
 - **常驻小院**（`courtyard-stage.js`，页面 `#stage`）：打开入口就在——宽窗口（≥1100px）整页是小院，右侧整列是概览与对话记录（独立滚动，员工没往上翻时跟着最新内容），输入框在最下面横贯；窄窗口按上下排。管家在管家台、本人可用的匠人（`GET /v1/assistant/artisans`）在垫子上待命。员工发一句话后对话以流式回执发出：第一帧拿到 trace 标识，进展卡立刻打开并让小院以这件事为焦点（trace 落库前订阅会 404，进展卡每秒重试至多 120 秒）；管家回复逐段出现（没写出字时气泡提示看小院）。一次只演一件事：最新发出的请求，或员工在某张进展卡上点「在小院里看」的那件；进展卡只讲「经过」与执行树，不再各带场景。管家还没动手时头顶「我想想怎么办…」，执行工具、工具完成组织回复（如「处理完成，正在组织回复…」）与流式回话阶段气泡实时同步当前进度；匠人一轮未完时留在上一步的家具旁「想想下一步…」（真实工具往往一眨眼就完）。
 - **分层**：`courtyard-model.js` 是纯函数（执行记录 + 细节 → 角色位置、动画节拍、经过条目），`courtyard-art.js` 画角色，`courtyard-scene.js` 只按节拍或终态画 SVG，`courtyard-card.js` 接进进展卡（订阅帧 → 取细节 → 画 → 写经过）。所有文字走 `textContent`，SVG 只放常量画法。
 - **事实 → 画面**：管家根 span 是管家；派工 span 让匠人上垫（按包名，最多 5 位）。交代方式：会诊编组 → 圆桌当面，任务承载 → 写信，其余 → 走过去当面说。工具按名称归到家具：等待类 → 小床，`read_*`/文档/知识 → 书架，脚本 → 工作台，报表/看板/趋势 → 看板，带 `.` 或 `__`（连接器、MCP）→ 电脑，其余 → 档案柜。匠人等你时：审批 → 红色「等你盖章」，提问 → 打电话；会诊等裁决 → 管家在圆桌边红色「等你裁决」。派工到终态 → 交回、管家按验收结果打勾或记失败。
 - **动画是讲解，事实为准**：快照帧（刷新、重连、已结束）与「减少动效」直接画终态；增量帧播节拍，排完后再对齐到最新记录。
 - **经过**：管家的信（任务说明，来自 `GET /v1/assistant/dispatches/{id}`）、匠人每一步的旁白（span 的 `say`；没有时按工具名拼并在「细节」里注明）、提问与代答（带出处）、等盖章、结果摘录、验收五项。点角色只看它，再点回到全部。轮到本人的条目有「去处理」，打开既有的答复卡。
-- **舞台皮肤**（[ADR 0028](../decisions/0028-stage-skin-slot.md)，`stage-skins.js`、`skins/`）：舞台的画法是插件，插槽 `stage-skin`。宿主（`courtyard-stage.js`）照旧持有焦点、名册、世界数据、说明行、回话卡与成果看板，经 `XuanpuStage.createScene` 挂本人选的皮肤；皮肤实现上面的场景接口（`cast / settle / play / idle / select / setWorld / restyle / destroy`），可选 `setFeed`（本次执行的 span、派工与编组细节、名册、摘要、等本人的事项、回话）与 `setMode`（`normal` / `dev` 天眼）。舞台条上有「画面」下拉框（多于一个皮肤时）与「天眼」开关；选择存在工作台设置的 `stage_skin`、`stage_mode`，皮肤自己的设置存 `stage_prefs`。换皮肤时卸下旧场景、把此刻的名册、世界数据、姿态与事实补给新场景。
+- **舞台皮肤**（[ADR 0039](../decisions/0039-four-surfaces-and-stage.md)，`stage-skins.js`、`skins/`）：舞台的画法是插件，插槽 `stage-skin`。宿主（`courtyard-stage.js`）照旧持有焦点、名册、世界数据、说明行、回话卡与成果看板，经 `XuanpuStage.createScene` 挂本人选的皮肤；皮肤实现上面的场景接口（`cast / settle / play / idle / select / setWorld / restyle / destroy`），可选 `setFeed`（本次执行的 span、派工与编组细节、名册、摘要、等本人的事项、回话）与 `setMode`（`normal` / `dev` 天眼）。舞台条上有「画面」下拉框（多于一个皮肤时）与「天眼」开关；选择存在工作台设置的 `stage_skin`、`stage_mode`，皮肤自己的设置存 `stage_prefs`。换皮肤时卸下旧场景、把此刻的名册、世界数据、姿态与事实补给新场景。
   - 内置两个：`builtin:courtyard`（本节说的小院）与 `builtin:control-center`（三维控制中心：`skins/control-center/`，three.js r160 随平台放在 `/assets/vendor/three/`，选用时才下载；大屏墙是网页元素放进三维，本人可选放哪几块；天眼有回放时间线与单步入参返回）。
   - 业务包自带的皮肤只能是 `sandbox_iframe`，必须声明 `stage.observe`；事实经 postMessage 推过去，皮肤只能请宿主「打开某处」，看单步入参与返回要 `stage.audit`。宿主只认自己挂的 iframe。
   - 选中的皮肤没注册、`supported()` 为假（控制中心要 WebGL 2 与 ≥720px 宽）、挂载出错或自己报告失败时退回小院，舞台条下方写一句原因。

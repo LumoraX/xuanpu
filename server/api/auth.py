@@ -30,17 +30,17 @@ from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, Header, Request
 
-from server.core.errors import (
+from server.kernel.errors import (
     AuthenticationError,
     InvalidRequestError,
     PermissionDeniedError,
 )
-from server.core.tenancy import Principal
-from server.domains.identity.cookies import (
+from server.kernel.owner.identity.cookies import (
     check_cookie_request,
     login_cookie_name,
     read_login_cookie,
 )
+from server.kernel.owner.tenancy import Principal
 
 if TYPE_CHECKING:
     from server.platform import Platform

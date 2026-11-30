@@ -15,11 +15,11 @@ from taifeng.loop.event import (
 )
 
 from server.api.history import history_view
-from server.core.controlplane.models import AuditRecord
-from server.core.errors import SharedAccessRevokedError
-from server.engine.runtime.assembler import _web_search_config
-from server.engine.runtime.source_guard import SourceModelClient
-from server.engine.tracing.events import drafts
+from server.kernel.errors import SharedAccessRevokedError
+from server.kernel.gate.source_guard import SourceModelClient
+from server.kernel.runtime.assembler import _web_search_config
+from server.kernel.storage.controlplane.models import AuditRecord
+from server.kernel.telemetry.tracing.events import drafts
 from spec.errors import ManifestError
 from spec.loader import parse_manifest
 from spec.manifest import WebSearchSpec

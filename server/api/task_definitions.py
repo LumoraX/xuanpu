@@ -6,12 +6,12 @@ from typing import TYPE_CHECKING, Annotated, Any
 from fastapi import APIRouter, Query
 
 from server.api.auth import Caller  # noqa: TC001
-from server.domains.task_triggers.models import (  # noqa: TC001
+from server.contexts.agenda.task_triggers.models import (  # noqa: TC001
     DefinitionAction,
     DefinitionCreate,
     DefinitionUpdate,
 )
-from server.domains.task_triggers.store import public
+from server.contexts.agenda.task_triggers.store import public
 
 if TYPE_CHECKING:
     from server.platform import Platform

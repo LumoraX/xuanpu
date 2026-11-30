@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 from dotenv import dotenv_values
 
-from server.domains.work_tasks.registry import TaskRegistry
-from server.engine.runtime.models import (
+from server.contexts.workshop.work_tasks.registry import TaskRegistry
+from server.kernel.models.routing import (
     GatewayConfig,
     GatewayModelClientFactory,
     ModelProfile,

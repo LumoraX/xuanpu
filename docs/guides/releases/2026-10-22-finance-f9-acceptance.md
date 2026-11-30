@@ -66,4 +66,4 @@ uv run python docker/finance/build_image.py
 
 本地分支feat/finance-f9，目录`/Volumes/Codes/lumorax/lumorax-platform/xuanpu-finance-f0`，基线16875fb；最终中文提交由该分支git log查询。未推送、合并或部署生产。最终规格、质量和分层证据复核均通过。[清理记录](evidence/finance-f9-2026-10-22/cleanup.json)确认仅删除本轮隔离容器及其匿名卷、测试库、私有连接文件和匹配摘要的测试下载；全部五个测试端口关闭，原检出保持干净。安装包、样例副本和本地镜像保留。
 
-设计见[F9规格](../../superpowers/specs/2026-10-22-finance-f9-design.md)，执行见[实施计划](../../superpowers/plans/2026-10-22-finance-f9.md)，剩余项见[缺口台账](../finance-gap-register.md)。
+设计见F9规格，执行见实施计划，剩余项见[缺口台账](../finance-gap-register.md)。

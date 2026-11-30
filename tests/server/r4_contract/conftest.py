@@ -7,9 +7,9 @@ import httpx
 import pytest
 
 from server.api.app import create_app
-from server.core.tenancy import Tenant
-from server.domains.identity.config import IdentityConfig
-from server.domains.identity.service import IdentitySettings
+from server.kernel.owner.identity.config import IdentityConfig
+from server.kernel.owner.identity.service import IdentitySettings
+from server.kernel.owner.tenancy import Tenant
 
 from .client_helpers import employee_client
 from .seed import delivery, package_bytes
@@ -23,7 +23,7 @@ async def r4_world(identity_stores, world_opener, local_sandboxes):
         identity_settings=IdentitySettings.from_config('https://office.test', IdentityConfig()),
         sandboxes=local_sandboxes())
     if hasattr(world.platform, 'capabilities'):
-        from server.domains.capabilities.config import CapabilityDeliveryConfig
+        from server.contexts.workshop.capabilities.config import CapabilityDeliveryConfig
         world.platform.capabilities.config = CapabilityDeliveryConfig(enabled=True, tenants=('acme',))
     try:
         yield world

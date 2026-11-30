@@ -7,11 +7,11 @@ import httpx
 import pytest
 
 from server.api.app import create_app
-from server.domains.connections.models import ConnectionConfig
-from server.domains.identity.config import IdentityConfig
-from server.domains.identity.cookies import login_token_hash
-from server.domains.identity.models import LoginSession, UserRecord
-from server.domains.identity.service import IdentitySettings
+from server.contexts.connections.models import ConnectionConfig
+from server.kernel.owner.identity.config import IdentityConfig
+from server.kernel.owner.identity.cookies import login_token_hash
+from server.kernel.owner.identity.models import LoginSession, UserRecord
+from server.kernel.owner.identity.service import IdentitySettings
 
 
 def _cookies(token):
@@ -98,7 +98,7 @@ async def r3_package(r3_world):
 @pytest.fixture
 async def r3_beta(r3_world,r3_http):
     """第二企业复用相同本地usr与显示名，隔离仍由真实租户及企业绑定决定。"""
-    from server.core.tenancy import Tenant
+    from server.kernel.owner.tenancy import Tenant
     platform=r3_world.platform
     old=platform.connections.config
     platform.connections.config=ConnectionConfig(enabled=True,tenants=('acme','beta'))
@@ -123,7 +123,7 @@ async def r3_beta(r3_world,r3_http):
 async def organization_http(r3_http, r3_world):
     """开启测试租户灰度；生产默认配置仍关闭。"""
     assert hasattr(r3_world.platform, 'organization'), '尚未装配组织服务'
-    from server.domains.organization.config import OrganizationConfig
+    from server.contexts.organization.directory.config import OrganizationConfig
 
     r3_world.platform.organization.config = OrganizationConfig(enabled=True, tenants=('acme',))
     return r3_http
@@ -146,7 +146,7 @@ async def organization_ids(organization_http):
 @pytest.fixture
 async def organization_source(organization_http, r3_connected, r3_world):
     """模拟供应商仅作为自动化故障证据，绝不替代真实目录验收。"""
-    from server.domains.connections.providers.wecom import WeComClient
+    from server.contexts.connections.providers.wecom import WeComClient
 
     state = {'name': '供应商研发', 'fail_page': False, 'extra_user': False, 'employee_name': '同名员工'}
     async def handler(request):
@@ -186,7 +186,7 @@ async def organization_source(organization_http, r3_connected, r3_world):
 async def shared_http(organization_http, r3_world):
     """共享业务使用明确员工及同后端身份，不模拟越权成功。"""
     assert hasattr(r3_world.platform, 'shared_matters'), '尚未装配显式共享事项'
-    from server.domains.shared_matters.models import SharedMatterConfig
+    from server.contexts.organization.shared_matters.models import SharedMatterConfig
 
     r3_world.platform.shared_matters.config = SharedMatterConfig(enabled=True, tenants=('acme',))
     return organization_http
@@ -204,7 +204,7 @@ async def shared_id(shared_http):
 @pytest.fixture
 async def handoff_http(shared_http, r3_world):
     """到人试点无需组织任职，但新受理和新审批均有独立灰度。"""
-    from server.domains.collaboration.models import CollaborationConfig
+    from server.contexts.organization.collaboration.models import CollaborationConfig
     platform = r3_world.platform
     assert hasattr(platform, 'handoffs'), '尚未装配交接'
     platform.handoffs.config = CollaborationConfig(enabled=True, tenants=('acme',))

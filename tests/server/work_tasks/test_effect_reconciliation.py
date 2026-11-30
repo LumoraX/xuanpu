@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import pytest
 
-from server.core.errors import ConflictError
-from server.domains.work_tasks.execution_context import ExecutionBinding
-from server.engine.runtime.effect_reconciliation import (
+from server.contexts.workshop.work_tasks.execution_context import ExecutionBinding
+from server.kernel.errors import ConflictError
+from server.kernel.gate.effect_reconciliation import (
     EffectReconciliation,
     ReconciliationProof,
 )
-from server.engine.runtime.effect_store import EffectStore
+from server.kernel.gate.effect_store import EffectStore
 
 from .test_execution_store import prepared
 
@@ -40,7 +40,7 @@ async def test_reconciliation_request_replay_does_not_repeat_authority_query(tas
     """原请求在提交后重放，不受旧expected_version影响，不再次访问权威端。"""
     import inspect
 
-    from server.domains.work_tasks.service import WorkTaskService
+    from server.contexts.workshop.work_tasks.service import WorkTaskService
     tasks,execution,task=await prepared(task_env)
     lease=await execution.claim(task_env.who,task.task_id,owner='p',now=1000.)
     effect=await EffectStore(ExecutionBinding(lease,execution,lambda:1000.)).begin(

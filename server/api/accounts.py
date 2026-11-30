@@ -30,19 +30,19 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from server.api import schemas
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析路由标注
-from server.core.errors import InvalidRequestError
-from server.core.tenancy import validate_tenant_id
-from server.domains.identity.cookies import (
+from server.kernel.errors import InvalidRequestError
+from server.kernel.owner.identity.cookies import (
     check_cookie_request,
     cookie_values,
     login_cookie_name,
     set_login_cookie,
 )
-from server.domains.identity.login import FEISHU
-from server.domains.identity.passwords import MAX_PASSWORD_LENGTH
+from server.kernel.owner.identity.login import FEISHU
+from server.kernel.owner.identity.passwords import MAX_PASSWORD_LENGTH
+from server.kernel.owner.tenancy import validate_tenant_id
 
 if TYPE_CHECKING:
-    from server.domains.identity.accounts import SetupLink, SignedIn
+    from server.kernel.owner.identity.accounts import SetupLink, SignedIn
     from server.platform import Platform
 
 

@@ -2,7 +2,7 @@
 
 本轮范围为F0–F3内部缺口收敛：独立财务站内提醒、权限SQL分页、配置/运营投影和local配套备份恢复。基线a9543f0，分支feat/finance-f4，复用独立目录xuanpu-finance-f0。验收于北京时间2026-10-22完成，文档与制品沿用本轮2026-10-21阶段标识。本轮完成本地开发及隔离验收，不代表正式供应商或生产验收。
 
-使用指南与剩余范围：[F4指南](../finance-f4.md)、[缺口台账](../finance-gap-register.md)、[设计](../../superpowers/specs/2026-10-21-finance-f4-design.md)、[计划](../../superpowers/plans/2026-10-21-finance-f4.md)。
+使用指南与剩余范围：[F4指南](../finance-f4.md)、[缺口台账](../finance-gap-register.md)、设计、计划。
 
 ## 实现与门禁
 

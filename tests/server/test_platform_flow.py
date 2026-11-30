@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.core.controlplane import AuditQuery
-from server.core.quota import usage_day
+from server.kernel.quota import usage_day
+from server.kernel.storage.controlplane import AuditQuery
 
 if TYPE_CHECKING:
     import taifeng

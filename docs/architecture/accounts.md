@@ -1,6 +1,6 @@
 # 账号体系（活文档）
 
-> 为什么这么定见 [ADR 0019](../decisions/0019-native-accounts.md)；登录会话与 cookie 的通用规则见 [HTTP 接口 · 浏览器登录](http-api.md#浏览器登录)；怎么用见[玄圃账号](../guides/accounts.md)。
+> 为什么这么定见 [ADR 0030](../decisions/0030-owner-compartments-and-accounts.md)；登录会话与 cookie 的通用规则见 [HTTP 接口 · 浏览器登录](http-api.md#浏览器登录)；怎么用见[玄圃账号](../guides/accounts.md)。
 
 ## 现状
 

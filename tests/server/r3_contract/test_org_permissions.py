@@ -65,7 +65,7 @@ async def test_directory_minimal_counts_and_role_revocation(organization_http, o
 
 async def test_organization_disabled_blocks_new_writes_but_keeps_reads(organization_http, organization_ids, r3_world):
     """关闭灰度保留目录及必要撤销；禁止新建、改名等新写入。"""
-    from server.domains.organization.config import OrganizationConfig
+    from server.contexts.organization.directory.config import OrganizationConfig
 
     r3_world.platform.organization.config = OrganizationConfig()
     admin = organization_http['tenant_admin']
@@ -85,7 +85,7 @@ async def test_unauthorized_object_is_hidden(organization_http, organization_ids
 
 async def test_feature_off_cannot_smuggle_edits_with_disable(organization_http, organization_ids, r3_world):
     """关闭新写后只允许必要撤销，不能借停用同时改写名称或组织关系。"""
-    from server.domains.organization.config import OrganizationConfig
+    from server.contexts.organization.directory.config import OrganizationConfig
     r3_world.platform.organization.config = OrganizationConfig()
     path = '/v1/admin/organization/units/' + organization_ids['b']
     response = await organization_http['tenant_admin'].patch(path, json={

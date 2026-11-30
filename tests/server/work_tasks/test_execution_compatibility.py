@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from server.domains.work_tasks.config import DurableExecutionConfig
-from server.domains.work_tasks.models import WorkTaskRecord
-from server.domains.work_tasks.registry import TaskRegistry
-from server.domains.work_tasks.store import WorkTaskStore
+from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+from server.contexts.workshop.work_tasks.models import WorkTaskRecord
+from server.contexts.workshop.work_tasks.registry import TaskRegistry
+from server.contexts.workshop.work_tasks.store import WorkTaskStore
 
 
 async def test_accept_failure_rolls_back_task_grant_dispatch_event(task_env,monkeypatch):

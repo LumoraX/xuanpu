@@ -10,12 +10,12 @@ from typing import Any
 
 import pytest
 
-from server.core.controlplane import InMemoryControlPlane
-from server.core.controlplane.models import SessionRecord
-from server.core.tenancy import Principal
-from server.engine.runtime.assembler import RuntimeAssembler, RuntimeDefaults
-from server.engine.runtime.events import _STREAM_BUFFER, TurnStream
-from server.engine.runtime.sessions import SessionManager, _LiveSession
+from server.kernel.owner.tenancy import Principal
+from server.kernel.runtime.assembler import RuntimeAssembler, RuntimeDefaults
+from server.kernel.runtime.events import _STREAM_BUFFER, TurnStream
+from server.kernel.runtime.sessions import SessionManager, _LiveSession
+from server.kernel.storage.controlplane import InMemoryControlPlane
+from server.kernel.storage.controlplane.models import SessionRecord
 
 
 def _delta_event(seq: int) -> Any:

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from server.core.errors import PlatformError
+from server.kernel.errors import PlatformError
 
 
 async def test_scoped_cipher_rejects_cross_subject_and_revision(r3_world):

@@ -27,7 +27,7 @@ async def test_exception_rolls_back_receipt_and_event(coordinator):
 
 async def test_receipt_conflicts_and_event_ack_is_individual(coordinator):
     """同键重放固定结果；确认较新事件不跳过未确认的较早事件。"""
-    from server.core.errors import ConflictError
+    from server.kernel.errors import ConflictError
 
     async with coordinator.transaction('acme') as tx:
         tx.record_receipt('usr_alice', 'r1', {'x': 1}, {'id': 'original'})
@@ -75,7 +75,7 @@ async def test_cancellation_rolls_back(coordinator):
 
 async def test_missing_or_disabled_participant_is_denied(coordinator, r3_world):
     """当前员工状态在事务内检查，不依赖登录时的缓存。"""
-    from server.core.errors import PermissionDeniedError
+    from server.kernel.errors import PermissionDeniedError
 
     for user in ('usr_absent', 'usr_bob'):
         if user == 'usr_bob':
@@ -98,7 +98,7 @@ async def test_coordination_timeout_releases_lock(coordinator):
 
 async def test_committed_receipts_cannot_be_rewritten(coordinator):
     """已提交回执和事件不可改写；两个后端不能出现静默分歧。"""
-    from server.core.errors import ConflictError
+    from server.kernel.errors import ConflictError
 
     async with coordinator.transaction('acme') as tx:
         tx.record_receipt('usr_alice', 'immutable', {}, {'id': 'original'})

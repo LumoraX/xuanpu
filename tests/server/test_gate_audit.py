@@ -15,17 +15,17 @@ from typing import Any
 import pytest
 import taifeng
 
-from server.core.audit import AuditLog, digest_arguments
-from server.core.controlplane import AuditQuery, AuditRecord, InMemoryControlPlane
-from server.core.errors import ConflictError, InvalidRequestError
-from server.engine.runtime.connectors import ConnectorGate
-from server.engine.runtime.events import SubmissionIndex
-from server.engine.runtime.gate_audit import (
+from server.kernel.audit import AuditLog, digest_arguments
+from server.kernel.connectors.connectors import ConnectorGate
+from server.kernel.errors import ConflictError, InvalidRequestError
+from server.kernel.gate.gate_audit import (
     ConnectorToolInfo,
     PendingRejections,
     RejectedCall,
     RejectionAudit,
 )
+from server.kernel.runtime.events import SubmissionIndex
+from server.kernel.storage.controlplane import AuditQuery, AuditRecord, InMemoryControlPlane
 
 
 async def gate_records(world: Any) -> list[Any]:

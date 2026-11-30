@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from server.core.tenancy import Principal
+from server.kernel.owner.tenancy import Principal
 
 from .test_assignments import _assign, _epoch
 from .test_capability_entrypoints import ENTRY, PACKAGE, _assigned, _say, _session

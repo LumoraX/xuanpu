@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from server.domains.capabilities.config import CapabilityDeliveryConfig
+from server.contexts.workshop.capabilities.config import CapabilityDeliveryConfig
 from spec import pack_package
 
 SAMPLE = Path(__file__).resolve().parents[3] / 'examples' / 'office-review'

@@ -9,7 +9,7 @@ async def test_block_and_final_failure_notify_once_in_original_transaction(task_
     env=task_env
     backend=env.workspace.store
     assert hasattr(backend,'configure_activity'),'尚无默认关闭的工作动态开关'
-    from server.domains.work_tasks.activity import ActivityConfig
+    from server.contexts.workshop.work_tasks.activity import ActivityConfig
     backend.configure_activity(ActivityConfig(enabled=True))
     tasks,execution,task=await prepared(env)
     lease=await execution.claim(env.who,task.task_id,owner='p',now=1000.)

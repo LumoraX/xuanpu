@@ -184,9 +184,13 @@ async def test_butler_reads_artisan_capabilities_and_recent_dispatches(
     """管家通过 list_artisans 读取匠人能力画像（是否收材料/连接器/沙盒），并能查本人最近派工与交付结果。"""
     from datetime import UTC, datetime
 
-    from server.engine.butler.models import ArtisanRef, DispatchRecord, dispatch_fingerprint
-    from server.engine.butler.wake_models import ButlerEvent, WakeDecision
-    from server.engine.tracing.models import TraceOwner
+    from server.contexts.steward.butler.models import (
+        ArtisanRef,
+        DispatchRecord,
+        dispatch_fingerprint,
+    )
+    from server.contexts.steward.butler.wake_models import ButlerEvent, WakeDecision
+    from server.kernel.telemetry.tracing.models import TraceOwner
 
     world, http, alice = butler["world"], butler["http"], butler["alice"]
     owner = TraceOwner(tenant_id="acme", user_id="usr_alice")

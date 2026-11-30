@@ -9,15 +9,15 @@ import httpx
 import pytest
 
 from server.api import create_app
-from server.core.controlplane import AuditQuery, InMemoryControlPlane
-from server.core.tenancy import Principal
-from server.domains.identity import LoginSession, UserRecord
-from server.domains.identity.config import IdentityConfig
-from server.domains.identity.cookies import login_cookie_name, new_login_token
-from server.domains.identity.service import IdentitySettings
-from server.domains.people.routing import resolve_people
-from server.engine.assistant.proposals import resolve_native_choice
-from server.engine.assistant.service import Choice
+from server.contexts.memory.people.routing import resolve_people
+from server.contexts.steward.assistant.proposals import resolve_native_choice
+from server.contexts.steward.assistant.service import Choice
+from server.kernel.owner.identity import LoginSession, UserRecord
+from server.kernel.owner.identity.config import IdentityConfig
+from server.kernel.owner.identity.cookies import login_cookie_name, new_login_token
+from server.kernel.owner.identity.service import IdentitySettings
+from server.kernel.owner.tenancy import Principal
+from server.kernel.storage.controlplane import AuditQuery, InMemoryControlPlane
 
 PNG_HEADER = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 JPEG_HEADER = b"\xff\xd8\xff\xe0" + b"\x00" * 32
@@ -392,7 +392,7 @@ async def test_butler_proposal_resolution_and_confirm_bundle(env) -> None:
     assert manage.people_draft is None
 
     # 管家只读工具 read_personal 支持 people_search / person_detail / matter_people
-    from server.engine.butler.turn import ButlerTurn
+    from server.contexts.steward.butler.turn import ButlerTurn
 
     turn = ButlerTurn(
         who=who,
@@ -424,8 +424,8 @@ async def test_butler_proposal_resolution_and_confirm_bundle(env) -> None:
     # 执行树工具节点按本人归属反查审计详情（arguments / output），他人 404
     from datetime import UTC, datetime
 
-    from server.core.controlplane.models import AuditRecord
-    from server.engine.tracing.models import SpanFact, TraceOwner
+    from server.kernel.storage.controlplane.models import AuditRecord
+    from server.kernel.telemetry.tracing.models import SpanFact, TraceOwner
 
     now_dt = datetime.now(UTC)
     now_ts = now_dt.timestamp()
@@ -604,7 +604,7 @@ async def test_multi_entity_bundle_with_matters_and_safe_person_update(env) -> N
     assert updated_zj["profile"]["extra"]["address"] == "上海电信信息园B4栋3楼"
 
     # 验证管家只读工具 read_personal(kind="matters") 可查到新建的 3 个项目
-    from server.engine.butler.turn import ButlerTurn
+    from server.contexts.steward.butler.turn import ButlerTurn
 
     turn = ButlerTurn(
         who=who, request_id="read-m-1", trace_id="tr_m1", timezone="Asia/Shanghai", user_text="查项目"
@@ -782,7 +782,7 @@ async def test_knowledge_graph_meeting_capture_orgs_traversal_and_raw_only(env) 
     assert any(r["id"] == record_id for r in mat_body["records"])
 
     # 5. 管家只读工具覆盖 orgs_search / records_search / entity_graph
-    from server.engine.butler.turn import ButlerTurn
+    from server.contexts.steward.butler.turn import ButlerTurn
 
     turn = ButlerTurn(who=who, request_id="kg-q", trace_id="tr_kg", timezone="Asia/Shanghai", user_text="查上海电信")
     tools = platform.butler.tools

@@ -6,11 +6,11 @@ import logging
 
 import pytest
 
-from server.core.redaction import MASK, WITHHELD, head, redact, tail
-from server.engine.runtime.connector_process import (
+from server.kernel.connectors.connector_process import (
     KernelMcpLogGuard,
     install_kernel_mcp_log_guard,
 )
+from server.kernel.redaction import MASK, WITHHELD, head, redact, tail
 
 
 def test_secret_is_replaced_everywhere() -> None:

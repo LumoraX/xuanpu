@@ -20,13 +20,13 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import yaml
 
-from server.core.controlplane import AuditQuery, InMemoryControlPlane
-from server.core.errors import PackageInvalidError, RuntimeUnavailableError
-from server.core.tenancy import tenant_directory
-from server.engine.runtime import RuntimeDefaults
-from server.engine.runtime.connectors import ConnectorSet
-from server.engine.runtime.http_api import ConnectorCallError
-from server.engine.runtime.mcp_connectors import StdioRun
+from server.kernel.connectors.connectors import ConnectorSet
+from server.kernel.connectors.http_api import ConnectorCallError
+from server.kernel.connectors.mcp_connectors import StdioRun
+from server.kernel.errors import PackageInvalidError, RuntimeUnavailableError
+from server.kernel.owner.tenancy import tenant_directory
+from server.kernel.runtime import RuntimeDefaults
+from server.kernel.storage.controlplane import AuditQuery, InMemoryControlPlane
 from spec import pack_package
 from spec.manifest import ConnectorSpec, EnvValue
 
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from pathlib import Path
 
-    from server.engine.runtime import TenantRuntime
+    from server.kernel.runtime import TenantRuntime
 
 pytestmark = pytest.mark.skipif(
     sys.platform not in ("darwin", "linux"), reason="本机隔离后端只支持 macOS 与 Linux"
@@ -128,7 +128,7 @@ async def call_connector(
 def connector_workdir(world: Any, tenant_id: str = "acme", *, session: Any = None) -> Path:
     """样例业务包 1.0.0 在某个租户下的连接器工作目录。"""
     root: Path = world.data_dir / "connectors" / tenant_directory(tenant_id)
-    from server.engine.runtime.session_requests import scope_for
+    from server.kernel.runtime.session_requests import scope_for
 
     scope = only_runtime(world).key[3] if session is None else scope_for(session).storage_key()
     assert len(scope) == 64 and "/" not in scope

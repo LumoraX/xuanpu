@@ -25,7 +25,7 @@ async def test_wrong_browser_state_is_consumed(r3_http,r3_world):
 
 async def test_login_uses_real_identity_exchange_and_keeps_usr(r3_http,r3_world):
     """合成供应商只证明协议；不把Cookie模拟称为真实扫码。"""
-    from server.domains.connections.providers.wecom import WeComClient
+    from server.contexts.connections.providers.wecom import WeComClient
     platform=r3_world.platform
     calls=[]
     async def handler(request):
@@ -67,9 +67,9 @@ async def test_logout_during_binding_prevents_identity_and_new_session(r3_http,r
     """供应商响应在途期间登出，完成事务必须拒绝旧会话。"""
     import asyncio
 
-    from server.domains.connections.account_bindings import subject
-    from server.domains.connections.providers.wecom import WeComClient
-    from server.domains.identity.cookies import login_token_hash
+    from server.contexts.connections.account_bindings import subject
+    from server.contexts.connections.providers.wecom import WeComClient
+    from server.kernel.owner.identity.cookies import login_token_hash
     cid,_=r3_connected
     platform=r3_world.platform
     started,release=asyncio.Event(),asyncio.Event()
@@ -100,8 +100,8 @@ async def test_installation_revision_during_oauth_rejects_old_attempt(r3_http,r3
     """供应商在途停用再启用，不能用旧attempt完成绑定或登录。"""
     import asyncio
 
-    from server.domains.connections.account_bindings import subject
-    from server.domains.connections.providers.wecom import WeComClient
+    from server.contexts.connections.account_bindings import subject
+    from server.contexts.connections.providers.wecom import WeComClient
     cid,_=r3_connected
     platform=r3_world.platform
     started,release=asyncio.Event(),asyncio.Event()

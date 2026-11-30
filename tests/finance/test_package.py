@@ -215,7 +215,7 @@ async def test_f2_actual_persisted_results_match_published_contract(store: Any) 
 
 def test_reference_pack_keeps_f3_design_and_synchronizes_actual_f2_routes() -> None:
     """参考包保留规划F3，而所有已发布操作的路径方法必须同步。"""
-    reference = PACKAGE.parents[1] / "docs/superpowers/specs/finance-v1/pack"
+    reference = PACKAGE.parents[1] / "tests/finance/fixtures/reference-pack"
     actual = {
         name: (path, method)
         for doc in contracts().values()

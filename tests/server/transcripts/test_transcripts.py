@@ -12,16 +12,23 @@ import pytest
 
 from server.api.app import create_app
 from server.api.auth import caller
-from server.core.errors import AuthenticationError, NotFoundError
-from server.core.objectstore import LocalObjectStore
-from server.core.tenancy import Principal
-from server.domains.identity.models import UserRecord
-from server.engine.butler.config import ButlerConfig
-from server.engine.tracing.config import ExecutionTraceConfig
-from server.engine.transcripts.models import TranscriptIndexRecord, TranscriptSlice
-from server.engine.transcripts.reader import TICKET_HEADER, NodeTicketSigner, TranscriptReader
-from server.engine.transcripts.store import MemoryTranscriptIndexStore
-from server.engine.transcripts.writer import LocalTranscriptWriter, prune_local_transcripts
+from server.contexts.steward.butler.config import ButlerConfig
+from server.kernel.errors import AuthenticationError, NotFoundError
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal
+from server.kernel.storage.objectstore import LocalObjectStore
+from server.kernel.telemetry.tracing.config import ExecutionTraceConfig
+from server.kernel.telemetry.transcripts.models import TranscriptIndexRecord, TranscriptSlice
+from server.kernel.telemetry.transcripts.reader import (
+    TICKET_HEADER,
+    NodeTicketSigner,
+    TranscriptReader,
+)
+from server.kernel.telemetry.transcripts.store import MemoryTranscriptIndexStore
+from server.kernel.telemetry.transcripts.writer import (
+    LocalTranscriptWriter,
+    prune_local_transcripts,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path

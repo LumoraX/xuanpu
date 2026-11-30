@@ -6,16 +6,16 @@ import asyncio
 import json
 from typing import TYPE_CHECKING, Any
 
-from server.core.audit import SENSITIVE_KINDS
-from server.core.errors import PlatformError
-from server.engine.runtime.events import is_terminal
+from server.kernel.audit import SENSITIVE_KINDS
+from server.kernel.errors import PlatformError
+from server.kernel.runtime.events import is_terminal
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
 
     import taifeng
 
-    from server.engine.runtime.sessions import Turn
+    from server.kernel.runtime.sessions import Turn
 
 # 长时间没有事件时发一行注释，防止中间的代理因空闲断开连接
 KEEPALIVE_SECONDS = 15.0

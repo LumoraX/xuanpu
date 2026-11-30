@@ -210,8 +210,8 @@ async def test_leaf_sse_waits_for_parent_suspension_persistence(
     """父挂起未落盘时初始SSE不能先关闭，避免立即冷关闭丢失可恢复链。"""
     from types import SimpleNamespace
 
-    from server.core.controlplane import InMemoryControlPlane
-    from server.engine.runtime import StateBackends
+    from server.kernel.runtime import StateBackends
+    from server.kernel.storage.controlplane import InMemoryControlPlane
 
     gate = ParentAppendGate(tmp_path / 'gated-threads')
 
@@ -272,7 +272,7 @@ async def test_terminal_waits_for_pending_audit_flush(
     """终态可见前同会话leaf待办必须已落审计，立刻GET不读陈旧空结果。"""
     from types import SimpleNamespace
 
-    from server.core.controlplane import InMemoryControlPlane
+    from server.kernel.storage.controlplane import InMemoryControlPlane
 
     class AuditGate(InMemoryControlPlane):
         """明确暂停真实审计写入，其他控制面行为保持实际实现。"""
@@ -388,8 +388,8 @@ async def test_nested_resume_ownership_unknown_batch_and_thread_injection(
 
 def test_internal_wrapper_filter_preserves_mixed_human_pending_and_bad_thread() -> None:
     """只过滤纯内部父挂起，混合人工记录和已知坏线程不能静默吞掉。"""
-    from server.core.errors import InvalidRequestError
-    from server.engine.runtime.session_history import internal_wrapper, suspension_thread
+    from server.kernel.errors import InvalidRequestError
+    from server.kernel.runtime.session_history import internal_wrapper, suspension_thread
 
     assert internal_wrapper({'pending': [{'reason': 'child_skill'}]})
     assert not internal_wrapper({'pending': [{'reason': 'child_skill'}, {'reason': 'permission'}]})

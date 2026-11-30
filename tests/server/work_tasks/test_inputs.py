@@ -6,8 +6,8 @@ from dataclasses import replace
 
 import pytest
 
-from server.core.errors import ConflictError, InvalidRequestError, NotFoundError
-from server.domains.work_tasks.inputs import InputSnapshotService
+from server.contexts.workshop.work_tasks.inputs import InputSnapshotService
+from server.kernel.errors import ConflictError, InvalidRequestError, NotFoundError
 
 
 async def test_stage_pins_old_revision_in_separate_root(task_env, tmp_path):
@@ -40,7 +40,7 @@ async def test_stage_revalidates_owner_recycle_and_checksum(task_env, tmp_path):
     ('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', b'PKfake')])
 def test_content_cannot_masquerade_by_mime(mime, content):
     """元数据和后缀不是格式验证。"""
-    from server.domains.work_tasks.formats import validate_content
+    from server.contexts.workshop.work_tasks.formats import validate_content
 
     with pytest.raises(InvalidRequestError):
         validate_content(content, mime)

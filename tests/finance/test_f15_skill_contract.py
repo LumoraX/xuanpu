@@ -184,7 +184,7 @@ def test_revision_protocol_keeps_current_fields_and_distinguishes_reason_scope(s
     from copy import deepcopy
 
     from finance.expenses.models import ExpenseUpdate
-    from server.engine.runtime.http_api import build_request
+    from server.kernel.connectors.http_api import build_request
     from spec import parse_openapi
 
     current = {'id': 'claim-current', 'version': 7, 'content': {
@@ -225,7 +225,7 @@ def test_revision_protocol_keeps_current_fields_and_distinguishes_reason_scope(s
 def test_review_reason_stays_in_preview_parameters(action: str) -> None:
     """审批意见属于预检参数，单据事由规则不能把意见写入草稿。"""
     from finance.expenses.models import ActionPreview
-    from server.engine.runtime.http_api import build_request
+    from server.kernel.connectors.http_api import build_request
     from spec import parse_openapi
 
     preview = ActionPreview.model_validate({'action': action, 'target_type': 'expense_claim',
@@ -348,7 +348,7 @@ def test_paged_history_fixture_requires_original_raw_scope_for_all_reasons(missi
 @pytest.mark.parametrize('selection', ['omitted', 'null', 'current_literal'])
 def test_summary_protocol_supports_scoped_mine_without_q_or_explicit_literal(selection: str) -> None:
     """真实请求构造器支持本人无q查询和显式当前字面筛选，不扩大范围。"""
-    from server.engine.runtime.http_api import build_request
+    from server.kernel.connectors.http_api import build_request
     from spec import parse_openapi
 
     api = parse_openapi((PACKAGE / 'apis/finance.yaml').read_text())
@@ -449,7 +449,7 @@ async def test_null_cursor_is_omitted_on_real_loopback_http() -> None:
 
     from finance.errors import FinanceError
     from finance.storage.common import decode_cursor
-    from server.engine.runtime.http_api import build_request
+    from server.kernel.connectors.http_api import build_request
     from spec import parse_openapi
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from scripts.acceptance.finance_browser import free_port, listen

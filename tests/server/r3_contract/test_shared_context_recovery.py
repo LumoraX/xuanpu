@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from server.core.errors import SharedAccessRevokedError
-from server.core.tenancy import Principal
-from server.engine.assistant.service import RouteBody
+from server.contexts.steward.assistant.service import RouteBody
+from server.kernel.errors import SharedAccessRevokedError
+from server.kernel.owner.tenancy import Principal
 from spec import pack_package
 
 from .test_shared_context import context_for, invite
@@ -69,7 +69,7 @@ async def test_protected_main_history_and_cache_cold_recovery(shared_http, share
     try:
         # 关新功能不影响既有受保护读取和撤销，不能靠关闭开关掩盖回归。
         assert (await restarted.assistant.route(bob(), body)).message == '冷恢复共享机密'
-        from server.domains.shared_matters.schemas import SharedChange
+        from server.contexts.organization.shared_matters.schemas import SharedChange
         alice = Principal(role='tenant_member', tenant_id='acme', user_id='usr_alice', key_id=None)
         await restarted.shared_matters.members.revoke(alice, shared_id, grant['id'], SharedChange(
             request_id='cold-revoke', confirmed=True, expected_version=2))

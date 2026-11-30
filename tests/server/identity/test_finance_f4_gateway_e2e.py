@@ -11,8 +11,8 @@ from finance.compliance.queue import ComplianceQueueAdapter
 from finance.gateway import PlatformGateway
 from finance.settlement.worker import SettlementWorker
 from server.api import create_app
-from server.engine.manual_connectors import ManualConnectorService
-from server.engine.runtime.call_context import HumanContextSigner
+from server.kernel.connectors.manual import ManualConnectorService
+from server.kernel.gate.call_context import HumanContextSigner
 
 from .test_finance_f3_gateway_e2e import prepare_finance, tax_response
 from .test_finance_gateway_e2e import (

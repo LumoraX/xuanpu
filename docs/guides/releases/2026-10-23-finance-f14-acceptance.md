@@ -4,7 +4,7 @@
 
 ## 本轮实际变更
 
-按[F0–F14缺口台账](../finance-gap-register.md)与[F14设计](../../superpowers/specs/2026-10-23-finance-f14-design.md)，优先补齐备份/恢复维护凭据安全及恢复后人工续办。复用既有read_fixed/read_text_secret：拒绝不安全叶子权限、符号链接、非普通文件及超限输入，在连接、工具和暂存之前在线程中单次捕获DSN/AES。32字节长度与维护DSN TLS白名单错误沿用既有契约；verify继续消费已捕获快照。未知维护异常只返回固定JSON错误码，保留恢复可能已提交的原错误。
+按[F0–F14缺口台账](../finance-gap-register.md)与F14设计，优先补齐备份/恢复维护凭据安全及恢复后人工续办。复用既有read_fixed/read_text_secret：拒绝不安全叶子权限、符号链接、非普通文件及超限输入，在连接、工具和暂存之前在线程中单次捕获DSN/AES。32字节长度与维护DSN TLS白名单错误沿用既有契约；verify继续消费已捕获快照。未知维护异常只返回固定JSON错误码，保留恢复可能已提交的原错误。
 
 无新表、API、业务状态、支付或模型维护权限。两份业务包20个对应文件逐字节同步；额外4个设计refs保持da624a9字节。Skill前后独立模拟应用见[baseline](evidence/finance-f14-2026-10-23/skill-scenario-baseline.json)与[forward](evidence/finance-f14-2026-10-23/skill-scenario-forward.json)；baseline原通用边界已正确，本轮补维护凭据与有限失败细节，不把模拟答复当真实产品模型验收。真实xuanpu_spec和taifeng registry验证见[契约证据](evidence/finance-f14-2026-10-23/skill-contract-validation.json)。管理员维护不等同业务批准；恢复后仍须按当前角色由真人确认。
 

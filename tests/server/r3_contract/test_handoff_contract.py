@@ -22,7 +22,7 @@ from pydantic import ValidationError
 ])
 def test_handoff_business_edges(state, action, next_state):
     """每个规定的业务边有独立结果，交付与签收不能合并。"""
-    from server.domains.handoffs.transitions import next_status
+    from server.contexts.organization.handoffs.transitions import next_status
     assert next_status(state, action) == next_state
 
 
@@ -30,15 +30,15 @@ def test_handoff_business_edges(state, action, next_state):
 @pytest.mark.parametrize('action', ['accept', 'start', 'deliver', 'sign_off', 'transfer', 'reopen'])
 def test_terminal_handoff_never_revives(state, action):
     """原单终态保留，重做必须创建新单，重复请求仅回放原回执。"""
-    from server.core.errors import ConflictError
-    from server.domains.handoffs.transitions import next_status
+    from server.contexts.organization.handoffs.transitions import next_status
+    from server.kernel.errors import ConflictError
     with pytest.raises(ConflictError):
         next_status(state, action)
 
 
 def test_named_handoff_requires_explicit_target_and_confirmation():
     """员工目标不要求部门，身份覆盖字段与未确认提交都拒绝。"""
-    from server.domains.handoffs.schemas import SubmitHandoff
+    from server.contexts.organization.handoffs.schemas import SubmitHandoff
     values = dict(request_id='handoff', confirmed=True, expected_version=1, shared_id='shared',
         target_kind='user', target_id='usr_bob', title='材料核对', summary='只核对选定资料')
     assert SubmitHandoff.model_validate(values).target_kind == 'user'
@@ -49,6 +49,6 @@ def test_named_handoff_requires_explicit_target_and_confirmation():
 
 def test_signoff_requires_exact_delivery_and_explicit_confirmation():
     """只说已完成或引用后台任务成功都不能构造签收请求。"""
-    from server.domains.handoffs.schemas import SignOffHandoff
+    from server.contexts.organization.handoffs.schemas import SignOffHandoff
     with pytest.raises(ValidationError):
         SignOffHandoff.model_validate({'request_id': 'sign', 'confirmed': True, 'expected_version': 1})

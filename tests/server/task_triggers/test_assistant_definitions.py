@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from server.engine.assistant.service import RouteBody
+from server.contexts.steward.assistant.service import RouteBody
 
 from .conftest import request_for
 
@@ -48,8 +48,8 @@ async def test_tenant_canary_cannot_preview_outside_allowlist(trigger_world):
     """部署配置的白名单不能被员工或模型草稿扩大。"""
     import pytest
 
-    from server.core.errors import ConflictError
-    from server.domains.task_triggers.models import TriggerConfig
+    from server.contexts.agenda.task_triggers.models import TriggerConfig
+    from server.kernel.errors import ConflictError
     w=trigger_world
     service=w.platform.task_definitions
     service.config=TriggerConfig(enabled=True,tenant_ids=['another'])

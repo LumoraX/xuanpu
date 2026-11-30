@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from server.core.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
 
 from .test_approval_decision import decide, prepared, request_approval
 from .test_handoff_claim import act, submit

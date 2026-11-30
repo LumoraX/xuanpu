@@ -9,16 +9,16 @@ from fastapi import APIRouter
 from pydantic import JsonValue  # noqa: TC002 —— FastAPI响应模型
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI依赖
-from server.core.errors import NotFoundError
-from server.domains.shared_matters.schemas import (
+from server.contexts.organization.shared_matters.schemas import (
     SharedChange,  # noqa: TC001 —— FastAPI请求模型
 )
+from server.kernel.errors import NotFoundError
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from server.core.tenancy import Principal
-    from server.domains.collaboration.notifications import CollaborationNotifications
+    from server.contexts.organization.collaboration.notifications import CollaborationNotifications
+    from server.kernel.owner.tenancy import Principal
     from server.platform import Platform
 
 

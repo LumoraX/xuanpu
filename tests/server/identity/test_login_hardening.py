@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 
-from server.domains.identity.limits import FEISHU_CALLS_PER_TENANT
+from server.kernel.owner.identity.limits import FEISHU_CALLS_PER_TENANT
 
 ZHANG = {"union_id": "on_zhang", "open_id": "ou_zhang", "name": "张三"}
 LANDING = "/"

@@ -26,17 +26,17 @@ import pytest
 from taifeng import ResponseEvent, TokenUsage
 from taifeng_stores import SqlNamespace
 
-from server.core.controlplane import InMemoryControlPlane
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.core.controlplane.schema import apply_migrations
-from server.core.objectstore import LocalObjectStore
-from server.core.secrets import EncryptedVault, generate_master_key
-from server.core.tenancy import generate_root_key
-from server.domains.identity import InMemoryIdentityStore
-from server.domains.identity.config import IdentityConfig
-from server.domains.identity.postgres import PostgresIdentityStore
-from server.domains.identity.service import IdentitySettings
-from server.engine.runtime import DockerSandboxProvider, LocalSandboxProvider
+from server.kernel.owner.identity import InMemoryIdentityStore
+from server.kernel.owner.identity.config import IdentityConfig
+from server.kernel.owner.identity.postgres import PostgresIdentityStore
+from server.kernel.owner.identity.service import IdentitySettings
+from server.kernel.owner.tenancy import generate_root_key
+from server.kernel.runtime import DockerSandboxProvider, LocalSandboxProvider
+from server.kernel.secrets import EncryptedVault, generate_master_key
+from server.kernel.storage.controlplane import InMemoryControlPlane
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
+from server.kernel.storage.controlplane.schema import apply_migrations
+from server.kernel.storage.objectstore import LocalObjectStore
 from server.platform import ROOT_PRINCIPAL, Platform
 from spec import archive_digest, pack_package
 
@@ -45,10 +45,10 @@ if TYPE_CHECKING:
 
     import taifeng
 
-    from server.core.controlplane import ControlPlaneStore
-    from server.core.tenancy import Principal
-    from server.domains.identity import IdentityStore
-    from server.engine.runtime import SandboxProvider, StateBackendFactory
+    from server.kernel.owner.identity import IdentityStore
+    from server.kernel.owner.tenancy import Principal
+    from server.kernel.runtime import SandboxProvider, StateBackendFactory
+    from server.kernel.storage.controlplane import ControlPlaneStore
 
 PG_IMAGE = "pgvector/pgvector:pg16"
 

@@ -11,8 +11,8 @@ import pytest
 @pytest.mark.parametrize(
     "code",
     [
-        "import server.core.config; import server.bootstrap",
-        "import server.domains.identity.memory; import server.bootstrap",
+        "import server.kernel.config; import server.bootstrap",
+        "import server.kernel.owner.identity.memory; import server.bootstrap",
         "from cli.main import main; main()",
     ],
 )

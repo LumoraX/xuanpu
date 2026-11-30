@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import time
 
-from server.core.tenancy import Principal
-from server.domains.capabilities.bindings import InvocationBinding
-from server.domains.work_tasks.execution_models import BudgetReservation
-from server.domains.work_tasks.execution_store import initialize
-from server.domains.work_tasks.models import WorkTaskRecord
-from server.domains.work_tasks.store import save_record
+from server.contexts.workshop.capabilities.bindings import InvocationBinding
+from server.contexts.workshop.work_tasks.execution_models import BudgetReservation
+from server.contexts.workshop.work_tasks.execution_store import initialize
+from server.contexts.workshop.work_tasks.models import WorkTaskRecord
+from server.contexts.workshop.work_tasks.store import save_record
+from server.kernel.owner.tenancy import Principal
 
 
 def _who(user: str) -> Principal:
@@ -48,8 +48,8 @@ async def _seed(world, user: str, index: int, status: str, accepted_at: float,
 
 async def _capability(world) -> None:
     """登记能力根，满足绑定表的外键（PG）。"""
-    from server.domains.capabilities.delivery import Delivery
-    from server.domains.capabilities.models import CapabilityRevision
+    from server.contexts.workshop.capabilities.delivery import Delivery
+    from server.contexts.workshop.capabilities.models import CapabilityRevision
 
     from .seed import delivery
     async with world.platform.organization.store.transaction('acme') as tx:
@@ -160,7 +160,7 @@ async def test_csv_export_matches_page_and_hides_bodies(r4_http, r4_world):
 
 def test_export_neutralises_formula_prefixes():
     """以公式符号开头的文字前加单引号；数字与空值照常。"""
-    from server.domains.outcomes.export import safe
+    from server.contexts.workshop.outcomes.export import safe
 
     assert safe('=SUM(A1)') == "'=SUM(A1)" and safe('@cmd') == "'@cmd"
     assert safe(None) == '' and safe(12) == '12' and safe('cap_x') == 'cap_x'

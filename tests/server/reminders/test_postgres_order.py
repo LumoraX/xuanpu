@@ -7,12 +7,12 @@ import asyncio
 import asyncpg
 import pytest
 
-from server.core.audit import AuditLog
-from server.core.controlplane.postgres import PostgresControlPlane
-from server.core.tenancy import Principal, Tenant
-from server.domains.identity.models import UserRecord
-from server.domains.reminders.models import ReminderInput
-from server.domains.reminders.service import ReminderService
+from server.contexts.agenda.reminders.models import ReminderInput
+from server.contexts.agenda.reminders.service import ReminderService
+from server.kernel.audit import AuditLog
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal, Tenant
+from server.kernel.storage.controlplane.postgres import PostgresControlPlane
 
 
 async def test_same_employee_notification_commit_order(identity_stores, monkeypatch):

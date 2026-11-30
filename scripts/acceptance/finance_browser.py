@@ -23,9 +23,10 @@ if TYPE_CHECKING:
 
     from fastapi import FastAPI
     from taifeng import CancellationToken
+
     from finance.config import FinanceConfig
+    from server.kernel.owner.tenancy import Principal
     from server.platform import Platform
-    from server.core.tenancy import Principal
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -143,15 +144,15 @@ async def ensure_empty_database(dsn: str) -> None:
 async def open_browser_platform(directory: Path, origin: str, resources: AsyncExitStack,
                                 models: ModelBlocker) -> tuple[Platform, Principal]:
     """仅测试装配：在Platform启动前注入严格拒绝模型工厂，不实例化脚本模型。"""
-    from server.core.controlplane import InMemoryControlPlane
-    from server.domains.identity import InMemoryIdentityStore
-    from server.domains.identity.config import IdentityConfig
-    from server.domains.identity.service import IdentitySettings
-    from server.core.objectstore import LocalObjectStore
+    from server.kernel.owner.identity import InMemoryIdentityStore
+    from server.kernel.owner.identity.config import IdentityConfig
+    from server.kernel.owner.identity.service import IdentitySettings
+    from server.kernel.owner.tenancy import generate_root_key
+    from server.kernel.runtime import LocalSandboxProvider
+    from server.kernel.secrets import EncryptedVault, generate_master_key
+    from server.kernel.storage.controlplane import InMemoryControlPlane
+    from server.kernel.storage.objectstore import LocalObjectStore
     from server.platform import ROOT_PRINCIPAL, Platform
-    from server.engine.runtime import LocalSandboxProvider
-    from server.core.secrets import EncryptedVault, generate_master_key
-    from server.core.tenancy import generate_root_key
 
     store = InMemoryControlPlane()
     _, root_hash = generate_root_key()
@@ -239,9 +240,10 @@ async def configure_gateway(platform: Any, admin: Any, directory: Path, finance_
     """发布本次隔离业务包，并沿用平台签名出口访问真实财务HTTP。"""
     import yaml
     from cryptography.hazmat.primitives import serialization
-    from server.core.config import CallContextConfig
-    from server.engine.manual_connectors import ManualConnectorService
-    from server.engine.runtime.call_context import HumanContextSigner
+
+    from server.kernel.config import CallContextConfig
+    from server.kernel.connectors.manual import ManualConnectorService
+    from server.kernel.gate.call_context import HumanContextSigner
     from spec import pack_package
 
     await platform.vault.put('acme', 'finance-service-token', 'test-service', actor='acceptance')
@@ -343,6 +345,7 @@ async def announce_ready(ready_file: Path, payload: dict[str, Any],
 async def assemble(directory: Path, dsn: str, ready_file: Path, resources: AsyncExitStack) -> None:
     """隔离开发夹具只装配测试身份，业务流量仍经过真实TCP与签名认证。"""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
     from finance.readiness.offline import preflight
     from finance.runtime import open_runtime
     from server.api import create_app

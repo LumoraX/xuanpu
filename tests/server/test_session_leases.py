@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.core.controlplane import AuditQuery
-from server.core.controlplane.models import SessionRecord
-from server.core.errors import ConflictError, LeaseInterruptedError, SessionBusyError
+from server.kernel.errors import ConflictError, LeaseInterruptedError, SessionBusyError
+from server.kernel.storage.controlplane import AuditQuery
+from server.kernel.storage.controlplane.models import SessionRecord
 
 if TYPE_CHECKING:
     from server.platform import Platform
@@ -243,7 +243,7 @@ async def test_lease_lost_while_starting_the_engine_is_not_used(
     slow = _slow_instance(world, clock)
     try:
         resolved = await slow.packages.resolve("acme", "support-desk", None)
-        from server.engine.runtime.session_requests import scope_for
+        from server.kernel.runtime.session_requests import scope_for
 
         runtime = await slow.runtimes.get(resolved, scope_for(session))
         get_or_create = runtime.pool.get_or_create

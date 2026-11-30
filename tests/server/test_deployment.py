@@ -24,10 +24,10 @@ from taifeng_stores import SqlNamespace
 
 from server.api import create_app
 from server.bootstrap import open_platform, tenant_table_prefix
-from server.core.config import parse_config
-from server.core.controlplane.schema import apply_migrations
-from server.core.errors import SchemaError
-from server.core.tenancy import generate_root_key
+from server.kernel.config import parse_config
+from server.kernel.errors import SchemaError
+from server.kernel.owner.tenancy import generate_root_key
+from server.kernel.storage.controlplane.schema import apply_migrations
 from spec import pack_package
 
 if TYPE_CHECKING:

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from server.core.errors import RuntimeUnavailableError
+from server.kernel.errors import RuntimeUnavailableError
 
 
 async def test_personal_draft_history_and_settings(identity_world: Any, step: Any) -> None:

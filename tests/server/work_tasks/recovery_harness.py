@@ -8,8 +8,8 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from server.domains.work_tasks.config import DurableExecutionConfig
-from server.domains.work_tasks.models import WorkTaskInput
+from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+from server.contexts.workshop.work_tasks.models import WorkTaskInput
 from server.platform import Platform
 
 
@@ -41,7 +41,7 @@ class RecoveryWorld:
         file = await self.platform.workspace.upload(self.who, '固定材料', content, mime, 'r2-source')
         actor = self.who
         if origin == 'act_as_key':
-            from server.core.tenancy import ApiKeyRecord, generate_api_key
+            from server.kernel.owner.tenancy import ApiKeyRecord, generate_api_key
 
             _,identifier,digest = generate_api_key()
             self.origin_key_id = identifier

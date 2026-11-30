@@ -4,10 +4,10 @@ from __future__ import annotations
 from dataclasses import replace
 from types import SimpleNamespace
 
-from server.core.tenancy import ApiKeyRecord, generate_api_key
-from server.domains.work_tasks.config import DurableExecutionConfig
-from server.domains.work_tasks.registry import TaskRegistry
-from server.domains.work_tasks.store import WorkTaskStore
+from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
+from server.contexts.workshop.work_tasks.registry import TaskRegistry
+from server.contexts.workshop.work_tasks.store import WorkTaskStore
+from server.kernel.owner.tenancy import ApiKeyRecord, generate_api_key
 
 
 async def test_revoked_origin_key_blocks_before_new_attempt(task_env):

@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from server.core.errors import ConflictError
-from server.engine.butler import service as butler_service
+from server.contexts.steward.butler import service as butler_service
+from server.kernel.errors import ConflictError
 
 from .conftest import enable
 

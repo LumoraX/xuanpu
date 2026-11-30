@@ -4,11 +4,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 
-from server.core.tenancy import Principal, Tenant
-from server.domains.identity.models import UserRecord
-from server.domains.work_tasks.execution_store import ExecutionStore
-from server.domains.work_tasks.models import InputSnapshot
-from server.domains.work_tasks.store import WorkTaskStore
+from server.contexts.workshop.work_tasks.execution_store import ExecutionStore
+from server.contexts.workshop.work_tasks.models import InputSnapshot
+from server.contexts.workshop.work_tasks.store import WorkTaskStore
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal, Tenant
 
 
 async def test_atomic_global_limit_across_tenants_and_employees(task_env):

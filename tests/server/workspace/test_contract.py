@@ -7,21 +7,21 @@ from dataclasses import replace
 
 import pytest
 
-from server.core.errors import (
+from server.kernel.errors import (
     ConflictError,
     InvalidRequestError,
     NotFoundError,
     PermissionDeniedError,
 )
-from server.core.objectstore import LocalObjectStore
-from server.core.tenancy import Principal, Tenant
-from server.domains.identity.models import UserRecord
+from server.kernel.owner.identity.models import UserRecord
+from server.kernel.owner.tenancy import Principal, Tenant
+from server.kernel.storage.objectstore import LocalObjectStore
 
 
 @pytest.fixture
 async def env(identity_stores, tmp_path):
     """真实身份、双后端和本机对象正本。"""
-    from server.domains.workspace.service import WorkspaceService
+    from server.contexts.agenda.workspace.service import WorkspaceService
 
     control, identity = identity_stores
     await control.create_tenant(Tenant(tenant_id="acme", name="公司", created_at=1.0))
@@ -121,7 +121,7 @@ async def test_versions_quota_and_concurrent_cas(env):
 
 async def test_links_settings_messages_and_minimal_audit(env):
     """关联、设置和主对话均持久保存且审计不泄露正文。"""
-    from server.core.controlplane.models import AuditQuery
+    from server.kernel.storage.controlplane.models import AuditQuery
 
     service, who, control, _ = env
     matter = await service.create(who, "matter", {"title": "项目"}, "matter")
@@ -259,7 +259,7 @@ async def test_cross_tenant_and_inactive_tenant(env):
 
 async def test_audit_failure_rolls_back_metadata_and_idempotency(env, monkeypatch):
     """事务审计故障不留下可见记录、空间统计或幂等响应。"""
-    from server.core.controlplane.memory import InMemoryControlPlane
+    from server.kernel.storage.controlplane.memory import InMemoryControlPlane
 
     service, who, control, _ = env
     if isinstance(control, InMemoryControlPlane):
@@ -455,8 +455,8 @@ async def test_native_confirmation_and_cancel_compete_atomically(env):
 
 def reminder_service(env):
     """共享同一身份及事务后端的提醒用例。"""
-    from server.core.audit import AuditLog
-    from server.domains.reminders.service import ReminderService
+    from server.contexts.agenda.reminders.service import ReminderService
+    from server.kernel.audit import AuditLog
 
     _, _, control, identity = env
     return ReminderService(
@@ -470,7 +470,7 @@ def reminder_service(env):
 
 async def test_failed_reminder_proposal_can_change_time_or_cancel(env):
     """过期提醒创建失败不冻结确认，可修改时间或取消原建议。"""
-    from server.domains.reminders.models import ReminderInput
+    from server.contexts.agenda.reminders.models import ReminderInput
 
     workspace, who, _, _ = env
     reminders = reminder_service(env)
@@ -491,7 +491,7 @@ async def test_failed_reminder_proposal_can_change_time_or_cancel(env):
 
 async def test_reminder_confirmation_and_cancel_compete_atomically(env):
     """提醒确认和工作台取消在两个后端都互斥，创建最多一次。"""
-    from server.domains.reminders.models import ReminderInput
+    from server.contexts.agenda.reminders.models import ReminderInput
 
     workspace, who, _, _ = env
     reminders = reminder_service(env)
@@ -530,8 +530,8 @@ async def test_matter_messages_filter_before_recent_window(env):
 @pytest.mark.parametrize("domain", ["native", "reminder"])
 async def test_proposal_audit_failure_rolls_back_decision_and_creation(env, monkeypatch, domain):
     """决定和领域审计失败时二者一起回滚，之后仍允许取消。"""
-    from server.core.controlplane.memory import InMemoryControlPlane
-    from server.domains.reminders.models import ReminderInput
+    from server.contexts.agenda.reminders.models import ReminderInput
+    from server.kernel.storage.controlplane.memory import InMemoryControlPlane
 
     workspace, who, control, _ = env
     reminders = reminder_service(env)
@@ -583,7 +583,7 @@ async def test_proposal_audit_failure_rolls_back_decision_and_creation(env, monk
 @pytest.mark.parametrize("domain", ["native", "reminder", "cancel"])
 async def test_proposal_receipt_survives_missing_terminal_message(env, domain):
     """领域已提交但终态聊天缺失时，权威结果仍能恢复且不再待确认。"""
-    from server.domains.reminders.models import ReminderInput
+    from server.contexts.agenda.reminders.models import ReminderInput
 
     workspace, who, _, _ = env
     proposal = {"route": {"workspace_draft": {"kind": "todo", "data": {"title": "原始草稿"}}}}

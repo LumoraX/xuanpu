@@ -30,7 +30,7 @@ async def test_two_real_unit_operators_have_exactly_one_assignee(handoff_http,sh
 
 async def test_accept_notification_failure_rolls_back_grant_and_receipt(handoff_http,shared_id,monkeypatch):
     """注入事务末端错误后同操作号可重试，不留下已接受但无动态的孤单。"""
-    from server.domains.handoffs import events
+    from server.contexts.organization.handoffs import events
     http=handoff_http
     created=await submit(http,shared_id);hid=created.json()['id']
     original=events.notify

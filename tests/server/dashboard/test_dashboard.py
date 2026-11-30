@@ -6,9 +6,9 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from server.domains.dashboard.service import day_bounds
-from server.domains.reminders.models import ReminderInput
-from server.engine.tracing.models import SpanFact, TraceOwner
+from server.contexts.agenda.reminders.models import ReminderInput
+from server.contexts.experience.dashboard.service import day_bounds
+from server.kernel.telemetry.tracing.models import SpanFact, TraceOwner
 
 from .conftest import enable_trace, overview
 

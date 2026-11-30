@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.core.errors import RuntimeUnavailableError
-from server.engine.package_cache import run_to_completion
+from server.kernel.errors import RuntimeUnavailableError
+from server.kernel.plugins.package_cache import run_to_completion
 from spec import unpack_package
 
 if TYPE_CHECKING:
@@ -157,7 +157,7 @@ async def test_location_must_match_the_record(
     record = (await world.platform.packages.list_versions("acme", "support-desk"))[0]
     await world.platform.store.add_package_version(dataclasses.replace(record, tenant_id="globex"))
     with (
-        caplog.at_level(logging.ERROR, logger="server.engine.package_cache"),
+        caplog.at_level(logging.ERROR, logger="server.kernel.plugins.package_cache"),
         pytest.raises(RuntimeUnavailableError),
     ):
         await world.platform.packages.resolve("globex", "support-desk", "1.0.0")

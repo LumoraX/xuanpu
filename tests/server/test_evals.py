@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
-from server.core.controlplane import AuditQuery
-from server.core.errors import InvalidRequestError, PermissionDeniedError
+from server.kernel.errors import InvalidRequestError, PermissionDeniedError
+from server.kernel.storage.controlplane import AuditQuery
 from spec import pack_package
 
 EVALS = """\

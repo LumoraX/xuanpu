@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 import pytest
 from argon2 import PasswordHasher
 
-from server.domains.identity.accounts import LOCK_AFTER_FAILURES, LOCK_SECONDS
+from server.kernel.owner.identity.accounts import LOCK_AFTER_FAILURES, LOCK_SECONDS
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -89,7 +89,7 @@ async def kinds(ident: Any) -> list[str]:
 
 def _all_audit() -> Any:
     """不带条件的审计查询。"""
-    from server.core.controlplane.models import AuditQuery
+    from server.kernel.storage.controlplane.models import AuditQuery
 
     return AuditQuery()
 

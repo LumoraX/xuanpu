@@ -154,14 +154,14 @@ spec:
 
 ### `spec.ui`（可选）
 
-随业务包同版本发布的前端插件（[ADR 0027](../decisions/0027-self-evolving-microkernel-and-plugin-architecture.md)）。资源放在包内 `dir` 目录，由 `GET /v1/plugins/ui/{package}/{version}/{path}` 以严格沙盒 CSP 托管。
+随业务包同版本发布的前端插件（[ADR 0034](../decisions/0034-unified-plugins.md)）。资源放在包内 `dir` 目录，由 `GET /v1/plugins/ui/{package}/{version}/{path}` 以严格沙盒 CSP 托管。
 
 | 字段 | 约束 | 说明 |
 | --- | --- | --- |
 | `dir` | 包内相对路径，默认 `ui` | 资源目录 |
 | `plugins[].id` | 必填，命名规则同包名，包内不能重复 | |
 | `plugins[].title` | 必填，1–80 字 | 给员工看的名字 |
-| `plugins[].slot` | `header-pill`、`message-renderer`、`aux-tab`（默认）、`artifact-viewer`、`stage-skin` | 挂在哪里；`stage-skin` 是入口页上画管家与匠人的那块舞台（[ADR 0028](../decisions/0028-stage-skin-slot.md)） |
+| `plugins[].slot` | `header-pill`、`message-renderer`、`aux-tab`（默认）、`artifact-viewer`、`stage-skin` | 挂在哪里；`stage-skin` 是入口页上画管家与匠人的那块舞台（[ADR 0039](../decisions/0039-four-surfaces-and-stage.md)） |
 | `plugins[].mode` | `declarative` 或 `sandbox_iframe`（默认） | `stage-skin` 只能是 `sandbox_iframe` |
 | `plugins[].entry` | `dir` 内相对路径，默认 `index.html` | 入口页面，必须存在 |
 | `plugins[].mimeTypes` | 字符串数组，不能重复 | `artifact-viewer` 按它匹配产物 |
@@ -200,7 +200,7 @@ spec:
 
 限流、熔断、重试、双向 TLS 不在平台里做，交给企业已有的 API 网关。
 
-平台不限制 `baseUrl` 可以指向哪里（包括内网地址）：出网范围靠部署的网络策略约束。设计理由见 [ADR 0008](../decisions/0008-declarative-http-connectors.md)。
+平台不限制 `baseUrl` 可以指向哪里（包括内网地址）：出网范围靠部署的网络策略约束。设计理由见 [ADR 0034](../decisions/0034-unified-plugins.md)。
 
 ## 远端 MCP 连接器
 
@@ -232,7 +232,7 @@ connectors:
 | 不支持 | OAuth 换取令牌；私有 CA 签发的证书；运行中增减工具（工具在组装运行时时定下，不监听 `tools/list_changed`）；server 发起的 elicitation、sampling、roots 请求（回 `-32601`） |
 | 规范版本 | `xuanpu-spec` 2026.10.2.7 起认得 `transport: remote` 与上面的校验规则 |
 
-远端 MCP 连接器与另外两种传输共用同一个闸门：白名单、审批、审计都一样。为什么直连、不经 MCP 网关，见 [ADR 0013](../decisions/0013-connector-sandbox-and-remote-mcp.md)。
+远端 MCP 连接器与另外两种传输共用同一个闸门：白名单、审批、审计都一样。为什么直连、不经 MCP 网关，见 [ADR 0034](../decisions/0034-unified-plugins.md)。
 
 ## 凭据头
 
