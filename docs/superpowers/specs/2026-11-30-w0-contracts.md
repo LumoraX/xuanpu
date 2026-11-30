@@ -196,7 +196,7 @@ class PresenceTracker(Protocol):
     async def last_seen(self, scope: Scope) -> datetime | None: ...
 ```
 
-事件类型登记：每个上下文在自己的 `events.py` 里用 `@event_type("agenda.TodoCreated")` 装饰一个 pydantic 模型；`EventAppender.append` 校验 `payload` 合模型。委托的事件登记在 `server/contexts/steward/commission/events.py`，类型前缀仍是 `steward.`。W0b 只提供装饰器与校验，不定义任何业务事件。
+事件类型登记：每个上下文在自己的 `events.py` 里用 `@event_type("agenda.TodoCreated")` 装饰一个 pydantic 模型；`EventAppender.append` 校验 `payload` 合模型。载荷模型必须声明 `model_config = ConfigDict(extra="forbid")`，否则登记时报错；载荷按 `model_dump(mode="json", by_alias=True)` 存，读回时要能 `model_validate`（不要用与校验别名不同的序列化别名）。类型名形如 `<上下文>.<大写开头的事件名>`。委托的事件登记在 `server/contexts/steward/commission/events.py`，类型前缀仍是 `steward.`。W0b 只提供装饰器与校验，不定义任何业务事件。
 
 W0b 提供内存版 `EventSubscriber`、`EventHandlerRegistry`、`PresenceTracker`（进程内、测试用）；持久的分发器、SSE 接口、在线状态的真实现归 L3。
 
