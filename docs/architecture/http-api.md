@@ -160,7 +160,7 @@ X-Xuanpu-Act-As: usr_5f0c1b2e7d9a4c3b8e6f1a20
 | `POST /v1/admin/tenants/{id}/keys` | 平台管理员 | 给租户签发 API key |
 | `POST /v1/keys` · `GET /v1/keys` · `DELETE /v1/keys/{id}` | 租户管理员 | 本租户的 API key |
 | `PUT /v1/secrets/{name}` · `GET /v1/secrets` · `GET /v1/secrets/declared` · `DELETE /v1/secrets/{name}` | 租户管理员 | 密钥管理与已发布包声明密钥目录。取值写入后不可再读出 |
-| `GET /v1/marketplace/items` | 租户成员 | 浏览能力市场（匠人市场 + 通用技能市场），附带安装状态与待配密钥 |
+| `GET /v1/marketplace/items` | 租户成员（`v1.baseline.marketplace_enabled` 关着时整组 404，默认关） | 浏览能力市场（匠人市场 + 通用技能市场），附带安装状态与待配密钥 |
 | `POST /v1/marketplace/install` | 租户管理员 | 一键安装市场中的匠人或技能库（自动拓扑安装依赖的技能库） |
 | `POST /v1/packages?activate=` | 租户管理员 | 发布业务包，请求体是 zip 归档 |
 | `GET /v1/packages?name=` | 租户成员 | 列出已发布版本 |
@@ -1190,7 +1190,8 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | GET /v1/assistant/actions/{request_id} | 无 | 查询某轮自主办理动作的已撤回清单（`undone`） |
 | POST /v1/assistant/actions/{request_id}/{action_id}/undo | 无 | 一键幂等撤回本轮管家自主办理的某项个人操作（支持待办/日程/提醒/文件局部编辑/回收恢复），仅本人可用 |
 | GET /v1/plugins | 无 | 列出后端微内核已挂载插件清单及实时健康探活状态（ADR 0027） |
-| POST /v1/plugins/{plugin_id}/unmount | 无 | 租户或平台管理员运行时干净卸载（Clean Unmounting）指定非内核后端插件 |
+| POST /v1/plugins/{plugin_id}/unmount | 无 | **平台管理员**运行时干净卸载（Clean Unmounting）指定后端插件。插件宿主是进程级的，卸载对所有租户生效，所以租户管理员调用 403；留痕记在作用域 `_platform` 下（`plugin_unmounted`，含插件与前后状态） |
+| POST /v1/plugins/{plugin_id}/mount | 无 | **平台管理员**把 `unmounted` 的插件重新挂上，不用重启；已挂载的原样返回，其他状态 409（挂载失败的插件先 `unmount` 再 `mount` 即可重试）；留痕 `plugin_mounted`，挂回失败时先记 `plugin_mount_failed`（前后状态与原因）再报错 |
 | GET /v1/plugins/ui | 无 | 返回本租户生效的 L2 内置前端插件与 L1 匠人同包 `ui/` 插件清单及权限声明；槽位含 `stage-skin`（舞台皮肤，[ADR 0039](../decisions/0039-four-surfaces-and-stage.md)） |
 | GET /v1/plugins/ui/{package}/{version}/{asset_path:path} | 无 | 以严格沙盒 CSP（禁用网络与越权）托管不可变 L1 前端插件静态资源 |
 | POST /v1/plugins/bridge/rpc | plugin_id、method、params | Web 主壳代理沙盒 iframe 发起的白名单 RPC 网关（服务端权威校验 `bridgePermissions`） |
@@ -1206,7 +1207,7 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 
 ### 管家造匠（Artisan Forge）与三层不可变发布节点（ADR 0025）
 
-仅租户管理员可用；`xuanpu.yaml` 修改严格走强类型 L-Control 代码 Tool，L-Content 受控 `apply_patch` 与 Hook 硬拒裸改清单。
+**第一版默认关**：`v1.baseline.forge_enabled` 为假（默认）时下表全部 404，管家的 `forge_artisan` 回「造匠没有开放」。打开时只给租户管理员；`xuanpu.yaml` 修改严格走强类型 L-Control 代码 Tool，L-Content 受控 `apply_patch` 与 Hook 硬拒裸改清单。草稿代码绝不在主机上执行：L2 要在沙盒里跑，尚未接入，所以 L2 一律不通过（没有测试的草稿同样不通过）；L3 只检查评测声明，不是行为评测；发布一律 403「造匠发布要经进化流水线」（第 4 波按评测发布）。
 
 | 方法与路径 | 请求 | 返回 |
 | --- | --- | --- |
@@ -1215,16 +1216,16 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | POST /v1/forge/drafts/{draft_id}/control | `op`（`add_entry`/`remove_entry`/`set_policy`/`set_connector_tools`/`upsert_eval`/`bump_version`）及强类型参数 | 经确定性代码 Tool 原子更新草稿 `xuanpu.yaml` 并校验不变量 |
 | POST /v1/forge/drafts/{draft_id}/content | `path`、`edits` / `content` | 经 `taifeng.make_apply_patch_tool` + `PreToolUseHook`/`PostToolUseHook` 安全编辑 `skills/` 或 `tests/` 并返回 Unified Diff 与静态告警 |
 | GET /v1/forge/drafts/{draft_id}/diff | 无 | 查看草稿相对基线的 Unified Diff 与清单权限变更摘要 |
-| POST /v1/forge/drafts/{draft_id}/gates | 无 | 依次执行 L1 静态校验、L2 沙盒单测与 L3 评测检查，返回门禁报告 |
-| POST /v1/forge/drafts/{draft_id}/review | `approved`、`notes` | 管家审核登记（要求 L1/L2/L3 全绿方可批准） |
-| POST /v1/forge/drafts/{draft_id}/publish | `activate` | 冻结不可变包并发布至租户注册表，同时追加一条不可变 L1 发布节点 |
+| POST /v1/forge/drafts/{draft_id}/gates | 无 | 依次执行 L1 静态校验、L2、L3 评测声明检查，前一级不过就停，没跑的级别返回 `null` |
+| POST /v1/forge/drafts/{draft_id}/review | `approved`、`notes` | 审核登记（要求 L1/L2/L3 全绿方可批准；作者本人不能批准自己的草稿，403） |
+| POST /v1/forge/drafts/{draft_id}/publish | 无 | 一律 403「造匠发布要经进化流水线」 |
 | GET /v1/releases/{layer}/{target_name} | 无 | 查询指定层级（`artisan`/`forge`/`kernel`）与目标的追加式发布节点历史 |
-| POST /v1/releases/artisan/{package_name}/rollback | `target_generation`、`reason` | 回退前执行活性核验并追加新发布节点指回已验证的历史代次 |
+| POST /v1/releases/artisan/{package_name}/rollback | `to_release_id`、`mode` | 先查管理员与目标节点（不存在 404，已吊销 409）、再做活性核验，然后追加新发布节点指回历史代次并激活；激活失败时把新节点置为吊销、原生效节点恢复生效 |
 | POST /v1/releases/{layer}/{target_name}/disable | `mode`（`retire`/`revoke`）、`reason` | 优雅排空或紧急熔断目标发布节点并触发 Clean Unmounting 钩子 |
 
 ### 本地完整 Transcript 与跨节点透明诊断（ADR 0026）
 
-仅本人或租户管理员可读（绝不跨租户越权）；按「本节点直读 → 跨节点签名热读 → 对象存储冷归档」三态透明读取。
+**只给本人看**：管理员也只读得到自己的；不代表员工的调用（API key、根凭据，`user_id` 为空）一律 403。按「本节点直读 → 跨节点签名热读 → 对象存储冷归档」三态透明读取。
 
 | 方法与路径 | 查询 | 返回 |
 | --- | --- | --- |

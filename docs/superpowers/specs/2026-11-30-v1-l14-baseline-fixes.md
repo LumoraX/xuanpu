@@ -193,3 +193,7 @@ class BaselineConfig(BaseModel):
 
 1. **人物的开关（转 L7）**：规划总览第 8 条说人物没有开关；路由文件 `server/api/people.py` 归 L7。请 L7 在自己的配置段加 `people_enabled`（默认关，第一版的人物走 L7 的记忆），在路由工厂里按它决定挂不挂路由。
 2. **「名单为空即全开」的语义（转 L9、L4）**：`server/contexts/workshop/work_tasks/config.py`、`activity.py`（L9）与 `server/contexts/agenda/task_triggers/models.py`（L4）里的 `allows` 改为严格名单（`enabled and tenant in tenant_ids`）。本线先在 `platform.py` 启动时拦住空名单（第 5.7 节），两线改完后删掉这道检查。
+
+### 契约变更请求（第 1 波）
+
+3. **`v1.baseline` 接到生产装配（转协调者，W0b 文件）**：本线的开关经 `Platform(..., baseline=...)` 注入；`server/bootstrap.py::open_platform` 归 W0b，本线不改。请在 `Platform(...)` 的参数里加一行 `baseline=config.v1.baseline`（纯加法）。不加时生产按 `BaselineSection()` 的默认值运行——即第一版的安全状态（造匠、市场、浏览器、IM 外推都关着），但配置文件里写的 `v1.baseline` 不生效。

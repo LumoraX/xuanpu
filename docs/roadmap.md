@@ -12,15 +12,8 @@
 
 | # | 问题 | 证据 | 违背 |
 | --- | --- | --- | --- |
-| 1 | **任何用户都能让主机运行任意 Python**：造匠草稿的创建、修改与跑门禁都不要求管理员；L2 门禁用平台自己的解释器、身份与环境变量运行草稿里的 `tests/test_*.py`，不断网、不进沙盒；草稿没有测试时「默认通过」 | `server/api/forge.py`；`server/contexts/evolution/forge/service.py::run_l2_unit_tests`；`server/contexts/evolution/forge/content_tools.py` | [0034](decisions/0034-unified-plugins.md) 第 2 条、[0038](decisions/0038-self-evolution.md) 第 4 条 |
-| 2 | **造匠 L3 不是行为评测，发布绕过治理**：只检查是否声明评测、skill 能否装载；审核通过后直接发布并生效 | `server/contexts/evolution/forge/service.py`（`run_l3_eval_check`、`publish_draft`） | [0038](decisions/0038-self-evolution.md) 第 2、4 条 |
-| 3 | **发布节点接口授权不全**：任何用户都能吊销本租户三层的生效节点；匠人回退先写账本、后查管理员，非管理员调用会留下不一致 | `server/api/forge.py`（`disable_release`）；`server/contexts/evolution/forge/service.py::rollback_artisan` | 越权；状态不一致 |
-| 4 | **插件卸载影响所有租户**：卸的是进程级插件，只要求租户管理员；没有重新挂载接口，只能重启 | `server/api/plugins.py`；`server/kernel/plugins/host.py`；`server/platform.py` | [0030](decisions/0030-owner-compartments-and-accounts.md) 第 1 条 |
-| 5 | **管理员能读任一成员的完整执行现场**（模型交互、工具入参与输出），入口有三个：trace 的 Transcript 列表与切片、`GET /v1/diagnostics/failed-transcripts`、管家工具 `diagnose_trace` | `server/api/transcripts.py`；`server/contexts/steward/butler/ops_tools.py` | [0030](decisions/0030-owner-compartments-and-accounts.md) 第 3 条 |
 | 6 | **留痕存外部内容原文**，只截到 8000 字符；企业微信只读已在一家试点灰度，是实际的隐私风险 | `server/kernel/audit.py`（`_MAX_STRING`） | [0035](decisions/0035-gates-labels-and-records.md) 第 5 条 |
-| 7 | **内核进化没有人工审批**：L0 门禁一过就切流 | `warden/worktree_evolve.py`、`supervisor.py` | [0038](decisions/0038-self-evolution.md) 第 1、3 条 |
-| 8 | **多项能力不能逐个开放**：平台无条件挂载 7 个插件（含在进程内 import playwright 的浏览器插件、IM 外推）；人物、造匠、能力市场没有开关；持久执行等三个开关在名单为空时对全部租户开放 | `server/platform.py`；`server/kernel/config.py`；`server/contexts/workshop/work_tasks/config.py`（`allows`） | [0034](decisions/0034-unified-plugins.md) 第 2、4 条 |
-| 9 | **IM 拍板卡不接真正的确认**：一键批准只改插件内状态；回调签名密钥存在数据目录文件里，不进 `SecretVault`；默认发送器是空转 | `server/kernel/plugins/builtin/channel_plugins.py` | [0035](decisions/0035-gates-labels-and-records.md) 第 4、6 条 |
+| 8 | **还有两处不能逐个开放**（其余已由 L14 修掉）：人物的旧接口没有开关（L7 加 `people_enabled`）；持久执行等三个开关的 `allows` 仍把空名单当作全部租户——L14 已在启动时拒绝「开着而名单为空」，L9、L4 改成严格名单后删掉这道检查 | `server/api/people.py`；`server/contexts/workshop/work_tasks/config.py`、`activity.py`；`server/contexts/agenda/task_triggers/models.py`（`allows`） | [0034](decisions/0034-unified-plugins.md) 第 4 条 |
 | 10 | **发不了版**：工程扁平化后 `docker/deploy.sh`、财务镜像与验收工具仍指向已删除的 `packages/`；财务测试默认不选后，`scripts/acceptance/finance_runner.py` 调 pytest 时还要加 `-m finance`，否则一项都选不中 | `docker/deploy.sh`；`docker/finance/`；`scripts/acceptance/finance_*.py` | 完成定义 |
 | 13 | **生产迁移要先对账**：生产曾单独执行旧号 `0026_desktop_handoff`，主线改为 `0027_desktop_handoff`、`0026_local_credential` | [部署与运维](guides/operations.md) | 发版前置 |
 
