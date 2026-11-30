@@ -4,8 +4,9 @@
 设置链接 → ``POST /v2/auth/signup`` → ``POST /v2/commands/<待办命令>`` → ``POST /v2/conversation/messages``。
 每步计时，写 JSON 报告；总时长超过预算（缺省 600 秒）退出码为 1。
 
-``--model-base-url`` 只是记录：模型端点由操作者在界面里配置，脚本不把它传给服务，只写进报告，
-说明这次验收对话指向哪个兼容端点。真实整条链路要一台干净机器，本脚本的单测只覆盖计时与规则。
+``--model-base-url`` 经 ``PUT /v2/models/key``（W0b 第 9 节）交给服务，请求体 ``{base_url, api_key}``
+的真实形态属于 L10，联调时要核对。没给 ``--model-base-url`` 就跳过这一步，对话步骤明确报错。
+真实整条链路要一台干净机器，本脚本的单测只覆盖计时、规则与请求顺序。
 """
 from __future__ import annotations
 
@@ -82,7 +83,8 @@ def _start_install(command: str) -> tuple[subprocess.Popen[str], queue.Queue[str
 
     def pump() -> None:
         """把子进程输出搬进队列。"""
-        assert proc.stdout is not None
+        if proc.stdout is None:
+            raise RuntimeError("子进程没有 stdout 管道")
         for line in proc.stdout:
             print(line, end="")
             lines.put(line)
@@ -91,11 +93,11 @@ def _start_install(command: str) -> tuple[subprocess.Popen[str], queue.Queue[str
     return proc, lines
 
 
-def _wait_healthy(base: str, proc: subprocess.Popen[str], timeout: float) -> None:
+def _wait_healthy(base: str, proc: subprocess.Popen[str] | None, timeout: float) -> None:
     """轮询 ``/healthz``；安装进程提前退出或超时都报错。"""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if proc.poll() not in (None, 0):
+        if proc is not None and proc.poll() not in (None, 0):
             raise RuntimeError(f"安装命令提前退出，退出码 {proc.returncode}")
         try:
             if httpx.get(f"{base}/healthz", timeout=2.0).status_code == 200:
@@ -124,37 +126,60 @@ def _build_parser() -> argparse.ArgumentParser:
     """命令行参数。"""
     parser = argparse.ArgumentParser(description="自托管验收：一条命令到第一轮对话，计时并写报告")
     parser.add_argument("--install-command", default=DEFAULT_INSTALL, help="安装并起服务的命令")
-    parser.add_argument("--base-url", default="http://127.0.0.1:8000", help="服务地址")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8420", help="服务地址")
     parser.add_argument("--email", default="owner@example.com")
     parser.add_argument("--password", default="acceptance-pass-123")
     parser.add_argument("--todo-command", default="agenda.create_todo",
                         help="创建待办的领域命令名（以日程上下文为准）")
-    parser.add_argument("--model-base-url", default="", help="验收用的兼容模型端点；只记入报告")
+    parser.add_argument("--model-base-url", default="", help="验收用的兼容模型端点")
+    parser.add_argument("--model-api-key", default="fake", help="模型密钥（假端点随意）")
+    parser.add_argument("--keep-running", action="store_true", help="结束后不终止安装出的服务")
     parser.add_argument("--budget", type=float, default=BUDGET_SECONDS, help="总时长预算（秒）")
     parser.add_argument("--report", type=Path, default=Path("selfhost-up-report.json"))
     return parser
 
 
-def _drive(args: argparse.Namespace, timer: StepTimer) -> None:
-    """按顺序走完各步骤。"""
-    with timer.step("安装并起服务"):
-        proc, lines = _start_install(args.install_command)
+def _drive(args: argparse.Namespace, timer: StepTimer, client: httpx.Client | None = None,
+           proc_lines: tuple[subprocess.Popen[str] | None, queue.Queue[str]] | None = None) -> None:
+    """按顺序走完各步骤；``client`` 与 ``proc_lines`` 可注入，测试用假传输与假输出。"""
+    started = time.monotonic()
     base = args.base_url.rstrip("/")
-    with timer.step("等待就绪"):
-        _wait_healthy(base, proc, args.budget)
+    with timer.step("安装并等服务就绪"):
+        proc, lines = proc_lines if proc_lines is not None else _start_install(args.install_command)
+        # 剩余预算给就绪等待，不超过总预算
+        _wait_healthy(base, proc, max(1.0, args.budget - (time.monotonic() - started)))
     with timer.step("取设置链接"):
         token = _wait_token(lines, 30.0)
-    with httpx.Client(base_url=base, timeout=30.0) as client:
+    owned = client is None
+    http = client or httpx.Client(base_url=base, timeout=30.0)
+    try:
         with timer.step("首位主人注册"):
-            client.post("/v2/auth/signup", json={"email": args.email, "password": args.password,
-                                                 "setup_token": token}).raise_for_status()
+            http.post("/v2/auth/signup", json={"email": args.email, "password": args.password,
+                                               "setup_token": token}).raise_for_status()
         with timer.step("创建一条待办"):
-            client.post(f"/v2/commands/{args.todo_command}",
-                        json={"title": "验收：第一条待办"}).raise_for_status()
+            http.post(f"/v2/commands/{args.todo_command}",
+                      json={"title": "验收：第一条待办"}).raise_for_status()
+        if args.model_base_url:
+            with timer.step("填模型密钥"):
+                http.put("/v2/models/key", json={"base_url": args.model_base_url,
+                                                 "api_key": args.model_api_key}).raise_for_status()
         with timer.step("第一轮对话"):
-            client.post("/v2/conversation/messages",
-                        data={"request_id": str(uuid.uuid4()), "text": "你好，介绍一下你自己"},
-                        files={"_": (None, "")}).raise_for_status()
+            if not args.model_base_url:
+                raise RuntimeError("没有给 --model-base-url，无法验收对话")
+            http.post("/v2/conversation/messages",
+                      data={"request_id": str(uuid.uuid4()), "text": "你好，介绍一下你自己"},
+                      files={"_": (None, "")}).raise_for_status()
+    finally:
+        if owned:
+            http.close()
+
+
+def _drive_spawning(args: argparse.Namespace, timer: StepTimer,
+                    spawned: list[subprocess.Popen[str]]) -> None:
+    """起安装进程并登记，保证无论成败收尾时能终止它。"""
+    proc, lines = _start_install(args.install_command)
+    spawned.append(proc)
+    _drive(args, timer, proc_lines=(proc, lines))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -162,11 +187,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     timer = StepTimer()
     error: str | None = None
+    spawned: list[subprocess.Popen[str]] = []
     try:
-        _drive(args, timer)
+        _drive_spawning(args, timer, spawned)
     except (RuntimeError, TimeoutError, httpx.HTTPError) as exc:
         error = f"{type(exc).__name__}: {exc}"
         print(f"验收失败：{error}", file=sys.stderr)
+    finally:
+        if not args.keep_running:
+            for proc in spawned:
+                proc.terminate()
     code = finish(timer.report(), report_path=args.report, budget=args.budget,
                   extra={"model_base_url": args.model_base_url, "error": error})
     return 1 if error else code

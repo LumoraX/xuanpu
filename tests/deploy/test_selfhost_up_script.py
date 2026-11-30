@@ -2,14 +2,20 @@
 from __future__ import annotations
 
 import json
+import queue
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+import httpx
 import pytest
 
 from scripts.acceptance import selfhost_up
 from scripts.acceptance.selfhost_up import StepTimer
+
+if TYPE_CHECKING:
+    import argparse
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -59,3 +65,50 @@ def test_budget_rule(tmp_path: Path) -> None:
     data = json.loads(out.read_text())
     assert data['total_seconds'] == 601.0 and data['within_budget'] is False
     assert selfhost_up.finish({'装': 600.0}, report_path=out, budget=600.0) == 0
+
+
+def _args(extra: list[str]) -> argparse.Namespace:
+    """解析验收脚本参数。"""
+    return selfhost_up._build_parser().parse_args(extra)
+
+
+def test_default_port_matches_xuanpu_up() -> None:
+    """--base-url 缺省端口与 `xuanpu up` 的缺省端口一致。"""
+    from cli.commands.up import DEFAULT_PORT
+
+    assert _args([]).base_url == f'http://127.0.0.1:{DEFAULT_PORT}'
+
+
+def _mock_client(seen: list[tuple[str, str]]) -> httpx.Client:
+    """记录请求方法与路径的假传输。"""
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        return httpx.Response(200, json={})
+
+    return httpx.Client(base_url='http://x', transport=httpx.MockTransport(handler))
+
+
+def _lines() -> queue.Queue[str]:
+    """带设置链接的假输出。"""
+    lines: queue.Queue[str] = queue.Queue()
+    lines.put('首位主人的设置链接：http://x/setup?token=t1\n')
+    return lines
+
+
+def test_drive_sends_requests_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """注册 → 待办 → 填模型密钥 → 对话，路径与顺序正确。"""
+    monkeypatch.setattr(selfhost_up, '_wait_healthy', lambda *a, **k: None)
+    seen: list[tuple[str, str]] = []
+    args = _args(['--model-base-url', 'http://fake-model/v1'])
+    selfhost_up._drive(args, StepTimer(), _mock_client(seen), (None, _lines()))
+    assert seen == [('POST', '/v2/auth/signup'), ('POST', '/v2/commands/agenda.create_todo'),
+                    ('PUT', '/v2/models/key'), ('POST', '/v2/conversation/messages')]
+
+
+def test_drive_without_model_url_fails_clearly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """没给 --model-base-url：跳过填密钥，对话步骤明确报错。"""
+    monkeypatch.setattr(selfhost_up, '_wait_healthy', lambda *a, **k: None)
+    seen: list[tuple[str, str]] = []
+    with pytest.raises(RuntimeError, match='没有给 --model-base-url'):
+        selfhost_up._drive(_args([]), StepTimer(), _mock_client(seen), (None, _lines()))
+    assert ('PUT', '/v2/models/key') not in seen

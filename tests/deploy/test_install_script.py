@@ -85,3 +85,22 @@ def test_uv_failure_stops_before_up(tmp_path: Path) -> None:
     result = _run(env)
     assert result.returncode != 0
     assert 'xuanpu up' not in log.read_text()
+
+
+def test_wheels_download_failure_stops(tmp_path: Path) -> None:
+    """下载 wheels.txt 失败：非零退出，不执行 xuanpu up。"""
+    env, log = _setup(tmp_path, with_uv=True)
+    # 用会对 wheels.txt 失败的 curl 覆盖假 curl
+    _fake(tmp_path / 'bin/curl', 'echo "curl $*" >> "$CALLS"\nexit 22\n')
+    assert _run(env).returncode != 0
+    assert 'xuanpu up' not in log.read_text()
+
+
+def test_missing_wheel_in_list_stops(tmp_path: Path) -> None:
+    """清单缺一个轮子：非零退出，不装也不起。"""
+    env, log = _setup(tmp_path, with_uv=True)
+    curl = (tmp_path / 'bin/curl').read_text().replace('taifeng_stores-0.2.0-py3-none-any.whl\\n', '')
+    (tmp_path / 'bin/curl').write_text(curl)
+    result = _run(env)
+    assert result.returncode != 0 and 'taifeng_stores' in result.stderr
+    assert 'xuanpu up' not in log.read_text()
