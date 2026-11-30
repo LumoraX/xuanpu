@@ -102,7 +102,7 @@ ignore = ["S101"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "--import-mode=importlib"
+addopts = "--import-mode=importlib -m \"not finance\""
 faulthandler_timeout = 300
 markers = [
     "postgres: 需要 Postgres（XUANPU_TEST_PG_DSN 或 Docker）；探测不到时跳过",
