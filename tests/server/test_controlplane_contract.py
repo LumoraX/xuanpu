@@ -597,3 +597,47 @@ def test_audit_query_limit_bounds(limit: int) -> None:
     """单页条数有上下限。"""
     with pytest.raises(ValueError, match="limit"):
         AuditQuery(limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# erase_tenant：注销时删影子租户（W0b 规范第 7.5 节）
+# ---------------------------------------------------------------------------
+
+
+async def _populate_tenant(store: ControlPlaneStore, tenant: str, key_id: str) -> None:
+    """经控制面接口给一个租户写满各类数据：租户、凭据、业务包、密钥、会话、用量、审计。"""
+    await _tenants(store, tenant)
+    await store.create_api_key(ApiKeyRecord(key_id=key_id, tenant_id=tenant, name="k",
+                                            role="admin", secret_hash="h", created_at=1.0))
+    await store.add_package_version(_package(tenant, "support", "1.0.0"))
+    await store.set_active_version(tenant, "support", "1.0.0", at=2.0)
+    await store.put_secret(SecretRecord(tenant, "api-key", b"v", 1.0, "key:a"))
+    await store.create_session(_session(tenant, "s1"))
+    await store.add_usage(tenant, "2026-12-01", input_tokens=1, output_tokens=2,
+                          total_tokens=3, turns=1)
+    await store.append_audit([_engine_event(tenant, 0), _engine_event(tenant, 1)])
+
+
+async def _tenant_view(store: ControlPlaneStore, tenant: str, key_id: str) -> list[object]:
+    """经控制面接口读回一个租户的数据（删干净时每项都为空）。"""
+    usage = await store.list_usage(tenant, since="2026-01-01", until="2026-12-31")
+    return [await store.get_tenant(tenant), await store.get_api_key(key_id),
+            await store.list_api_keys(tenant), await store.list_package_versions(tenant),
+            await store.get_active_version(tenant, "support"),
+            await store.list_secret_names(tenant), await store.list_sessions(tenant), usage,
+            await store.query_audit(tenant, AuditQuery())]
+
+
+async def test_erase_tenant_removes_all_rows(store: ControlPlaneStore) -> None:
+    """删一个租户：它的数据全没了，别的租户原样；租户 id 之后可以重新开通；删不存在的不报错。"""
+    await _populate_tenant(store, "gone", "aaaaaaaaaaaa")
+    await _populate_tenant(store, "keep", "bbbbbbbbbbbb")
+    before_keep = await _tenant_view(store, "keep", "bbbbbbbbbbbb")
+    await store.erase_tenant("gone")
+    gone = await _tenant_view(store, "gone", "aaaaaaaaaaaa")
+    assert gone == [None, None, [], [], None, [], [], [], []]
+    assert await _tenant_view(store, "keep", "bbbbbbbbbbbb") == before_keep
+    assert [t.tenant_id for t in await store.list_tenants()] == ["keep"]
+    await store.erase_tenant("ghost")
+    await _populate_tenant(store, "gone", "aaaaaaaaaaaa")
+    assert (await store.get_tenant("gone")) is not None

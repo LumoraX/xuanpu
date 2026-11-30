@@ -174,6 +174,13 @@ class ControlPlaneStore(Protocol):
         """整体替换租户记录；不存在抛 ``NotFoundError``。"""
         ...
 
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在控制面全部表里的行（含全部子存储）；租户不存在时什么都不做。
+
+        注销时删影子租户用（规范第 7.5 节）。只删行；对象存储里的业务包归档等文件不在这里删。
+        """
+        ...
+
     async def create_api_key(self, record: ApiKeyRecord) -> None:
         """登记一把 API key。"""
         ...

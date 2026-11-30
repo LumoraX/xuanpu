@@ -10,6 +10,7 @@ from server.contexts.agenda.reminders.memory import InMemoryReminderStore
 from server.contexts.agenda.workspace.memory import InMemoryWorkspaceStore
 from server.kernel.errors import ConflictError, NotFoundError, SessionBusyError
 from server.kernel.gate.receipt_store import MemoryReceiptStore
+from server.kernel.storage.controlplane.memory_erase import scrub_tenant
 from server.kernel.storage.controlplane.models import (
     AuditQuery,
     AuditRecord,
@@ -23,6 +24,15 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from server.kernel.owner.tenancy import ApiKeyRecord, Tenant
+
+SUB_STORES = (
+    "coordination_store", "connection_store", "workspace_store", "reminder_store",
+    "operation_receipts", "trace_store", "memory_store", "context_store", "knowledge_store",
+    "people_store", "google_contacts_store", "binding_store", "dispatch_store", "wake_store",
+    "group_store", "group_message_store", "task_board_store", "transcript_store",
+    "trace_artifact_store", "release_store", "plugin_collection_store",
+)
+"""控制面协议里的 21 个子存储（``erase_tenant`` 逐个清理）。"""
 
 
 class InMemoryControlPlane:
@@ -133,6 +143,12 @@ class InMemoryControlPlane:
             if tenant.tenant_id not in self._tenants:
                 raise NotFoundError(f"租户 {tenant.tenant_id!r} 不存在")
             self._tenants[tenant.tenant_id] = tenant
+
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储与全部子存储里的条目；租户不存在时什么都不做。"""
+        stores: list[object] = [self, *(getattr(self, name) for name in SUB_STORES)]
+        async with self._lock:
+            scrub_tenant(stores, tenant_id)
 
     async def create_api_key(self, record: ApiKeyRecord) -> None:
         """登记一把 API key。"""
