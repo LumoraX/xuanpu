@@ -6,6 +6,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import pytest
+
 from server.contexts.steward.butler.groups.runner import GroupRunner
 
 from ..conftest import enable
@@ -38,6 +40,7 @@ async def _summarized(butler: dict[str, Any], group_id: str) -> bool:
     return bool((await group(butler, group_id)).summarized)
 
 
+@pytest.mark.sandbox
 async def test_low_divergence_synthesis_keeps_originals(butler: dict[str, Any], step: Any) -> None:
     """低分歧：管家综合并注明依据；每位成员原结论都在；成员互相看不到对方。"""
     world = butler["world"]
@@ -61,6 +64,7 @@ async def test_low_divergence_synthesis_keeps_originals(butler: dict[str, Any], 
     assert await world.platform.store.wake_store.list_pending(ALICE) == ()
 
 
+@pytest.mark.sandbox
 async def test_high_divergence_goes_to_employee_then_ruling(
     butler: dict[str, Any], step: Any,
 ) -> None:
@@ -98,6 +102,7 @@ async def test_high_divergence_goes_to_employee_then_ruling(
     assert len(rulings) == 1
 
 
+@pytest.mark.sandbox
 async def test_money_forces_employee_ruling(butler: dict[str, Any], step: Any) -> None:
     """模型评低，但结论涉及金额：仍交员工裁决。"""
     world = butler["world"]
@@ -117,6 +122,7 @@ async def test_money_forces_employee_ruling(butler: dict[str, Any], step: Any) -
     assert (verdict.level, verdict.reasons, verdict.rated_level) == ("high", ("amount",), "low")
 
 
+@pytest.mark.sandbox
 async def test_cancel_while_waiting_closes_ruling(butler: dict[str, Any], step: Any) -> None:
     """等裁决时取消编组：裁决项关闭，编组记为取消，之后不能再裁决。"""
     world = butler["world"]
@@ -141,6 +147,7 @@ async def test_cancel_while_waiting_closes_ruling(butler: dict[str, Any], step: 
     assert response.status_code == 409
 
 
+@pytest.mark.sandbox
 async def test_crash_after_verdict_before_ruling_item(
     butler: dict[str, Any], step: Any, monkeypatch: Any,
 ) -> None:

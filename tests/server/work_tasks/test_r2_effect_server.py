@@ -24,6 +24,7 @@ async def start_counter(database):
     return process,'http://127.0.0.1:'+str(port)
 
 
+@pytest.mark.local_port
 async def test_drop_reply_then_sigkill_counter_keeps_one_write(tmp_path):
     """不是MockTransport：实际TCP写入后断线，杀进程重建仍只有一次应用。"""
     database=tmp_path/'effects.sqlite'

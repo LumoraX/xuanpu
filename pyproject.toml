@@ -111,7 +111,17 @@ ignore = ["S101"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "--import-mode=importlib"
+addopts = "--import-mode=importlib -m \"not finance\""
+faulthandler_timeout = 300
+markers = [
+    "postgres: 需要 Postgres（XUANPU_TEST_PG_DSN 或 Docker）；探测不到时跳过",
+    "docker: 需要可用的 Docker 守护进程；探测不到时跳过",
+    "local_port: 需要能监听本机回环端口（moto server 等）；沙盒里会跳过",
+    "network: 需要访问外网；探测不到时跳过",
+    "sandbox: 需要能用的本机进程沙盒（macOS sandbox-exec / Linux bwrap）；沙盒套沙盒的环境里会跳过",
+    "external_repo: 依赖仓外目录（如 ../lumorax-catalog）；目录不存在时跳过",
+    "finance: 财务测试，默认不跑，CI 里单独跑",
+]
 
 [tool.mypy]
 python_version = "3.12"

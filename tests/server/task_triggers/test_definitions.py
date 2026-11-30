@@ -8,6 +8,7 @@ from server.kernel.errors import ConflictError
 from .conftest import request_for
 
 
+@pytest.mark.docker
 async def test_confirmed_definition_is_atomic_and_replay_has_one_grant(trigger_world):
     """不创建伪占位任务，独立授权与定义一起提交。"""
     w = trigger_world
@@ -28,6 +29,7 @@ async def test_confirmed_definition_is_atomic_and_replay_has_one_grant(trigger_w
 
 
 
+@pytest.mark.docker
 async def test_unconfirmed_and_stale_edit_cannot_change_authority(trigger_world):
     """未确认不能启用，修改必须匹配本人当前版本。"""
     w = trigger_world

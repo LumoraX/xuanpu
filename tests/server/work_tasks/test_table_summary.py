@@ -10,6 +10,7 @@ SCRIPT = 'table-summary/scripts/summarize.py'
 ARGS = ['["input_1.csv"]', '部门', '金额', '币种']
 
 
+@pytest.mark.docker
 async def test_decimal_totals_and_row_evidence(office_worker):
     """三条真实输入得出12.50、3.00和15.50，保留原始行号。"""
     result = await office_worker(SCRIPT, {'input_1.csv': '部门,金额\nA,10.20\nA,2.30\nB,3.00\n'.encode()},
@@ -25,6 +26,7 @@ async def test_decimal_totals_and_row_evidence(office_worker):
 
 
 @pytest.mark.parametrize('value', ['', 'bad', 'NaN', 'Infinity', '1e10'])
+@pytest.mark.docker
 async def test_invalid_amounts_have_row_location(office_worker, value):
     """无效金额不默认为零、不静默丢弃，并列出错误行。"""
     result = await office_worker(SCRIPT, {'input_1.csv': f'部门,金额\nA,{value}\n'.encode()},
@@ -34,6 +36,7 @@ async def test_invalid_amounts_have_row_location(office_worker, value):
     assert not (result.workspace / 'outputs/manifest.json').exists()
 
 
+@pytest.mark.docker
 async def test_duplicate_rows_and_currencies_are_explicit(office_worker):
     """重复行仍计入，各币种分别合计，没有无币种依据的总金额。"""
     result = await office_worker(SCRIPT, {'input_1.csv':
@@ -45,6 +48,7 @@ async def test_duplicate_rows_and_currencies_are_explicit(office_worker):
                                   {'currency':'USD','amount':'2.00','records':1}]
 
 
+@pytest.mark.docker
 async def test_xlsx_formula_is_rejected(office_worker):
     """真实XLSX公式不能借缓存值冒充重算。"""
     import io
@@ -62,6 +66,7 @@ async def test_xlsx_formula_is_rejected(office_worker):
     assert result.code != 0 and '公式' in result.stderr
 
 
+@pytest.mark.docker
 async def test_inspect_real_xlsx_headers_without_guessing(office_worker):
     """XLSX为二进制也能在真实脚本中读取列名，无须用户重复已经明确的映射。"""
     import importlib.util

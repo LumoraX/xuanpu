@@ -6,6 +6,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import pytest
+
 from server.contexts.steward.butler.groups.runner import GroupRunner
 
 from ..conftest import enable
@@ -43,6 +45,7 @@ async def _start(butler: dict[str, Any], step: Any, request_id: str,
     return group_id, receipt["trace_id"]
 
 
+@pytest.mark.sandbox
 async def test_mention_wakes_only_asked_member_and_limit_closes(
     butler: dict[str, Any], step: Any,
 ) -> None:
@@ -73,6 +76,7 @@ async def test_mention_wakes_only_asked_member_and_limit_closes(
     assert verdict is not None and verdict.level == "low"
 
 
+@pytest.mark.sandbox
 async def test_two_rounds_allowed(butler: dict[str, Any], step: Any) -> None:
     """两轮上限：成员2 的再追问会唤醒成员1，回复后收口比对，没有收口说明。"""
     world = butler["world"]
@@ -90,6 +94,7 @@ async def test_two_rounds_allowed(butler: dict[str, Any], step: Any) -> None:
     assert all(m.author == "member" for m in board) and len(board) == 4
 
 
+@pytest.mark.sandbox
 async def test_crash_after_followup_launch_before_save(
     butler: dict[str, Any], step: Any, monkeypatch: Any,
 ) -> None:

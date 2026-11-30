@@ -28,6 +28,7 @@ async def test_task_session_rejects_unmanaged_send_and_resume(task_api):
             request_id="task:" + task.task_id)
 
 
+@pytest.mark.sandbox
 async def test_public_metadata_cannot_choose_execution_scope(task_api, step, read_turn):
     """业务metadata看起来像任务标识也不会改变真实执行边界。"""
     platform = task_api.world.platform

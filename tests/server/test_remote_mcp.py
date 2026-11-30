@@ -364,6 +364,7 @@ def only_runtime(world: Any) -> TenantRuntime:
 
 
 @pytest.mark.parametrize("sse", [False, True], ids=["json", "sse"])
+@pytest.mark.local_port
 async def test_remote_mcp_tools_go_through_the_gate(
     world: Any, serve: Any, step: Any, read_turn: Any, sse: bool
 ) -> None:
@@ -399,6 +400,7 @@ async def test_remote_mcp_tools_go_through_the_gate(
     assert TOKEN not in world.models.last_prompt()
 
 
+@pytest.mark.local_port
 async def test_missing_secret_blocks_the_runtime(
     world: Any, serve: Any, fake_remote_mcp: FakeRemoteMcp
 ) -> None:
@@ -411,6 +413,7 @@ async def test_missing_secret_blocks_the_runtime(
     assert fake_remote_mcp.state.requests == []
 
 
+@pytest.mark.local_port
 async def test_rotated_secret_takes_effect_on_the_next_request(
     world: Any, serve: Any, step: Any, read_turn: Any, fake_remote_mcp: FakeRemoteMcp
 ) -> None:
@@ -447,6 +450,7 @@ async def test_unreachable_remote_fails_assembly_with_type_only(
     assert world.platform.runtimes._runtimes == {}  # noqa: SLF001
 
 
+@pytest.mark.local_port
 async def test_failed_handshake_is_logged_redacted(
     world: Any, serve: Any, fake_remote_mcp: FakeRemoteMcp, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -464,6 +468,7 @@ async def test_failed_handshake_is_logged_redacted(
     assert TOKEN not in caplog.text
 
 
+@pytest.mark.local_port
 async def test_only_whitelisted_remote_tools_are_exposed(
     world: Any, serve: Any, step: Any, read_turn: Any, fake_remote_mcp: FakeRemoteMcp
 ) -> None:
@@ -481,6 +486,7 @@ async def test_only_whitelisted_remote_tools_are_exposed(
     assert fake_remote_mcp.state.rpc("tools/call") == []
 
 
+@pytest.mark.local_port
 async def test_declared_tool_missing_on_remote_fails_assembly(
     world: Any, serve: Any, fake_remote_mcp: FakeRemoteMcp
 ) -> None:
@@ -492,6 +498,7 @@ async def test_declared_tool_missing_on_remote_fails_assembly(
     assert [item["session"] for item in deletes] == [SESSION]
 
 
+@pytest.mark.local_port
 async def test_remote_write_tool_waits_for_approval(
     world: Any, serve: Any, step: Any, read_turn: Any, fake_remote_mcp: FakeRemoteMcp
 ) -> None:
@@ -522,6 +529,7 @@ async def test_remote_write_tool_waits_for_approval(
     assert "新内容" not in json.dumps(gate[0].data, ensure_ascii=False)
 
 
+@pytest.mark.local_port
 async def test_rejected_remote_write_leaves_a_gate_record(
     world: Any, serve: Any, step: Any, read_turn: Any, fake_remote_mcp: FakeRemoteMcp
 ) -> None:
@@ -558,6 +566,7 @@ async def test_rejected_remote_write_leaves_a_gate_record(
      ("null_code", "[-32000] invalid JSON-RPC error fields"),
      ("not_utf8", "[-32000] response body is not valid JSON")],
 )
+@pytest.mark.local_port
 async def test_malformed_remote_responses_still_pass_the_gate(
     world: Any,
     serve: Any,
@@ -589,6 +598,7 @@ async def test_malformed_remote_responses_still_pass_the_gate(
     assert TOKEN not in caplog.text
 
 
+@pytest.mark.local_port
 async def test_kernel_logs_of_remote_sse_noise_keep_no_plaintext(
     world: Any,
     serve: Any,
@@ -608,6 +618,7 @@ async def test_kernel_logs_of_remote_sse_noise_keep_no_plaintext(
     assert TOKEN not in caplog.text
 
 
+@pytest.mark.local_port
 async def test_unexpected_exception_reaching_the_gate_leaves_a_record(
     world: Any,
     serve: Any,
@@ -645,6 +656,7 @@ async def test_unexpected_exception_reaching_the_gate_leaves_a_record(
     assert TOKEN not in caplog.text
 
 
+@pytest.mark.local_port
 async def test_remote_tool_error_is_redacted(
     world: Any,
     serve: Any,
@@ -670,6 +682,7 @@ async def test_remote_tool_error_is_redacted(
     assert TOKEN not in caplog.text
 
 
+@pytest.mark.local_port
 async def test_successful_result_echoing_the_secret_is_redacted(
     world: Any, serve: Any, step: Any, read_turn: Any, fake_remote_mcp: FakeRemoteMcp
 ) -> None:
@@ -681,6 +694,7 @@ async def test_successful_result_echoing_the_secret_is_redacted(
     assert TOKEN not in world.models.last_prompt()
 
 
+@pytest.mark.local_port
 async def test_slow_remote_tool_times_out(
     world: Any, serve: Any, step: Any, read_turn: Any, fake_remote_mcp: FakeRemoteMcp
 ) -> None:
@@ -708,6 +722,7 @@ async def test_slow_remote_tool_times_out(
         fake_remote_mcp.state.release.set()
 
 
+@pytest.mark.local_port
 async def test_runtime_eviction_closes_the_remote_session(
     world: Any, serve: Any, step: Any, read_turn: Any, fake_remote_mcp: FakeRemoteMcp
 ) -> None:
@@ -726,6 +741,7 @@ async def test_runtime_eviction_closes_the_remote_session(
     ]
 
 
+@pytest.mark.local_port
 async def test_client_is_built_without_plaintext_headers(
     world: Any,
     serve: Any,

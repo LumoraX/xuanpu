@@ -15,6 +15,7 @@ from .test_phase_recovery import TABLE_STEPS
 
 @pytest.mark.parametrize('identity_stores',['postgres'],indirect=True)
 @pytest.mark.parametrize('phase',['accepted','artifacts_staged','artifact_uploaded:2'])
+@pytest.mark.docker
 async def test_crash_matrix_preserves_one_task_four_hashes_and_one_notification(recovery_world,step,phase):
     """只在真实提交后强杀，原始事件和下载摘要跨重建保持可核对。"""
     h=recovery_world
@@ -55,6 +56,7 @@ async def test_crash_matrix_preserves_one_task_four_hashes_and_one_notification(
 
 
 @pytest.mark.parametrize('identity_stores',['postgres'],indirect=True)
+@pytest.mark.docker
 async def test_sigkill_while_actual_office_python_script_runs(recovery_world,step):
     """脚本在真实Linux沙盒写入运行标记后才强杀平台，恢复先退出旧容器。"""
     import asyncio

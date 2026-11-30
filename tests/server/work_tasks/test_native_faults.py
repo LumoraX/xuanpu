@@ -36,6 +36,7 @@ async def waiting_actions(world):
     return service, task, entries
 
 
+@pytest.mark.docker
 async def test_reminder_quota_rolls_back_batch_then_same_decision_can_retry(office_world):
     """提醒已满时前半批待办也回滚；释放一个名额后同一决定只创建一次。"""
     world, platform, who = office_world, office_world.platform, office_world.office_user
@@ -62,6 +63,7 @@ async def test_reminder_quota_rolls_back_batch_then_same_decision_can_retry(offi
 
 
 @pytest.mark.parametrize('mode',['past_due','end_before_start','past_reminder','cancel_all'])
+@pytest.mark.docker
 async def test_native_time_rules_or_explicit_cancel(office_world, mode):
     """过去时间和倒置日程不创建半批；全取消仍保留纪要且无原生记录。"""
     world, platform, who = office_world, office_world.platform, office_world.office_user

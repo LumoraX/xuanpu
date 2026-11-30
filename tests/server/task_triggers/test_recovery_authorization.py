@@ -15,6 +15,7 @@ from .conftest import request_for
 
 
 @pytest.mark.parametrize('policy,expected',[('skip','missed'),('coalesce_latest','accepted')])
+@pytest.mark.docker
 async def test_three_days_offline_reopens_one_occurrence(trigger_world,policy,expected):
     """重建服务和扫描器使用同一已提交库；不追赶三天全部时刻。"""
     w=trigger_world
@@ -39,6 +40,7 @@ async def test_three_days_offline_reopens_one_occurrence(trigger_world,policy,ex
     assert len(await service.occurrences(w.who,first.definition_id))==1
 
 
+@pytest.mark.docker
 async def test_revoked_original_key_cannot_materialize(trigger_world):
     """原代员工key撤销后，扫描器身份不能代替其授权。"""
     w=trigger_world
@@ -57,6 +59,7 @@ async def test_revoked_original_key_cannot_materialize(trigger_world):
     assert not await service.tasks.store.list(w.who)
 
 
+@pytest.mark.docker
 async def test_definition_owner_boundary_and_shared_attempt_limit(trigger_world):
     """他人404；每实例一次重试不能消耗独立grant的剩余执行配额。"""
     w=trigger_world
@@ -83,6 +86,7 @@ async def test_definition_owner_boundary_and_shared_attempt_limit(trigger_world)
     assert grant.attempts_used==1 and grant.max_attempts==3
 
 
+@pytest.mark.docker
 async def test_unsettled_event_backlog_has_no_content(trigger_world):
     """诊断提供积压及最老时间，不泄露事件标识、材料名称或正文。"""
     from .test_event_occurrences import event_definition

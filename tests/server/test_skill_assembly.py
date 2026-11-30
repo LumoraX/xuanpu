@@ -10,6 +10,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import pytest
 import taifeng
 import yaml
 
@@ -23,7 +24,7 @@ from server.kernel.runtime.skill_assembly import (
 from spec import pack_package
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
-CATALOG = Path(__file__).resolve().parents[3] / "lumorax-catalog"
+CATALOG = Path(__file__).resolve().parents[1] / "fixtures" / "catalog"
 COMMON_SKILLS = CATALOG / "skills" / "common-skills"
 WEB_SKILLS = CATALOG / "skills" / "web-skills"
 TRAVEL_PLANNER = CATALOG / "artisans" / "travel-planner"
@@ -149,6 +150,7 @@ async def test_categorized_skill_recall_matches_category_and_tags() -> None:
     assert env_hits[0].description.startswith("[environment]")
 
 
+@pytest.mark.local_port
 async def test_shared_skills_progressive_disclosure_and_multi_artisan_reuse(
     world: Any, step: Any, tmp_path: Path
 ) -> None:
@@ -290,6 +292,7 @@ async def test_butler_message_body_accepts_optional_client_location(world: Any) 
     assert parsed["location"]["accuracy_meters"] == 35.0
 
 
+@pytest.mark.local_port
 async def test_declared_secrets_lists_package_connectors_and_config_state(world: Any) -> None:
     """GET /v1/secrets/declared 返回已配置状态与业务包声明的密钥使用方，供前端下拉选择。"""
     import httpx
@@ -315,6 +318,7 @@ async def test_declared_secrets_lists_package_connectors_and_config_state(world:
         assert amap_after["configured"] is True
 
 
+@pytest.mark.local_port
 async def test_web_research_artisan_runs_search_and_fetch_with_sandbox_network_disabled(
     world: Any, step: Any, tmp_path: Path
 ) -> None:

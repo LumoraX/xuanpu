@@ -159,6 +159,7 @@ async def run_containers(run_label: str) -> list[str]:
 
 
 @pytest.mark.parametrize("world", ["local", "docker"], indirect=True)
+@pytest.mark.sandbox
 async def test_connector_runs_inside_its_sandbox(
     request: pytest.FixtureRequest,
     world: Any,
@@ -204,6 +205,7 @@ async def test_connector_runs_inside_its_sandbox(
     assert runtime.sandbox.workspace.is_relative_to(world.data_dir / "workspaces")
 
 
+@pytest.mark.local_port
 async def test_connector_may_reach_network_while_scripts_follow_manifest(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -233,6 +235,7 @@ async def test_connector_may_reach_network_while_scripts_follow_manifest(
     assert runtime.sandbox.executor.inner.policy.network is False  # type: ignore[attr-defined]
 
 
+@pytest.mark.sandbox
 async def test_connector_cannot_read_other_tenants_or_script_workspace(
     world: Any, step: Any, read_turn: Any, tmp_path: Path
 ) -> None:
@@ -292,6 +295,7 @@ async def test_no_connector_sandbox_without_stdio_connectors(
     assert not (world.data_dir / "connectors").exists()
 
 
+@pytest.mark.sandbox
 async def test_connector_sandbox_closes_with_its_runtime(
     recorded: tuple[Any, RecordingSandboxes], step: Any, read_turn: Any
 ) -> None:
@@ -322,6 +326,7 @@ async def test_connector_sandbox_closes_with_its_runtime(
     assert sandboxes.alive_at_close == [False]
 
 
+@pytest.mark.sandbox
 async def test_failed_assembly_closes_the_connector_sandbox(
     recorded: tuple[Any, RecordingSandboxes],
     caplog: pytest.LogCaptureFixture,
@@ -353,6 +358,7 @@ async def test_failed_assembly_closes_the_connector_sandbox(
     assert world.platform.runtimes._runtimes == {}  # noqa: SLF001
 
 
+@pytest.mark.sandbox
 async def test_secret_only_reaches_the_connector_process(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -502,6 +508,7 @@ def group_alive(pgid: int) -> bool:
     return True
 
 
+@pytest.mark.sandbox
 async def test_startup_timeout_does_not_leak_the_connector_process(
     tmp_path: Path, local_sandboxes: Any
 ) -> None:
@@ -604,6 +611,7 @@ async def gate_details(world: Any) -> list[str]:
     return [record.data["detail"] for record in records if record.kind == "connector_call"]
 
 
+@pytest.mark.sandbox
 async def test_tool_error_text_is_redacted_everywhere(
     world: Any, step: Any, read_turn: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -618,6 +626,7 @@ async def test_tool_error_text_is_redacted_everywhere(
     assert CREDENTIAL not in caplog.text
 
 
+@pytest.mark.sandbox
 async def test_connector_dying_mid_call_logs_exit_code_and_last_words(
     world: Any, step: Any, read_turn: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -633,6 +642,7 @@ async def test_connector_dying_mid_call_logs_exit_code_and_last_words(
     assert CREDENTIAL not in caplog.text
 
 
+@pytest.mark.sandbox
 async def test_noise_on_connector_stdout_stays_out_of_the_log(
     world: Any, step: Any, read_turn: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -645,6 +655,7 @@ async def test_noise_on_connector_stdout_stays_out_of_the_log(
     assert CREDENTIAL not in caplog.text
 
 
+@pytest.mark.sandbox
 async def test_startup_limit_comes_from_the_platform_defaults(world: Any, tmp_path: Path) -> None:
     """启动时限取平台默认参数里的 connector_startup_seconds：卡住的连接器按它判失败。"""
     world.archive()

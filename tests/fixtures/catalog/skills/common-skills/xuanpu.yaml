@@ -1,0 +1,22 @@
+# 测试样本：共享地图/定位/天气技能库（按测试需要构造，见 ../../SOURCE.md）。
+apiVersion: xuanpu/v1
+kind: Package
+metadata:
+  name: common-skills
+  version: 1.0.0
+  description: 通用地图、定位与天气技能库，供出行类匠人复用
+spec:
+  skills:
+    exports: [location, map-poi, map-route, weather, departure-window]
+  policy:
+    approval: standard
+    sandbox:
+      network: false
+      shell: false
+  connectors:
+    - name: amap
+      transport: http
+      openapi: apis/amap.yaml
+      baseUrl: https://restapi.amap.com
+      auth: {type: query, name: key, secret: amap-key}
+      timeoutSeconds: 15

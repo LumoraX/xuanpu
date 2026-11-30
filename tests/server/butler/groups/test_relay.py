@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from ..conftest import enable
 from .helpers import WAKE, group, member, member_dispatches, plan, submit, summaries, until
 
 
+@pytest.mark.sandbox
 async def test_relay_passes_summary_and_reference(butler: dict[str, Any], step: Any) -> None:
     """第一位完成后才启动第二位；第二位的说明里有第一位的摘要与派工引用。"""
     world = butler["world"]

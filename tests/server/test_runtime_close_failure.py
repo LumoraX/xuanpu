@@ -8,6 +8,7 @@ from server.kernel.errors import RuntimeUnavailableError
 from server.kernel.runtime.session_requests import scope_for
 
 
+@pytest.mark.sandbox
 async def test_failed_eviction_keeps_runtime_and_blocks_reuse(world, step, read_turn, monkeypatch):
     """清理失败后同scope不能重新起一组进程，后续关闭仍有资源引用。"""
     await world.publish()
@@ -31,6 +32,7 @@ async def test_failed_eviction_keeps_runtime_and_blocks_reuse(world, step, read_
             await world.platform.runtimes.get(runtime.package, scope_for(session))
 
 
+@pytest.mark.sandbox
 async def test_failed_assembly_retains_cleanup_and_blocks_duplicate_scope(world, monkeypatch):
     """装配失败后，清理错误不能丢资源，平台关闭仍须看到未清理项。"""
     await world.publish()

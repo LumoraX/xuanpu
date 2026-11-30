@@ -111,6 +111,7 @@ async def test_unsafe_root_has_stable_error(tmp_path: Path, kind: str, action: s
 
 @pytest.mark.parametrize('kind', ['fifo', 'socket'])
 @pytest.mark.parametrize('action', ['get', 'put'])
+@pytest.mark.local_port
 def test_special_leaf_is_rejected_without_blocking(tmp_path: Path, kind: str, action: str) -> None:
     """FIFO由可杀死子进程验证，socket也必须静态拒绝。"""
     objects = EncryptedLocalObjects(tmp_path/'objects', b'k'*32)

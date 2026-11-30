@@ -1,0 +1,127 @@
+"""全局测试配置：按标记探测外部服务，探测不到就跳过并说明原因。
+
+标记含义见 ``docs/guides/testing.md``。探测在收集阶段各只做一次（结果缓存），
+所以没有外部服务的机器上不会挂住，也不会在每个用例里重复探测。
+
+环境变量 ``XUANPU_TEST_REQUIRE``（逗号分隔的标记名，如 ``postgres,sandbox``）把「跳过」改成「失败」：
+列在里面的服务探测不到时，带该标记的用例直接失败。CI 在开好了服务的任务里设它，
+服务坏了不会悄悄变成一片跳过。
+"""
+
+from __future__ import annotations
+
+import os
+from functools import cache
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+from tests.probes import (
+    probe_docker,
+    probe_local_port,
+    probe_network,
+    probe_postgres,
+    probe_sandbox,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+# 列出「必须可用」的服务标记的环境变量；测试代码里读环境变量是允许的
+REQUIRE_ENV = "XUANPU_TEST_REQUIRE"
+
+# 本次会话要求必须可用的服务标记
+_REQUIRED_MARKERS = pytest.StashKey[frozenset[str]]()
+
+# 用例因必需服务不可用而要失败时，失败原因存在这里，到 setup 阶段再报
+_REQUIRED_FAILURE = pytest.StashKey[str]()
+
+# 财务测试目录（已冻结）
+FINANCE_DIR = Path(__file__).resolve().parent / "finance"
+
+# 标记 -> 探测函数；finance 与 external_repo 不在此列：它们由各自的夹具与命令行选项决定
+_PROBES: dict[str, Callable[[], str | None]] = {
+    "postgres": probe_postgres,
+    "docker": probe_docker,
+    "local_port": probe_local_port,
+    "network": probe_network,
+    "sandbox": probe_sandbox,
+}
+
+
+@cache
+def _reason(marker: str) -> str | None:
+    """某个标记对应的服务是否可用；缓存，整个会话只探一次。"""
+    return _PROBES[marker]()
+
+
+def required_markers(raw: str) -> frozenset[str]:
+    """解析 ``XUANPU_TEST_REQUIRE`` 的取值：逗号分隔、忽略空白；不认识的标记名是用法错误。"""
+    names = frozenset(name.strip() for name in raw.split(",") if name.strip())
+    unknown = sorted(names - _PROBES.keys())
+    if unknown:
+        known = "、".join(sorted(_PROBES))
+        raise pytest.UsageError(f"{REQUIRE_ENV} 里有不认识的标记：{'、'.join(unknown)}（可用：{known}）")
+    return names
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """启动时读一次 ``XUANPU_TEST_REQUIRE``；写错标记名立即报用法错误，不等跑完才发现。"""
+    config.stash[_REQUIRED_MARKERS] = required_markers(os.environ.get(REQUIRE_ENV, ""))
+
+
+def _auto_mark_postgres(item: pytest.Item) -> None:
+    """给用到 Postgres 的用例补 ``postgres`` 标记。
+
+    ``postgres_dsn`` 夹具在 tests/server/conftest.py 里，不便改动，所以在这里按夹具名识别：
+    直接依赖它的用例，以及参数化夹具（``store``、``identity_stores``）里取值为 ``postgres`` 的那一支
+    （这些分支用 ``request.getfixturevalue`` 懒取，不会出现在 ``fixturenames`` 里）。
+    """
+    if "postgres_dsn" in getattr(item, "fixturenames", ()):
+        item.add_marker(pytest.mark.postgres)
+        return
+    callspec = getattr(item, "callspec", None)
+    if callspec is not None and "postgres" in callspec.params.values():
+        item.add_marker(pytest.mark.postgres)
+
+
+def _auto_mark_finance(item: pytest.Item) -> None:
+    """给财务用例补 ``finance`` 标记：``tests/finance`` 整目录，文件名带 ``test_finance_`` 的测试，以及用到 ``finance_bridge_store`` 夹具的跨服务联调用例。
+
+    财务已冻结、等移到自己的仓库：这些用例默认不跑（pyproject 的 addopts 带 ``-m "not finance"``），
+    CI 里由单独的、允许失败的任务跑。按路径集中打标，免得每个文件各写一份 ``pytestmark``。
+    """
+    path = Path(str(item.path))
+    uses_finance_store = "finance_bridge_store" in getattr(item, "fixturenames", ())
+    if FINANCE_DIR in path.parents or path.name.startswith("test_finance_") or uses_finance_store:
+        item.add_marker(pytest.mark.finance)
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """给带外部服务标记的用例加跳过标记，原因写明缺哪个服务；必需的服务不可用时改为记下失败原因。"""
+    required = config.stash[_REQUIRED_MARKERS]
+    for item in items:
+        _auto_mark_postgres(item)
+        _auto_mark_finance(item)
+        for marker in _PROBES:
+            if item.get_closest_marker(marker) is None:
+                continue
+            reason = _reason(marker)
+            if reason is None:
+                continue
+            if marker in required:
+                item.stash[_REQUIRED_FAILURE] = f"[{marker}] {REQUIRE_ENV} 要求此服务可用，但{reason}"
+            else:
+                item.add_marker(pytest.mark.skip(reason=f"[{marker}] {reason}"))
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """必需的服务不可用：在 setup 阶段直接判失败（pytest 记为 error），不跑用例本身。
+
+    放在 setup 而不是用例本体：要先于跳过标记和 ``postgres_dsn`` 等夹具自己的跳过生效，不被它们盖掉。
+    """
+    failure = item.stash.get(_REQUIRED_FAILURE, None)
+    if failure is not None:
+        pytest.fail(failure, pytrace=False)

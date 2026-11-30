@@ -105,6 +105,10 @@ spec:
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `tier` | `balanced` | `fast`、`balanced`、`deep`。对应哪个模型由平台的部署配置决定 |
+| `webSearch` | `false` | 是否让模型用 Responses 协议自带的服务端联网搜索。写 `true` 用内核默认设置；写对象可细调，见下。共享只读（受保护）会话里一律不开 |
+| `webSearch.enabled` | `true` | 写对象形态时可省略；`false` 等同于不开 |
+| `webSearch.searchContextSize` | 内核默认 | 搜索上下文档位：`low`、`medium`、`high` |
+| `webSearch.allowedDomains` | 空（不限） | 只在这些域名里检索。只写域名，不带 `http://` 等协议前缀；不能有空白、空串或重复项 |
 
 ### `spec.policy`
 

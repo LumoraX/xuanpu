@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    import pytest
+import pytest
+
 from server.kernel.errors import ConflictError
 
 
+@pytest.mark.sandbox
 async def test_cancel_during_engine_preparation_does_not_start_model(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """准备阶段还没有 submission，但停止意图必须阻止随后开始采样。"""
     await world.publish()
@@ -54,6 +55,7 @@ async def test_shutdown_waits_for_cold_preparation(world: Any, monkeypatch: pyte
     assert saved.owner is None
 
 
+@pytest.mark.sandbox
 async def test_running_to_suspended_cancel_preserves_approval(world: Any, step: Any, read_turn: Any, monkeypatch: Any) -> None:
     """确认在途后恰好挂起，停止生成仍不能隐式核销审批。"""
     import taifeng

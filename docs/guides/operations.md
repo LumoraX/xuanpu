@@ -71,13 +71,13 @@ uv run xuanpu --help
 | `metrics.token_hash` | 否 | 不开 | 指标抓取令牌的摘要，`xuanpu keygen metrics` 生成。给了才开 `GET /metrics`（见[监控与排查](#监控与排查)） |
 | `public_url` | 否（启用飞书登录时必填） | 无 | 平台对外的地址，即浏览器与飞书访问平台用的那个，见下 |
 | `identity` | 否 | 见下 | 员工身份（飞书登录）的平台级设置 |
+| `google_contacts` | 否 | 关闭 | 本人 Google 通讯录只读关联，见下 |
 | `lease_seconds` | 否 | `60` | 会话租约时长，最小 5。旧进程退出后，新进程可能需要等旧会话租约到期再续接 |
 | `shutdown_drain_seconds` | 否 | `30` | 停机时给在途对话多少秒跑完；HTTP 服务器等已打开的事件流发完的时限是它再加 5 秒（见[单实例停机](#单实例运行与停机)） |
 | `proactive_interval_seconds` | 否 | `1800` | 每用户语义业务评估的最短间隔（秒），最小60；调用使用既有模型、租户配额和员工计量 |
 | `proactive_scan_seconds` | 否 | `60` | 主动规则与语义任务扫描频率（秒，1至300）；与模型评估间隔独立 |
 | `execution_mode` | 否 | `single_instance` | 首期唯一支持模式；控制面 PostgreSQL 用专用连接排他持有，memory 仅约束相同数据目录。多 worker 不支持 |
 | `instance_id` | 否 | 随机 | 本实例的标识，写进会话租约与 `/healthz`。建议显式设置稳定标识以便排查重启与旧租约 |
-| `google_contacts` | 否 | 关 | 个人 Google 通讯录只读关联，见[下文](#google_contacts) |
 | `v1` | 否 | 关 | 第一版（`product_v1`）的开关与各线配置，见[第一版配置](#第一版配置v1) |
 
 ### `models`
@@ -218,16 +218,16 @@ identity:
 
 ### `google_contacts`
 
-个人 Google 通讯录只读关联，默认关闭；不开不发任何外网请求。只有 `enabled` 为真、给了 `client_id` 与 `client_secret`、并配置了 `public_url` 时，用户才能发起授权。回调地址是 `<public_url>/v1/people/google/callback`。
+本人「人物与关系」里的 Google 通讯录只读关联（接口见[接口文档的人物与关系一节](../architecture/http-api.md#人物与关系-v1people)）。默认关闭，不配置时不发任何外网请求；`enabled`、`client_id`、`client_secret` 与顶层 `public_url` 四者齐备才能发起授权。要在 Google Cloud Console 注册 OAuth 2.0 Web 客户端、启用 People API，并把回调地址配成 `<public_url>/v1/people/google/callback`。
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `enabled` | `false` | 是否开启 |
-| `client_id`、`client_secret` | 空 | Google Cloud Console 里 OAuth 2.0 Web 客户端的凭据，经 `${VAR}` 从环境展开 |
-| `auth_base` | `https://accounts.google.com` | 授权页的源 |
-| `token_base` | `https://oauth2.googleapis.com` | 换令牌的源 |
-| `people_api_base` | `https://people.googleapis.com` | People API 的源 |
-| `scopes` | `openid`、`email`、`profile`、通讯录只读 | 申请的授权范围 |
+| `google_contacts.enabled` | `false` | 是否开放关联 |
+| `google_contacts.client_id`、`google_contacts.client_secret` | 空 | OAuth 客户端的凭据，经 `${NAME}` 从环境变量取，不要直接写进文件 |
+| `google_contacts.auth_base` | `https://accounts.google.com` | 授权页的基地址，只写源，规整规则同 `public_url` |
+| `google_contacts.token_base` | `https://oauth2.googleapis.com` | 换令牌的基地址，只写源 |
+| `google_contacts.people_api_base` | `https://people.googleapis.com` | People API 的基地址，只写源。测试时指向模拟服务端才需要改 |
+| `google_contacts.scopes` | `openid`、`email`、`profile`、`https://www.googleapis.com/auth/contacts.readonly` | 申请的授权范围；只读通讯录，不申请写权限 |
 
 ### 第一版配置（`v1`）
 

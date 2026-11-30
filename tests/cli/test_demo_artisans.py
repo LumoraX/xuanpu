@@ -15,7 +15,7 @@ import taifeng
 from spec import load_openapi, validate_package
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
-CATALOG = Path(__file__).resolve().parents[3] / "lumorax-catalog" / "artisans"
+CATALOG = Path(__file__).resolve().parents[1] / "fixtures" / "catalog" / "artisans"
 EXPECTED = {
     "order-desk": ("orders", "apis/orders.yaml", {"listOrders", "getOrder", "shippingReport", "markShipped"},
                    {"markShipped"}),
@@ -44,6 +44,7 @@ async def test_demo_skills_load_and_writes_are_not_read_only(name: str) -> None:
     assert {op for op in operations if not document.operations[op].read_only} == writes
 
 
+@pytest.mark.local_port
 def test_demo_office_api_answers() -> None:
     """样例办公系统：要凭据；能列出待发货订单、给出发货统计、新建报销单。"""
     spec = importlib.util.spec_from_file_location("demo_office", EXAMPLES / "demo-office-api" / "server.py")

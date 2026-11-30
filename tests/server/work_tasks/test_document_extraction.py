@@ -6,6 +6,8 @@ import io
 import json
 import zipfile
 
+import pytest
+
 
 def docx_fixture():
     """标准库生成最小正文正本，避免测试依赖宿主办公库。"""
@@ -53,6 +55,7 @@ def pdf_fixture(*, blank=False):
     return bytes(output)
 
 
+@pytest.mark.docker
 async def test_docx_text_is_extracted_inside_office_image(office_worker):
     """实际python-docx依赖在断网只读沙盒中提取完整正文。"""
     result = await office_worker(
@@ -62,6 +65,7 @@ async def test_docx_text_is_extracted_inside_office_image(office_worker):
     assert json.loads(result.stdout)["input_1.docx"] == "本人负责整理需求。"
 
 
+@pytest.mark.docker
 async def test_pdf_text_is_extracted_inside_office_image(office_worker):
     """实际pypdf提取文本，结果用于固定原文引用。"""
     result = await office_worker(
@@ -71,6 +75,7 @@ async def test_pdf_text_is_extracted_inside_office_image(office_worker):
     assert json.loads(result.stdout)["input_1.pdf"].strip() == "MEETING MINUTES"
 
 
+@pytest.mark.docker
 async def test_pdf_without_text_is_rejected_without_fake_ocr(office_worker):
     """空页或扫描件没有文字层时拒绝，不产生虚构正文。"""
     result = await office_worker(
@@ -82,6 +87,7 @@ async def test_pdf_without_text_is_rejected_without_fake_ocr(office_worker):
     assert "OCR" in result.stderr or "文字" in result.stderr
 
 
+@pytest.mark.docker
 async def test_exact_unicode_quote_offsets_are_computed_inside_office_image(office_worker):
     """由固定正本计算唯一原文区间，拒绝重复或不存在的引文。"""
     text='会议🙂。\n我负责归档资料。\n未定日期。'
@@ -94,6 +100,7 @@ async def test_exact_unicode_quote_offsets_are_computed_inside_office_image(offi
     assert overlap.code!=0
 
 
+@pytest.mark.docker
 async def test_meeting_timestamp_uses_real_timezone_and_rejects_dst_gap(office_worker):
     """给定墙钟时间准确换算UTC秒，DST缺口与歧义不猜测。"""
     result=await office_worker('meeting-minutes/scripts/timestamp.py',{},['2026-10-24T17:00:00','Asia/Shanghai'])

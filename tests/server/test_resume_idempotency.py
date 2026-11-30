@@ -10,6 +10,7 @@ from server.kernel.errors import ConflictError
 
 
 @pytest.mark.parametrize("world", ["local", "docker"], indirect=True)
+@pytest.mark.sandbox
 async def test_identical_resume_returns_original_submission(world: Any, step: Any, read_turn: Any) -> None:
     """第一次批准真实执行一次，再次批准只回放原提交。"""
     await world.publish()
@@ -27,6 +28,7 @@ async def test_identical_resume_returns_original_submission(world: Any, step: An
 
 
 @pytest.mark.parametrize("world", ["local", "docker"], indirect=True)
+@pytest.mark.sandbox
 async def test_concurrent_resume_has_single_tool_effect(world: Any, step: Any, read_turn: Any) -> None:
     """并发批准不会经审计读视图竞态造成两次工具调用。"""
     await world.publish()
@@ -45,6 +47,7 @@ async def test_concurrent_resume_has_single_tool_effect(world: Any, step: Any, r
     assert len(world.calls()) == 1
 
 
+@pytest.mark.sandbox
 async def test_applied_tool_with_failed_receipt_is_not_reexecuted(world: Any, step: Any, read_turn: Any, monkeypatch: Any) -> None:
     """外部工具已写入、结算回执故障后，只允许核实结果，不能再次执行。"""
     import pytest
@@ -71,6 +74,7 @@ async def test_applied_tool_with_failed_receipt_is_not_reexecuted(world: Any, st
     assert len(world.calls()) == 1
 
 
+@pytest.mark.sandbox
 async def test_http_resume_replay_uses_original_sse_submission(world: Any, step: Any, read_turn: Any) -> None:
     """HTTP 重复批准返回原标识和审计事件，不创建第二条内核提交。"""
     import httpx

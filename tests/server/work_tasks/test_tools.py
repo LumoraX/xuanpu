@@ -15,6 +15,7 @@ def context():
 
 
 @pytest.mark.parametrize('world', ['local', 'docker'], indirect=True)
+@pytest.mark.sandbox
 async def test_commands_and_file_tools_share_workspace(world):
     """同一执行器写出的内容能被同后端文件工具读取，越界写入拒绝。"""
     await world.publish()

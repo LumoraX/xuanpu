@@ -59,6 +59,7 @@ def runtime_count(platform: Platform) -> int:
     return len(platform.runtimes._runtimes)  # noqa: SLF001
 
 
+@pytest.mark.sandbox
 async def test_idle_session_is_released_and_resumes(
     world: Any, step: Any, read_turn: Any, timed: Any
 ) -> None:
@@ -91,6 +92,7 @@ async def test_idle_session_is_released_and_resumes(
     assert live_count(platform) == 1
 
 
+@pytest.mark.sandbox
 async def test_busy_session_is_not_released(
     world: Any, step: Any, read_turn: Any, timed: Any
 ) -> None:
@@ -117,6 +119,7 @@ async def test_busy_session_is_not_released(
     assert await platform.sessions.release_idle() == [session.session_id]
 
 
+@pytest.mark.sandbox
 async def test_suspended_session_is_released_and_resumable(
     world: Any, step: Any, read_turn: Any, timed: Any
 ) -> None:
@@ -144,6 +147,7 @@ async def test_suspended_session_is_released_and_resumable(
     assert world.calls() == [{"name": "update_ticket", "arguments": {"id": "T-1"}}]
 
 
+@pytest.mark.sandbox
 async def test_idle_runtime_is_evicted_and_rebuilt(
     world: Any, step: Any, read_turn: Any, timed: Any
 ) -> None:
@@ -166,6 +170,7 @@ async def test_idle_runtime_is_evicted_and_rebuilt(
     assert next(iter(platform.runtimes._runtimes.values())) is not first_runtime  # noqa: SLF001
 
 
+@pytest.mark.sandbox
 async def test_many_sessions_do_not_accumulate_engines(
     world: Any, step: Any, read_turn: Any, timed: Any
 ) -> None:

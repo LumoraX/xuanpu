@@ -11,6 +11,7 @@ from sdk import XuanpuClient, XuanpuError
 from server.api import create_app
 
 
+@pytest.mark.sandbox
 async def test_sdk_user_identity_contract(identity_world: Any, step: Any) -> None:
     """管理员签发代调用 key；两个成员只看各自会话，用量与审计保留主人。"""
     async with identity_world() as ident:

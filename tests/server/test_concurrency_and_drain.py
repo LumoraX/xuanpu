@@ -19,6 +19,7 @@ async def _set_quota(world: Any, quota: QuotaLimits) -> None:
     await world.platform.store.update_tenant(replace(tenant, quota=quota))
 
 
+@pytest.mark.sandbox
 async def test_concurrent_turn_limit(world: Any, step: Any, read_turn: Any) -> None:
     """在途对话数到上限后新的对话被拒；跑完一轮又能开。"""
     await world.publish()
@@ -44,6 +45,7 @@ async def test_concurrent_turn_limit(world: Any, step: Any, read_turn: Any) -> N
     assert (await read_turn(third))[-1].msg.kind == "turn_completed"
 
 
+@pytest.mark.sandbox
 async def test_drain_waits_for_in_flight_turns(world: Any, step: Any, read_turn: Any) -> None:
     """停机：先拒绝新对话，等在途的跑完，再释放会话；会话保持活动。"""
     await world.publish()
@@ -65,6 +67,7 @@ async def test_drain_waits_for_in_flight_turns(world: Any, step: Any, read_turn:
     assert (stored.status, stored.owner) == ("active", None)
 
 
+@pytest.mark.sandbox
 async def test_drain_gives_up_after_timeout(world: Any, step: Any) -> None:
     """在途对话迟迟不结束：等到时限就释放，不会卡死停机。"""
     await world.publish()

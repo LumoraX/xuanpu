@@ -15,6 +15,7 @@ from spec import pack_package
 
 
 @pytest.mark.parametrize('drop_reply',[True,False])
+@pytest.mark.docker
 async def test_full_task_remote_write_remains_unknown_and_never_reissued(recovery_world,step,drop_reply):
     """下游已应用后丢响应，或缺业务权威验证器时，重建都不能重发。"""
     h = recovery_world

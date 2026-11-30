@@ -63,6 +63,7 @@ def test_changed_input_preserves_master_keys_and_root(tmp_path):
     assert not second['bootstrap_complete']
 
 
+@pytest.mark.local_port
 def test_busy_port_not_adopted():
     """不把占用端口的服务当成本工具创建的服务。"""
     mod = support()
@@ -72,6 +73,7 @@ def test_busy_port_not_adopted():
             mod.require_free_port(sock.getsockname()[1])
 
 
+@pytest.mark.local_port
 def test_closed_server_time_wait_allows_immediate_restart():
     """服务器主动断开留下TIME_WAIT时，端口仍能立即供新服务器监听。"""
     mod = support()
@@ -88,6 +90,7 @@ def test_closed_server_time_wait_allows_immediate_restart():
 
 
 @pytest.mark.parametrize('address', ['127.0.0.1', '0.0.0.0'])
+@pytest.mark.local_port
 def test_reusable_listening_port_still_rejected(address):
     """即使已有服务启用地址复用，也不能把其监听端口当作空闲。"""
     mod = support()
@@ -134,6 +137,7 @@ def launcher():
     return module
 
 
+@pytest.mark.local_port
 async def test_process_identity_and_stop(tmp_path):
     """真实子进程只在命令与启动时间均匹配时才允许停止。"""
     import asyncio
@@ -214,7 +218,8 @@ async def test_repeat_up_is_idempotent(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(mod, 'identity', identity)
     args = Namespace(input=tmp_path / 'input-source.json', port=8420, ticket_port=8431, postgres_port=25432)
     await mod.up(args, tmp_path)
-    assert '/console/' in capsys.readouterr().out
+    # 控制台入口自 993d223 起是根路径 /（旧 /console/ 只做兼容跳转）
+    assert '控制台：http://127.0.0.1:8420/\n' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize('failure', ['exception', 'cancel', 'stubborn'])

@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+
 from server.kernel.telemetry.tracing.models import TraceOwner
 
 from .conftest import enable
@@ -51,6 +53,7 @@ async def _dispatch_record(butler: dict[str, Any], trace_id: str) -> Any:
     return record
 
 
+@pytest.mark.sandbox
 async def test_artisan_result_is_inspected_and_delivered_once(
     butler: dict[str, Any], step: Any,
 ) -> None:
@@ -77,6 +80,7 @@ async def test_artisan_result_is_inspected_and_delivered_once(
     assert sum(1 for s in view.spans if s.kind == "butler" and s.parent_span_id is None) == 2
 
 
+@pytest.mark.sandbox
 async def test_failed_round_is_not_rewritten_as_success(butler: dict[str, Any], step: Any) -> None:
     """匠人没有给出任何结果：验收不通过，派工 failed；模型说“很好”也不改结论。"""
     enable(butler["world"], wake_interval_seconds=300)
@@ -96,6 +100,7 @@ async def test_failed_round_is_not_rewritten_as_success(butler: dict[str, Any], 
     assert message["metadata"]["butler"]["passed"] is False
 
 
+@pytest.mark.sandbox
 async def test_question_forwarded_then_employee_answers(butler: dict[str, Any], step: Any) -> None:
     """匠人问一个员工没说过的事：转问员工；员工答复后原话转给匠人，派工继续并最终交付。"""
     enable(butler["world"], wake_interval_seconds=300)
@@ -137,6 +142,7 @@ async def test_question_forwarded_then_employee_answers(butler: dict[str, Any], 
     assert "已登记电话" in (await _messages(butler))[-1]["text"]
 
 
+@pytest.mark.sandbox
 async def test_proxy_answer_uses_literal_fact_with_source(butler: dict[str, Any], step: Any) -> None:
     """匠人问员工说过的客户编号：管家逐字代答并注明出处，不打扰员工。"""
     enable(butler["world"], wake_interval_seconds=300)
@@ -159,6 +165,7 @@ async def test_proxy_answer_uses_literal_fact_with_source(butler: dict[str, Any]
     assert await world.platform.store.wake_store.list_pending(ALICE) == ()
 
 
+@pytest.mark.sandbox
 async def test_speculative_proxy_becomes_question(butler: dict[str, Any], step: Any) -> None:
     """反例：员工没说过的“事实”（推测）被拒，改为转问员工；问题原样给员工。"""
     enable(butler["world"], wake_interval_seconds=300)
@@ -182,6 +189,7 @@ async def test_speculative_proxy_becomes_question(butler: dict[str, Any], step: 
     assert not any("C-2048" in str(r.data["text"]) for r in sent)
 
 
+@pytest.mark.sandbox
 async def test_next_input_answers_pending_or_is_new_request(butler: dict[str, Any], step: Any) -> None:
     """员工下一句话被认出是答复时原话转给匠人；输入始终保存在主对话。"""
     enable(butler["world"], wake_interval_seconds=300)
@@ -217,6 +225,7 @@ def _sent_query(session: str | None) -> Any:
     return AuditQuery(session_id=session, kind="message_sent", limit=1000)
 
 
+@pytest.mark.sandbox
 async def test_artisan_approval_is_never_proxied(butler: dict[str, Any], step: Any) -> None:
     """匠人要做需审批的写操作：只提示员工去待确认，不代答；员工批准后匠人继续并交付。"""
     enable(butler["world"], wake_interval_seconds=300)
@@ -253,6 +262,7 @@ async def test_artisan_approval_is_never_proxied(butler: dict[str, Any], step: A
     assert "T-9 已更新" in (await _messages(butler))[-1]["text"]
 
 
+@pytest.mark.sandbox
 async def test_review_unavailable_still_delivers_deterministically(
     butler: dict[str, Any], step: Any,
 ) -> None:
@@ -270,6 +280,7 @@ async def test_review_unavailable_still_delivers_deterministically(
     assert "查到 3 条记录" in message["text"] and "辅助判断" not in message["text"]
 
 
+@pytest.mark.sandbox
 async def test_cancel_dispatch_follows_real_terminal(butler: dict[str, Any], step: Any) -> None:
     """员工要求停下：管家请求取消，派工以匠人实际停下（cancelled）收尾，不提前宣称已取消。"""
     enable(butler["world"], wake_interval_seconds=300)
@@ -294,6 +305,7 @@ async def test_cancel_dispatch_follows_real_terminal(butler: dict[str, Any], ste
     assert "已停止" in (await _messages(butler))[-1]["text"]
 
 
+@pytest.mark.sandbox
 async def test_bad_event_does_not_block_others(butler: dict[str, Any], step: Any) -> None:
     """一条处理失败的事件保持未确认、下一轮重试，不挡住后面的派工交付。"""
     from datetime import UTC, datetime
@@ -334,6 +346,7 @@ def test_excerpt_strips_raw_json_for_end_users() -> None:
     assert "{" not in extracted and extracted == "请补充所在城市或具体出发地。"
 
 
+@pytest.mark.sandbox
 async def test_wakeup_passed_allows_act_personal_backfill_and_undo(
     butler: dict[str, Any], step: Any,
 ) -> None:
@@ -397,6 +410,7 @@ async def test_wakeup_passed_allows_act_personal_backfill_and_undo(
     assert undo_resp.json()["state"] == "undone"
 
 
+@pytest.mark.sandbox
 async def test_wakeup_failed_refuses_act_personal(butler: dict[str, Any], step: Any) -> None:
     """匠人验收未通过时，唤醒轮严禁调用 act_personal 自动写入个人空间。"""
     enable(butler["world"], wake_interval_seconds=300)

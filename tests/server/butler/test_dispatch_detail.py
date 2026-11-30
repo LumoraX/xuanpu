@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+
 from server.kernel.telemetry.tracing.models import TraceOwner
 
 from .conftest import employee, enable
@@ -52,6 +54,7 @@ async def test_fresh_dispatch_has_no_checks_or_result(butler: dict[str, Any], st
     hold.set()
 
 
+@pytest.mark.sandbox
 async def test_detail_lists_checks_result_and_proxied_answer(
     butler: dict[str, Any], step: Any,
 ) -> None:

@@ -11,6 +11,7 @@ from server.contexts.workshop.work_tasks.models import WorkTaskInput
 
 
 @pytest.mark.parametrize('choice',['confirm','empty','cancel'])
+@pytest.mark.docker
 async def test_native_confirmation_survives_rebuild_without_model(recovery_world,step,choice):
     """纪要、引用和本人选择都有真实回执，重复确认只创建一次。"""
     h = recovery_world

@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
 from server.contexts.workshop.work_tasks.registry import TaskRegistry
 
 from ..work_tasks.test_phase_recovery import TABLE_STEPS
@@ -20,6 +22,7 @@ async def enable(w):
     return service,record,request['template']['input_files'][0]['item_id']
 
 
+@pytest.mark.docker
 async def test_twenty_fires_per_hour_persists_pause_and_one_notification(trigger_world):
     """取消已受理实例也不能清掉频率计数；再次扫描不重复通知。"""
     w=trigger_world
@@ -40,6 +43,7 @@ async def test_twenty_fires_per_hour_persists_pause_and_one_notification(trigger
     assert len([n for n in notifications if n.source=='task_definition'])==1
 
 
+@pytest.mark.docker
 async def test_real_generated_artifact_events_do_not_reenter_origin_chain(trigger_world,step):
     """真实Linux脚本产出四文件和业务成功后，同链只记录跳过，不再调用模型。"""
     w=trigger_world
@@ -71,6 +75,7 @@ async def test_real_generated_artifact_events_do_not_reenter_origin_chain(trigge
     assert len([o for o in occurrences if o.reason_code=='same_origin_chain'])==4
 
 
+@pytest.mark.docker
 async def test_three_real_success_hops_pause_fourth_definition(trigger_world,step):
     """三个真实任务成功链携带服务端来源，第四级没有任务且只通知一次。"""
     w=trigger_world

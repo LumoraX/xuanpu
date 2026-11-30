@@ -41,6 +41,7 @@ async def publish_with_evals(world: Any) -> None:
     await world.platform.packages.publish(world.admin, pack_package(root), activate=True)
 
 
+@pytest.mark.sandbox
 async def test_report_marks_each_case(world: Any, step: Any) -> None:
     """三个用例：一个通过、一个回复不符、一个超预算；报告逐条说明，会话跑完即关闭。"""
     await publish_with_evals(world)
@@ -68,6 +69,7 @@ async def test_report_marks_each_case(world: Any, step: Any) -> None:
     assert report.as_dict()["failed"] == 2
 
 
+@pytest.mark.sandbox
 async def test_selected_cases_and_unknown_names(world: Any, step: Any) -> None:
     """只跑指定的用例；用例名不存在要报错。"""
     await publish_with_evals(world)
@@ -79,6 +81,7 @@ async def test_selected_cases_and_unknown_names(world: Any, step: Any) -> None:
         await world.platform.evals.run(world.admin, "support-desk", names=["greet", "ghost"])
 
 
+@pytest.mark.sandbox
 async def test_suspended_turn_fails_the_case(world: Any, step: Any) -> None:
     """用例里的对话停在审批点：算没通过，原因说清楚。"""
     await publish_with_evals(world)
@@ -109,6 +112,7 @@ async def test_platform_errors_become_case_failures(world: Any, step: Any) -> No
     assert case.reasons[0].startswith("secret_missing")
 
 
+@pytest.mark.sandbox
 async def test_evals_over_http_and_sdk(world: Any, step: Any) -> None:
     """经 HTTP 接口与 SDK 运行评测。"""
     import httpx
