@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from datetime import datetime
 
+    from server.contexts.agenda.application.ports import AgendaPorts
     from server.kernel.connectors.sources import (
         ExternalEvent,
         ExternalTodo,
@@ -186,6 +187,13 @@ class SourceGateway:
         raise NotFoundError(f"待办 {source_id}:{external_id} 不存在")
 
 
+def gateway_for(ports: AgendaPorts) -> SourceGateway:
+    """按端口包造来源网关：来源目录与 ``v1.agenda`` 里的两个超时。"""
+    return SourceGateway(ports.sources,
+                         write_timeout=ports.settings.source_write_timeout_seconds,
+                         read_timeout=ports.settings.source_read_timeout_seconds)
+
+
 def _mark_unavailable(unavailable: list[str], source_id: str, what: str,
                       error: BaseException) -> None:
     """记下这次没读到的一家：记 warning，按顺序、不重复地放进名单。"""
@@ -207,4 +215,11 @@ def _unique[I: (ExternalEvent, ExternalTodo)](items: list[I]) -> list[I]:
     return kept
 
 
-__all__ = ["FIND_AFTER", "FIND_BEFORE", "SourceGateway", "WriteFailure", "WriteFailureCode"]
+__all__ = [
+    "FIND_AFTER",
+    "FIND_BEFORE",
+    "SourceGateway",
+    "WriteFailure",
+    "WriteFailureCode",
+    "gateway_for",
+]
