@@ -26,6 +26,7 @@ ROOT_KEY_PREFIX = "xproot"
 METRICS_TOKEN_PREFIX = "xpmetrics"
 
 _TENANT_ID = re.compile(r"^[a-z][a-z0-9-]{1,38}[a-z0-9]$")
+_OWNER_ID = re.compile(r"^own_[0-9A-HJKMNP-TV-Z]{26}$")
 _KEY_ID = re.compile(r"^[0-9a-f]{12}$")
 _SYSTEM_NAME = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 
@@ -184,8 +185,11 @@ def system_principal(tenant_id: str, name: str) -> Principal:
 
 
 def validate_tenant_id(tenant_id: str) -> str:
-    """租户标识会出现在目录名、表名前缀里，字符集必须受限。"""
-    if not _TENANT_ID.match(tenant_id):
+    """租户标识会出现在目录名、表名前缀里，字符集必须受限。
+
+    旧形状不中时再试主人 id（``own_`` 加 26 位 ULID）：每位主人在平台层有一个影子租户。
+    """
+    if not _TENANT_ID.match(tenant_id) and not _OWNER_ID.match(tenant_id):
         raise ValueError(
             f"租户标识非法：{tenant_id!r}（3–40 个字符，小写字母开头，只含小写字母、数字、连字符）"
         )
