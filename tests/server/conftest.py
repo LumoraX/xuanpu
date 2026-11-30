@@ -3,7 +3,8 @@
 工作区用 importlib 导入模式，测试模块之间不能互相 import，所以共用的东西都经夹具提供。
 
 Postgres 相关用例对真实数据库执行：设置 ``XUANPU_TEST_PG_DSN`` 使用已有服务（须装有
-pgvector 扩展），否则用 Docker 临时拉起一个；两者都没有时跳过。每个用例独占一个 schema。
+pgvector 扩展），否则用 Docker 临时拉起一个；两者都没有时跳过（夹具与 Docker 工具在
+``tests.support.postgres``）。每个用例独占一个 schema。
 """
 
 from __future__ import annotations
@@ -15,7 +16,6 @@ import secrets
 import shutil
 import subprocess
 import sys
-import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,9 +39,14 @@ from server.kernel.storage.controlplane.schema import apply_migrations
 from server.kernel.storage.objectstore import LocalObjectStore
 from server.platform import ROOT_PRINCIPAL, Platform
 from spec import archive_digest, pack_package
+from tests.support.postgres import PG_IMAGE as PG_IMAGE
+from tests.support.postgres import _docker as _docker
+from tests.support.postgres import _docker_available
+from tests.support.postgres import _start_postgres as _start_postgres
+from tests.support.postgres import postgres_dsn as postgres_dsn
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Iterator
+    from collections.abc import AsyncIterator
 
     import taifeng
 
@@ -49,67 +54,6 @@ if TYPE_CHECKING:
     from server.kernel.owner.tenancy import Principal
     from server.kernel.runtime import SandboxProvider, StateBackendFactory
     from server.kernel.storage.controlplane import ControlPlaneStore
-
-PG_IMAGE = "pgvector/pgvector:pg16"
-
-
-def _docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    """运行 docker 命令。"""
-    docker = shutil.which("docker")
-    assert docker is not None
-    return subprocess.run(  # noqa: S603 —— 参数全部来自测试代码
-        [docker, *args], capture_output=True, text=True, timeout=300, check=check
-    )
-
-
-def _docker_available() -> bool:
-    """本机是否有可用的 Docker 守护进程。"""
-    if shutil.which("docker") is None:
-        return False
-    try:
-        return _docker("info", "--format", "{{.ServerVersion}}", check=False).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-
-def _start_postgres() -> tuple[str, str | None] | None:
-    """取得一个 Postgres，返回 ``(连接串, 临时容器名)``；拿不到返回 None。"""
-    dsn = os.environ.get("XUANPU_TEST_PG_DSN")
-    if dsn:
-        return dsn, None
-    if not _docker_available():
-        return None
-    name = "xuanpu-pg-" + secrets.token_hex(4)
-    _docker(
-        "run", "--detach", "--rm", "--name", name,
-        "--env", "POSTGRES_PASSWORD=test", "--env", "POSTGRES_DB=test",
-        "--publish", "127.0.0.1::5432", "--label", "xuanpu.test=1",
-        PG_IMAGE,
-    )  # fmt: skip
-    deadline = time.monotonic() + 90
-    probe = ["exec", name, "pg_isready", "--host", "127.0.0.1", "--username", "postgres"]
-    while _docker(*probe, check=False).returncode != 0:
-        if time.monotonic() > deadline:
-            _docker("rm", "--force", name, check=False)
-            raise RuntimeError("Postgres 在 90s 内未就绪")
-        time.sleep(0.5)
-    mapping = _docker("port", name, "5432/tcp").stdout.strip().splitlines()[0]
-    port = int(mapping.rsplit(":", 1)[1])
-    return f"postgresql://postgres:test@127.0.0.1:{port}/test", name
-
-
-@pytest.fixture(scope="session")
-def postgres_dsn() -> Iterator[str]:
-    """整个测试会话共用的 Postgres。"""
-    started = _start_postgres()
-    if started is None:
-        pytest.skip("没有可用的 Postgres：未设置 XUANPU_TEST_PG_DSN，也没有 Docker")
-    dsn, container = started
-    try:
-        yield dsn
-    finally:
-        if container is not None:
-            _docker("rm", "--force", "--volumes", container, check=False)
 
 
 @asynccontextmanager
