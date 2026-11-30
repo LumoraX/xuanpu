@@ -141,6 +141,8 @@ async def test_browser_policy_admin_update_and_restart_persistence(world: Any) -
     )
     member = Principal(role="tenant_member", tenant_id="acme", user_id="usr_br_mem", key_id=None)
     admin = Principal(role="tenant_admin", tenant_id="acme", user_id="usr_br_adm", key_id=None)
+    # 浏览器插件第一版默认不登记（v1.baseline.builtin_plugins），这里显式挂上再验它的策略接口
+    await platform.plugins.hot_swap(BrowserSandboxBackendPlugin(artifacts=platform.trace_artifacts))
 
     app = create_app(platform)
     current_who: list[Principal] = [member]

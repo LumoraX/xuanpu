@@ -19,7 +19,7 @@ from .test_phase_recovery import TABLE_STEPS
 async def test_crash_matrix_preserves_one_task_four_hashes_and_one_notification(recovery_world,step,phase):
     """只在真实提交后强杀，原始事件和下载摘要跨重建保持可核对。"""
     h=recovery_world
-    h.platform.store.workspace_store.configure_activity(ActivityConfig(enabled=True))
+    h.platform.store.workspace_store.configure_activity(ActivityConfig(enabled=True, tenant_ids=('acme',)))
     task=await h.accept_office()
     before_events=await h.platform.work_tasks.store.events(h.who,task.task_id)
     h.steps=TABLE_STEPS

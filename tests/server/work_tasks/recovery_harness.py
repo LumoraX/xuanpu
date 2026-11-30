@@ -102,7 +102,7 @@ class RecoveryWorld:
             sandboxes=old.runtimes._sandboxes, data_dir=self.world.data_dir, objects=self.world.objects,
             root_key_hash='0'*64, instance_id='r2-after-crash',
             now=(lambda: time.time()+advance_seconds) if advance_seconds else time.time,
-            durable_execution=DurableExecutionConfig(enabled=True, verified_text_bounds=True),
+            durable_execution=DurableExecutionConfig(enabled=True, tenant_ids=('acme',), verified_text_bounds=True),
             task_activity=old.store.workspace_store._activity_config)
         self.world.platform = self.platform
         await self.platform.start()
