@@ -75,7 +75,7 @@
   - [L11 通知](superpowers/specs/2026-11-30-v1-l11-notify.md)
   - [L12 界面](superpowers/specs/2026-11-30-v1-l12-web.md)
   - [L13 度量与评测](superpowers/specs/2026-11-30-v1-l13-evals.md)
-  - [L14 底线修复](superpowers/specs/2026-11-30-v1-l14-baseline-fixes.md)
+  - [L14 底线修复](superpowers/specs/2026-11-30-v1-l14-baseline-fixes.md)（[计划](superpowers/plans/2026-11-30-v1-l14-baseline-fixes.md)）
 
 界面一侧贯穿各阶段，以 Web 为先：四样画面对所有人打开前，先把普通视图里的「宽屏 DAG 编排看板」移进天眼（[0039](decisions/0039-four-surfaces-and-stage.md)）。
 
