@@ -104,6 +104,8 @@ Python SDK 的 `AuditRecord.data` 在本接口返回中为 `None`；分页游标
 | `user_role_changed` | [改员工的角色](../architecture/http-api.md#员工)（角色真的变了才记） | `before`、`after`：`tenant_admin` 或 `tenant_member` |
 | `user_disabled` | 员工被停用：管理员停用，或飞书离职事件（`actor` 是 `system:feishu-event`）。只在状态确实从启用变成停用时记，重复停用不记 | `reason`：`admin`、`feishu_resigned`（离职）、`feishu_frozen`（暂停）、`feishu_exited`（主动退出）；飞书事件另有 `event_id`（飞书的事件标识，重推时不变） |
 | `user_enabled` | 管理员重新启用员工（已是启用的不记）。已关闭的会话不恢复 | `previous_reason`：停用时的原因 |
+| `plugin_bridge_write` | 沙盒里的前端插件经 `POST /v1/plugins/bridge/rpc` 的 `collection.write` 写入自己的插件集合（插件须有该权限） | `plugin_id`、`collection`、`record_id`；写入的数据本身不进审计 |
+| `plugin_bridge_propose` | 前端插件经同一网关的 `workspace.propose` 提出一条建议草稿，交给主壳弹确认卡；只记提出，不执行任何写操作 | `plugin_id`、`summary`（截取前 200 字） |
 | `user_cleanup_failed` | 员工停用之后的某项收尾失败了（现在唯一的一项是关闭他名下的会话）。再停用他一次会重跑全部收尾，见[运维手册](operations.md#员工停用与离职) | `listener`：哪一项收尾（`close_sessions`）；`error`：异常类型，如 `SessionCleanupError`。异常文本不进审计，在平台日志里 |
 
 员工管理的四种记录（`user_role_changed`、`user_disabled`、`user_enabled`、`user_cleanup_failed`）的 `user_id` 是被操作的员工，`actor` 是谁做的：按 `user_id` 查一名员工，就能看到他何时、因为什么、被谁停用；飞书离职事件签名不符、来源对不上的请求不写审计（只计指标、记日志），防止被刷。

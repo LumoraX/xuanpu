@@ -951,12 +951,59 @@ xuanpu_connector_calls_total{decision="allowed",transport="http"} 1.0
 | PUT /settings | 保存本人偏好，须携带version；只合并本次带上的字段，没带的保持原值 |
 | GET /summary | counts、used_bytes、quota_bytes、max_file_bytes |
 | GET /messages?after_id=&before_id=&limit=&latest=&matter_id= | 主对话历史；默认100、上限100，latest选择最近窗口，before_id为排他上界，用于向前分页；客户端不能伪造助手消息 |
+| POST /messages/clear | 清空当前主对话的上下文游标，开启新对话；已保存的人物、事项、提醒与文件不受影响 |
 
 `data` 按 kind 严格验证：folder含name/parent_id；file含name/parent_id/matter_id/tags/source_url，mime_type/size/current_revision由上传派生且不可修改；matter含title/description/status（active/completed/archived）；todo含title/description/status（open/done）/due_at/matter_id；event含title/description/start_at/end_at/timezone/matter_id；skill含title/description/instructions/enabled。时间使用UTC秒，时区为IANA标识，关联必须属于本人。
 
 `POST /v1/assistant/route` 增加可选request_id、attachments（本人文件id最多8个）、matter_id。返回可能含workspace_draft、open_workspace、proposal_id；这些都是建议，不是已执行结果。request_id稳定重试复用已持久选择、业务会话或结果；跨实例认领有60秒租约。模型响应尚未持久化时硬崩溃，租约过期后可能重新采样，不承诺供应商调用严格一次。主对话输入与输出由服务器记录。
 
 `GET /v1/assistant/proposals` 列最近100条尚待确认建议（更早记录仍保存）；`GET /{id}`返回pending/confirmed/cancelled及草稿或结果。`POST /{id}/confirm`请求为`{data:{...}}`，能力类型从本人已持久草稿确定，返回state/result/proposal_id；`POST /{id}/cancel`取消建议。原子决定与领域创建防止确认/取消竞争及重试重复；确认回执与领域创建同事务持久化，终态聊天消息仅用于展示；即使聊天写入失败，查询状态和重试仍返回实际确认结果。`POST /v1/sessions/{id}/messages` 增加attachments，服务端验证个人空间归属并转换为内核稳定附件，原有工具审批不变。
+
+## 人物与关系 `/v1/people`
+
+本人个人空间的人物、公司/组织、关系与原始记录，设计见[人物与关系](personal-people.md)。认证与 CSRF 复用 Caller，要求启用租户中的启用员工身份；数据按租户与员工隔离，机器 API key 没有个人空间权限，管理员也读不到别人的记录，他人的与不存在的一律 404。写入带 `request_id` 的同一标识重试回原结果；更新、删除、恢复要带当前 `version`（查询参数或请求体），过期版本 409。请求体严格校验，多余字段 422。
+
+| 方法与路径 | 请求 | 返回与行为 |
+| --- | --- | --- |
+| GET /v1/people | q、tag、organization、birth_month、matter_id、trashed=false、limit=1–100（默认 50） | items：按姓名、别名、公司、标签、生日月份或事项筛选的人物档案 |
+| POST /v1/people | profile、request_id | 201：新建人物；profile 按人物档案模型严格校验 |
+| POST /v1/people/candidates | profile | 疑似重复的已有人物候选（重名、同联系方式） |
+| POST /v1/people/bundle | bundle（人物、关系、原始笔记的组合）、request_id | 201：原子提交整组 |
+| POST /v1/people/import/preview | 原始字节；查询 filename、format=auto/vcf/csv | 上传 .vcf / .csv 通讯录（≤ 5 MiB），返回带查重提示的预览清单，不写入数据 |
+| POST /v1/people/import | items（1–1000 条已确认项）、request_id | 201：幂等提交导入批次（新建、合并更新或跳过） |
+| GET /v1/people/google/status | 无 | 本人 Google 通讯录关联状态与同步元数据；未配置 [`google_contacts`](../guides/operations.md#google_contacts) 时不发外网请求 |
+| POST /v1/people/google/connect/start | 可选 return_to（站内路径，默认 `/`） | `authorization_url`；发起 OAuth2 + PKCE 授权，种下 5 分钟有效、一次性的绑定 cookie |
+| GET /v1/people/google/callback | state、code、error（Google 跳回带上） | 不需要凭据，靠绑定 cookie 与当前登录 cookie 核对；令牌加密保存，302 跳回站内页面并清掉绑定 cookie |
+| POST /v1/people/google/preview | 可选 full_sync=false | 只读拉取已关联的通讯录，与本地查重匹配，返回待确认预览 |
+| POST /v1/people/google/sync | 已确认的同步批次，或一键增量同步 | 201：提交批次，保存外部映射与同步游标 |
+| POST /v1/people/google/unlink | 无 | 解除关联并清掉加密的令牌；已导入的本地联系人保留 |
+| POST /v1/people/relations | data、request_id | 201：新建人↔人、人↔公司、人或公司↔事项的关系边 |
+| PUT /v1/people/relations/{relation_id} | data、version | 带版本校验更新关系边 |
+| DELETE /v1/people/relations/{relation_id} | 查询 version | 软删除关系边 |
+| GET /v1/people/orgs | q、city、tag、trashed=false、limit=1–100 | items：本人的公司/组织 |
+| POST /v1/people/orgs | profile、request_id | 201：幂等新建公司/组织档案 |
+| GET /v1/people/orgs/{org_id} | 无 | 公司/组织档案、跨实体关系与原始记录 |
+| PUT /v1/people/orgs/{org_id} | profile、version | 更新公司/组织档案 |
+| DELETE /v1/people/orgs/{org_id} | 查询 version | 软删除（进回收站） |
+| POST /v1/people/orgs/{org_id}/restore | 查询 version | 从回收站恢复 |
+| GET /v1/people/graph | limit=1–500（默认 200）、include_isolated=false | 本人全景关系图，节点数有上限，可选是否含孤立实体 |
+| GET /v1/people/graph/{entity_kind}/{entity_id} | depth=1–3（默认 2） | 以 person / org / matter / record 为中心的 1–3 跳图谱，附溯源原始记录 |
+| GET /v1/people/notes（同 GET /v1/people/records） | person_id、org_id、matter_id、record_kind、location、since、until（UTC 秒）、q、limit=1–100 | items：本人原始记录（随手记、会议纪要、名片、通话） |
+| POST /v1/people/notes | data、request_id | 201：保存一条原始记录 |
+| DELETE /v1/people/notes/{note_id} | 查询 version | 软删除一条原始记录 |
+| GET /v1/people/{person_id} | 可选 include_history=false | 人物详情、关联关系与最近的原始记录 |
+| PUT /v1/people/{person_id} | profile、version | 更新人物档案 |
+| DELETE /v1/people/{person_id} | 查询 version | 人物连同其活动关系移入回收站 |
+| POST /v1/people/{person_id}/restore | 查询 version | 从回收站恢复 |
+| POST /v1/people/{person_id}/merge | target_id、source_version、target_version、可选 merged_profile、request_id | 把本人物软合并到目标人物，可撤销 |
+| POST /v1/people/{person_id}/unmerge | source_version、target_version、request_id | 撤销一次已执行的软合并 |
+| GET /v1/people/{person_id}/graph | depth=1–2（默认 2）、include_matters=true | 以该人物为中心的人脉与事项关系图 |
+| PUT /v1/people/{person_id}/avatar | 原始字节；只收 JPEG / PNG / WebP，≤ 5 MiB | 上传头像（按魔数校验，不收 SVG） |
+| GET /v1/people/{person_id}/avatar | 无 | 头像字节；禁止内容嗅探与公开缓存 |
+| DELETE /v1/people/{person_id}/avatar | 查询 version | 移除头像 |
+| GET /v1/workspace/items/{matter_id}/people | 无 | 按本人事项反查关联人物与角色 |
+
+审计只记操作类型、实体类型、标识与版本号，不记姓名、联系方式与正文（见[人物与关系的隔离与权限边界](personal-people.md#隔离与权限边界)）。
 
 ## 主动业务跟进
 
@@ -1128,6 +1175,7 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | --- | --- | --- |
 | GET /v1/assistant/pending | 无 | items（pending_id、dispatch_id、kind=question/approval/ruling、question、host=task/session、host_ref、state=open/forwarding、answer、version、created_at、updated_at）；只含本人仍待处理的项，不含代答记录 |
 | POST /v1/assistant/pending/{id}/answer | request_id（1–80 字符）、text（1–2000 字符）；多余字段 422 | 更新后的项（state=answered）。原话转给匠人会话、派工回到 running。同一 request_id 同内容重试回原结果；已答复后换内容 409；kind=approval 409（请在既有待确认里处理）；kind=ruling（会诊裁决）只记进编组、不转给匠人，编组已结束或已有不同裁决 409；他人的与不存在的 404 |
+| POST /v1/assistant/pending/{pending_id}/decide | request_id（1–80 字符 `[a-zA-Z0-9_.:-]`）、decision=approve/reject、可选 reason（≤ 500 字符）；多余字段 422 | 本人直接批准或拒绝 kind=approval 的项，决定送回匠人会话（host=session）或持久任务（host=task），匠人续跑或中止；返回更新后的项。不是审批项、已处理过（同一 request_id 同决定重试回原结果）、审批请求已过期、挂起项需要表单补充或人工核实时 409；他人的与不存在的 404 |
 | GET /v1/assistant/groups/{group_id} | 无 | 本人编组的进展：group_id、trace_id、title、state、step、summarized、cancel_requested、version、steps（mode、members 匠人名）、members（step、member 从 1 起、dispatch_id、outcome、end_reason）、followups（step、member、asked_by、round、dispatch_id、outcome）、verdicts（step、level、reasons、rated_level、pending_id、ruled）；不含匠人正文。他人的与不存在的 404，机器身份 403 |
 | GET /v1/assistant/groups/{group_id}/messages | 无 | items：会诊消息区，按序号（seq、step、author=member/butler、member 从 1 起、round、mentions 从 1 起、text、created_at）；只追加。权限同上 |
 | GET /v1/assistant/dispatches/{dispatch_id} | 无 | 本人一次派工的细节（R7）：dispatch_id、trace_id、group_id、artisan（package、entry）、host=task/session、state、end_reason、instruction、created_at、updated_at、checks（terminal、succeeded、outputs、no_pending、no_unknown；还没验收为 null）、result（匠人回复摘录，最多 600 字；没有为 null）、items（pending_id、kind=question/approval/ruling/proxied、question、state、answer、source_quote、created_at）；不含匠人内部过程。权限同上 |
@@ -1144,7 +1192,7 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | GET /v1/plugins | 无 | 列出后端微内核已挂载插件清单及实时健康探活状态（ADR 0027） |
 | POST /v1/plugins/{plugin_id}/unmount | 无 | 租户或平台管理员运行时干净卸载（Clean Unmounting）指定非内核后端插件 |
 | GET /v1/plugins/ui | 无 | 返回本租户生效的 L2 内置前端插件与 L1 匠人同包 `ui/` 插件清单及权限声明；槽位含 `stage-skin`（舞台皮肤，[ADR 0039](../decisions/0039-four-surfaces-and-stage.md)） |
-| GET /v1/plugins/ui/{package}/{version}/{asset_path} | 无 | 以严格沙盒 CSP（禁用网络与越权）托管不可变 L1 前端插件静态资源 |
+| GET /v1/plugins/ui/{package}/{version}/{asset_path:path} | 无 | 以严格沙盒 CSP（禁用网络与越权）托管不可变 L1 前端插件静态资源 |
 | POST /v1/plugins/bridge/rpc | plugin_id、method、params | Web 主壳代理沙盒 iframe 发起的白名单 RPC 网关（服务端权威校验 `bridgePermissions`） |
 | GET/POST/PUT/DELETE /v1/plugins/ext/{plugin_id}/{subpath} | 视插件路由而定 | 动态分派至已挂载后端插件路由（支持热插拔与卸载后即时 404） |
 
@@ -1199,6 +1247,8 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | GET /v1/traces/{trace_id} | 无 | trace 头、active、spans（span_id、parent_span_id、kind、name、ref、state、started_at、ended_at、attempts、input_tokens、output_tokens、usage_complete、end_reason、incomplete、say——工具 span 上匠人动手前说的一句话，最多 160 字，没有为 null，R7）；用量未知为 null |
 | GET /v1/traces/{trace_id}/waterfall | 无 | trace 头与 rows（span_id、parent_span_id、kind、name、state、depth、offset_ms、duration_ms、input_tokens、output_tokens、usage_complete、orphan）；运行中 duration_ms 为 null |
 | GET /v1/traces/{trace_id}/events | after_seq=0–2^31 可选；`Last-Event-ID` 优先 | SSE：`snapshot`（trace 头、active 与全部 spans）→ `spans`（只含变化的 span）→ `end`；事件 id 为已应用的最大事实序号；每轮（约 1 秒）发一行 `: heartbeat` 注释。不存在或无权在建流前 404，游标非数字 400 |
+| GET /v1/traces/{trace_id}/audit-summaries | 无 | trace_id 与 summaries：整条 trace 各节点的中文显示名与脱敏关键参数摘要，供执行树卡片直接展示 |
+| GET /v1/traces/{trace_id}/spans/{span_id}/audit | 无 | 单个工具 span 的 trace_id、span_id、kind、name、state、say，以及按本人 trace 归属反查到的审计入参与返回值；trace 存储本身的脱敏不变。节点不存在 404 |
 
 limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 
