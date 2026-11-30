@@ -54,7 +54,29 @@
 - 顺延到下一个版本：发给别人、接受邀请、长期授权、久不回时自己判断、主动到外面查证、调研匠人、跨话题的关系版图、浏览器推送（阶段 4、5 里相应的部分）。
 - 在那之后：组织玄圃（阶段 6）、官方市场与自己长本事（阶段 7、8）。现有的试点企业照旧运行，到阶段 6 迁成第一个组织玄圃。
 - 怎么算好了：十位早期用户连续两周每天在用；五个度量有了基线；没有发现、也没有人报告安全事故；自托管一条命令、十分钟内跑起来（不含连接账号）。
-- 要提前办的：Google 的应用验证。没验证的应用只能有 100 个测试用户，授权 7 天就过期，会让「说一次就不会丢」落空。公司的飞书或 Google 管理员可能要先批准应用。下一步是写第一个版本的设计稿，开发层面的细节写在那里，不写进产品目标。
+- 要提前办的：Google 的应用验证。没验证的应用只能有 100 个测试用户，授权 7 天就过期，会让「说一次就不会丢」落空。公司的飞书或 Google 管理员可能要先批准应用。
+
+### 第一版的设计稿与计划
+
+2026-11-30 写成。第一版拆成能并行的几波：第 0 波两条线（绿基线、契约与并行底座）是唯一的前置；第 1 波 14 条线全部并行，只经冻结的契约互相依赖；第 2 波集成上线。上面的阶段 1–5 中第一版用得到的部分，都落在这些线里；阶段 6–8 在第 4 波。
+
+- 总设计稿：[第一个版本总设计稿](superpowers/specs/2026-11-30-v1-program.md)；执行计划：[第一个版本执行计划](superpowers/plans/2026-11-30-v1-execution.md)（含进度表）
+- 第 0 波：[W0a 绿基线](superpowers/specs/2026-11-30-w0-green-baseline.md)（[计划](superpowers/plans/2026-11-30-w0-green-baseline.md)）· [W0b 契约与并行底座](superpowers/specs/2026-11-30-w0-contracts.md)（[计划](superpowers/plans/2026-11-30-w0-contracts.md)）
+- 第一版各线（实施计划在各线开工时写，写好后链接在这里）：
+  - [L1 主人与账号](superpowers/specs/2026-11-30-v1-l01-owner.md)
+  - [L2 单人存储与部署](superpowers/specs/2026-11-30-v1-l02-selfhost-deploy.md)
+  - [L3 事件骨干与委托](superpowers/specs/2026-11-30-v1-l03-events-commission.md)
+  - [L4 事务](superpowers/specs/2026-11-30-v1-l04-agenda.md)
+  - [L5 连接](superpowers/specs/2026-11-30-v1-l05-connections.md)
+  - [L6 闸门与撤回](superpowers/specs/2026-11-30-v1-l06-gate-undo.md)
+  - [L7 记忆](superpowers/specs/2026-11-30-v1-l07-memory.md)
+  - [L8 管家](superpowers/specs/2026-11-30-v1-l08-steward.md)
+  - [L9 匠人](superpowers/specs/2026-11-30-v1-l09-artisans.md)
+  - [L10 模型与用量](superpowers/specs/2026-11-30-v1-l10-models-usage.md)
+  - [L11 通知](superpowers/specs/2026-11-30-v1-l11-notify.md)
+  - [L12 界面](superpowers/specs/2026-11-30-v1-l12-web.md)
+  - [L13 度量与评测](superpowers/specs/2026-11-30-v1-l13-evals.md)
+  - [L14 底线修复](superpowers/specs/2026-11-30-v1-l14-baseline-fixes.md)
 
 界面一侧贯穿各阶段，以 Web 为先：四样画面对所有人打开前，先把普通视图里的「宽屏 DAG 编排看板」移进天眼（[0039](decisions/0039-four-surfaces-and-stage.md)）。
 
