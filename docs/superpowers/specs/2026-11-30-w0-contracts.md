@@ -234,6 +234,9 @@ class CommandSpec:
     title: dict[str, str]              # {"zh": ..., "en": ...}
     change: Change = "modify"          # 原样带进 GateRequest
     touches: frozenset[Protected] = frozenset()
+    target: Literal["self"] | None = None   # 对谁：固定发给主人自己时写 "self"
+    target_field: str | None = None          # 或者：入参里哪个字段是对象（与 target 二选一）
+    purpose: UsagePurpose | None = None      # MODEL_CALL、SEARCH 必填
 
 
 @dataclass(frozen=True)
@@ -268,7 +271,8 @@ class CommandResult:
 
 - 执行者是主人本人时 `origin` 恒为 `OWNER_SAID`，`labels` 缺省为 `(OWNER_LABEL,)`；
 - 执行者不是主人本人时，`origin` 与 `labels` 必须如实传；没传 `labels` 的按含外部内容算（宁可多拒）；
-- `effect`、`change`、`touches` 取自 `CommandSpec`。
+- `effect`、`change`、`touches`、`purpose` 取自 `CommandSpec`；`target` 取 `CommandSpec.target`，或入参里 `target_field` 指的那个字段；都没声明时为 `None`；
+- 非主人调用时 `labels` 传空序列，与不传同样按含外部内容算；来源检查先于入参校验。
 
 表单控件：`text`、`textarea`、`number`、`bool`、`date`、`datetime`、`select`、`multiselect`、`file`、`secret`、`ref`。`secret` 输入时遮蔽，查询结果里永远不回显；含 `file` 字段的命令，`POST /v2/commands/{name}` 接受 `multipart/form-data`，文件先存进 `BlobStore`，以 `BlobRef` 交给处理函数。
 
