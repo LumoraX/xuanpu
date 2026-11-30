@@ -305,6 +305,8 @@ approvals:
 #   memory: {}             # 记忆
 #   steward: {}            # 管家
 #   workshop: {}           # 匠人
-#   usage: {}              # 模型与用量
+#   usage:                 # 模型与用量
+#     allow_private_base_url: false        # 自托管写 true：模型接口可落在回环与私有地址（接本机模型）
+#     provider_retry_delay_seconds: 1.0    # 429 / 5xx 重试前等多久
 #   notify: {}             # 通知
 #   baseline: {}           # 底线修复
