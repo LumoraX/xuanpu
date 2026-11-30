@@ -37,7 +37,7 @@ SKIPPED [1] tests/cli/test_travel_skills.py:91: [external_repo] 缺少仓外目�
 
 | 标记 | 含义 | 什么时候跳过 | 怎么探测 |
 | --- | --- | --- | --- |
-| `postgres` | 要真实的 Postgres（须装有 pgvector 扩展） | 没设 `XUANPU_TEST_PG_DSN`，也没有能用的 Docker；或设了但连不上 | 设了 DSN 就在 2 秒内连它的端口；没设就看 Docker 能不能用（用 Docker 临时拉起 `pgvector/pgvector:pg16`） |
+| `postgres` | 要真实的 Postgres（须装有 pgvector 扩展） | 没设 `XUANPU_TEST_PG_DSN`，也没有能用的 Docker；或设了但连不上 | 设了 DSN 就在 2 秒内连它指的地址：TCP 写法连主机端口；libpq 的 Unix 套接字写法（查询串带 `host=/目录`）连 `<目录>/.s.PGSQL.<端口>`，查询串里的 `host`、`port` 优先于网址里的。没设就看 Docker 能不能用（用 Docker 临时拉起 `pgvector/pgvector:pg16`） |
 | `docker` | 要能用的 Docker 守护进程（连接器容器、办公执行容器等） | 没有 `docker` 命令，或 `docker info` 失败 | `docker info`，5 秒超时 |
 | `local_port` | 要能监听本机回环端口（moto 起的 S3、本地 HTTP 服务、本机子进程间的回环连接等） | 绑定 `127.0.0.1` 被拒（沙盒里常见） | 绑一个随机端口再关掉 |
 | `network` | 要访问外网 | 2 秒内连不上 `pypi.org:443` | TCP 连接 |
@@ -78,7 +78,7 @@ uv run pytest -m "sandbox and not finance" tests/server/butler
 
 要 Postgres 时二选一：
 
-- 已有服务：`export XUANPU_TEST_PG_DSN=postgresql://用户:口令@127.0.0.1:5432/库名`（须装有 pgvector）；
+- 已有服务：`export XUANPU_TEST_PG_DSN=postgresql://用户:口令@127.0.0.1:5432/库名`（须装有 pgvector）；经 Unix 套接字连时用 libpq 写法 `export XUANPU_TEST_PG_DSN='postgresql://用户@/库名?host=/套接字目录&port=5432'`（探测连的是 `/套接字目录/.s.PGSQL.5432`）。跑之前先用 `uv run pytest -q -rs tests/server/test_controlplane_migrations.py` 看一眼：要是跳过原因还写着「Postgres 不可达」，说明 DSN 没写对，带 `postgres` 标记的用例会全部跳过；
 - 本机有 Docker：什么都不用设，用例临时拉起 `pgvector/pgvector:pg16`。
 
 沙盒在 macOS 用系统自带的 `sandbox-exec`；Linux 装 `bubblewrap`，并允许非特权用户命名空间（Ubuntu 24.04：`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`）。
@@ -90,7 +90,7 @@ uv run pytest -m "sandbox and not finance" tests/server/butler
 | 任务 | 跑什么 | 环境 | 红了怎样 |
 | --- | --- | --- | --- |
 | 全量测试 | 默认选择（不含财务），Python 3.12、3.13 各按目录切 4 个分片；带 `--durations=20 -o faulthandler_timeout=120` | 每片一个 Postgres 服务，装了 bubblewrap | 挡合并 |
-| 外部服务用例 | `-m "(postgres or docker or local_port or sandbox) and not finance"`，带 `-rs`，**输出里出现任何跳过整步就失败** | Postgres 服务、bubblewrap | 挡合并。它负责证明打了标记的用例在服务齐全时真的绿，而不是在哪儿都被跳过 |
+| 外部服务用例 | `-m "(postgres or docker or local_port or sandbox) and not finance"`，带 `-rs`；pytest 失败（含一项都没选中）整步失败；**出现任何「因缺服务而跳过」也整步失败**——即原因带 `[postgres]`、`[docker]`、`[local_port]`、`[sandbox]` 前缀的跳过（`tests/conftest.py` 加的）。用例自己写明原因的跳过（参数化里 memory 分支的「只对 PostgreSQL 执行」、真实模型验收要私有配置等）不拦 | Postgres 服务、bubblewrap | 挡合并。它负责证明打了标记的用例在服务齐全时真的绿，而不是在哪儿都被跳过 |
 | 财务用例 | `-m finance` | 平台 Postgres 与独立的财务 Postgres（`FINANCE_TEST_DSN`） | **允许失败**（`continue-on-error`），不挡合并 |
 | 静态检查 | 门禁 ruff、mypy strict、分片覆盖核对（`tests/server/test_ci_shards.py`） | — | 挡合并 |
 

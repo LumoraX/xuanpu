@@ -130,7 +130,7 @@ uv run mypy server web cli spec sdk finance
 
 ### CI 门禁
 
-`.github/workflows/ci.yml` 在每次推送 main 与每个 PR 上跑下面两类任务，另有「外部服务用例」（只跑带 `postgres`、`docker`、`local_port`、`sandbox` 标记的用例，跳过数必须为 0）与「财务用例」（冻结，允许失败）两个任务，见[测试手册](docs/guides/testing.md#ci-怎么跑)：
+`.github/workflows/ci.yml` 在每次推送 main 与每个 PR 上跑下面两类任务，另有「外部服务用例」（只跑带 `postgres`、`docker`、`local_port`、`sandbox` 标记的用例，不许因缺服务而跳过）与「财务用例」（冻结，允许失败）两个任务，见[测试手册](docs/guides/testing.md#ci-怎么跑)：
 
 - **静态检查**：上面的 ruff、mypy，另跑 `tests/server/test_ci_shards.py` 核对全量分片的覆盖。
 - **全量测试**：Python 3.12、3.13 各按目录切成 4 个分片，共 8 个任务并行，每个任务有自己的 runner 与 Postgres 服务。分片用 pytest 自带的路径参数和 `--ignore` 表达，`--durations=20`、`-o faulthandler_timeout=120` 每片都带：

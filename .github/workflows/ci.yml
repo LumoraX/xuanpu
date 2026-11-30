@@ -150,14 +150,17 @@ jobs:
           sudo apt-get install -y -qq bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: 跑外部服务用例并断言没有跳过
-        # bash 形式的 shell 带 -eo pipefail：pytest 失败（含 5 = 一项都没选中）时整步失败，不被 tee 吞掉
+      - name: 跑外部服务用例并断言没有因缺服务而跳过
+        # bash 形式的 shell 带 -eo pipefail：pytest 失败（含 5 = 一项都没选中）时整步失败，不被 tee 吞掉。
+        # 只拦「因缺服务而跳过」：tests/conftest.py 给这类跳过的原因加了 [标记] 前缀。
+        # 用例自己写明原因的跳过（参数化里的 memory 分支「只对 PostgreSQL 执行」、真实模型验收要私有配置等）
+        # 不代表服务没配齐，不拦。
         shell: bash
         run: |
           uv run --frozen --all-extras pytest -q -rs -o faulthandler_timeout=300 \
             -m "(postgres or docker or local_port or sandbox) and not finance" | tee external.log
-          if grep -Eq "^SKIPPED|[0-9]+ skipped" external.log; then
-            echo "外部服务用例出现跳过：服务没配齐，这个任务不算过" >&2
+          if grep -E "^SKIPPED \[[0-9]+\] .*: \[(postgres|docker|local_port|sandbox)\] " external.log; then
+            echo "外部服务用例因缺服务而跳过（见上面各行）：服务没配齐，这个任务不算过" >&2
             exit 1
           fi
 
