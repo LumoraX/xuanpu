@@ -269,3 +269,47 @@ async def test_apply_is_idempotent(pg_blank: tuple[asyncpg.Pool, SqlNamespace]) 
     pool, namespace = pg_blank
     assert len(await apply_migrations(pool, namespace)) == 40
     assert await apply_migrations(pool, namespace) == []
+
+
+async def _old_code_insert(conn: asyncpg.Connection, namespace: SqlNamespace) -> str | None:
+    """模拟回滚到旧代码：写台账只带 version、name、checksum，交回这行的集合名。"""
+    ledger = namespace.table("schema_migrations")
+    await conn.execute(
+        f"INSERT INTO {ledger} (version, name, checksum) VALUES (999, 'old', 'x')")  # noqa: S608
+    value = await conn.fetchval(
+        f"SELECT migration_set FROM {ledger} WHERE version = 999")  # noqa: S608
+    return None if value is None else str(value)
+
+
+async def test_ledger_keeps_controlplane_default_for_rollback(
+    pg_blank: tuple[asyncpg.Pool, SqlNamespace],
+) -> None:
+    """升级过的旧台账与新建的台账，migration_set 都保留缺省 'controlplane'：旧代码照样写得进。"""
+    pool, namespace = pg_blank
+    await _build_legacy_ledger(pool, namespace)
+    async with pool.acquire() as conn:
+        await apply_postgres(conn, namespace, ["controlplane"])
+        assert await _old_code_insert(conn, namespace) == "controlplane"
+    fresh = SqlNamespace(schema="t_" + secrets.token_hex(6), prefix="xp_")
+    async with pool.acquire() as conn:
+        try:
+            await apply_postgres(conn, fresh, ["core"])
+            assert await _old_code_insert(conn, fresh) == "controlplane"
+        finally:
+            await conn.execute(f'DROP SCHEMA IF EXISTS "{fresh.schema}" CASCADE')
+
+
+async def test_batch_is_one_transaction(pg_blank: tuple[asyncpg.Pool, SqlNamespace]) -> None:
+    """Postgres 上整批一个事务：后一个集合的脚本失败，前一个集合已执行的也回滚，台账不留半截。"""
+    pool, namespace = pg_blank
+    broken = runner.Migration(1, "broken", "SELECT * FROM no_such_table;", "agenda")
+
+    def loader(name: str) -> list[runner.Migration]:
+        """core 照常，agenda 换成一个必然失败的脚本。"""
+        return [broken] if name == "agenda" else load_set(name, "postgres")
+
+    async with pool.acquire() as conn:
+        with pytest.raises(SchemaError, match="agenda/0001"):
+            await apply_postgres(conn, namespace, ["core", "agenda"], loader=loader)
+        assert await conn.fetchval("SELECT to_regclass($1)",
+                                   namespace.table("documents")) is None

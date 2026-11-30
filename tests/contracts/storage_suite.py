@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from server.kernel.events.registry import UnknownEventType
 from server.kernel.scope import OWNER_LABEL, OwnerId
 from server.kernel.storage.ports import BlobRef, NotFound, VersionConflict
+from tests.contracts.storage_values_suite import StorageValueCases
 from tests.fakes import events as _registered_test_events  # noqa: F401 —— 导入即登记测试事件
 from tests.fakes.scope import scope_for
 
@@ -55,8 +56,11 @@ async def ids_of(storage: Storage, scope: Scope, collection: str, **kw: Any) -> 
     return [doc.id for doc in page.items]
 
 
-class StorageContract:
-    """存储端口的契约：子类实现 ``make_storage``，必要时覆盖 ``close_storage``。"""
+class StorageContract(StorageValueCases):
+    """存储端口的契约：子类实现 ``make_storage``，必要时覆盖 ``close_storage``。
+
+    关于 JSON 值的两条（约定 5、10）在 ``StorageValueCases``（``storage_values_suite.py``）里。
+    """
 
     async def make_storage(self) -> Storage:
         """造一个空的存储实例。"""

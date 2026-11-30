@@ -1,8 +1,8 @@
 """控制面表结构的迁移。
 
 脚本随包分发在 ``server/kernel/storage/migrations/controlplane/``（集合 ``controlplane``，
-只有 Postgres 方言），执行逻辑在 ``server.kernel.storage.migrations.runner``：一次迁移一个
-事务，事务开头取咨询锁，已执行的脚本核对摘要。本模块保留控制面原有的入口
+只有 Postgres 方言），执行逻辑在 ``server.kernel.storage.migrations.runner``：一次执行的整批
+待迁脚本是一个事务（任何一个失败整批回滚），事务开头取咨询锁，已执行的脚本核对摘要。本模块保留控制面原有的入口
 （``load_migrations``、``latest_version``、``apply_migrations``……），都只管 ``controlplane`` 集合。
 平台的表不是 taifeng 协议的实现，不属于适配包，所以迁移逻辑在这里另有一份。
 """

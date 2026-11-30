@@ -2,9 +2,15 @@
 
 脚本放在 ``server/kernel/storage/migrations/<集合>/NNNN_<名字>.{postgres,sqlite}.sql``。
 每个集合、每种方言内部号码从 1 连续；同一集合两种方言都有脚本时版本号必须一致。
-一次迁移一个事务，已执行的脚本核对摘要，台账表 ``schema_migrations`` 的主键是
-``(migration_set, version)``。Postgres 在事务开头取咨询锁；旧台账（只有 ``version`` 主键、
-没有 ``migration_set`` 列）在同一事务里加列、换主键，原有记录归入集合 ``controlplane``。
+已执行的脚本核对摘要，台账表 ``schema_migrations`` 的主键是 ``(migration_set, version)``。
+
+事务的粒度两种方言不同：
+
+- Postgres：一次 ``apply_postgres`` 的整批（全部集合的全部待执行脚本）是**一个事务**，开头取咨询锁；
+  任何一个脚本失败，整批回滚，台账不留半截。旧台账（只有 ``version`` 主键、没有 ``migration_set``
+  列）在同一事务里加列、换主键，原有记录归入集合 ``controlplane``。``migration_set`` 列保留缺省值
+  ``'controlplane'``：蓝绿发布回滚到旧版本时，旧代码照旧只写 ``version`` 等列，台账照样写得进去。
+- SQLite：一个脚本一个事务（DDL 与台账记录同进同退）；中途失败时之前的脚本已经提交。
 """
 
 from __future__ import annotations
@@ -118,13 +124,21 @@ async def ledger_has_set_column(conn: Connection, namespace: SqlNamespace) -> bo
 
 
 async def _ensure_ledger(conn: Connection, namespace: SqlNamespace) -> None:
-    """建台账；旧台账在当前事务里加 ``migration_set`` 列并把主键换成 (集合, 版本)。"""
+    """建台账；旧台账在当前事务里加 ``migration_set`` 列（缺省 ``controlplane``，保留）并把主键换成
+    (集合, 版本)。"""
     ledger = namespace.table(_LEDGER)
-    await conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{namespace.schema}"')
+    # schema 已在就不发 CREATE SCHEMA：即使带 IF NOT EXISTS，它也要库级的 CREATE 权限，
+    # 而迁移角色通常只在自己的 schema 上有 CREATE（见运维手册「第一版配置」的两个角色）
+    exists = await conn.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1)",
+        namespace.schema)
+    if not exists:
+        await conn.execute(f'CREATE SCHEMA "{namespace.schema}"')
     await conn.execute(
         f"CREATE TABLE IF NOT EXISTS {ledger} ("
-        "migration_set TEXT NOT NULL, version INTEGER NOT NULL, name TEXT NOT NULL, "
-        "checksum TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+        f"migration_set TEXT NOT NULL DEFAULT '{LEGACY_SET}', version INTEGER NOT NULL, "
+        "name TEXT NOT NULL, checksum TEXT NOT NULL, "
+        "applied_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
         "PRIMARY KEY (migration_set, version))"
     )
     if await ledger_has_set_column(conn, namespace):
@@ -139,7 +153,7 @@ async def _ensure_ledger(conn: Connection, namespace: SqlNamespace) -> None:
     if primary_key is not None:
         await conn.execute(f'ALTER TABLE {ledger} DROP CONSTRAINT "{primary_key}"')
     await conn.execute(f"ALTER TABLE {ledger} ADD PRIMARY KEY (migration_set, version)")
-    await conn.execute(f"ALTER TABLE {ledger} ALTER COLUMN migration_set DROP DEFAULT")
+    # 缺省值 'controlplane' 留着不删：回滚到旧代码时它写台账不带 migration_set（见模块说明）
 
 
 async def apply_postgres(
@@ -151,7 +165,8 @@ async def apply_postgres(
 ) -> list[Migration]:
     """把指定集合的 Postgres 脚本迁到最新，返回本次实际执行的迁移。
 
-    整体在一个事务里，开头取咨询锁；``loader`` 只给测试与旧入口替换读取脚本的方式。
+    整批（``sets`` 里全部集合的全部待执行脚本）在一个事务里，开头取咨询锁；任何一个失败整批回滚。
+    ``loader`` 只给测试与旧入口替换读取脚本的方式。
     """
     read = loader or (lambda name: load_set(name, "postgres"))
     ledger = namespace.table(_LEDGER)
