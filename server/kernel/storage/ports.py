@@ -1,0 +1,174 @@
+"""存储端口：通用文档存储、二进制对象、全文检索与事务。
+
+所有读写按 ``scope.owner_id`` 隔离：查不到别的主人的数据，即使知道 ``id``。写必须经
+``Storage.unit_of_work``，文档改动与它的事件同一个事务提交。实现有内存、SQLite、Postgres
+三份，共用 ``tests/contracts/storage_suite.py`` 的契约测试。
+
+规范之外补的约定（三份实现一致）：
+
+- ``where`` 里的 ``"id"`` 指文档 id；其余字段是 ``body`` 的顶层字段；字段缺失时不满足任何条件，
+  只有 ``{"f": None}`` 匹配缺失或为 null 的字段。
+- 排序字段缺失或为 null 的文档视为最大（正序在最后，倒序在最前）；同值按文档 id 正序定序。
+- ``Page.next_after`` 是不透明的游标，没有下一页时为 ``None``。
+- 带 ``expected_version`` 去改或删一条不存在的文档抛 ``NotFound``。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Protocol
+
+from server.kernel.errors import ConflictError, NotFoundError
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Callable, Mapping
+    from datetime import datetime
+
+    from server.kernel.events.envelope import EventAppender
+    from server.kernel.scope import Label, OwnerId, Scope
+
+
+class VersionConflict(ConflictError):  # noqa: N818 —— 名字由规范定
+    """乐观锁冲突：新建时已存在，或版本号与存着的不符。"""
+
+    code = "version_conflict"
+
+
+class NotFound(NotFoundError):  # noqa: N818 —— 名字由规范定
+    """要改、删或读的东西在这位主人名下不存在（别的主人的同样报这个，不泄露存在与否）。"""
+
+
+@dataclass(frozen=True)
+class Document:
+    """一条文档。"""
+
+    collection: str
+    id: str
+    version: int
+    body: dict[str, Any]
+    label: Label
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class Page[T]:
+    """一页查询结果；``next_after`` 传回 ``query(after=...)`` 取下一页，没有下一页时为 None。"""
+
+    items: list[T]
+    next_after: str | None
+
+
+@dataclass(frozen=True)
+class Hit:
+    """一条检索命中。"""
+
+    id: str
+    score: float
+    fields: dict[str, str]
+
+
+@dataclass(frozen=True)
+class BlobRef:
+    """二进制对象的引用。"""
+
+    key: str
+    size: int
+    content_type: str
+
+
+class DocumentStore(Protocol):
+    """通用文档存储。"""
+
+    async def get(self, scope: Scope, collection: str, id: str) -> Document | None:
+        """按 id 读一条；不存在（或属于别的主人）返回 None。"""
+        ...
+
+    async def put(self, scope: Scope, collection: str, id: str, body: dict[str, Any], *,
+                  label: Label, expected_version: int | None) -> Document:
+        """新建或改写。expected_version=None 表示新建，已存在抛 VersionConflict；否则版本不符抛。"""
+        ...
+
+    async def delete(self, scope: Scope, collection: str, id: str, *,
+                     expected_version: int) -> None:
+        """真删；版本不符抛 VersionConflict，不存在抛 NotFound。"""
+        ...
+
+    async def query(self, scope: Scope, collection: str, *,
+                    where: Mapping[str, Any] | None = None, order_by: str | None = None,
+                    limit: int = 100, after: str | None = None) -> Page[Document]:
+        """按条件查一页。
+
+        where 只支持顶层字段相等与 ``{"$in": [...]}``、``{"$lt"/"$lte"/"$gt"/"$gte": ...}``；
+        order_by 是顶层字段名，前面加 "-" 表示倒序。
+        """
+        ...
+
+
+class BlobStore(Protocol):
+    """二进制对象存储。"""
+
+    async def put(self, scope: Scope, key: str, data: bytes, *, content_type: str,
+                  label: Label) -> BlobRef:
+        """存一个对象；同一主人同名覆盖。"""
+        ...
+
+    async def get(self, scope: Scope, ref: BlobRef) -> bytes:
+        """读一个对象；不存在抛 NotFound。"""
+        ...
+
+    async def delete(self, scope: Scope, ref: BlobRef) -> None:
+        """删一个对象；不存在抛 NotFound。"""
+        ...
+
+
+class TextIndex(Protocol):
+    """全文检索；第一版用于搜以前的对话与记忆。"""
+
+    async def upsert(self, scope: Scope, namespace: str, id: str, text: str, *,
+                     fields: Mapping[str, str]) -> None:
+        """建或替换一条索引。"""
+        ...
+
+    async def search(self, scope: Scope, namespace: str, query: str, *,
+                     limit: int = 20) -> list[Hit]:
+        """检索，按相关度从高到低。"""
+        ...
+
+    async def remove(self, scope: Scope, namespace: str, id: str) -> None:
+        """删一条索引。"""
+        ...
+
+
+class UnitOfWork(Protocol):
+    """一个事务：文档改动与它的事件一起提交。"""
+
+    documents: DocumentStore
+    events: EventAppender
+
+    async def __aenter__(self) -> UnitOfWork:
+        """开始事务。"""
+        ...
+
+    async def __aexit__(self, *exc: object) -> None:
+        """无异常提交，有异常回滚。"""
+        ...
+
+
+class Storage(Protocol):
+    """存储底座：事务、只读文档查询、二进制对象、全文检索。"""
+
+    documents: DocumentStore
+    blobs: BlobStore
+    index: TextIndex
+
+    def unit_of_work(self, scope: Scope) -> UnitOfWork:
+        """开一个事务；写必须经它。"""
+        ...
+
+    def owners(self) -> AsyncIterator[OwnerId]:
+        """只给内核用：有数据（文档或事件）的主人。启动时重建定时器、分发对账用。"""
+        ...
+
+    def on_commit(self, listener: Callable[[OwnerId, int], None]) -> None:
+        """登记提交回调：带事件的事务提交后在进程内回调（主人，本次最大 seq）；只是提示。"""
+        ...
