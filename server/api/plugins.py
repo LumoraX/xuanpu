@@ -1,7 +1,9 @@
 """微内核前后端插件注册、动态路由分派、不可变 UI 插件静态托管与受控 Bridge RPC 网关（ADR 0027）。
 
 - ``GET /v1/plugins``：查看后端已挂载插件与实时健康状态；
-- ``POST /v1/plugins/{plugin_id}/unmount``：管理员运行时干净卸载指定非内核插件；
+- ``POST /v1/plugins/{plugin_id}/unmount``：平台管理员运行时干净卸载指定非内核插件；
+- ``POST /v1/plugins/{plugin_id}/mount``：平台管理员把卸掉的插件不重启挂回。插件宿主是进程级的，
+  挂卸对所有租户生效，所以这两个接口只给管这台服务器的人，租户管理员也不行；每次留痕；
 - ``GET /v1/plugins/ui``：返回本租户可用的 L2 内置前端插件 + L1 匠人同包 ``ui/`` 插件清单；
 - ``GET /v1/plugins/ui/{package}/{version}/{asset_path}``：以严格沙盒 CSP 响应头托管不可变 L1 前端资源；
 - ``POST /v1/plugins/bridge/rpc``：Web 主壳代沙盒 iframe 转发的白名单 RPC 网关（严守插件权限声明与本人隔离）；
@@ -23,12 +25,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
 from server.kernel.errors import InvalidRequestError, NotFoundError, PermissionDeniedError
 from server.kernel.plugins.builtins import BUILTIN_UI_PLUGINS
+from server.kernel.plugins.host import PLATFORM_AUDIT_SCOPE
 from server.kernel.plugins.models import UiPluginDescriptor
 from spec import parse_manifest
 from spec.validate import is_safe_relative
 
 if TYPE_CHECKING:
     from server.kernel.owner.tenancy import Principal
+    from server.kernel.plugins.host import PluginTransition
     from server.platform import Platform
 
 logger = logging.getLogger(__name__)
@@ -112,6 +116,18 @@ async def _resolve_bridge_permissions(
     raise NotFoundError(f"前端插件未注册或未生效：{body.plugin_id}")
 
 
+async def _audit_plugin_op(
+    platform: Platform, who: Principal, kind: str, plugin_id: str, moved: PluginTransition,
+) -> None:
+    """进程级插件挂卸记一条控制面留痕：谁、哪个插件、前后状态（失败时带原因），记在平台作用域下。"""
+    data: dict[str, Any] = {
+        "plugin_id": plugin_id, "before": moved.before, "after": moved.record.state,
+    }
+    if moved.error is not None:
+        data["error"] = str(moved.error)[:500]
+    await platform.audit.control(who, PLATFORM_AUDIT_SCOPE, kind, data)
+
+
 def plugins_router(platform: Platform) -> APIRouter:
     """注册微内核插件管理、动态路由分派、UI 静态托管与安全 Bridge RPC 路由。"""
     router = APIRouter()
@@ -132,10 +148,30 @@ def plugins_router(platform: Platform) -> APIRouter:
 
     @router.post("/v1/plugins/{plugin_id}/unmount")
     async def unmount_backend_plugin(plugin_id: str, who: Caller) -> dict[str, Any]:
-        """租户或平台管理员运行时干净卸载指定非内核后端插件。"""
-        who.require_tenant_admin()
-        rec = await platform.plugins.unmount(plugin_id)
-        return rec.model_dump(mode="json")
+        """平台管理员运行时干净卸载指定非内核后端插件（对所有租户生效），并留痕。
+
+        不在 ``mounted`` 的插件（``failed``、``registered``）直接记为 ``unmounted``：这是重试挂载
+        失败插件的途径，先卸再 ``mount``。
+        """
+        who.require_platform_admin()
+        moved = await platform.plugins.unmount_transition(plugin_id)
+        await _audit_plugin_op(platform, who, "plugin_unmounted", plugin_id, moved)
+        return moved.record.model_dump(mode="json")
+
+    @router.post("/v1/plugins/{plugin_id}/mount")
+    async def mount_backend_plugin(plugin_id: str, who: Caller) -> dict[str, Any]:
+        """平台管理员把已卸载的后端插件不重启挂回（已挂载的原样返回），并留痕。
+
+        只挂 ``unmounted`` 的插件，其他状态 409；``failed`` 的先 ``unmount`` 再挂。挂载失败也记一条
+        ``plugin_mount_failed`` 留痕，然后原样上抛。
+        """
+        who.require_platform_admin()
+        moved = await platform.plugins.remount_transition(plugin_id)
+        if moved.error is not None:
+            await _audit_plugin_op(platform, who, "plugin_mount_failed", plugin_id, moved)
+            raise moved.error
+        await _audit_plugin_op(platform, who, "plugin_mounted", plugin_id, moved)
+        return moved.record.model_dump(mode="json")
 
     @router.get("/v1/plugins/ui")
     async def list_ui_plugins(who: Caller) -> dict[str, Any]:

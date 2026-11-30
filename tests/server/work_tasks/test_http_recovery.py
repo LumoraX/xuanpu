@@ -35,7 +35,7 @@ async def http_world(identity_stores, world_opener, office_image):
     server = await asyncio.start_server(receive, '127.0.0.1', 0)
     url = 'http://127.0.0.1:' + str(server.sockets[0].getsockname()[1])
     control, identity = identity_stores
-    config = DurableExecutionConfig(enabled=True, verified_text_bounds=True,
+    config = DurableExecutionConfig(enabled=True, tenant_ids=('acme',), verified_text_bounds=True,
                                    stateless_http_tools=('api__counter__read',))
     provider = DockerSandboxProvider(user=docker_test_user(), image=office_image, memory_mb=512,
         docker_env=docker_host_env(),

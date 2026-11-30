@@ -1,30 +1,38 @@
-"""飞书 / 企业微信主动触达与卡片一键拍板 L2 通道插件（ADR 0027）。
+"""飞书 / 企业微信主动触达 L2 通道插件（ADR 0027；L14 设计稿第 5.8 节收紧）。
 
-- 把管家晨报、会前 30 分钟速览、长期静默追踪动态与高风险审批/裁决卡片格式化为
-  飞书 Interactive Card 与企业微信 Template Card；
-- 所有卡片操作按钮附带 HMAC-SHA256 签名令牌，回调验签严格阻断伪造确认；
-- 绑定关系与投递回执全部持久化至共享 ``PluginCollectionStore``（支持 PG 多节点与本地重启）。
+- 把管家晨报、会前 30 分钟速览、长期静默追踪动态与拍板提醒格式化为飞书 Interactive Card
+  与企业微信 Template Card，只发给主人自己；
+- IM 里不拍板：拍板卡只带「在玄圃里查看」，回调里的批准、驳回一律返回「请在玄圃里拍板」，
+  不改任何记录（在 IM 里拍板要接 ``Gate.resolve``，是第 3 波的事）；
+- 卡片按钮带 HMAC-SHA256 签名，签名密钥按租户存在 ``SecretVault``（名字 ``im-outreach-hmac``），
+  不落数据目录；派发响应里不带签名；
+- 没配发送器时拒绝挂载，``DryRunChannelTransport`` 只给测试用；
+- 绑定关系与投递回执持久化在共享的 ``PluginCollectionStore``。
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
-import os
 import secrets
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from server.kernel.errors import InvalidRequestError, NotFoundError, PermissionDeniedError
+from server.kernel.errors import (
+    ConflictError,
+    InvalidRequestError,
+    NotFoundError,
+    PermissionDeniedError,
+    SecretMissingError,
+)
 from server.kernel.ids import new_id
 from server.kernel.plugins.models import BackendPluginManifest, PluginHealth
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from server.kernel.owner.tenancy import Principal
     from server.kernel.plugins.host import PluginContext
 
@@ -33,25 +41,13 @@ logger = logging.getLogger(__name__)
 ChannelKind = Literal["feishu", "wecom"]
 CardKind = Literal["daily_brief", "pre_meeting_brief", "topic_watch", "approval_card"]
 
+SIGNING_SECRET_NAME = "im-outreach-hmac"
+"""回调签名密钥在 ``SecretVault`` 里的名字（每个租户一把）。"""
 
-def _load_or_create_signing_secret(data_dir: Path | None) -> str:
-    """持久化加载或首次生成 HMAC 回调签名密钥（目录 0700、文件 0600），确保重启后在途审批卡片仍可验签。"""
-    if data_dir is None:
-        return secrets.token_hex(24)
-    key_dir = data_dir / "secrets"
-    key_file = key_dir / "im_outreach_hmac.key"
-    if key_file.is_file():
-        existing = key_file.read_text(encoding="utf-8").strip()
-        if existing:
-            return existing
-    key_dir.mkdir(parents=True, exist_ok=True)
-    os.chmod(key_dir, 0o700)
-    generated = secrets.token_hex(32)
-    tmp = key_file.with_suffix(".tmp")
-    tmp.write_text(generated, encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    tmp.replace(key_file)
-    return generated
+_SIGNING_SECRET_ACTOR = "system:im-outreach"
+_IN_APP_LINK = "/"
+_DECISION_ACTIONS = ("approve", "reject")
+_VERIFIED_ACTIONS = ("view", "ignore")
 
 
 class ChannelBinding(BaseModel):
@@ -70,12 +66,28 @@ class ChannelTransport(Protocol):
     async def send_card(
         self, channel: ChannelKind, target_id: str, card_payload: dict[str, Any],
     ) -> dict[str, Any]:
-        """发送一张格式化交互卡片并返回通道回执。"""
+        """发送一张格式化交互卡片并返回通道回执。
+
+        回执里可以有任何字段，但插件只保留 ``RECEIPT_FIELDS`` 里的几项：开放平台常把整张卡片
+        （连同按钮里的签名）原样回显，存进投递记录或回给调用方都会泄露签名。
+        """
         ...
 
 
+RECEIPT_FIELDS: tuple[str, ...] = ("accepted", "mode", "channel", "message_id", "card_type")
+"""投递记录与派发响应里保留的回执字段；其余（尤其是回显的卡片负载）一律丢掉。"""
+
+
+def _safe_receipt(receipt: dict[str, Any]) -> dict[str, Any]:
+    """只留回执里的白名单字段，挡住开放平台回显的卡片与签名。"""
+    return {key: receipt[key] for key in RECEIPT_FIELDS if key in receipt}
+
+
 class DryRunChannelTransport:
-    """默认安全空转发送器（未配置真实 IM 凭据时仅记录本地回执，不发外网）。"""
+    """只给测试用的空转发送器：只回一张本地回执，不发外网。
+
+    生产不得用它充当发送器：插件没配发送器时拒绝挂载，而不是悄悄退回空转。
+    """
 
     async def send_card(
         self, channel: ChannelKind, target_id: str, card_payload: dict[str, Any],
@@ -110,7 +122,7 @@ def build_feishu_card(
                 {
                     "tag": "button",
                     "text": {"tag": "plain_text", "content": a["label"]},
-                    "type": "primary" if a["action"] == "approve" else "default",
+                    "type": "primary" if a["action"] == "view" else "default",
                     "value": {
                         "card_id": card_id,
                         "action": a["action"],
@@ -142,7 +154,7 @@ def build_wecom_card(
             "button_list": [
                 {
                     "text": a["label"],
-                    "style": 1 if a["action"] == "approve" else 2,
+                    "style": 1 if a["action"] == "view" else 2,
                     "key": f"{card_id}:{a['action']}:{a['signature']}",
                 }
                 for a in actions
@@ -153,32 +165,33 @@ def build_wecom_card(
 
 
 class ImOutreachChannelPlugin:
-    """L2 主动触达通道插件：打通飞书与企业微信卡片投递及签名回调拍板。"""
+    """L2 主动触达通道插件：向主人自己的飞书、企业微信推送卡片；拍板一律回到玄圃里做。"""
 
     manifest = BackendPluginManifest(
         plugin_id="im-outreach",
         version="1.0.0",
         display_name="飞书/企微主动触达通道",
-        description="向飞书与企业微信推送晨报、会前速览、追踪动态与带 HMAC 签名防伪的拍板审批卡。",
+        description="向飞书与企业微信推送晨报、会前速览、追踪动态与拍板提醒；拍板只在玄圃里做。",
         trust_level="in_process_verified",
         permissions=("collection.read", "collection.write", "channel.send"),
         collections=("bindings", "deliveries"),
     )
 
-    def __init__(
-        self,
-        *,
-        transport: ChannelTransport | None = None,
-        callback_secret: str | None = None,
-        data_dir: Path | None = None,
-    ) -> None:
-        """注入底层 IM 发送器与持久化回调签名密钥（提供 data_dir 时跨重启稳定保留）。"""
-        self._transport: ChannelTransport = transport or DryRunChannelTransport()
-        self._secret = callback_secret or _load_or_create_signing_secret(data_dir)
+    def __init__(self, *, transport: ChannelTransport | None = None) -> None:
+        """注入底层 IM 发送器；不给时插件登记得上，但挂载会被拒绝。"""
+        self._transport = transport
         self._ctx: PluginContext | None = None
+        # 每个租户一把锁：同一租户并发派发时只生成一把签名密钥
+        self._secret_locks: dict[str, asyncio.Lock] = {}
 
     async def mount(self, ctx: PluginContext) -> None:
-        """注册绑定管理、卡片投递、签名拍板回调动态路由，并订阅管家主动简报事件自动外推。"""
+        """注册绑定管理、卡片投递、回调路由，并订阅管家主动简报事件自动外推。
+
+        Raises:
+            ConflictError: 没有配置发送器。
+        """
+        if self._transport is None:
+            raise ConflictError("im-outreach 没有配置发送器，拒绝挂载（DryRunChannelTransport 只给测试用）")
         self._ctx = ctx
         ctx.add_route("GET", "binding", self._get_binding)
         ctx.add_route("PUT", "binding", self._put_binding)
@@ -187,7 +200,7 @@ class ImOutreachChannelPlugin:
         ctx.on_event("briefing.delivered", self._on_briefing_delivered)
 
     async def _on_briefing_delivered(self, _event_name: str, payload: dict[str, Any]) -> None:
-        """监听管家晨报/会前速览/追踪信号投递事件：若该员工已绑定 IM 通道则自动推送交互卡片。"""
+        """监听管家晨报/会前速览/追踪信号投递事件：若该员工已绑定 IM 通道则自动推送卡片。"""
         if self._ctx is None:
             return
         who = payload.get("who")
@@ -204,7 +217,7 @@ class ImOutreachChannelPlugin:
                 },
             )
         except NotFoundError:
-            # 员工尚未绑定 IM 通道，静默跳过
+            # 员工尚未绑定 IM 通道：不外推是预期行为，不算失败
             return
         except Exception:
             logger.warning("管家简报自动外推 IM 卡片失败", exc_info=True)
@@ -219,7 +232,25 @@ class ImOutreachChannelPlugin:
         _ = drain_timeout
         self._ctx = None
 
+    async def _signing_secret(self, tenant_id: str) -> str:
+        """取该租户的回调签名密钥；保管库里没有时生成一把写进去。
+
+        锁内先取后建，同一进程里同一租户并发派发只会生成一把。多个实例同时首次派发仍可能
+        各写一把、后写的覆盖先写的；第一版单实例运行，接入多实例时要换成保管库的条件写入。
+        """
+        assert self._ctx is not None
+        vault = self._ctx.platform.vault
+        lock = self._secret_locks.setdefault(tenant_id, asyncio.Lock())
+        async with lock:
+            try:
+                return await vault.get(tenant_id, SIGNING_SECRET_NAME)
+            except SecretMissingError:
+                generated = secrets.token_hex(32)
+                await vault.put(tenant_id, SIGNING_SECRET_NAME, generated, actor=_SIGNING_SECRET_ACTOR)
+                return generated
+
     async def _get_binding(self, who: Principal, _sub: str, _payload: dict[str, Any]) -> dict[str, Any]:
+        """读取员工的 IM 通道绑定。"""
         assert self._ctx is not None
         try:
             rec = await self._ctx.collections.get(who, self.manifest.plugin_id, "bindings", "primary")
@@ -228,6 +259,7 @@ class ImOutreachChannelPlugin:
             return {"bound": False, "binding": None}
 
     async def _put_binding(self, who: Principal, _sub: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """写入员工的 IM 通道绑定。"""
         assert self._ctx is not None
         binding = ChannelBinding.model_validate(payload)
         saved = await self._ctx.collections.put(
@@ -235,8 +267,19 @@ class ImOutreachChannelPlugin:
         )
         return {"bound": True, "binding": saved.data, "version": saved.version}
 
+    async def _signed_actions(
+        self, who: Principal, card_id: str, card_kind: CardKind,
+    ) -> list[dict[str, str]]:
+        """生成卡片按钮：拍板卡只有「在玄圃里查看」，其他卡片只有「暂不关注」，都带签名。"""
+        action, label = ("view", "在玄圃里查看") if card_kind == "approval_card" else ("ignore", "暂不关注")
+        secret = await self._signing_secret(who.require_tenant())
+        user_id = who.user_id or who.actor
+        signature = sign_card_callback(secret, card_id=card_id, action=action, user_id=user_id)
+        return [{"action": action, "label": label, "signature": signature}]
+
     async def _dispatch_card(self, who: Principal, _sub: str, payload: dict[str, Any]) -> dict[str, Any]:
-        assert self._ctx is not None
+        """向员工绑定的通道投递一张卡片；响应里不带卡片负载与签名。"""
+        assert self._ctx is not None and self._transport is not None
         rec = await self._ctx.collections.get(who, self.manifest.plugin_id, "bindings", "primary")
         binding = ChannelBinding.model_validate(rec.data)
         if not binding.enabled:
@@ -250,28 +293,12 @@ class ImOutreachChannelPlugin:
             raise InvalidRequestError("卡片投递必须提供非空 title 与 body")
 
         card_id = new_id("imc")
-        user_id = who.user_id or who.actor
-        actions: list[dict[str, str]] = []
-        if card_kind == "approval_card":
-            for act, lbl in (("approve", "批准执行"), ("reject", "驳回")):
-                actions.append({
-                    "action": act,
-                    "label": lbl,
-                    "signature": sign_card_callback(self._secret, card_id=card_id, action=act, user_id=user_id),
-                })
-        else:
-            actions.append({
-                "action": "ignore",
-                "label": "暂不关注",
-                "signature": sign_card_callback(self._secret, card_id=card_id, action="ignore", user_id=user_id),
-            })
-
-        card_payload = (
-            build_feishu_card(card_id=card_id, card_kind=card_kind, title=title, body=body, actions=actions)
-            if binding.channel == "feishu"
-            else build_wecom_card(card_id=card_id, card_kind=card_kind, title=title, body=body, actions=actions)
+        actions = await self._signed_actions(who, card_id, card_kind)
+        builder = build_feishu_card if binding.channel == "feishu" else build_wecom_card
+        card_payload = builder(card_id=card_id, card_kind=card_kind, title=title, body=body, actions=actions)
+        receipt = _safe_receipt(
+            await self._transport.send_card(binding.channel, binding.target_id, card_payload)
         )
-        receipt = await self._transport.send_card(binding.channel, binding.target_id, card_payload)
         await self._ctx.collections.put(
             who,
             self.manifest.plugin_id,
@@ -286,38 +313,43 @@ class ImOutreachChannelPlugin:
             },
             record_id=card_id,
         )
+        # 签名只进发给 IM 的卡片，不回给调用方
         return {
             "delivered": True,
             "card_id": card_id,
             "channel": binding.channel,
-            "card_payload": card_payload,
-            "actions": actions,
             "receipt": receipt,
+            "actions": [{"action": a["action"], "label": a["label"]} for a in actions],
         }
 
     async def _card_callback(self, who: Principal, _sub: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """处理卡片按钮回调：批准、驳回指回玄圃；查看只回现状；暂不关注计入提醒习惯。"""
         assert self._ctx is not None
         card_id = str(payload.get("card_id") or "").strip()
         action = str(payload.get("action") or "").strip()
+        if action in _DECISION_ACTIONS:
+            # 拍板只在玄圃的「等我」里做：不验签、不改记录
+            return {"status": "refused", "message": "请在玄圃里拍板", "link": _IN_APP_LINK, "card_id": card_id}
         sig = str(payload.get("signature") or "").strip()
-        if not card_id or action not in ("approve", "reject", "ignore") or not sig:
+        if not card_id or action not in _VERIFIED_ACTIONS or not sig:
             raise InvalidRequestError("缺少合法的卡片回调参数")
-        user_id = who.user_id or who.actor
-        expected = sign_card_callback(self._secret, card_id=card_id, action=action, user_id=user_id)
+        secret = await self._signing_secret(who.require_tenant())
+        expected = sign_card_callback(secret, card_id=card_id, action=action, user_id=who.user_id or who.actor)
         if not hmac.compare_digest(sig, expected):
             raise PermissionDeniedError("卡片回调签名校验失败，已拒绝伪造确认")
 
         rec = await self._ctx.collections.get(who, self.manifest.plugin_id, "deliveries", card_id)
         data = dict(rec.data)
+        if action == "view":
+            return {"status": data.get("status"), "link": _IN_APP_LINK, "card_id": card_id}
         if data.get("status") != "sent":
             return {"status": data.get("status"), "idempotent": True, "card_id": card_id}
         data["status"] = f"acted:{action}"
         await self._ctx.collections.put(
             who, self.manifest.plugin_id, "deliveries", data, record_id=card_id, expected_version=rec.version,
         )
-        # 员工点「暂不关注」时自动反馈到持久化 HabitCalibration（连续忽略 >= 3 次自动静音）
-        if action == "ignore":
-            await self._ctx.platform.butler.briefings.record_habit_ignored(
-                who, str(data.get("card_kind") or "daily_brief"),
-            )
+        # 「暂不关注」只影响提醒习惯（连续忽略 >= 3 次自动静音），不是决定
+        await self._ctx.platform.butler.briefings.record_habit_ignored(
+            who, str(data.get("card_kind") or "daily_brief"),
+        )
         return {"status": data["status"], "idempotent": False, "card_id": card_id, "action": action}

@@ -447,3 +447,54 @@ def test_resource_promised_command_bus_needs_no_gate() -> None:
                                       handler=handler))
     composer.finish()
     assert Gate not in composer.ports()
+
+
+# ---- overrides ----
+
+
+class _Marker:
+    """测试用的占位实现，只靠身份区分。"""
+
+
+async def test_overrides_beat_provide_and_resource_provides(
+        caplog: pytest.LogCaptureFixture) -> None:
+    """overrides 先交出：模块的 provide 与资源的 provides 都被跳过，覆盖的实现胜出；资源照常打开。"""
+    import sys
+    import types
+    from contextlib import asynccontextmanager
+
+    forced, opened = _Marker(), []
+
+    @asynccontextmanager
+    async def factory(_cfg: ServerConfig) -> AsyncIterator[object]:
+        """假资源：记下被打开，交出另一个实现。"""
+        opened.append(True)
+        yield _Marker()
+
+    def compose(composer: Composer) -> None:
+        """模块：同步交出 Notifier，并让资源交出 SecretVault。"""
+        composer.provide(Notifier, _Marker())
+        composer.add_resource("probe.res", factory, provides=SecretVault)
+
+    mod = types.ModuleType("tests_fake_override_mod")
+    mod.compose = compose  # type: ignore[attr-defined]
+    sys.modules[mod.__name__] = mod
+    try:
+        with caplog.at_level(logging.DEBUG, logger="server.composition"):
+            composer = compose_all(
+                enabled_config(), modules=["tests.fakes.composition_without_notifier",
+                                           mod.__name__],
+                overrides={Notifier: forced, SecretVault: forced})
+    finally:
+        del sys.modules[mod.__name__]
+    assert composer.port(Notifier) is forced and composer.port(SecretVault) is forced
+    assert "已被 overrides 覆盖" in caplog.text
+    assert SecretVault not in composer.promised_ports()
+
+
+def test_overrides_do_not_hide_other_missing_ports() -> None:
+    """没被覆盖的缺失端口仍报 MissingPort。"""
+    with pytest.raises(MissingPort, match="Notifier") as info:
+        compose_all(enabled_config(), modules=["tests.fakes.composition_without_notifier"],
+                    overrides={SecretVault: MemorySecretVault()})
+    assert info.value.missing == (Notifier,)

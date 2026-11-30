@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import subprocess
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from warden.approval import HumanApproval, candidate_digest
 from warden.golden_evals import (
     EvalExecutionResult,
     GoldenEvalCase,
@@ -21,6 +23,15 @@ from warden.worktree_evolve import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+def _approve(platform_commit: str, kernel_commit: str, migration_version: int) -> HumanApproval:
+    """构造与候选版本摘要对得上的人工批准（切流必须带批准）。"""
+    return HumanApproval(
+        approver="ops-alice",
+        candidate_digest=candidate_digest(platform_commit, kernel_commit, migration_version),
+        approved_at=datetime.now(UTC),
+    )
 
 
 class _StubGoldenExecutor:
@@ -86,8 +97,11 @@ def test_real_git_worktree_evolution_and_blue_green_upstream_auto_rollback(tmp_p
         shadow_health_url="http://127.0.0.1:18081/healthz",
         health_probe=lambda _u: True,
         reload_proxy=lambda p: reloaded.append(p.read_text(encoding="utf-8")),
+        gate_runner=lambda: [],
+        approval=_approve("1111aaa", "kkkk111", 40),
     )
     assert out1.promoted is True and out1.active_node is not None and out1.active_node.slot == "blue"
+    assert out1.active_node.approved_by == "ops-alice"
     assert "127.0.0.1:18081" in upstream.read_text(encoding="utf-8")
     remove_isolated_worktree(repo, wt1)
 
@@ -103,6 +117,8 @@ def test_real_git_worktree_evolution_and_blue_green_upstream_auto_rollback(tmp_p
         migration_version=41,
         upstream_path=upstream,
         endpoints=endpoints,
+        gate_runner=lambda: [],
+        approval=_approve("2222bbb", "kkkk111", 41),
     )
     assert out2.promoted is False and "DROP TABLE" in out2.reason
     assert "127.0.0.1:18081" in upstream.read_text(encoding="utf-8")
@@ -123,6 +139,8 @@ def test_real_git_worktree_evolution_and_blue_green_upstream_auto_rollback(tmp_p
         shadow_health_url="http://127.0.0.1:18082/healthz",
         health_probe=lambda _u: next(probes),
         reload_proxy=lambda p: reloaded.append(p.read_text(encoding="utf-8")),
+        gate_runner=lambda: [],
+        approval=_approve("3333ccc", "kkkk111", 40),
     )
     assert out3.promoted is False and out3.auto_rolled_back is True
     assert out3.active_node is not None and out3.active_node.slot == "blue"

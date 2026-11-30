@@ -285,7 +285,7 @@ approvals:
 #   scopes: [openid, email, profile, "https://www.googleapis.com/auth/contacts.readonly"]
 
 # 第一版（product_v1）：/v2/ 下的新接口。默认关：/v2/ 一律 404，行为与以前一样。
-# 开着时可以不配 models（模型由主人自己填密钥）。除 core 外各线的段落现在都是空的，见运维手册「第一版配置」。
+# 开着时可以不配 models（模型由主人自己填密钥）。除 core 与 gate 外各线的段落现在都是空的，见运维手册「第一版配置」。
 # v1:
 #   enabled: false
 #   test_auth: false       # 只给测试用：认请求头 X-Test-Owner，不验凭据；正式部署必须关着
@@ -301,10 +301,17 @@ approvals:
 #   events: {}             # 事件骨干与委托
 #   agenda: {}             # 事务
 #   connections: {}        # 连接
-#   gate: {}               # 闸门与撤回
+#   gate:                  # 闸门与撤回
+#     sweep_hour: 3        # 每天清理过期撤回快照的钟点（主人当地时间，0-23）
+#     undo_timeout_seconds: 30.0  # 撤回时反向命令的超时（秒）
 #   memory: {}             # 记忆
 #   steward: {}            # 管家
 #   workshop: {}           # 匠人
 #   usage: {}              # 模型与用量
 #   notify: {}             # 通知
-#   baseline: {}           # 底线修复
+#   baseline:              # 底线修复（管旧路径，与 v1.enabled 无关）；默认值即第一版的安全状态
+#     forge_enabled: false        # 造匠与发布节点接口；关着时 /v1/forge/**、/v1/releases/** 一律 404
+#     marketplace_enabled: false  # 能力市场；关着时 /v1/marketplace/** 一律 404
+#     builtin_plugins:            # 进程内置插件逐个开关，只写要改的键；不认识的 id 拒绝启动
+#       browser-sandbox: false    # 默认关：在服务进程里起浏览器
+#       im-outreach: false        # 默认关：第一版没有真实发送器，打开而没有注入发送器时挂载被拒、启动失败

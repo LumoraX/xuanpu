@@ -218,7 +218,7 @@ Platform在guard和task registry就绪后启动唯一TriggerWorker，关闭先�
 
 对话仅返回只读task_definition_draft；服务端以本人真实材料和已发布能力重新预览。确认按钮才调用同一个TaskDefinitionService。直接“执行安排”入口支持分页、修改、暂停、恢复、取消和每次发生补读；网络结果不确定时冻结同一request_id与完整载荷，409要求读取最新范围重新确认。
 
-三个开关分别支持tenant_ids；非空只准入名单内租户，空名单保留管理员显式全量enabled语义。关闭认领后兼容reader、查询、暂停、取消仍工作；不删除新账本或将新JSON交旧R1 reader。
+三个开关分别支持tenant_ids；非空只准入名单内租户，`allows`里空名单仍表示全量，但平台启动时拒绝「enabled=true而名单为空」（错误里写出是哪个`<段>.tenant_ids`，L14），所以实际只有名单内租户可用。关闭认领后兼容reader、查询、暂停、取消仍工作；不删除新账本或将新JSON交旧R1 reader。
 
 模型包装器在平台ExecutionBinding中保存预算阻塞原因，即使内核把异常转为turn_failed，也由任务runner交回唯一派发器持久保存block_budget；不将额度不足误结算为普通失败。管理员max_task_tokens默认150000且最高300000，独立grant与租户上限继续同时校验。
 

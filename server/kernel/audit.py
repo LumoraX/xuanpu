@@ -24,6 +24,18 @@
 （``runtime.gate_audit``）：它在内核确认核销之后才写，那时送回已经交给内核，写不进去记错误
 日志并计入补记失败的指标，不让送回失败。
 
+旧审计不留外部内容（规划总览第 1 节第 6 条）：``AuditLog._append`` 对每条记录
+再经 ``for_record`` 整理（摘要按原文算，随后统一 ``sanitize``）——
+
+- 来源为 ``engine``、``gate`` 的记录，任意深度的内容键（``CONTENT_KEYS``：output、result、
+  content、body、arguments、input、response、snippet、page）的值换成摘要 ``{"sha256", "chars"}``；
+- 所有来源超过 ``MAX_PLAIN``（256）字的字符串换成摘要；``control``、``login`` 的 ``result`` 等
+  是平台状态，不当内容键；
+- 对话例外（``CONVERSATION_EXCEPTIONS``：``message_sent.text``、``turn_text.text``、
+  ``assistant_citations.citations``）顶层原样保留，仍受 ``sanitize`` 的 8000 字上限；
+- ``turn_suspended`` 是旧 /v1 路径的运行状态（待办详情、续跑要读回），只做 ``sanitize``；
+  第 2 波旧路径下线时删掉这个例外。
+
 给了指标（``PlatformMetrics``）时，这里也是两项指标的打点处：每次写失败计一次
 ``audit_write_failures``；每条过闸记录（闸门的放行与拒绝、人工拒绝的补记都经 ``gate``）按
 传输与决定计一次 ``connector_calls``——不论记录写没写成，调用（或拒绝）都已经发生了。
@@ -36,12 +48,13 @@ import json
 import logging
 import re
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from server.kernel.storage.controlplane.models import AuditRecord
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from server.kernel.owner.tenancy import Principal
     from server.kernel.storage.controlplane.models import SessionRecord
@@ -120,6 +133,94 @@ def digest_arguments(arguments: Any) -> str:
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+CONTENT_KEYS: frozenset[str] = frozenset(
+    {"output", "result", "content", "body", "arguments", "input", "response", "snippet", "page"}
+)
+"""引擎与过闸记录里装外部内容的键：任意深度，值只留摘要。"""
+MAX_PLAIN = 256
+"""其余字符串的字数上限：超过的换成摘要。"""
+CONVERSATION_EXCEPTIONS: Mapping[str, frozenset[str]] = {
+    "message_sent": frozenset({"text"}),
+    "turn_text": frozenset({"text"}),
+    "assistant_citations": frozenset({"citations"}),
+}
+"""对话本身：按记录种类列出顶层原样保留的键。"""
+_CONTENT_SOURCES: frozenset[str] = frozenset({"engine", "gate"})
+_SANITIZE_ONLY_KINDS: frozenset[str] = frozenset({"turn_suspended"})
+
+
+def digest(value: Any) -> dict[str, Any]:
+    """内容的摘要：``sha256`` 与字符数。字符串按 UTF-8 算，其余先规范化成 JSON。"""
+    text = (
+        value
+        if isinstance(value, str)
+        else json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    )
+    return {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "chars": len(text)}
+
+
+def _has_string(value: Any) -> bool:
+    """容器里（任意深度）有没有字符串叶子；数字与布尔不是凭据。"""
+    if isinstance(value, str):
+        return True
+    if isinstance(value, dict):
+        return any(_has_string(item) for item in value.values())
+    if isinstance(value, list | tuple):
+        return any(_has_string(item) for item in value)
+    return False
+
+
+def _reduce_item(key: str, item: Any, *, content_keys: bool, depth: int) -> Any:
+    """一个键值对的整理：敏感键下的字符串与带字符串的容器脱敏、内容键换摘要、其余递归。"""
+    if _looks_sensitive(key) and _has_string(item):
+        return _REDACTED  # 凭据不进摘要：摘要也能被撞库
+    if content_keys and key in CONTENT_KEYS:
+        # 非字符串内容先脱敏再算摘要，摘要里不混进任何凭据明文
+        return digest(item if isinstance(item, str) else sanitize(item))
+    return _reduce(item, content_keys=content_keys, depth=depth)
+
+
+def _reduce(value: Any, *, content_keys: bool, depth: int = 0) -> Any:
+    """递归：内容键的值与超长字符串换成摘要；超过 ``_MAX_DEPTH`` 层的剩余部分整体换成摘要。"""
+    if isinstance(value, dict | list | tuple) and depth > _MAX_DEPTH:
+        return digest(sanitize(value))
+    if isinstance(value, dict):
+        return {
+            str(key): _reduce_item(str(key), item, content_keys=content_keys, depth=depth + 1)
+            for key, item in value.items()
+        }
+    if isinstance(value, list | tuple):
+        return [_reduce(item, content_keys=content_keys, depth=depth + 1) for item in value]
+    if isinstance(value, str) and len(value) > MAX_PLAIN:
+        return digest(value)
+    return value
+
+
+def for_record(kind: str, data: Mapping[str, Any], *, source: str) -> dict[str, Any]:
+    """把一条审计记录的内容整理成落库的样子：先 ``sanitize``，再把外部内容换成摘要。
+
+    Args:
+        kind: 记录种类，决定对话例外与整条例外。
+        data: 记录内容。
+        source: 记录来源；只有 ``engine``、``gate`` 按内容键换摘要。
+
+    敏感键（``api_key``、``password`` 等）下的字符串一律是 ``[已脱敏]``，不算摘要。引擎记录经
+    事件枢纽（``runtime/events.py``）已先按 8000 字截断，所以那里的 ``chars`` 是截断后文本的
+    长度；原文仍然不落库。
+    """
+    if kind in _SANITIZE_ONLY_KINDS:
+        return dict(sanitize(dict(data)))
+    keep = CONVERSATION_EXCEPTIONS.get(kind, frozenset())
+    content_keys = source in _CONTENT_SOURCES
+    # 先按原文算摘要（字符数是原文的），再 sanitize：摘要里没有可脱敏的内容
+    reduced = {
+        key: item if key in keep
+        else _reduce_item(key, item, content_keys=content_keys, depth=1)
+        for key, item in data.items()
+    }
+    return dict(sanitize(reduced))
+
+
 class AuditLog:
     """审计写入口。"""
 
@@ -143,7 +244,12 @@ class AuditLog:
     async def _append(self, records: list[AuditRecord]) -> int:
         """写入记录。写失败计一次指标，异常原样上抛。"""
         try:
-            return await self._store.append_audit(records)
+            return await self._store.append_audit(
+                [
+                    replace(r, data=for_record(r.kind, r.data, source=r.source))
+                    for r in records
+                ]
+            )
         except Exception:
             if self._metrics is not None:
                 self._metrics.audit_write_failed()
@@ -189,7 +295,7 @@ class AuditLog:
                     at=self._now(),
                     actor=principal.actor,
                     session_id=session.session_id if session is not None else None,
-                    data=sanitize(data or {}),
+                    data=data or {},
                     user_id=owner,
                 )
             ]
@@ -212,7 +318,7 @@ class AuditLog:
                     kind=kind,
                     at=self._now(),
                     actor=f"user:{user_id}" if user_id is not None else ANONYMOUS_ACTOR,
-                    data=sanitize(data),
+                    data=data,
                     user_id=user_id,
                 )
             ]
@@ -244,7 +350,7 @@ class AuditLog:
                     at=self._now(),
                     actor="engine",
                     session_id=session_id,
-                    data=sanitize(data),
+                    data=data,
                     user_id=user_id,
                 )
             ]
@@ -257,9 +363,14 @@ class AuditLog:
 
 __all__ = [
     "ANONYMOUS_ACTOR",
+    "CONTENT_KEYS",
+    "CONVERSATION_EXCEPTIONS",
+    "MAX_PLAIN",
     "SENSITIVE_KINDS",
     "STREAMING_KINDS",
     "AuditLog",
+    "digest",
     "digest_arguments",
+    "for_record",
     "sanitize",
 ]

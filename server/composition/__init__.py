@@ -28,12 +28,17 @@
 开关（``v1.enabled``）关着时 ``compose_all`` 不调任何线的模块，什么都不接；``run()`` 什么都不打开、
 不启动，``/v2`` 下一律 404。测试用 ``modules=`` 指定要调的模块（如 ``tests.fakes.composition`` 把全部
 端口接上假实现）；``server`` 下的代码不 import ``tests``，所以假实现的接线不放在本包里。
+
+``compose_all(..., overrides={端口类型: 实现})`` 让测试与评测在任何模块组合之前先交出某些端口，之后
+模块对这些端口的 ``provide`` / ``provide_platform`` / ``add_resource(provides=...)`` 一律跳过（打一条
+DEBUG 日志），覆盖的实现始终胜出——真实现并进来之后也能强制用确定的假实现（如 ``ScriptedModel``）。
 """
 
 from __future__ import annotations
 
 import importlib
 import inspect
+import logging
 import pkgutil
 from collections.abc import Awaitable, Callable  # noqa: TC003 —— dataclass 字段标注
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -76,6 +81,8 @@ __all__ = [
     "platform_port_impls",
 ]
 
+logger = logging.getLogger(__name__)
+
 CORE_MIGRATION_SET = "core"
 """核心存储（文档、事件、索引、对象）的迁移集合，总是第一个执行。"""
 
@@ -100,11 +107,16 @@ class Composer(_Resolver):
     ``provides``）。``config_section`` 取 ``v1`` 里这条线的配置段。
     """
 
-    def __init__(self, v1: V1Config, *, server: ServerConfig | None = None) -> None:
-        """注入第一版配置；``server`` 是完整配置（线要用数据目录等时取），测试可不给。"""
+    def __init__(self, v1: V1Config, *, server: ServerConfig | None = None,
+                 overrides: Mapping[type[Any], object] | None = None) -> None:
+        """注入第一版配置；``server`` 是完整配置（线要用数据目录等时取），测试可不给。
+
+        ``overrides`` 是先交出的端口：之后模块再交同一端口时跳过，覆盖的实现胜出（测试与评测用）。
+        """
         self.v1 = v1
         self._server = server
-        self._ports: dict[type[Any], object] = {}
+        self._ports: dict[type[Any], object] = dict(overrides or {})
+        self._overridden: frozenset[type[Any]] = frozenset(overrides or ())
         self._required: dict[type[Any], None] = {}
         self._commands: dict[str, CommandSpec] = {}
         self._queries: dict[str, QuerySpec] = {}
@@ -135,6 +147,8 @@ class Composer(_Resolver):
 
     def provide(self, port_type: type[Any], impl: object) -> None:
         """交出一个端口的实现；同一端口交两次（含资源会交出的）抛 ``ValueError``。"""
+        if self._skip_overridden(port_type):
+            return
         self._check_unclaimed(port_type)
         self._ports[port_type] = impl
 
@@ -157,6 +171,8 @@ class Composer(_Resolver):
         ports = () if provides is None else provides if isinstance(provides, tuple) else (provides,)
         if len(set(ports)) != len(ports):
             raise ValueError(f"资源 {name} 的 provides 里有重复的端口")
+        # 被覆盖的端口不归这项资源交出：资源照常打开，只是不顶掉覆盖的实现
+        ports = tuple(t for t in ports if not self._skip_overridden(t))
         for port_type in ports:
             self._check_unclaimed(port_type)
         self._resources.append(Resource(name, factory, ports))
@@ -170,8 +186,17 @@ class Composer(_Resolver):
         if port_type not in PLATFORM_PORTS:
             raise ValueError(f"{port_type.__name__} 不是平台端口；平台端口只有 "
                              f"{'、'.join(t.__name__ for t in PLATFORM_PORTS)}")
+        if self._skip_overridden(port_type):
+            return
         self._check_unclaimed(port_type)
         self._ports[port_type] = impl
+
+    def _skip_overridden(self, port_type: type[Any]) -> bool:
+        """端口已被 ``overrides`` 交出：记一条 DEBUG 并告诉调用者跳过。"""
+        if port_type not in self._overridden:
+            return False
+        logger.debug("端口 %s 已被 overrides 覆盖，跳过模块的提供", port_type.__name__)
+        return True
 
     def promised_ports(self) -> frozenset[type[Any]]:
         """还没交出、但会有的端口：资源打开时交出的，与还没交的平台端口。"""
@@ -433,18 +458,20 @@ def declared_migration_sets(config: ServerConfig) -> tuple[str, ...]:
     return composer.migration_sets()
 
 
-def compose_all(config: ServerConfig, *, modules: Sequence[str] | None = None) -> Composer:
+def compose_all(config: ServerConfig, *, modules: Sequence[str] | None = None,
+                overrides: Mapping[type[Any], object] | None = None) -> Composer:
     """按文件名顺序调各线的 ``compose(composer)``，收尾检查端口并接上命令与事件。
 
     Args:
         config: 完整配置。
         modules: 要调的模块路径；不给就是 ``server/composition/`` 下的全部模块——但开关关着时
             一个都不调（什么都不接）。给了就照调，测试用它接上假实现。
+        overrides: 先交出的端口实现；模块之后对这些端口的提供一律跳过，覆盖的实现胜出。
 
     Raises:
         MissingPort: 有端口被 ``require`` 了却没人实现。
     """
-    composer = Composer(config.v1, server=config)
+    composer = Composer(config.v1, server=config, overrides=overrides)
     if modules is None:
         modules = lane_modules() if config.v1.enabled else []
     if modules:
