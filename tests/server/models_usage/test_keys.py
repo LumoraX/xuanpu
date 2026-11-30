@@ -81,11 +81,12 @@ async def test_owner_isolation_of_keys(settings, vault) -> None:  # type: ignore
     assert await vault.get("own_a", KEY_NAME) == "sk-aaaa-11111111"
 
 
-async def test_restore_previous_and_first_time(settings, vault) -> None:  # type: ignore[no-untyped-def]
+async def test_restore_previous_and_first_time(settings, vault, storage) -> None:  # type: ignore[no-untyped-def]
     """第一次保存可撤回到没配；有旧配置时撤回旧密钥与旧模型。"""
     token = await settings.save(A, _openai(), "sk-one-11111111")
     assert await settings.restore(A, token) is True
     assert await settings.current(A) is None
+    assert await storage.documents.get(A, "models.provider_prev", "previous") is None
     assert await vault.names("own_a") == []
 
     await settings.save(A, _openai(balanced="gpt-old"), "sk-one-11111111")
@@ -156,11 +157,12 @@ async def test_set_models_and_rejected(settings) -> None:  # type: ignore[no-unt
     assert cur is not None and cur.models["fast"] == "gpt-tiny" and cur.key_state == "rejected"
 
 
-async def test_vault_failure_leaves_no_half_state(settings, vault) -> None:  # type: ignore[no-untyped-def]
-    """保管库写失败时文档与旧密钥都原样。"""
-    await settings.save(A, _openai(), "sk-one-11111111")
+async def test_vault_failure_leaves_no_half_state(settings, vault, storage) -> None:  # type: ignore[no-untyped-def]
+    """保管库写失败时文档、两把密钥与上一份文档都原样，事件日志有补偿事件。"""
+    await settings.save(A, _openai(balanced="gpt-a"), "sk-one-11111111")
+    await settings.save(A, _openai(balanced="gpt-b"), "sk-two-22222222")
+    prev_before = await storage.documents.get(A, "models.provider_prev", "previous")
     real = vault.put
-
     failed = []
 
     async def boom(tenant_id, name, value, *, actor):  # type: ignore[no-untyped-def]
@@ -170,11 +172,52 @@ async def test_vault_failure_leaves_no_half_state(settings, vault) -> None:  # t
         await real(tenant_id, name, value, actor=actor)
 
     vault.put = boom  # type: ignore[method-assign]
+    n_before = len(await storage.read(A, types=["models.ProviderChanged"]))
     with pytest.raises(RuntimeError):
-        await settings.save(A, _openai(), "sk-two-22222222")
+        await settings.save(A, _openai(balanced="gpt-c"), "sk-three-3333333")
     cur = await settings.current(A)
-    assert cur is not None and cur.key_hint == "sk-…1111"
-    assert await vault.get("own_a", KEY_NAME) == "sk-one-11111111"
+    assert cur is not None and cur.key_hint == "sk-…2222" and cur.models["balanced"] == "gpt-b"
+    assert await vault.get("own_a", KEY_NAME) == "sk-two-22222222"
+    assert await vault.get("own_a", PREV_KEY_NAME) == "sk-one-11111111"
+    prev_after = await storage.documents.get(A, "models.provider_prev", "previous")
+    assert prev_after is not None and prev_before is not None
+    assert prev_after.body == prev_before.body
+    events = await storage.read(A, types=["models.ProviderChanged"])
+    assert len(events) == n_before + 2  # 失败那次一条，补偿一条
+    assert events[-1].payload["models"]["balanced"] == "gpt-b"
+
+
+async def test_sustained_vault_outage_still_rolls_back_documents(  # type: ignore[no-untyped-def]
+        settings, vault, storage) -> None:
+    """保管库持续故障（回退也失败）时，文档仍回到旧的，原异常带备注。"""
+    await settings.save(A, _openai(balanced="gpt-a"), "sk-one-11111111")
+    old = await storage.documents.get(A, "models.provider", "current")
+
+    async def down(*_a, **_k):  # type: ignore[no-untyped-def]
+        raise RuntimeError("vault down")
+
+    vault.put = down  # type: ignore[method-assign]
+    vault.delete = down  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError) as info:
+        await settings.save(A, _openai(balanced="gpt-z"), "sk-two-22222222")
+    cur = await storage.documents.get(A, "models.provider", "current")
+    assert cur is not None and old is not None and cur.body == old.body
+    assert any("保管库回退失败" in n for n in info.value.__notes__)
+    assert "sk-two" not in str(info.value)
+
+
+async def test_failed_first_save_compensates_with_key_removed(  # type: ignore[no-untyped-def]
+        settings, vault, storage) -> None:
+    """第一次保存保管库失败：回到没配，补偿事件是 KeyRemoved。"""
+    async def down(*_a, **_k):  # type: ignore[no-untyped-def]
+        raise RuntimeError("vault down")
+
+    vault.put = down  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError):
+        await settings.save(A, _openai(), "sk-one-11111111")
+    assert await settings.current(A) is None
+    assert await storage.documents.get(A, "models.provider_prev", "previous") is None
+    assert await storage.read(A, types=["models.KeyRemoved"])
 
 
 async def test_erase_removes_vault_entries(settings, vault) -> None:  # type: ignore[no-untyped-def]

@@ -7,8 +7,9 @@
 
 写入顺序（``save`` / ``restore`` / ``remove`` / ``purge_expired`` 共用）：先在一个
 ``UnitOfWork`` 里改文档并追加事件，再写保管库；保管库任何一步失败，就把保管库与文档都改回
-事务前的样子再抛出原异常，不留半截状态。（失败的那一次事件已随事务落账，事件日志只追加，
-不回收；它只含供应商名与模型名。）
+事务前的样子再抛出原异常，不留半截状态：先回退文档（不依赖保管库），并追加一条补偿事件
+（按回退后的配置给 ``ProviderChanged``，没配则 ``KeyRemoved``）更正事件日志；再回退保管库；
+两步各自尝试，失败只记日志并作为备注挂在原异常上。
 """
 
 from __future__ import annotations
@@ -186,13 +187,39 @@ class ProviderSettings:
                 uow.events.append(event[0], event[1], label=OWNER_LABEL)
         try:
             await self._apply_vault(scope, vault)
-        except Exception:
+        except Exception as exc:
             logger.error("保管库写入失败，回退文档与保管库：owner=%s", scope.owner_id)
-            await self._apply_vault(scope, old_vault)
+            await self._rollback(scope, exc, old_current, old_previous, old_vault,
+                                 compensate=event is not None)
+            raise
+
+    async def _rollback(self, scope: Scope, original: Exception, old_current: dict[str, Any] | None,
+                        old_previous: dict[str, Any] | None, old_vault: Mapping[str, str | None],
+                        *, compensate: bool) -> None:
+        """先回退文档（只涉存储）并追加补偿事件，再回退保管库；两步各自尝试，互不牵连。
+
+        回退失败只记日志（仅主人 id）并作为备注挂到原异常上，由调用方重新抛出原异常。
+        """
+        try:
             async with self._storage.unit_of_work(scope) as uow:
                 await self._set_doc(uow, scope, _CURRENT, old_current)
                 await self._set_doc(uow, scope, _PREVIOUS, old_previous)
-            raise
+                if compensate:
+                    if old_current is None:
+                        uow.events.append("models.KeyRemoved", {}, label=OWNER_LABEL)
+                    else:
+                        uow.events.append("models.ProviderChanged",
+                                          {"provider": old_current["kind"],
+                                           "models": dict(old_current["models"])},
+                                          label=OWNER_LABEL)
+        except Exception as exc:
+            logger.error("文档回退失败：owner=%s", scope.owner_id)
+            original.add_note(f"文档回退失败：{type(exc).__name__}")
+        try:
+            await self._apply_vault(scope, old_vault)
+        except Exception as exc:
+            logger.error("保管库回退失败：owner=%s", scope.owner_id)
+            original.add_note(f"保管库回退失败：{type(exc).__name__}")
 
     async def save(self, scope: Scope, config: ProviderConfig, api_key: str | None) -> str:
         """保存新配置，返回撤回令牌。
