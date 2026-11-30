@@ -35,7 +35,7 @@
 
 ## 可复查材料
 
-[实施计划](../../superpowers/plans/2026-10-21-finance-f1-implementation.md)、[使用指南](../finance-f1.md)、[独立审阅记录](evidence/finance-f1-2026-10-21/review-record.md)、[镜像构建日志](evidence/finance-f1-2026-10-21/image-build-final.txt)。所有材料仅包含隔离开发数据，不包含生产凭据或真实财务票据。
+实施计划、[使用指南](../finance-f1.md)、[独立审阅记录](evidence/finance-f1-2026-10-21/review-record.md)、[镜像构建日志](evidence/finance-f1-2026-10-21/image-build-final.txt)。所有材料仅包含隔离开发数据，不包含生产凭据或真实财务票据。
 
 ## 发现及修正
 

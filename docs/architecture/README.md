@@ -1,6 +1,6 @@
 # 架构总览（活文档）
 
-> 本目录只描述**当前生效的设计**；为什么这么定见 [../decisions/](../decisions/README.md)。
+> 本目录只描述**现有代码怎么工作**。现有代码仍以租户为根、员工经企业进入，这与[产品目标](../product.md)相反，差距见[产品差距](../product-gap.md)；新功能按[目标架构](../target-architecture.md)与[现行决策](../decisions/README.md)写，不照着这里的旧形态扩展。
 >
 > 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md)
 >
@@ -18,13 +18,13 @@ R4-F 当前源码提供[能力运行结果与业务核实](business-outcomes.md)
 
 R4-D 当前源码提供[本人知识与工作记忆](knowledge-governance.md)：本人文件明确版本的有权检索（字面匹配，无权来源连命中数都不出现）、只依据选定片段并带引用的受保护问答（来源删除或失效即清回答缓存并拒绝）与本人确认的工作记忆；原生入口「功能 → 知识与记忆」。尚未生产部署。
 
-R6 当前源码让[管家](butler.md)常在线（[ADR 0020](../decisions/0020-butler-always-online.md)）：请求只等短窗口，没办完先回「进行中」、这一轮在平台里继续，员工可以接着交代下一件事；一轮的时限默认 5 分钟、管家可说明理由延长，每次请求的预算随任务提高（有上限、留痕）；进程中途退出后进行中的一轮由唤醒重跑一次。尚未生产部署。
+R6 当前源码让[管家](butler.md)常在线（[ADR 0036](../decisions/0036-butler-cognitive-loop.md)）：请求只等短窗口，没办完先回「进行中」、这一轮在平台里继续，员工可以接着交代下一件事；一轮的时限默认 5 分钟、管家可说明理由延长，每次请求的预算随任务提高（有上限、留痕）；进程中途退出后进行中的一轮由唤醒重跑一次。尚未生产部署。
 
 R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GET /v1/dashboard`（今天、等我处理、进行中、未读通知四块与确定性提示，不调模型）；按租户启用（`minimal_entry`）后员工默认进只有概览、对话、提示、输入的新页，卡片调用原模块接口（提醒、待办、日程、事项、文件、业务跟进、执行安排、企业连接、共享事项、交接与审批），「更多」保留功能页。已随 2026-11-15 生产发布部署，所有租户默认关闭（见[R5 生产发布记录](../guides/releases/2026-11-15-r5-production.md)）。
 
 ## 现状
 
-第一版加上 P0 底座升级（[ADR 0011](../decisions/0011-system-design-decisions.md) 决策 1）与 P1 用户身份：业务包规范、平台服务（控制面 + 运行时 + HTTP 接口 + 评测运行器）、命令行、Python 客户端、控制台五个包可用。
+第一版加上 P0 底座升级（[ADR 0035](../decisions/0035-gates-labels-and-records.md) 决策 1）与 P1 用户身份：业务包规范、平台服务（控制面 + 运行时 + HTTP 接口 + 评测运行器）、命令行、Python 客户端、控制台五个包可用。
 
 P0 之后：会话主存可以放进 Postgres、业务包归档放进对象存储，共享数据库与对象存储，R0 明确限制为一个平台进程；能停止正在生成的那一轮；平台代为运行的 MCP 连接器进程跑在单独的连接器沙盒里；能以部署在别处的 MCP server 作连接器（`transport: remote`）；人工拒绝的连接器调用有过闸记录；有 Prometheus 指标端点与配额修改接口。依赖 taifeng `2026.11.14.1`（`external/taifeng` 子模块，ADR 0018）。
 
@@ -58,7 +58,7 @@ taifeng
 
 依赖只能自上而下；下层永远不 import 上层，也不出现上层概念。
 
-`taifeng`、`taifeng-sandbox`、`taifeng-stores` 以 git submodule 放在 `external/` 下，经 `tool.uv.sources` 以 editable 方式装入工作区，版本以子模块指针为准（[ADR 0018](../decisions/0018-kernel-as-git-submodules.md)）。它们不是 workspace 成员，各自独立开发与发布。
+`taifeng`、`taifeng-sandbox`、`taifeng-stores` 以 git submodule 放在 `external/` 下，经 `tool.uv.sources` 以 editable 方式装入工作区，版本以子模块指针为准（[ADR 0033](../decisions/0033-kernel-contexts-and-engineering.md)）。它们不是 workspace 成员，各自独立开发与发布。
 
 ## 平台目录骨架（统一产品结构）
 
@@ -85,7 +85,7 @@ xuanpu/
 
 ## 四个平面
 
-按 [ADR 0004](../decisions/0004-planes-and-effect-gates.md)，平台分四个平面。下表是各平面在代码里的落点（`engine/runtime/` 下各模块的分工见[运行时的模块](#运行时的模块)）：
+按 [ADR 0035](../decisions/0035-gates-labels-and-records.md)，平台分四个平面。下表是各平面在代码里的落点（`engine/runtime/` 下各模块的分工见[运行时的模块](#运行时的模块)）：
 
 | 平面 | 职责 | 模块 |
 | --- | --- | --- |
@@ -217,7 +217,7 @@ SessionManager.send_message
 
 审批强度与副作用的对应关系见[编写业务包](../guides/writing-packages.md#审批强度)（实现在 `runtime/approval.py`）。没有被规则覆盖的副作用一律走审批。
 
-连接器进程在哪里跑、碰得到什么：stdio 连接器在每个运行时单独的连接器沙盒里（只读业务包目录、只写连接器工作目录、可出网），与脚本沙盒分开；远端 MCP 不进沙盒，请求从平台节点发出，凭据只发往清单 `url` 同源的地址。设计理由见 [ADR 0013](../decisions/0013-connector-sandbox-and-remote-mcp.md)。
+连接器进程在哪里跑、碰得到什么：stdio 连接器在每个运行时单独的连接器沙盒里（只读业务包目录、只写连接器工作目录、可出网），与脚本沙盒分开；远端 MCP 不进沙盒，请求从平台节点发出，凭据只发往清单 `url` 同源的地址。设计理由见 [ADR 0034](../decisions/0034-unified-plugins.md)。
 
 ## 租户隔离
 
@@ -266,9 +266,9 @@ taifeng 不知道租户。隔离体现在平台组装运行时注入的每一样
 | 组件 | 状态 |
 | --- | --- |
 | `xuanpu-spec` | 可用（`xuanpu/v1`，含 `transport: remote`） |
-| `xuanpu-server` | 可用（第一版 + P0 底座升级；第一版的取舍见 [ADR 0005](../decisions/0005-first-release-scope.md)，其中决策 5 与后果第 1 条已被 [ADR 0011](../decisions/0011-system-design-decisions.md)、[ADR 0013](../decisions/0013-connector-sandbox-and-remote-mcp.md) 取代） |
+| `xuanpu-server` | 可用（第一版 + P0 底座升级；第一版的取舍见 [ADR 0031](../decisions/0031-server-and-clients.md)，其中决策 5 与后果第 1 条已被 [ADR 0035](../decisions/0035-gates-labels-and-records.md)、[ADR 0034](../decisions/0034-unified-plugins.md) 取代） |
 | `xuanpu-cli` | 可用 |
-| MCP 网关 | 暂缓（ADR 0006）。部署在别处的 MCP server 经 `transport: remote` 直连（ADR 0013） |
+| MCP 网关 | 不采用。部署在别处的 MCP server 经 `transport: remote` 直连（ADR 0034） |
 | `xuanpu-console` | 可用（第一版：会话对话、停止生成与审批、业务包发布与评测、审计、用量） |
 | `xuanpu-sdk-py` | 可用 |
 | `xuanpu-sdk-js` | 未开始 |
@@ -321,9 +321,9 @@ taifeng 不知道租户。隔离体现在平台组装运行时注入的每一样
 
 模型协议由管理员配置 `models.protocol`，默认 chat；responses 与 codex_responses 复用内核公开客户端。普通用户不填写模型、地址或密钥。控制台通过租户内的只读业务包目录自动加载已生效业务，管理员连接收在折叠入口。飞书登录不再依赖事件加密配置；缺任一事件凭据时 `events_enabled=false`，回调保持拒绝，不降级到明文。
 
-## 企业核心与原生提醒
+## 原生提醒
 
-[ADR0014](../decisions/0014-enterprise-core-and-durable-reminders.md)明确玄圃为企业核心，外部系统可替换。`Platform.reminders`装配同后端的`control.reminder_store`，随平台启动/关闭后台扫描与outbox发送。Postgres迁移0006持久保存提醒、通知与投递任务；内存后端仍只适合测试，重启不保留。
+提醒、通知、待办由玄圃自己持久调度，不依赖外部平台是否有同名功能（[ADR 0033](../decisions/0033-kernel-contexts-and-engineering.md) 第 7 条）。`Platform.reminders`装配同后端的`control.reminder_store`，随平台启动/关闭后台扫描与outbox发送。Postgres迁移0006持久保存提醒、通知与投递任务；内存后端仍只适合测试，重启不保留。
 
 自然语言只生成草稿；员工确认后创建、查看、编辑、取消本人提醒。定时不依赖浏览器、飞书连接或模型服务。到期数据库事务原子创建通知并推进计划；外部发送在事务外，UI通过SSE接收新增通知、周期补查投递状态。用户停用在身份事务中取消提醒，重新启用不自动恢复。
 
@@ -331,9 +331,9 @@ taifeng 不知道租户。隔离体现在平台组装运行时注入的每一样
 
 到期检查和外部投递使用两个独立且可取消的后台循环；外部请求变慢不会阻塞下一轮站内到期检查。关闭平台时同时取消并等待两个循环和所有在途发送，之后再关闭连接池。每轮数据库扫描仍受当前数据库响应时间影响，不承诺硬实时。
 
-控制台采用[对话优先与独立功能兜底](../superpowers/specs/2026-10-05-conversation-and-functions-design.md)：默认会话页，提醒确认和本人清单在对话中按需展示；员工也可主动进入“功能 → 提醒”手动新建、查看、修改、取消并筛选历史，或从“功能 → 通知”查看通知。手动操作直接调用同一组个人HTTP接口，不依赖模型、业务包或外部平台。单一提醒工作区在两个入口复用；切页清除未提交表单并隔离迟到响应，身份切换清空个人状态。后台生命周期不依赖这些面板显隐；未实现的领域不作为可用功能展示。
+控制台采用对话优先与独立功能兜底：默认会话页，提醒确认和本人清单在对话中按需展示；员工也可主动进入“功能 → 提醒”手动新建、查看、修改、取消并筛选历史，或从“功能 → 通知”查看通知。手动操作直接调用同一组个人HTTP接口，不依赖模型、业务包或外部平台。单一提醒工作区在两个入口复用；切页清除未提交表单并隔离迟到响应，身份切换清空个人状态。后台生命周期不依赖这些面板显隐；未实现的领域不作为可用功能展示。
 
-[网页悬浮通知](../superpowers/specs/2026-10-05-notification-popups-design.md)由独立`notification-alerts.js`处理：SSE新记录立即提示，列表补查也可触发；显示水位独立于SSE游标，按通知ID去重。初次快照只汇总历史未读，快照请求序号防旧响应覆盖新状态。右上角最多三张持久提示卡，不抢焦点、不自动展开中心；关闭与已读分开，退出清空。无需系统通知权限，不提供关闭网页后的桌面推送。通知中心由`notification-center.js`统一三入口：顶栏右侧按钮下方的非模态固定浮层，不参与页面布局，也不滚动页面；长列表内部滚动，外部点击、焦点移出、再次点击入口、关闭按钮或Esc可收起。Esc不会同时关闭后台工作窗口，主动关闭时焦点返回实际入口；中心可见时继续同步通知但不叠加提示卡。
+网页悬浮通知由独立`notification-alerts.js`处理：SSE新记录立即提示，列表补查也可触发；显示水位独立于SSE游标，按通知ID去重。初次快照只汇总历史未读，快照请求序号防旧响应覆盖新状态。右上角最多三张持久提示卡，不抢焦点、不自动展开中心；关闭与已读分开，退出清空。无需系统通知权限，不提供关闭网页后的桌面推送。通知中心由`notification-center.js`统一三入口：顶栏右侧按钮下方的非模态固定浮层，不参与页面布局，也不滚动页面；长列表内部滚动，外部点击、焦点移出、再次点击入口、关闭按钮或Esc可收起。Esc不会同时关闭后台工作窗口，主动关闭时焦点返回实际入口；中心可见时继续同步通知但不叠加提示卡。
 
 ## 主动业务助理
 

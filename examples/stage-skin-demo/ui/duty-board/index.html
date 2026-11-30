@@ -9,7 +9,7 @@
   它跑在 sandbox="allow-scripts" 的 iframe 里，拿不到登录态，也不能自己请求接口；
   宿主用 postMessage 把事实推过来（{type:"xuanpu:stage", op, data}），
   它用 postMessage 告诉宿主用户点了什么（{type:"xuanpu:stage_intent", intent, ...}）。
-  协议：docs/superpowers/specs/2026-11-28-stage-skins-design.md；写法：docs/guides/writing-stage-skins.md
+  协议：docs/architecture/stage-skins.md；写法：docs/guides/writing-stage-skins.md
 -->
 <style>
   :root { color-scheme: light dark; --bg: #f6f5f0; --fg: #1c2024; --muted: #66707a; --line: #e4e2da; --card: #fff; --accent: #236b58; --need: #c53030; }

@@ -1,6 +1,6 @@
 # 管家（活文档）
 
-> R5-C 与自主规划重构。为什么这么定见 [ADR 0017](../decisions/0017-butler-artisan-orchestration.md)；设计与计划见 [R5-C 设计](../superpowers/specs/2026-11-14-r5c-butler-design.md)、[R5-C 计划](../superpowers/plans/2026-11-14-r5c-butler.md) 及 [管家自主规划设计](../superpowers/specs/2026-11-28-butler-autonomous-planning-design.md)。当前实现涵盖自主规划（Sense → Plan → Act → Verify）、私域自主办理、单匠人派工、唤醒复核与有界动态接力、审批透明直达与 `system_retry` 自愈，以及 R5-D 编组（并行、接力、会诊与分歧裁决、会诊消息区）。已随 2026-11-15 生产发布部署，所有租户默认关闭（见[R5 生产发布记录](../guides/releases/2026-11-15-r5-production.md)）。
+> R5-C 与自主规划重构。为什么这么定见 [ADR 0036](../decisions/0036-butler-cognitive-loop.md)；设计与计划见 R5-C 设计、R5-C 计划 及 管家自主规划设计。当前实现涵盖自主规划（Sense → Plan → Act → Verify）、私域自主办理、单匠人派工、唤醒复核与有界动态接力、审批透明直达与 `system_retry` 自愈，以及 R5-D 编组（并行、接力、会诊与分歧裁决、会诊消息区）。已随 2026-11-15 生产发布部署，所有租户默认关闭（见[R5 生产发布记录](../guides/releases/2026-11-15-r5-production.md)）。
 
 员工对管家说话（`POST /v1/assistant/messages`）。管家能自己办的自己办（回答、只读查询、内置能力的待确认草稿），办不了的派给**一位**匠人——本人此刻可用的已发布业务包入口——并立刻答复，不等匠人结果。
 
@@ -47,7 +47,7 @@
 5. 启动承载：持久任务（`accept_capability`，请求标识 `butler:<派工>`）或会话（钉住派工时的版本建会话并发出说明；这一轮在后台读完）。成功推进到 `running` 并记 `host_ref`；启动失败记 `failed`（`start_failed`）后把错误交给模型。
 6. 立即返回；匠人结束后的唤醒与验收在 C2。
 7. 唤醒时取匠人结果（`wakeup._result_only`）：从这一轮回复全文里去掉本次派工下各工具 span 的旁白（`tracing/narration.without_narration`），交付消息、派工细节与复核只用结果；读不到执行记录时保留原文并记日志。
-8. 投递给匠人的说明（会话的首条消息、任务的 text）末尾追加说话约定 `NARRATE_HINT`「（每次动手前，先用一句话告诉员工你要做什么。）」，供执行旁白（R7，[ADR 0023](../decisions/0023-execution-story.md)）；派工记录的 `instruction` 与幂等指纹不含它。
+8. 投递给匠人的说明（会话的首条消息、任务的 text）末尾追加说话约定 `NARRATE_HINT`「（每次动手前，先用一句话告诉员工你要做什么。）」，供执行旁白（R7，[ADR 0039](../decisions/0039-four-surfaces-and-stage.md)）；派工记录的 `instruction` 与幂等指纹不含它。
 
 ### 派工细节（`api/dispatches.py`，R7）
 
@@ -59,7 +59,7 @@
 - 按 `butler:<request_id>` 认领（复用工作台的路由认领与 60 秒租约，进行中每 20 秒续租）：同键同体回原回执，同键异体 409；本实例上进行中的同键重试回进行中回执，别的实例上进行中的 409。认领记录上记原始输入与重跑次数（`annotate_route`），供中断后重跑。
 - 失败（模型不可用、本轮失败或挂起、回复为空）：回复窗口内统一 503 `runtime_unavailable`「输入已保留，请稍后重试」；窗口过后在主对话写明没处理完、原话保留。都会释放认领，不自动选任何业务。同一标识重试会重新跑一轮，已建的派工按派工请求标识回放。
 
-## 常在线（R6，[ADR 0020](../decisions/0020-butler-always-online.md)）
+## 常在线（R6，[ADR 0036](../decisions/0036-butler-cognitive-loop.md)）
 
 - **回执与一轮解耦**（`service.py`、`session_queue.py`，ADR 0024）：一轮是平台里的后台任务，请求至多等 `butler.reply_window_seconds`（默认 20 秒）。办完回完整回执（`state=done`）；没办完回 `state=running`、`trace_id`，这一轮继续，结束后回复写进主对话。开启 `serialize_user_turns` 或显式传 `mode=queue` 时，同员工主会话按 FIFO 顺序排队（先落盘原话并回 `state=queued`）；显式传 `mode=interrupt_merge` 时按副作用阶段（无写直接取消合并 / 仅有可撤回私域写入倒序回滚合并 / 已有派工或编组保护性合并）安全重跑，被取代流的 SSE 收到 `event: superseded`。
 - **跨轮任务板与工作记忆**（`task_board.py`，迁移 0036，ADR 0024）：按 `(tenant_id, user_id)` 持久化 `ButlerTaskBoard`（含 `focus`、`steps[]` 与 `blocked_by` DAG 拓扑环校验），管家经 `update_task_board` 实时维护并推送 SSE `focus` 事件，同时对外提供只读接口 `GET /v1/assistant/task-boards`。每轮输入 JSON 在 `working_context` 字段自动注入本人活跃任务板与进行中派工摘要（不混入静态 `system_prompt`）。

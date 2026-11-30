@@ -136,12 +136,14 @@ def test_document_links_resolve(path: Path) -> None:
 
 
 def test_roadmap_covers_every_plan_and_spec() -> None:
-    """规划总览是全部规划的唯一汇总入口：specs/ 与 plans/ 下每份文档都要在 docs/roadmap.md 里有链接。"""
+    """规划总览是全部规划的唯一汇总入口：specs/ 与 plans/ 下每份文档都要在 docs/roadmap.md 里有链接。
+
+    2026-11-29 旧设计稿与计划已全部删除，目录可以为空；之后新写的设计稿与计划同样要汇总进规划总览。
+    """
     roadmap = (REPO / "docs" / "roadmap.md").read_text(encoding="utf-8")
     linked = set(_LINK.findall(_FENCE.sub("", roadmap)))
     superpowers = REPO / "docs" / "superpowers"
     documents = sorted([*(superpowers / "specs").glob("*.md"), *(superpowers / "plans").glob("*.md")])
-    assert documents, "应能找到规划文档"
     missing = [str(d.relative_to(REPO)) for d in documents if d.relative_to(REPO / "docs").as_posix() not in linked]
     assert missing == [], "这些规划没有汇总进 docs/roadmap.md：" + "、".join(missing)
 

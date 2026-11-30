@@ -64,7 +64,7 @@ Linux补充检查在既有F12镜像内只读挂载本轮财务源码、network=n
 
 本轮独占PG容器、匹配ID的专用卷与私有DSN已清理，数据库端口关闭；测试库、其它会话及锁清理前均0，原xuanpu检出核对结果见[清理记录](evidence/finance-f13-2026-10-23/cleanup.json)。[清理前资源审计](evidence/finance-f13-2026-10-23/test-resource-audit.json)与[凭据扫描](evidence/finance-f13-2026-10-23/secret-scan.json)保留实际范围和结果；扫描后仅收尾无凭据的报告及审查元数据。分支、制品和镜像保留。
 
-本地目录`/Volumes/Codes/lumorax/lumorax-platform/xuanpu-finance-f0`，分支`feat/finance-f13`，基线`c239a52`；本轮中文本地提交可在该分支git log查询。没有推送、合并或部署。真实公司/制度/人员、SSO/独立凭据/IAM/网络、真实模型语义、生产负载、S3/异机恢复与正式部署继续not_verified。配置根祖先、受信运维独占权限、本机管理员/硬链接/挂载更换、掉电和Windows的边界见[F13指南](../finance-f13.md)与[F13设计](../../superpowers/specs/2026-10-23-finance-f13-design.md)。
+本地目录`/Volumes/Codes/lumorax/lumorax-platform/xuanpu-finance-f0`，分支`feat/finance-f13`，基线`c239a52`；本轮中文本地提交可在该分支git log查询。没有推送、合并或部署。真实公司/制度/人员、SSO/独立凭据/IAM/网络、真实模型语义、生产负载、S3/异机恢复与正式部署继续not_verified。配置根祖先、受信运维独占权限、本机管理员/硬链接/挂载更换、掉电和Windows的边界见[F13指南](../finance-f13.md)与F13设计。
 
 ## 实际执行入口
 

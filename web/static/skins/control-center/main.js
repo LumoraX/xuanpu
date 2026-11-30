@@ -1,6 +1,6 @@
 // 控制中心皮肤：三维写实的指挥舱。管家和匠人是机器人，在工位上干活、回待命舱休眠；大屏墙放本人选的几块。
 // 实现舞台皮肤协议 v1 的场景接口（cast / settle / play / idle / select / setWorld / setFeed / setMode / restyle / destroy）。
-// 设计：docs/superpowers/specs/2026-11-28-stage-skins-design.md；原型：docs/superpowers/specs/prototypes/2026-11-28-control-center-v7.html
+// 协议：docs/architecture/stage-skins.md
 
 import * as THREE from "../../vendor/three/three.module.min.js";
 import { CSS3DRenderer, CSS3DObject } from "../../vendor/three/CSS3DRenderer.js";

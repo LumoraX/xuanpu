@@ -131,7 +131,7 @@ Responses 当前只支持 `state.backend: local`；`control_plane.backend: postg
 
 `memory_mb`、`cpus`、`docker_binary`、`docker_env` 只对 `docker` 后端有意义。
 
-业务包声明了 stdio 连接器时，每个运行时另开一个**连接器沙盒**，与脚本的沙盒分开：只读业务包目录，只写这个运行时的连接器工作目录 `<data_dir>/connectors/<租户目录>/<名>/<版本>/`，**允许出网**（脚本是否出网仍按清单）。连接器进程的 `HOME`、`TMPDIR`、`WORKSPACE` 都指向这个工作目录，环境里只有最小的 `PATH`、`LANG` 加上清单声明的变量与密钥。`docker` 后端下连接器容器挂载方式与脚本容器相同、带 `xuanpu.role=connectors` 标签，`memory_mb`、`cpus` 与进程数上限对两个容器各自生效。清单里没有 stdio 连接器就不开这个沙盒。设计理由见 [ADR 0013](../decisions/0013-connector-sandbox-and-remote-mcp.md)。
+业务包声明了 stdio 连接器时，每个运行时另开一个**连接器沙盒**，与脚本的沙盒分开：只读业务包目录，只写这个运行时的连接器工作目录 `<data_dir>/connectors/<租户目录>/<名>/<版本>/`，**允许出网**（脚本是否出网仍按清单）。连接器进程的 `HOME`、`TMPDIR`、`WORKSPACE` 都指向这个工作目录，环境里只有最小的 `PATH`、`LANG` 加上清单声明的变量与密钥。`docker` 后端下连接器容器挂载方式与脚本容器相同、带 `xuanpu.role=connectors` 标签，`memory_mb`、`cpus` 与进程数上限对两个容器各自生效。清单里没有 stdio 连接器就不开这个沙盒。设计理由见 [ADR 0034](../decisions/0034-unified-plugins.md)。
 
 | 后端 | 前提 | 隔离强度 | 适用 |
 | --- | --- | --- | --- |
@@ -616,7 +616,7 @@ lsof -nP -d cwd | grep '<data_dir>/cache/packages'
 
 ## 安全须知
 
-部署方要自己把住的几处，平台替你做不了。设计上的取舍见 [ADR 0013](../decisions/0013-connector-sandbox-and-remote-mcp.md)。
+部署方要自己把住的几处，平台替你做不了。设计上的取舍见 [ADR 0034](../decisions/0034-unified-plugins.md)。
 
 ### 沙盒后端怎么选
 

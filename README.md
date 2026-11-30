@@ -1,24 +1,24 @@
 # xuanpu（玄圃）
 
-基于 [taifeng](https://github.com/LumoraX/taifeng) 的企业 agent 平台：**员工只对管家说话，管家自己办，或派给匠人去办，验收后交付。** 业务方只提交业务包，调度、恢复、隔离、存储、计量审计都由平台负责。
+**属于一个人的管家。** 它有自己的内核：一位真正专业的管家、替它动手的匠人、对主人的记忆、主人自己的存储与数据；它可以连接世界：互联网、搜索、各种工具，以及任何一家企业。什么都不连，它也是一位完整可用的私人管家。
 
 > 玄圃：昆仑山上众神居住的园子。泰逢是山海经里的神，玄圃是承载它们的地方。
 
-> **状态**：R0–R5 已合入主线，依赖 taifeng 2026.11.14.1。R5 带来管家—匠人编排、执行追踪与极简入口，均按租户白名单开启，默认关闭；真实模型回归与用户签收尚未完成（见 [R5 交付计划](docs/superpowers/plans/2026-11-14-r5-delivery.md)）。在此之前已有：飞书登录与员工身份、个人工作站（文件、事项、待办、日程）、提醒与通知中心、主动业务助理、持久任务、到人协作（交接、审批、共享事项）、企业连接、能力安装治理。MCP 网关暂缓（ADR 0006）。已知限制见[架构总览](docs/architecture/README.md#已知限制)。
+要做成什么样见[产品目标](docs/product.md)；代码应该长成什么样见[目标架构](docs/target-architecture.md)；现在离目标差什么见[产品差距](docs/product-gap.md)。
 
-## 定位：管家与匠人
+> **状态**：现有代码仍是以企业（租户）为根的旧形态：账号由管理员开通，企业的组织、交接、审批与个人数据长在同一个主人下面。管家、四样界面、舞台皮肤已在主线，但对所有租户关闭。先修的底线与推进顺序见[规划总览](docs/roadmap.md)。
 
-玄圃是企业核心系统：身份、业务规则、流程编排、权限、状态与审计的长期中心在玄圃；飞书、企业微信、ERP 等围绕它集成，可以替换。
+## 管家与匠人
 
 | 角色 | 是谁 | 做什么 |
 | --- | --- | --- |
-| **员工** | 企业里的每个人 | 在一个对话框里说要办的事；需要本人决定的事以确认卡出现，本人点了才生效 |
-| **管家** | 平台内置 agent，每位员工一个 | 能自己办的直接办（回答、只读查询、提醒/待办/日程等草稿）；办不了的选匠人派工，必要时编组；替匠人回答员工说过的事实，其余转问本人；验收匠人结果后交付 |
-| **匠人** | 已发布、且该员工有资格使用的业务包入口 | 在各自的沙盒里用各自的连接器与凭据干活；跨包协作只经管家派工，不能互调工具 |
-| **平台** | xuanpu（本仓） | 会话调度、挂起/恢复/崩溃接管、沙盒与连接器隔离、预算与配额、按租户的执行追踪、审计与计量 |
-| **内核** | taifeng | 单个 agent 的执行循环、技能、执行身份与事件；不知道租户 |
+| **主人** | 一个人，或一个组织 | 把信息随手丢进来；在对外、钱权和重大判断上拍板 |
+| **管家** | 每位主人一个 | 听懂话外之意、想在前面、主动查清来龙去脉；能办的直接办，办不了的派给匠人，盯到落点、验收后交付 |
+| **匠人** | 管家的手 | 在各自的沙盒里用各自的连接与凭据干活；彼此不互调，只经管家派工 |
+| **组织玄圃** | 企业、团队的玄圃 | 人以成员身份加入；组织把活派给席位，席位由成员或匠人坐 |
+| **内核** | taifeng | 单个 agent 的执行循环、技能、执行身份与事件；不认识主人与组织 |
 
-编组有三种：**并行**（各办一块，汇总）、**接力**（上一位的结果交给下一位）、**会诊**（各自给结论，管家比对；分歧大或涉及金额、对外发送、审批的交员工裁决）。编排是声明式计划，不执行模型写的脚本（[ADR 0017](docs/decisions/0017-butler-artisan-orchestration.md)）。
+编组有三种：**并行**（各办一块，汇总）、**接力**（上一位的结果交给下一位）、**会诊**（各自给结论，管家比对；分歧大或涉及金额、对外发送、审批的交员工裁决）。编排是声明式计划，不执行模型写的脚本（[ADR 0036](docs/decisions/0036-butler-cognitive-loop.md)）。
 
 一次请求的路径：
 
@@ -57,7 +57,7 @@ taifeng-sandbox · taifeng-stores（内核适配包）
 taifeng（内核，零租户概念）
 ```
 
-平台按四个平面组织——计算、效应、状态、治理——一切副作用都要过闸门并留下审计，见 [ADR 0004](docs/decisions/0004-planes-and-effect-gates.md)。
+平台按四个平面组织——计算、效应、状态、治理——一切副作用都要过闸门并留下审计，见 [ADR 0035](docs/decisions/0035-gates-labels-and-records.md)。
 
 ## 试用
 
@@ -87,13 +87,14 @@ uv run xuanpu pack examples/support-desk -o support-desk.zip
 | Python 客户端 | `xuanpu-sdk-py` | 可用（含管家、待处理项、执行追踪与概览接口） |
 | 控制台 | `xuanpu-console` | 可用：小院入口 `/`、完整工作台 `/workspace/*` 与管理后台 `/admin`（兼容旧 `/console/*` 重定向） |
 | macOS 桌面客户端 | `xuanpu-desktop` | Apple Silicon；首次打开填写服务器地址；[安装与边界](docs/guides/desktop-client.md) |
-| MCP 网关 | — | 暂缓（ADR 0006）；部署在别处的 MCP server 经 `transport: remote` 直连（ADR 0013） |
+| MCP 网关 | — | 不采用；部署在别处的 MCP server 经 `transport: remote` 直连（ADR 0034） |
 | JavaScript 客户端 | `xuanpu-sdk-js` | 未开始 |
 
 ## 文档
 
 | 你想 | 看 |
 | --- | --- |
+| 知道要做成什么产品 | [产品目标](docs/product.md) · [目标架构](docs/target-architecture.md) · [产品差距](docs/product-gap.md) · [规划总览](docs/roadmap.md) |
 | 先跑起来 | [快速上手](docs/guides/quickstart.md) |
 | 开启管家、了解派工、编组、验收与代答 | [管家手册](docs/guides/butler.md) · [管家架构](docs/architecture/butler.md) |
 | 给员工换成极简入口 | [极简入口](docs/guides/minimal-entry.md) · [架构](docs/architecture/minimal-entry.md) |
@@ -105,8 +106,8 @@ uv run xuanpu pack examples/support-desk -o support-desk.zip
 | 在本机持续试用，或用 Docker 部署到服务器 | [本机开箱](docs/guides/local-trial.md) · [Docker 部署](docs/guides/docker-deployment.md) · [桌面客户端](docs/guides/desktop-client.md) |
 | 了解审计里有什么、怎么查、用量怎么算 | [审计与用量](docs/guides/audit-and-usage.md) |
 | 查字段与接口 | [业务包规范](docs/architecture/package-spec.md) · [HTTP 接口](docs/architecture/http-api.md) · [命令行](cli/README.md) · [Python 客户端](sdk/README.md) |
-| 了解设计 | [架构总览](docs/architecture/README.md)：四个平面、一轮对话的路径、租户隔离、已知限制 |
-| 了解为什么这么定 | [决策记录](docs/decisions/README.md)，管家—匠人见 [ADR 0017](docs/decisions/0017-butler-artisan-orchestration.md) |
+| 了解现有代码怎么工作 | [架构总览](docs/architecture/README.md)：四个平面、一轮对话的路径、租户隔离、已知限制 |
+| 了解为什么这么定 | [决策记录](docs/decisions/README.md)，管家见 [ADR 0036](docs/decisions/0036-butler-cognitive-loop.md) |
 | 给 taifeng 内核提需求 | [内核对接口缺口清单](docs/architecture/kernel-seam-backlog.md) |
 
 ## 开发

@@ -1,5 +1,5 @@
 // 控制中心皮肤：公共工具、程序化贴图与材质（全部现算，不依赖外部图片）。
-// 从第七版原型（docs/superpowers/specs/prototypes/2026-11-28-control-center-v7.html）移植。
+// 从控制中心第七版原型移植（原型已删除，见 git 历史）。
 
 // root：add() 不指定父节点时挂到哪（三维场景）
 export function createKit(T3, R, RoundedBoxGeometry, root) {

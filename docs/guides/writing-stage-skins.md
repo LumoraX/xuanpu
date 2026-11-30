@@ -1,6 +1,6 @@
 # 写一个舞台皮肤
 
-入口页上那块「管家和匠人此刻在做什么」的舞台，画法是插件（[ADR 0028](../decisions/0028-stage-skin-slot.md)）。平台自带两个：小院（二维、默认）和控制中心（三维）。这篇讲怎样随业务包发布你自己的一个。
+入口页上那块「管家和匠人此刻在做什么」的舞台，画法是插件（[ADR 0039](../decisions/0039-four-surfaces-and-stage.md)）。平台自带两个：小院（二维、默认）和控制中心（三维）。这篇讲怎样随业务包发布你自己的一个。
 
 完整可运行的样例在 [`examples/stage-skin-demo/`](../../examples/stage-skin-demo/)：一张「值班看板」，一个 HTML 文件，不到 150 行。
 
@@ -109,4 +109,4 @@ uv run xuanpu validate examples/stage-skin-demo
 
 ## 想做内置皮肤
 
-平台自带的皮肤在页面里运行，用 `XuanpuPluginHost.register({ plugin_id, title, slot: "stage-skin", skin: { create(host, ctx), supported?() } })` 注册，`create` 返回实现场景接口的对象（`cast / settle / play / idle / select / setWorld / restyle / destroy`，可选 `setFeed / setMode`）。参考 `web/static/stage-skins.js` 里的小院与 `web/static/skins/control-center/`。协议全文见 [舞台皮肤设计](../superpowers/specs/2026-11-28-stage-skins-design.md)。
+平台自带的皮肤在页面里运行，用 `XuanpuPluginHost.register({ plugin_id, title, slot: "stage-skin", skin: { create(host, ctx), supported?() } })` 注册，`create` 返回实现场景接口的对象（`cast / settle / play / idle / select / setWorld / restyle / destroy`，可选 `setFeed / setMode`）。参考 `web/static/stage-skins.js` 里的小院与 `web/static/skins/control-center/`。协议全文见 舞台皮肤设计。

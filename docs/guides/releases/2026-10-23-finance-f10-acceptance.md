@@ -68,4 +68,4 @@ TDD/审查发现并修复：错误scope制度、合法JSONB非object在Pydantic�
 
 目录`/Volumes/Codes/lumorax/lumorax-platform/xuanpu-finance-f0`，分支feat/finance-f10，基线aa5dba4；最终中文本地提交由该分支git log查询。未推送、合并或部署生产；[清理记录](evidence/finance-f10-2026-10-23/cleanup.json)确认仅删除本轮自建PG及匿名卷、三个私有连接文件；四个测试库及临时角色随容器清理，五个测试端口关闭、两服务退出0、测试页关闭，原xuanpu检出保持干净。制品与本地镜像保留。
 
-设计见[F10规格](../../superpowers/specs/2026-10-23-finance-f10-design.md)，步骤见[实施计划](../../superpowers/plans/2026-10-23-finance-f10.md)，使用见[F10指南](../finance-f10.md)，剩余边界见[缺口台账](../finance-gap-register.md)。
+设计见F10规格，步骤见实施计划，使用见[F10指南](../finance-f10.md)，剩余边界见[缺口台账](../finance-gap-register.md)。

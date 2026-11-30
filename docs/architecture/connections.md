@@ -18,7 +18,7 @@
 | POST `/v1/me/connections/{id}/read` | operation为self_profile.read或管理员directory_preview.read；parameters必须空；白名单投影+source/read_at/connection_ref |
 | POST `/v1/work-tasks/{id}/connection-authorization` | 本人浏览器，request_id/expected_version；显式继续原任务，次数预算和恢复窗口不重置 |
 
-应用token、员工外部身份与个人consent分离；内部凭据独立加密存储，不进业务包、对话、脚本或密钥列表。关闭新读取后保留当前本人查询、撤销和既有任务取消。401/403/404/409按认证/权限/资源不可见/CAS状态变化区分；供应商HTTP200仍核定errcode。更多边界见[供应商契约](../superpowers/specs/2026-10-22-r3a-wecom-contract.md)。
+应用token、员工外部身份与个人consent分离；内部凭据独立加密存储，不进业务包、对话、脚本或密钥列表。关闭新读取后保留当前本人查询、撤销和既有任务取消。401/403/404/409按认证/权限/资源不可见/CAS状态变化区分；供应商HTTP200仍核定errcode。更多边界见供应商契约。
 
 持久化由同一控制面池的租户短事务提供；供应商HTTP、token更新和模型调用均在事务外。密文采用独立表并复用既有加密保管库。安装与委托默认关闭，现有R2任务的connection_refs默认空，旧记录可读。
 
