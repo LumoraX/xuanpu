@@ -2,7 +2,7 @@
 
 > 本目录只描述**现有代码怎么工作**。现有代码仍以租户为根、员工经企业进入，这与[产品目标](../product.md)相反，差距见[产品差距](../product-gap.md)；新功能按[目标架构](../target-architecture.md)与[现行决策](../decisions/README.md)写，不照着这里的旧形态扩展。
 >
-> 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md)
+> 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md) · [边界报告](boundaries.md)
 >
 > 怎么用平台（而不是它怎么设计的）见[使用手册](../guides/README.md)。
 
