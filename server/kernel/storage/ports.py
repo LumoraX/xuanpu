@@ -48,7 +48,10 @@
     （已存在、版本不符、不存在、含 NUL 的值）都在发给库之前或不靠库报错来判定，不会中止事务。
 15. 事件：``append`` 当场按 ``server.kernel.events.registry`` 登记的模型校验——名字不合形状抛
     ``ValueError``，没登记抛 ``UnknownEventType``，payload 不合模型抛 ``pydantic.ValidationError``；
-    异常从 ``async with`` 块里抛出，整个事务回滚。落库的是模型的 JSON 形状（缺省值补齐）。
+    异常从 ``async with`` 块里抛出，整个事务回滚。事件 payload 模型必须设
+    ``model_config = ConfigDict(extra="forbid")``（否则登记时抛 ``TypeError``）；payload 按
+    ``model_dump(mode="json", by_alias=True)`` 落库（缺省值补齐），且必须能经 ``model_validate``
+    原样读回（不得用与校验别名不同的 ``serialization_alias``）。
     三份存储都实现 ``EventReader.read``：只读事务主人自己的已提交事件；``types`` 必须是字符串的
     集合，直接传字符串抛 ``TypeError``，空集合返回空列表。
 """

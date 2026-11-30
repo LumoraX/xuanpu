@@ -87,15 +87,18 @@ def test_malformed_name_rejected(bad: str) -> None:
         event_type(bad)(Some)
 
 
-def test_model_that_drops_unknown_fields_rejected() -> None:
-    """模型默认会悄悄丢掉多余字段：登记时就拒绝，要求 ``extra="forbid"`` 或 ``"allow"``。"""
+@pytest.mark.parametrize("extra", [None, "ignore", "allow"])
+def test_model_without_forbid_rejected(extra: str | None) -> None:
+    """extra 不是 forbid（默认与 ignore 会丢字段，allow 让没校验的字段落库）：登记时拒绝。"""
+    config = ConfigDict() if extra is None else ConfigDict(extra=extra)  # type: ignore[typeddict-item]
 
     class Lenient(BaseModel):
-        """没设 extra 的模型。"""
+        """extra 不是 forbid 的模型。"""
 
+        model_config = config
         x: int = 0
 
-    with pytest.raises(TypeError, match="extra"):
+    with pytest.raises(TypeError, match='extra="forbid"'):
         event_type("test.LenientOne")(Lenient)
     with pytest.raises(UnknownEventType):
         registered("test.LenientOne")

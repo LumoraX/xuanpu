@@ -4,9 +4,10 @@
 即登记。登记表是进程级的：同一个名字只能对应一个模型（同一个模型重复登记无妨，换模型抛错）。
 
 落库的 payload 是模型的 JSON 形状（``model_dump(mode="json", by_alias=True)``）：缺省值补齐、
-宽松输入按模型规整，读的一方用 ``registered(type).model_validate(envelope.payload)`` 还原。
-模型不得悄悄丢弃多余字段（pydantic 默认的 ``extra="ignore"``），登记时要求 ``extra`` 设为
-``"forbid"`` 或 ``"allow"``，否则抛 ``TypeError``——多出来的字段要么报错，要么原样留下。
+宽松输入按模型规整，读的一方用 ``registered(type).model_validate(envelope.payload)`` 还原，
+所以模型的序列化别名不能与校验别名不同（否则存下的形状读不回来）。事件是跨线契约，payload 的每个
+字段都要经模型校验：登记时要求 ``model_config = ConfigDict(extra="forbid")``，否则抛 ``TypeError``
+（默认的 ``"ignore"`` 会悄悄丢掉多余字段，``"allow"`` 会让没校验过的字段落库）。
 """
 
 from __future__ import annotations
@@ -32,17 +33,18 @@ def event_type[M: BaseModel](name: str) -> Callable[[type[M]], type[M]]:
     """装饰器：把 pydantic 模型登记为事件 ``name`` 的 payload 模型。
 
     名字不合 ``<上下文>.<事件名>`` 抛 ``ValueError``；同名已登记为别的模型抛 ``ValueError``；
-    模型会悄悄丢弃多余字段时抛 ``TypeError``。
+    模型的 ``extra`` 不是 ``"forbid"`` 抛 ``TypeError``。
     """
     check_event_type(name)
 
     def register(model: type[M]) -> type[M]:
         """登记并原样返回模型。"""
         extra = model.model_config.get("extra")
-        if extra not in ("forbid", "allow"):
+        if extra != "forbid":
             raise TypeError(
-                f"事件 {name!r} 的模型 {model.__qualname__} 须设 extra='forbid' 或 'allow'，"
-                f"不能悄悄丢弃多余字段（现在是 {extra!r}）")
+                f"事件 {name!r} 的模型 {model.__module__}.{model.__qualname__} 的 extra 是 "
+                f"{extra!r}：事件 payload 的每个字段都要经模型校验，请在模型里写 "
+                "model_config = ConfigDict(extra=\"forbid\")")
         existing = _REGISTRY.get(name)
         if existing is not None and existing is not model:
             raise ValueError(
