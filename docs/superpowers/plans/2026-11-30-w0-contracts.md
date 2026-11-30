@@ -202,7 +202,7 @@ async def test_on_commit_called_with_max_seq(self): ...      # 一次提交三�
 - Test: `tests/contracts/test_storage_postgres.py`
 
 **Interfaces:**
-- Produces: `PostgresStorage(pool: asyncpg.Pool, namespace: SqlNamespace, blobs: BlobStore)`。
+- Produces: `PostgresStorage(pool: asyncpg.Pool, namespace: SqlNamespace, *, blobs: ObjectStore, clock=None)`，以及打开时核对角色的 `PostgresStorage.open(...)`（2026-11-30 执行时定：对象元数据要进同一事务，所以接字节后端 `ObjectStore` 而不是 `BlobStore`）。
 
 - [ ] **Step 1:** 写 `class TestPostgres(StorageContract)`，另加：
 
