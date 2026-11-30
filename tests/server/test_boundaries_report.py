@@ -9,6 +9,10 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "ci" / "boundaries.sh"
@@ -65,12 +69,7 @@ def test_script_last_line_and_exit_zero() -> None:
 
 def test_counter_classifies_edges() -> None:
     """计数脚本对几条典型边的分类与 .importlinter 的语义一致。"""
-    spec = importlib.util.spec_from_file_location(
-        "count_boundary_violations", REPO_ROOT / "scripts" / "ci" / "count_boundary_violations.py"
-    )
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    mod = _counter()
     violated = mod.violated
     assert violated("server.kernel.x", "server.contexts.agenda.store") == [
         "layers",
@@ -82,3 +81,44 @@ def test_counter_classifies_edges() -> None:
     assert violated("server.contexts.memory.a", "server.contexts.memory.b") == []
     assert violated("server.contexts.memory.domain.m", "httpx") == ["domain_no_io"]
     assert violated("plugins.p", "server.platform") == ["plugins_isolated"]
+
+
+def _counter() -> ModuleType:
+    """加载违规计数脚本为模块。"""
+    spec = importlib.util.spec_from_file_location(
+        "count_boundary_violations", REPO_ROOT / "scripts" / "ci" / "count_boundary_violations.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _contract(name: str) -> configparser.SectionProxy:
+    """读 .importlinter 里指定键的合约段。"""
+    parser = configparser.ConfigParser()
+    parser.read(CONFIG, encoding="utf-8")
+    return parser[f"importlinter:contract:{name}"]
+
+
+def _lines(section: configparser.SectionProxy, key: str) -> list[str]:
+    """把多行配置值拆成去空白的列表。"""
+    return [line.strip() for line in section[key].splitlines() if line.strip()]
+
+
+def test_independence_modules_match_context_dirs() -> None:
+    """server/contexts 下的包集合必须等于 independence 合约的 modules（新增上下文没改合约就失败）。"""
+    dirs = {
+        f"server.contexts.{d.name}"
+        for d in (REPO_ROOT / "server" / "contexts").iterdir()
+        if d.is_dir() and (d / "__init__.py").is_file()
+    }
+    assert set(_lines(_contract("independence"), "modules")) == dirs
+    assert {f"server.contexts.{c}" for c in _counter().CONTEXTS} == dirs
+
+
+def test_counter_lists_match_importlinter() -> None:
+    """计数脚本的分层与 IO 清单必须与 .importlinter 一致。"""
+    mod = _counter()
+    assert list(mod.LAYERS) == _lines(_contract("layers"), "layers")
+    assert set(mod.IO_ROOTS) == set(_lines(_contract("domain_no_io"), "forbidden_modules"))

@@ -14,11 +14,15 @@ from pathlib import Path
 
 import grimp
 
-# 上下文名即 server/contexts/ 下的目录；与 .importlinter 的 independence 合约保持一致
-CONTEXTS = (
-    "agenda", "connections", "evolution", "experience", "governance",
-    "memory", "organization", "steward", "vault", "workshop",
-)  # fmt: skip
+REPO_ROOT = Path(__file__).resolve().parents[2]
+# 上下文名取自 server/contexts/ 下带 __init__.py 的目录，新增上下文自动计入
+CONTEXTS = tuple(
+    sorted(
+        d.name
+        for d in (REPO_ROOT / "server" / "contexts").iterdir()
+        if d.is_dir() and (d / "__init__.py").is_file()
+    )
+)
 # 各上下文公开入口：自己的 api、events，以及 steward.commission 的 api、events
 PUBLIC = {"api", "events"}
 PUBLIC_EXTRA = {"server.contexts.steward.commission.api", "server.contexts.steward.commission.events"}
@@ -84,7 +88,7 @@ def violated(importer: str, imported: str) -> list[str]:
 def main() -> int:
     """建图、数边、打印各合约与合计。"""
     # 从任意目录运行都要能找到仓库根下的 server、plugins
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    sys.path.insert(0, str(REPO_ROOT))
     graph = grimp.build_graph("server", "plugins", include_external_packages=True)
     counts = {
         k: 0 for k in ("layers", "independence", "kernel_no_contexts", "domain_no_io", "plugins_isolated")

@@ -14,7 +14,11 @@
 | domain 不 import IO | 各上下文的 `domain/` 包不得**直接** import `asyncpg`、`aiosqlite`、`httpx`、`boto3`、`fastapi`、`starlette`、`sqlite3`、`socket`、`subprocess`。现在还没有 `domain/` 包，合约先空转，各线新建后自动生效 |
 | plugins 不依赖 contexts 与 platform | 顶层 `plugins` 包不得 import `server.contexts` 与 `server.platform`（[ADR 0034](../decisions/0034-unified-plugins.md)） |
 
-「上下文之间独立」的实现：import-linter 的 `independence` 合约没有按子模块放行的参数，所以把「指向公开入口的导入」写进 `ignore_imports`（`server.contexts.** -> server.contexts.*.api`、`.events`，以及 `steward.commission` 的两个入口），忽略之后剩下的跨上下文导入就是越界。新增上下文时要同步改这份合约的 `modules`。
+「上下文之间独立」的实现：import-linter 的 `independence` 合约没有按子模块放行的参数，所以把「指向公开入口的导入」写进 `ignore_imports`（`server.contexts.** -> server.contexts.*.api`、`.events`，以及 `steward.commission` 的两个入口），忽略之后剩下的跨上下文导入就是越界。
+
+**新增上下文要改什么**：只改 `.importlinter` 里 `independence` 合约的 `modules`（加一行 `server.contexts.<名字>`）。违规计数脚本的上下文清单自动取自 `server/contexts/` 下带 `__init__.py` 的目录；`tests/server/test_boundaries_report.py` 会核对该目录集合与 `modules` 一致，忘改就红。脚本里的分层与 IO 清单也有测试核对与 `.importlinter` 一致，改合约时两处一起改。
+
+**已知限制**：公开入口按模块名 `server.contexts.*.api`、`.events` 匹配，把 `api` 或 `events` 写成包（目录）形式时子模块不会被放行，需要时再扩 `ignore_imports`；`domain_no_io` 的 IO 库清单是起步版，各线按需追加。
 
 ## 怎么跑
 

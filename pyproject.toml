@@ -79,6 +79,7 @@ dev = [
     "taifeng[telemetry-otel]",
     "moto[server]>=5.0",
     "boto3-stubs[s3]",
+    "import-linter>=2.17",
 ]
 
 [tool.ruff]
