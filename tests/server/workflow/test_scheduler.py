@@ -1,0 +1,170 @@
+"""``DurableScheduler`` 的验收测试：重启、改期、取消、同刻多条、合盖补发、过期、载荷上限、工作者循环。"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+import pytest
+
+from server.kernel.storage.memory import MemoryStorage
+from server.kernel.storage.sqlite import SqliteStorage
+from server.kernel.workflow import events as _events  # noqa: F401  导入即登记 TimerFired
+from server.kernel.workflow.scheduler import DurableScheduler
+from tests.fakes.scheduler import FakeClock
+from tests.fakes.scope import FakeScopeIssuer, scope_for
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from server.kernel.events.envelope import EventEnvelope
+    from server.kernel.storage.ports import Storage
+
+T0 = datetime(2026, 12, 1, 8, tzinfo=UTC)
+A = scope_for("own_a")
+
+
+def _sched(storage: Storage, clock: FakeClock) -> DurableScheduler:
+    """造指向这个存储与假时钟的定时器。"""
+    return DurableScheduler(storage, issuer=FakeScopeIssuer(), now=lambda: clock.now)
+
+
+async def _fired(storage: Storage) -> list[EventEnvelope]:
+    """A 已投出的 TimerFired。"""
+    return await storage.read(A, after_seq=0, types=["workflow.TimerFired"])  # type: ignore[attr-defined,no-any-return]
+
+
+async def _step(sched: DurableScheduler, clock: FakeClock, seconds: float) -> None:
+    """推进时钟并触发。"""
+    await clock.advance(seconds)
+    await sched.fire_due()
+
+
+async def test_restart_midway_fires_once_at_new_instance() -> None:
+    """中途重启：新实例到点触发一次，late 为 0，之后不再发。"""
+    storage, clock = MemoryStorage(), FakeClock(T0)
+    s1 = _sched(storage, clock)
+    await s1.schedule(A, key="k", at=T0 + timedelta(seconds=60), topic="t", payload={})
+    await _step(s1, clock, 30)
+    s1.close()
+    s2 = _sched(storage, clock)
+    await _step(s2, clock, 30)
+    events = await _fired(storage)
+    assert len(events) == 1
+    assert events[0].payload["late_by_seconds"] == 0.0
+    await _step(s2, clock, 600)
+    assert len(await _fired(storage)) == 1
+
+
+async def test_reschedule_fires_only_at_new_time() -> None:
+    """改期后只在新时间触发，旧时间不触发。"""
+    storage, clock = MemoryStorage(), FakeClock(T0)
+    s = _sched(storage, clock)
+    await s.schedule(A, key="k", at=T0 + timedelta(seconds=10), topic="t", payload={})
+    await s.schedule(A, key="k", at=T0 + timedelta(seconds=100), topic="t", payload={})
+    await _step(s, clock, 50)
+    assert await _fired(storage) == []
+    await _step(s, clock, 60)
+    events = await _fired(storage)
+    assert len(events) == 1
+    assert events[0].payload["late_by_seconds"] == 10.0
+
+
+async def test_cancel_never_fires() -> None:
+    """取消后永不触发。"""
+    storage, clock = MemoryStorage(), FakeClock(T0)
+    s = _sched(storage, clock)
+    await s.schedule(A, key="k", at=T0 + timedelta(seconds=10), topic="t", payload={})
+    assert await s.cancel(A, key="k") is True
+    await _step(s, clock, 1000)
+    assert await _fired(storage) == []
+
+
+async def test_hundred_timers_same_instant_each_fire_once() -> None:
+    """同一时刻 100 条：各一次，顺序为 key 字典序。"""
+    storage, clock = MemoryStorage(), FakeClock(T0)
+    s = _sched(storage, clock)
+    keys = [f"k{i:03d}" for i in range(100)]
+    for key in reversed(keys):
+        await s.schedule(A, key=key, at=T0 + timedelta(seconds=5), topic="t", payload={})
+    await _step(s, clock, 10)
+    got = [e.payload["key"] for e in await _fired(storage)]
+    assert got == sorted(keys)
+    assert len(set(got)) == 100
+
+
+async def test_lid_closed_sqlite_catch_up_within_one_second(tmp_path: Path) -> None:
+    """合盖：库关了、时钟走了一小时，重开后一秒内补发，late 为 3540。"""
+    clock = FakeClock(T0)
+    storage = await SqliteStorage.open(tmp_path / "core.db", blob_dir=tmp_path / "blobs")
+    s1 = _sched(storage, clock)
+    await s1.schedule(A, key="k", at=T0 + timedelta(seconds=60), topic="t", payload={})
+    await _step(s1, clock, 10)
+    s1.close()
+    await storage.close()
+    await clock.advance(3590)
+    storage = await SqliteStorage.open(tmp_path / "core.db", blob_dir=tmp_path / "blobs")
+    s2 = _sched(storage, clock)
+    task = asyncio.create_task(s2.run())
+    deadline = time.monotonic() + 1.0
+    events: list[EventEnvelope] = []
+    while time.monotonic() < deadline and not events:
+        await asyncio.sleep(0.02)
+        events = await _fired(storage)
+    s2.close()
+    await asyncio.wait_for(task, 2)
+    assert len(events) == 1
+    assert events[0].payload["late_by_seconds"] == 3540.0
+    s3 = _sched(storage, clock)
+    task = asyncio.create_task(s3.run())
+    await asyncio.sleep(1.2)
+    s3.close()
+    await asyncio.wait_for(task, 2)
+    assert len(await _fired(storage)) == 1
+    await storage.close()
+
+
+async def test_past_time_fires_immediately_with_late() -> None:
+    """排在过去：下一次 fire_due 触发，late 为 30。"""
+    storage, clock = MemoryStorage(), FakeClock(T0)
+    s = _sched(storage, clock)
+    await s.schedule(A, key="k", at=T0 - timedelta(seconds=30), topic="t", payload={})
+    assert await s.fire_due() == 1
+    assert (await _fired(storage))[0].payload["late_by_seconds"] == 30.0
+
+
+async def test_payload_over_4kb_rejected() -> None:
+    """载荷超 4096 字节：抛 ValueError，不登记。"""
+    storage, clock = MemoryStorage(), FakeClock(T0)
+    s = _sched(storage, clock)
+    with pytest.raises(ValueError, match="4"):
+        await s.schedule(A, key="k", at=T0, topic="t", payload={"x": "a" * 5000})
+    assert await s.pending(A) == []
+
+
+async def test_run_loop_fires_due_timer() -> None:
+    """真时钟下工作者循环触发 0.2 秒后的定时。"""
+    storage = MemoryStorage()
+    s = DurableScheduler(storage, issuer=FakeScopeIssuer(), now=lambda: datetime.now(UTC))
+    await s.schedule(A, key="k", at=datetime.now(UTC) + timedelta(seconds=0.2), topic="t",
+                     payload={})
+    task = asyncio.create_task(s.run())
+    deadline = time.monotonic() + 1.5
+    events: list[EventEnvelope] = []
+    while time.monotonic() < deadline and not events:
+        await asyncio.sleep(0.05)
+        events = await _fired(storage)
+    s.close()
+    await asyncio.wait_for(task, 2)
+    assert len(events) == 1
+
+
+async def test_closed_fire_due_returns_zero() -> None:
+    """停机后 fire_due 返回 0。"""
+    storage, clock = MemoryStorage(), FakeClock(T0)
+    s = _sched(storage, clock)
+    await s.schedule(A, key="k", at=T0, topic="t", payload={})
+    s.close()
+    assert await s.fire_due() == 0
