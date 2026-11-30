@@ -79,11 +79,11 @@ async def _set_key(composer: Composer, key: str = SECRET, **extra: Any) -> Any:
 
 
 async def test_set_key_verifies_then_stores(composer: Composer) -> None:
-    """成功：假出口收到一次 1 token 的调用，key_hint 是末 4 位；服务商拒绝：什么都没存。"""
+    """成功：假出口收到一次 16 token 的探测调用，key_hint 是末 4 位；服务商拒绝：什么都没存。"""
     result = await _set_key(composer)
     assert result.ok and result.undo is not None
     calls = _egress(composer).calls
-    assert len(calls) == 1 and calls[0].request.max_output_tokens == 1
+    assert len(calls) == 1 and calls[0].request.max_output_tokens == 16
     assert result.data["key_hint"].endswith(SECRET[-4:])
     assert result.data["provider"] == "openai" and isinstance(result.data["models"], dict)
 
@@ -264,3 +264,43 @@ async def test_usd_cap_refused_when_unpriced(composer: Composer) -> None:
     refused = await bus.dispatch(A, "usage.set_cap", {"amount": "5", "unit": "usd"})
     assert not refused.ok and "没有价格" in (refused.reason or "")
     assert (await bus.dispatch(A, "usage.set_cap", {"amount": "5000", "unit": "tokens"})).ok
+
+
+def deny_model_calls(composer: Composer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """让组合根里的闸门拒绝一切调模型（照常留痕，再改成拒绝）。"""
+    gate = cast("Any", composer.port(Gate))
+    real = gate.decide
+
+    async def decide(request: Any) -> Any:
+        """调模型的判定改成拒绝。"""
+        decision = await real(request)
+        if request.effect is not EffectClass.MODEL_CALL:
+            return decision
+        gate.decisions[decision.decision_id].verdict = "deny"
+        return type(decision)("deny", "测试闸门拒绝调模型", decision.decision_id)
+
+    monkeypatch.setattr(gate, "decide", decide)
+
+
+async def test_set_key_call_denied(composer: Composer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """闸门不放行验证调用：call_denied，不调供应商、什么都不存。"""
+    deny_model_calls(composer, monkeypatch)
+    denied = await _set_key(composer)
+    assert not denied.ok and denied.data["error"] == "call_denied"
+    assert _egress(composer).calls == []
+    assert await cast("SecretVault", composer.port(SecretVault)).names(A.owner_id) == []
+
+
+async def test_set_key_invalid_request_is_invalid_config(composer: Composer) -> None:
+    """服务商不接受请求（如模型名不存在，404/400）：invalid_config，不存。"""
+    _egress(composer).script.append(FakeTurn(error="invalid_request"))
+    bad = await _set_key(composer, fast_model="no-such-model")
+    assert not bad.ok and bad.data["error"] == "invalid_config"
+    assert bad.reason == "服务商不接受这次请求，请检查模型名与接口地址"
+    assert await cast("SecretVault", composer.port(SecretVault)).names(A.owner_id) == []
+
+
+async def test_set_key_truncated_probe_is_verified(composer: Composer) -> None:
+    """探测被输出上限截断（推理模型常见）：密钥已过鉴权，照样存下。"""
+    _egress(composer).script.append(FakeTurn(error="context_window"))
+    assert (await _set_key(composer)).ok

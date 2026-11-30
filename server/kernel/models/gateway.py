@@ -11,6 +11,14 @@
 7. 在出口这一刻取密钥、建客户端、按档位调用，逐条交出事件并累计用量；
 8. 结束（成功、失败、取消）时先记账，再给闸门留痕；取消时在屏蔽取消的作用域里记。
 
+事件与重试：taifeng 的真客户端在发 HTTP 请求之前就吐 ``created``、``server_model``，非 200 时
+先吐 ``error`` 再抛错。所以只有内容事件（前导事件 ``_PREAMBLE`` 以外的）才算「已经交出」；
+一次尝试的前导事件先留着，等第一条内容事件来了再一起交出；这次尝试没出内容就失败且要重试时
+丢掉它们，不重试则照样交出后再抛错。限流、服务商内部与传输错误在没交出内容时重试一次。
+
+取消：交给供应商会话的是调用方令牌的子令牌（``models.stream``），网关只取消子令牌，
+不会把调用方（例如 taifeng 引擎这一轮）的令牌取消掉；调用方取消照样传到子令牌。
+
 密钥明文只在第 7 步交给客户端，不进日志、异常信息、事件与留痕。
 """
 
@@ -63,10 +71,22 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _RETRYABLE = frozenset({"provider_rate_limit", "provider_internal", "provider_transport"})
-"""还没交出过事件时可以重试一次的失败类别。"""
+"""还没交出过内容事件时可以重试一次的失败类别。"""
+
+_PREAMBLE = frozenset({"created", "server_model", "rate_limits", "prompt_cache", "error"})
+"""前导事件：不算「已经交出内容」，一次尝试出内容之前先留着。"""
+
+_BEFORE_ACCEPT = frozenset({"created", "server_model", "error"})
+"""服务商受理请求（HTTP 200）之前也会出现的事件；见到别的事件说明请求已被受理、鉴权已过。"""
 
 _PROBE_MESSAGES = [{"role": "user", "content": "ping"}]
 """验证密钥用的最小请求。"""
+
+PROBE_MAX_OUTPUT_TOKENS = 16
+"""验证密钥时的输出上限：OpenAI Responses 接口不收小于 16 的 ``max_output_tokens``。"""
+
+_ACCEPTED_PROBE_FAILURES = frozenset({"context_window"})
+"""验证时算通过的失败类别：输出被上限截断（``response.incomplete``），说明密钥已通过鉴权。"""
 
 
 class ModelCallDenied(ModelError):  # noqa: N818 —— 与规范里其余错误同一套命名
@@ -74,6 +94,25 @@ class ModelCallDenied(ModelError):  # noqa: N818 —— 与规范里其余错误
 
     code = "model_call_denied"
     status = 403
+
+
+class ProviderCallFailed(ModelProviderUnavailable):
+    """服务商这次调用没成（不是密钥被拒）：带 taifeng 的失败类别与请求是否已被受理。
+
+    是 ``ModelProviderUnavailable`` 的子类，调用方照旧按「暂时不可用」处理；验证密钥时
+    据 ``failure_class`` 与 ``accepted`` 区分「密钥是好的」「请求填错了」「服务商不可用」。
+    """
+
+    def __init__(self, message: str, *, failure_class: str, accepted: bool) -> None:
+        """
+        Args:
+            message: 对主人说的一句话（不带密钥与地址）。
+            failure_class: taifeng 的失败类别；流没正常收尾为 ``unfinished``。
+            accepted: 出错前服务商是否已受理请求（鉴权已过）。
+        """
+        super().__init__(message)
+        self.failure_class = failure_class
+        self.accepted = accepted
 
 
 @dataclass(frozen=True)
@@ -103,15 +142,26 @@ class _Meter:
     started: bool = False
     """已经连向供应商（要记用量）。"""
     emitted: bool = False
-    """已经交出过事件（之后出错不再重试）。"""
+    """已经交出过内容事件（之后出错不再重试）。"""
+    accepted: bool = False
+    """这次尝试服务商已受理请求（见过 ``_BEFORE_ACCEPT`` 以外的事件）。"""
     completed: bool = False
     usage: taifeng.TokenUsage | None = None
     errored: bool = False
+    """这次尝试的流里报过错（每次尝试重置）。"""
     search_ids: set[str] = field(default_factory=set)
 
+    def next_attempt(self) -> None:
+        """开始新的一次尝试：清掉上一次尝试的错误与受理状态。"""
+        self.errored = False
+        self.accepted = False
+
     def observe(self, event: taifeng.ResponseEvent) -> None:
-        """看一条事件：记 ``completed`` 的用量、完成了的搜索、流里的错误。"""
-        self.emitted = True
+        """看一条事件：记内容与受理、``completed`` 的用量、完成了的搜索、流里的错误。"""
+        if event.kind not in _PREAMBLE:
+            self.emitted = True
+        if event.kind not in _BEFORE_ACCEPT:
+            self.accepted = True
         if event.kind == "completed":
             self.completed = True
             raw = event.data.get("usage")
@@ -208,9 +258,13 @@ class OwnerModelGateway:
         return await self._collect(scope, _api_request(request), call, None)
 
     async def verify(self, scope: Scope, config: ProviderConfig, api_key: str) -> None:
-        """用这把（还没存的）密钥在 ``fast`` 档发一次 1 个 token 的调用；照样过闸、记用量。
+        """用这把（还没存的）密钥在 ``fast`` 档发一次很小的调用；照样过闸、记 owner_task 用量。
 
-        服务商拒绝时抛 ``ModelKeyRejected``，但不标记、不发 ``KeyRejected``（还没存）。
+        输出上限是 ``PROBE_MAX_OUTPUT_TOKENS``。只有 ``provider_auth`` 算密钥无效
+        （抛 ``ModelKeyRejected``，但不标记、不发 ``KeyRejected``：还没存）；探测被截断
+        （``context_window``）或服务商受理之后才出错、没正常收尾，都算通过（密钥已过鉴权）；
+        其余失败抛 ``ProviderCallFailed``（``invalid_request`` 是请求填错了，限流、服务商内部、
+        传输错误是暂时不可用）。
         """
 
         async def given_key() -> str:
@@ -218,11 +272,20 @@ class OwnerModelGateway:
             return api_key
 
         api_request = taifeng.ApiRequest.model_validate(
-            {"model": "fast", "messages": _PROBE_MESSAGES, "max_output_tokens": 1})
+            {"model": "fast", "messages": _PROBE_MESSAGES,
+             "max_output_tokens": PROBE_MAX_OUTPUT_TOKENS})
         call = _Call("fast", UsagePurpose.OWNER_TASK, None, (),
                      taifeng.CancellationToken(name="models.verify"))
-        await self._collect(scope, api_request, call,
-                            _Target(config, given_key, mark_rejected=False))
+        try:
+            await self._collect(scope, api_request, call,
+                                _Target(config, given_key, mark_rejected=False))
+        except ProviderCallFailed as exc:
+            if exc.failure_class in _ACCEPTED_PROBE_FAILURES or exc.accepted:
+                # 服务商已受理（鉴权已过），只是探测被截断或没正常收尾：密钥是好的
+                logger.info("验证调用没正常收尾但已被受理，算通过：owner=%s failure=%s",
+                            scope.owner_id, exc.failure_class)
+                return
+            raise
 
     def metered_stream(self, scope: Scope, api_request: taifeng.ApiRequest, *, tier: str,
                        purpose: UsagePurpose, commission_id: str | None,
@@ -239,13 +302,16 @@ class OwnerModelGateway:
         """跑完一次调用并折叠事件；``usage`` 取账本记下的那一条。"""
         sink: list[CallRecord] = []
         folded = _Folded()
-        async with aclosing(self._run(scope, api_request, call, target, sink)) as events:
+        meter = _Meter()
+        async with aclosing(self._run(scope, api_request, call, target, sink,
+                                      meter)) as events:
             async for event in events:
                 folded.add(event)
         record = sink[-1]
         if record.outcome != "ok":
             # 流里报了错，或没收到 completed 就结束：已记 failed，不把半截回答当成功交出去
-            raise ModelProviderUnavailable("模型服务商没有正常收尾，请稍后再试")
+            raise ProviderCallFailed("模型服务商没有正常收尾，请稍后再试",
+                                     failure_class="unfinished", accepted=meter.accepted)
         # 冻结的 Usage.cost_estimate 不可空：没价格时给 0，账本里仍记 null（第 8 节契约变更请求 2）
         cost = Decimal(0) if record.cost_estimate is None else record.cost_estimate
         return ModelResponse(text="".join(folded.text), tool_calls=folded.tool_calls,
@@ -254,11 +320,16 @@ class OwnerModelGateway:
 
     async def _run(self, scope: Scope, api_request: taifeng.ApiRequest, call: _Call,
                    target: _Target | None,
-                   sink: list[CallRecord] | None,
+                   sink: list[CallRecord] | None, meter: _Meter | None = None,
                    ) -> AsyncGenerator[taifeng.ResponseEvent, None]:
-        """准入之后连供应商、交出事件；无论怎样结束都记账并留痕。"""
+        """准入之后连供应商、交出事件；无论怎样结束都记账并留痕。
+
+        ``meter`` 由调用方给时，结束后调用方能看到计量（``_collect`` 用它判断是否已被受理）。
+        """
         target, decision_id = await self._admit(scope, api_request, call, target)
-        meter = _Meter()
+        meter = _Meter() if meter is None else meter
+        # 只取消这次调用自己的子令牌，不碰调用方的令牌；调用方取消会传下来
+        cancel = call.cancel.child("models.stream")
         outcome: Outcome = "failed"
         # 是否有异常（含取消、提前关流）正在往上抛；正常走完才置假
         in_flight = True
@@ -267,24 +338,25 @@ class OwnerModelGateway:
                                  resolve=self._egress.resolve)
             client = self._egress.build(target.config, await target.key())
             meter.started = True
-            async with aclosing(self._attempts(client, api_request, call, meter)) as events:
+            async with aclosing(self._attempts(client, api_request, call.tier, cancel,
+                                               meter)) as events:
                 async for event in events:
                     yield event
             outcome = "ok" if meter.completed and not meter.errored else "failed"
             in_flight = False
         except anyio.get_cancelled_exc_class():
             # 上层取消：先让供应商那边停下来，再把取消往上抛
-            call.cancel.cancel()
+            cancel.cancel()
             outcome = "cancelled"
             raise
         except GeneratorExit:
             # 消费方提前关了流：没收完就当取消
             if not meter.completed:
-                call.cancel.cancel()
+                cancel.cancel()
             outcome = "ok" if meter.completed and not meter.errored else "cancelled"
             raise
         except taifeng.LLMError as exc:
-            raise await self._translate(scope, exc, target) from exc
+            raise await self._translate(scope, exc, target, meter) from exc
         finally:
             await self._settle(scope, api_request, call, target, meter, outcome, decision_id,
                                sink, in_flight=in_flight)
@@ -324,25 +396,45 @@ class OwnerModelGateway:
                        mark_rejected=True)
 
     async def _attempts(self, client: taifeng.ModelClient, api_request: taifeng.ApiRequest,
-                        call: _Call,
+                        tier: str, cancel: taifeng.CancellationToken,
                         meter: _Meter) -> AsyncGenerator[taifeng.ResponseEvent, None]:
-        """按档位调用；限流、服务商内部或传输错误且还没交出事件时，等一会儿重试一次。"""
+        """按档位调用；限流、服务商内部或传输错误且还没交出内容时，等一会儿重试一次。
+
+        每次尝试的前导事件先留在 ``held``：第一条内容事件来时一起交出；要重试就丢掉；
+        不重试（成功没内容、或失败）就在结束或抛错之前交出。
+        """
         for attempt in range(2):
+            held: list[taifeng.ResponseEvent] = []
+            failure: taifeng.LLMError | None = None
+            meter.next_attempt()
             try:
-                async with client.session(cancel=call.cancel, model=call.tier) as session:
+                async with client.session(cancel=cancel, model=tier) as session:
                     async for event in session.stream(api_request):
                         meter.observe(event)
+                        if not meter.emitted:
+                            held.append(event)
+                            continue
+                        while held:
+                            yield held.pop(0)
                         yield event
-                return
             except taifeng.LLMError as exc:
-                if attempt > 0 or meter.emitted or exc.failure_class not in _RETRYABLE:
-                    raise
-                logger.info("模型服务商暂时出错，重试一次：failure=%s", exc.failure_class)
-                await anyio.sleep(self._retry_delay)
+                if attempt == 0 and not meter.emitted and exc.failure_class in _RETRYABLE:
+                    logger.info("模型服务商暂时出错，重试一次：failure=%s", exc.failure_class)
+                    await anyio.sleep(self._retry_delay)
+                    continue
+                failure = exc
+            for early in held:
+                yield early
+            if failure is not None:
+                raise failure
+            return
 
-    async def _translate(self, scope: Scope, exc: taifeng.LLMError,
-                         target: _Target) -> ModelError:
-        """把供应商错误换成网关错误；401 时（存过的密钥）标记失效。信息里不带密钥与地址。"""
+    async def _translate(self, scope: Scope, exc: taifeng.LLMError, target: _Target,
+                         meter: _Meter) -> ModelError:
+        """把供应商错误换成网关错误；401 时（存过的密钥）标记失效。信息里不带密钥与地址。
+
+        其余失败给 ``ProviderCallFailed``，带失败类别与这次尝试是否已被受理。
+        """
         failure = exc.failure_class
         logger.warning("模型调用失败：owner=%s provider=%s failure=%s", scope.owner_id,
                        target.config.kind, failure)
@@ -350,7 +442,8 @@ class OwnerModelGateway:
             if target.mark_rejected:
                 await self._settings.mark_rejected(scope)
             return ModelKeyRejected("模型服务商拒绝了这把密钥，请重新填")
-        return ModelProviderUnavailable(f"模型服务商暂时不可用（{failure}），请稍后再试")
+        return ProviderCallFailed(f"模型服务商暂时不可用（{failure}），请稍后再试",
+                                  failure_class=failure, accepted=meter.accepted)
 
     async def _settle(self, scope: Scope, api_request: taifeng.ApiRequest, call: _Call,
                       target: _Target, meter: _Meter, outcome: Outcome, decision_id: str,
@@ -401,4 +494,5 @@ class OwnerModelGateway:
                           estimated=meter.usage is None, commission_id=call.commission_id)
 
 
-__all__ = ["ModelCallDenied", "OwnerModelGateway"]
+__all__ = ["PROBE_MAX_OUTPUT_TOKENS", "ModelCallDenied", "OwnerModelGateway",
+           "ProviderCallFailed"]

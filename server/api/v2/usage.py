@@ -34,6 +34,9 @@ ScopeDep = Annotated[Scope, Depends(require_scope)]
 _UNPROCESSABLE = frozenset({"base_url_refused", "key_required", "invalid_config"})
 """``models.set_key`` 里算「这次提交的内容不行」的错误码，回 422。"""
 
+_CONFLICT = frozenset({"call_denied", "unpriced_model"})
+"""``models.set_key`` 里与现状冲突的错误码（闸门没放行、与按美元的上限冲突），回 409 带原错误码。"""
+
 
 class _RefusedError(PlatformError):
     """命令被拒：带指定的状态码与错误码，由应用统一成响应体。"""
@@ -103,6 +106,8 @@ def _key_refusal(result: CommandResult) -> PlatformError:
         return _RefusedError(422, cast("str", code), reason)
     if code == "provider_unavailable":
         return _RefusedError(503, "provider_unavailable", reason)
+    if code in _CONFLICT:
+        return _RefusedError(409, cast("str", code), reason)
     return _RefusedError(409, "command_refused", reason)
 
 

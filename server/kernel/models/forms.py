@@ -17,7 +17,7 @@ from server.kernel.commands import CommandContext, CommandResult, CommandSpec, Q
 from server.kernel.errors import InvalidRequestError
 from server.kernel.forms import form_from_model
 from server.kernel.gate.ports import EffectClass
-from server.kernel.models.gateway import ModelCallDenied
+from server.kernel.models.gateway import ModelCallDenied, ProviderCallFailed
 from server.kernel.models.ports import (
     ModelKeyRejected,
     ModelNotConfigured,
@@ -137,7 +137,12 @@ async def _info(services: UsageServices, scope: Scope) -> dict[str, Any]:
 
 async def _verify(services: UsageServices, scope: Scope, config: ProviderConfig,
                   key: str) -> CommandResult | None:
-    """验证密钥；通过返回 None，不通过返回要交回的拒绝结果（不存任何东西）。"""
+    """验证密钥；通过返回 None，不通过返回要交回的拒绝结果（不存任何东西）。
+
+    错误码：``key_required``、``base_url_refused``、``key_invalid``（服务商拒了密钥）、
+    ``invalid_config``（服务商不接受这次请求，多半是模型名或接口地址填错）、
+    ``call_denied``（闸门没放行验证调用）、``provider_unavailable``（限流、服务商内部或传输错误）。
+    """
     if not key and not (config.kind == "openai_compatible" and config.is_loopback()):
         return _refuse("要填密钥", error="key_required")
     try:
@@ -146,7 +151,14 @@ async def _verify(services: UsageServices, scope: Scope, config: ProviderConfig,
         return _refuse(f"接口地址不能用：{exc}", error="base_url_refused")
     except ModelKeyRejected:
         return _refuse("服务商不认这把密钥，请检查后重填", error="key_invalid")
-    except (ModelProviderUnavailable, ModelCallDenied) as exc:
+    except ModelCallDenied as exc:
+        return _refuse(f"闸门没有放行这次验证调用：{exc}", error="call_denied")
+    except ProviderCallFailed as exc:
+        if exc.failure_class == "invalid_request":
+            return _refuse("服务商不接受这次请求，请检查模型名与接口地址",
+                           error="invalid_config")
+        return _refuse(f"现在连不上服务商：{exc}", error="provider_unavailable")
+    except ModelProviderUnavailable as exc:
         return _refuse(f"现在连不上服务商：{exc}", error="provider_unavailable")
     return None
 
@@ -155,7 +167,7 @@ def _set_key(services: Callable[[], UsageServices]) -> Callable[..., Any]:
     """造 ``models.set_key`` 的处理函数。"""
 
     async def handler(scope: Scope, model: Any, ctx: CommandContext) -> CommandResult:
-        """先验证（发一次 1 token 的调用），通过才存，并登记撤回。"""
+        """先验证（发一次很小的探测调用），通过才存，并登记撤回。"""
         inp: SetKeyInput = model
         svc = services()
         try:

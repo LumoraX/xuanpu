@@ -13,6 +13,7 @@ from server.kernel.models.providers import ProviderEgress
 from server.kernel.secrets import SecretVault
 from tests.fakes.secrets import MemorySecretVault
 from tests.server.models_usage.fake_provider import FakeEgress, FakeTurn
+from tests.server.models_usage.test_commands import deny_model_calls
 from tests.server.test_v1_wiring import config
 
 if TYPE_CHECKING:
@@ -138,3 +139,17 @@ async def test_v2_closed_is_404(world: Any) -> None:
         for method, path in [("GET", "/v2/usage"), ("PUT", "/v2/usage/cap"),
                              ("PUT", "/v2/models/key"), ("GET", "/v2/models/provider")]:
             assert (await http.request(method, path, headers=OWNER, json={})).status_code == 404
+
+
+async def test_call_denied_is_409_and_bad_request_is_422(
+        client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """服务商不接受请求：422 invalid_config；闸门不放行验证调用：409 call_denied。"""
+    _egress(client).script.append(FakeTurn(error="invalid_request"))
+    bad = await client.put("/v2/models/key", headers=OWNER,
+                           json={"provider": "openai", "api_key": SECRET})
+    assert bad.status_code == 422 and bad.json()["error"]["code"] == "invalid_config"
+    deny_model_calls(client.composer, monkeypatch)  # type: ignore[attr-defined]
+    denied = await client.put("/v2/models/key", headers=OWNER,
+                              json={"provider": "openai", "api_key": SECRET})
+    assert denied.status_code == 409 and denied.json()["error"]["code"] == "call_denied"
+    assert SECRET not in denied.text

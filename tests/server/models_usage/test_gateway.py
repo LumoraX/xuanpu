@@ -12,7 +12,12 @@ import pytest
 import taifeng
 
 from server.kernel.gate.ports import EffectClass, Origin
-from server.kernel.models.gateway import ModelCallDenied, OwnerModelGateway
+from server.kernel.models.gateway import (
+    PROBE_MAX_OUTPUT_TOKENS,
+    ModelCallDenied,
+    OwnerModelGateway,
+    ProviderCallFailed,
+)
 from server.kernel.models.ports import (
     BudgetExceeded,
     ModelKeyRejected,
@@ -199,11 +204,15 @@ async def test_key_rejected_marks_and_emits(
 async def test_rate_limit_retried_once(
         gateway: OwnerModelGateway, settings: ProviderSettings, egress: FakeEgress,
         storage: MemoryStorage, gate: TableGate) -> None:
-    """限流重试一次成功；连续两次 5xx 抛 ModelProviderUnavailable 并记一条估算的失败用量。"""
+    """限流重试一次成功（记 ok）；连续两次 5xx 抛 ModelProviderUnavailable 并记一条估算的失败用量。
+
+    假出口照 taifeng 真客户端的顺序：请求前先吐 created、server_model，非 200 先吐 error 再抛。
+    """
     await settings.save(A, OPENAI, KEY_A)
     egress.script = [FakeTurn(error="rate_limit"), FakeTurn()]
-    await gateway.complete(A, ASK, purpose=UsagePurpose.OWNER_TASK)
-    assert len(egress.calls) == 2
+    response = await gateway.complete(A, ASK, purpose=UsagePurpose.OWNER_TASK)
+    assert len(egress.calls) == 2 and response.text == "好"
+    assert (await _calls(storage))[0]["outcome"] == "ok"
 
     egress.calls.clear()
     egress.script = [FakeTurn(error="server"), FakeTurn(error="server")]
@@ -243,7 +252,7 @@ async def test_cancel_mid_stream_records_cancelled(
 async def test_metered_stream_closed_early_is_cancelled(
         gateway: OwnerModelGateway, settings: ProviderSettings, egress: FakeEgress,
         storage: MemoryStorage, gate: TableGate) -> None:
-    """消费方读到第一条事件就关流：置位传入的取消令牌，记一条 cancelled 用量，闸门记 failed。"""
+    """读到内容就关流：只取消供应商的子令牌（调用方令牌不动），记 cancelled，闸门记 failed。"""
     await settings.save(A, OPENAI, KEY_A)
     token = taifeng.CancellationToken()
     api_request = taifeng.ApiRequest.model_validate(
@@ -251,10 +260,13 @@ async def test_metered_stream_closed_early_is_cancelled(
     stream = gateway.metered_stream(A, api_request, tier="fast",
                                     purpose=UsagePurpose.OWNER_TASK, commission_id=None,
                                     labels=(), cancel=token)
-    first = await anext(stream)
-    assert first.kind == "text_delta"
+    kinds = [(await anext(stream)).kind for _ in range(3)]
+    assert kinds == ["created", "server_model", "text_delta"]
     await stream.aclose()  # type: ignore[attr-defined]
-    assert token.is_cancelled and egress.calls[0].cancel is token
+    # 只取消交给供应商的子令牌；调用方（taifeng 引擎这一轮）的令牌不受影响
+    provider_token = egress.calls[0].cancel
+    assert provider_token is not token and provider_token.is_cancelled
+    assert not token.is_cancelled
     calls = await _calls(storage)
     assert len(calls) == 1 and calls[0]["outcome"] == "cancelled"
     assert [d.outcome for d in _model_decisions(gate)] == ["failed"]  # type: ignore[attr-defined]
@@ -351,11 +363,11 @@ async def test_near_cap_owner_task_still_served(
 async def test_verify_uses_given_key(
         gateway: OwnerModelGateway, settings: ProviderSettings, egress: FakeEgress,
         storage: MemoryStorage, gate: TableGate) -> None:
-    """验证：用这把密钥在 fast 档发一次 1 个 token 的调用，过闸、记 owner_task 用量；401 不标记。"""
+    """验证：用这把密钥在 fast 档发一次 16 token 的探测，过闸、记 owner_task 用量；401 不标记。"""
     await gateway.verify(A, OPENAI, KEY_A)
     call = egress.calls[0]
     assert call.api_key == KEY_A and call.model == OPENAI.models["fast"]
-    assert call.request.max_output_tokens == 1
+    assert call.request.max_output_tokens == PROBE_MAX_OUTPUT_TOKENS == 16
     payload = (await _calls(storage))[0]
     assert payload["purpose"] == "owner_task" and payload["tier"] == "fast"
     assert [d.outcome for d in _model_decisions(gate)] == ["done"]  # type: ignore[attr-defined]
@@ -390,3 +402,106 @@ async def test_key_never_leaks_in_logs(
         await gateway.complete(A, ASK, purpose=UsagePurpose.OWNER_TASK)
     assert KEY_A not in caplog.text and KEY_A not in str(caught.value)
     assert caplog.records, "失败时应当留下日志"
+
+
+def _api(tier: str = "fast") -> taifeng.ApiRequest:
+    """给 ``metered_stream`` 的最小请求。"""
+    return taifeng.ApiRequest.model_validate(
+        {"model": tier, "messages": [{"role": "user", "content": "x"}]})
+
+
+async def _stream_kinds(gateway: OwnerModelGateway,
+                        token: taifeng.CancellationToken) -> list[str]:
+    """跑一次 ``metered_stream``，收下全部事件的种类。"""
+    stream = gateway.metered_stream(A, _api(), tier="fast", purpose=UsagePurpose.OWNER_TASK,
+                                    commission_id=None, labels=(), cancel=token)
+    return [event.kind async for event in stream]
+
+
+async def test_retry_drops_failed_attempt_preamble(
+        gateway: OwnerModelGateway, settings: ProviderSettings, egress: FakeEgress,
+        storage: MemoryStorage) -> None:
+    """限流后重试成功：第一次尝试的 created/server_model/error 不交出去，只交成功那次的事件。"""
+    await settings.save(A, OPENAI, KEY_A)
+    egress.script = [FakeTurn(error="rate_limit"), FakeTurn()]
+    kinds = await _stream_kinds(gateway, taifeng.CancellationToken())
+    assert kinds == ["created", "server_model", "text_delta", "completed"]
+    assert len(egress.calls) == 2
+    calls = await _calls(storage)
+    assert len(calls) == 1 and calls[0]["outcome"] == "ok" and calls[0]["estimated"] is False
+
+
+async def test_failure_without_retry_forwards_preamble(
+        gateway: OwnerModelGateway, settings: ProviderSettings, egress: FakeEgress) -> None:
+    """不重试的失败（401）：前导事件照样交出，再抛网关错误。"""
+    await settings.save(A, OPENAI, KEY_A)
+    egress.script = [FakeTurn(error="auth")]
+    seen: list[str] = []
+    stream = gateway.metered_stream(A, _api(), tier="fast", purpose=UsagePurpose.OWNER_TASK,
+                                    commission_id=None, labels=(),
+                                    cancel=taifeng.CancellationToken())
+    with pytest.raises(ModelKeyRejected):
+        async for event in stream:
+            seen.append(event.kind)
+    assert seen == ["created", "server_model", "error"]
+    assert len(egress.calls) == 1
+
+
+async def test_mid_stream_failure_not_retried(
+        gateway: OwnerModelGateway, settings: ProviderSettings, egress: FakeEgress,
+        storage: MemoryStorage) -> None:
+    """已经交出内容后才 5xx：不重试，记 failed。"""
+    await settings.save(A, OPENAI, KEY_A)
+    egress.script = [FakeTurn(error="server", error_after_text=True), FakeTurn()]
+    with pytest.raises(ProviderCallFailed) as caught:
+        await gateway.complete(A, ASK, purpose=UsagePurpose.OWNER_TASK)
+    assert caught.value.failure_class == "provider_internal" and caught.value.accepted
+    assert len(egress.calls) == 1
+    assert (await _calls(storage))[0]["outcome"] == "failed"
+
+
+async def test_caller_cancel_propagates_to_provider_token(
+        gateway: OwnerModelGateway, settings: ProviderSettings, egress: FakeEgress) -> None:
+    """调用方取消自己的令牌：交给供应商的子令牌跟着取消，流停下来。"""
+    await settings.save(A, OPENAI, KEY_A)
+    egress.script = [FakeTurn(hang_after_first=True)]
+    token = taifeng.CancellationToken()
+    with anyio.fail_after(1):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(_stream_kinds, gateway, token)
+            while not egress.calls:  # noqa: ASYNC110 —— 轮询带 1 秒期限
+                await anyio.sleep(0.01)
+            token.cancel()
+    assert egress.calls[0].cancel is not token and egress.calls[0].cancel.is_cancelled
+
+
+@pytest.mark.parametrize("script", [
+    [FakeTurn(error="context_window")],
+    [FakeTurn(error="server", accepted=True), FakeTurn(error="server", accepted=True)],
+    [FakeTurn(text="半截", complete=False)],
+])
+async def test_verify_truncated_or_accepted_probe_passes(
+        gateway: OwnerModelGateway, egress: FakeEgress, storage: MemoryStorage,
+        script: list[FakeTurn]) -> None:
+    """探测被截断（response.incomplete）、受理后才出错、没正常收尾：密钥已过鉴权，算通过。"""
+    egress.script = list(script)
+    await gateway.verify(A, OPENAI, KEY_A)
+    assert len(egress.calls) == len(script)
+    assert (await _calls(storage))[0]["purpose"] == "owner_task"
+
+
+@pytest.mark.parametrize(("errors", "failure"), [
+    (["invalid_request"], "invalid_request"),
+    (["rate_limit", "rate_limit"], "provider_rate_limit"),
+    (["server", "server"], "provider_internal"),
+    (["transport", "transport"], "provider_transport"),
+])
+async def test_verify_unavailable_or_bad_request(
+        gateway: OwnerModelGateway, egress: FakeEgress, errors: list[str],
+        failure: str) -> None:
+    """受理之前就失败：请求填错是 invalid_request，限流、服务商内部、传输是暂时不可用。"""
+    egress.script = [FakeTurn(error=e) for e in errors]
+    with pytest.raises(ProviderCallFailed) as caught:
+        await gateway.verify(A, OPENAI, KEY_A)
+    assert caught.value.failure_class == failure and not caught.value.accepted
+    assert len(egress.calls) == len(errors)

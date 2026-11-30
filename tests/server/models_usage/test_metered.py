@@ -49,7 +49,7 @@ async def test_stream_passes_events_and_meters(
     egress.script = [FakeTurn(text="嗨", input_tokens=7, output_tokens=3)]
     events = await _run(OwnerMeteredClients(gateway), tier="fast",
                         purpose=UsagePurpose.ARTISAN, commission_id="com_9")
-    assert [e.kind for e in events] == ["text_delta", "completed"]
+    assert [e.kind for e in events] == ["created", "server_model", "text_delta", "completed"]
     recorded = await storage.read(A, types=["usage.ModelCalled"])
     assert len(recorded) == 1
     assert recorded[0].payload["purpose"] == "artisan"

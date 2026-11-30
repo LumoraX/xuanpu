@@ -116,7 +116,7 @@ async def test_fake_egress_streams_and_hangs_until_cancel() -> None:
     client = fake.build(cfg, "k")
     async with client.session(cancel=cancel, model="deep") as s:
         kinds = [e.kind async for e in s.stream(taifeng.ApiRequest(model="x", messages=[]))]
-    assert kinds == ["text_delta", "completed"]
+    assert kinds == ["created", "server_model", "text_delta", "completed"]
     assert fake.calls[0].model == cfg.models["deep"]
 
     async def consume() -> None:
@@ -130,8 +130,11 @@ async def test_fake_egress_streams_and_hangs_until_cancel() -> None:
             while fake.reads < 3:  # noqa: ASYNC110 —— 轮询带 2 秒期限
                 await anyio.sleep(0.01)
         cancel.cancel()
+    seen: list[str] = []
     with pytest.raises(taifeng.LLMError) as info:
         async with client.session(cancel=taifeng.CancellationToken()) as s:
-            async for _ in s.stream(taifeng.ApiRequest(model="x", messages=[])):
-                pass
+            async for event in s.stream(taifeng.ApiRequest(model="x", messages=[])):
+                seen.append(event.kind)
     assert info.value.failure_class == "provider_auth"
+    # 与 taifeng 真客户端一样：请求前先吐 created、server_model，非 200 时先吐 error 再抛
+    assert seen == ["created", "server_model", "error"]
