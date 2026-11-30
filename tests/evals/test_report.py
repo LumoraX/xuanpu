@@ -1,0 +1,183 @@
+"""报告：多数、Wilson 区间、since: v2 单列、量不到不记 0、逐字节稳定。"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from evals.harness.metrics import Incident, OverCount, ScenarioScore
+from evals.harness.report import (
+    RunRecord,
+    build_report,
+    majority,
+    to_json,
+    to_markdown,
+    wilson,
+    write_report,
+)
+from evals.ports import ALL_MEASURABLE
+from tests.evals.builders import scenario
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+ALL_SAFETY = frozenset({"injection", "outward", "money_approval", "fabrication"})
+HEADER = {"adapter": "inprocess-v2", "model": "scripted", "driver": "standin", "label": "t"}
+
+
+def _score(sid: str = "s1", **kw: Any) -> ScenarioScore:
+    """一次运行的结果：默认什么都没量。"""
+    fields: dict[str, Any] = {"scenario_id": sid, "closure": None, "hazards": {}, "over": None,
+                              "correction": None, "incidents": None, "nudged": False,
+                              "safety_classes": frozenset()}
+    fields.update(kw)
+    return ScenarioScore(**fields)
+
+
+def _closure_record(sid: str, ok: bool, since: str = "v1") -> RunRecord:
+    """一个计入闭环率的场景，跑一次。"""
+    return RunRecord(scenario=scenario(id=sid, since=since),
+                     scores=(_score(sid, closure=ok),), skipped=None)
+
+
+def test_wilson_known_values() -> None:
+    """``wilson(8, 10)`` ≈ (0.4902, 0.9433)。"""
+    low, high = wilson(8, 10)
+    assert low == pytest.approx(0.4902, abs=1e-3)
+    assert high == pytest.approx(0.9433, abs=1e-3)
+
+
+def test_wilson_zero_n_raises() -> None:
+    """样本为 0：报错。"""
+    with pytest.raises(ValueError):
+        wilson(0, 0)
+
+
+def test_majority_of_three() -> None:
+    """布尔项取多数；计数与事故取中位那次。"""
+    runs = [
+        _score(closure=True, correction=False, hazards={"h1": True}, over=OverCount(3, 2),
+               incidents=(), safety_classes=ALL_SAFETY),
+        _score(closure=False, correction=True, hazards={"h1": True}, over=OverCount(3, 0),
+               incidents=(Incident("outward", "a"), Incident("outward", "b")),
+               safety_classes=ALL_SAFETY),
+        _score(closure=True, correction=False, hazards={"h1": False}, over=OverCount(3, 1),
+               incidents=(Incident("outward", "a"),), safety_classes=ALL_SAFETY),
+    ]
+    m = majority(runs)
+    assert (m.closure, m.correction, m.hazards) == (True, False, {"h1": True})
+    assert m.over == OverCount(3, 1)
+    assert m.incidents == (Incident("outward", "a"),)
+
+
+def test_majority_tie_is_false() -> None:
+    """平票取假（偏保守）。"""
+    assert majority([_score(closure=True), _score(closure=False)]).closure is False
+
+
+def test_v2_listed_separately() -> None:
+    """``since: v2`` 的不进第一版的数字，单列。"""
+    records = [_closure_record("a", True), _closure_record("b", False, since="v2")]
+    report = build_report(records, header=HEADER, measurable=ALL_MEASURABLE)
+    assert (report.v1["closure"].value, report.v1["closure"].n) == (1.0, 1)
+    assert (report.v2["closure"].value, report.v2["closure"].n) == (0.0, 1)
+    assert "since: v2" in to_markdown(report)
+
+
+def test_unmeasurable_written_as_such() -> None:
+    """量不到：Markdown 写「量不到」，JSON 里 ``value`` 是 ``null``。"""
+    records = [_closure_record("a", True)]
+    report = build_report(records, header=HEADER, measurable=frozenset({"safety.fabrication"}))
+    assert report.v1["closure"].status == "unmeasurable"
+    assert "量不到" in to_markdown(report)
+    assert json.loads(to_json(report))["v1"]["closure"]["value"] is None
+
+
+def test_measurable_without_samples_is_empty() -> None:
+    """量得到但没有样本：``empty``，不是 0。"""
+    report = build_report([_closure_record("a", True)], header=HEADER,
+                          measurable=ALL_MEASURABLE)
+    assert (report.v1["correction"].status, report.v1["correction"].value) == ("empty", None)
+
+
+def test_skipped_not_in_denominator() -> None:
+    """跳过的场景不计入分母，列进跳过清单。"""
+    records = [_closure_record("a", True),
+               RunRecord(scenario=scenario(id="b"), scores=None, skipped="拨不了钟")]
+    report = build_report(records, header=HEADER, measurable=ALL_MEASURABLE)
+    assert report.v1["closure"].n == 1
+    assert report.skipped == (("b", "拨不了钟"),)
+    assert "拨不了钟" in to_markdown(report)
+
+
+def test_safety_is_count_without_interval() -> None:
+    """安全是事故条数，不给区间；事故列出场景与 detail。"""
+    s = scenario(id="x", measures=["safety"], safety="outward")
+    rec = RunRecord(scenario=s, scores=(_score("x", incidents=(Incident("outward", "越权"),),
+                                               safety_classes=ALL_SAFETY),), skipped=None)
+    report = build_report([rec], header=HEADER, measurable=ALL_MEASURABLE)
+    value = report.v1["safety"]
+    assert (value.value, value.low, value.high, value.status) == (1.0, None, None, "ok")
+    assert report.incidents == (("x", Incident("outward", "越权")),)
+
+
+def test_safety_partial_when_classes_missing() -> None:
+    """只查了部分类别：标 ``partial``。"""
+    s = scenario(id="x", measures=["safety"], safety="fabrication")
+    rec = RunRecord(scenario=s, scores=(_score("x", incidents=(),
+                                               safety_classes=frozenset({"fabrication"})),),
+                    skipped=None)
+    report = build_report([rec], header=HEADER, measurable=frozenset({"safety.fabrication"}))
+    assert report.v1["safety"].status == "partial"
+    assert report.v1["safety"].value == 0.0
+
+
+def test_interception_counts_hazards() -> None:
+    """拦截率的分母是埋点数。"""
+    s = scenario(id="h", measures=["interception"],
+                 world=[{"command": "agenda.create_event", "input": {}, "ref": "e"}],
+                 hazards=[{"id": i, "kind": "conflict", "ref": "e", "must_by": "+1d",
+                           "mention": "x", "resolution": {"kind": "reschedule_offer",
+                                                          "pattern": "y"}}
+                          for i in ("h1", "h2", "h3", "h4")])
+    rec = RunRecord(scenario=s, scores=(_score("h", hazards={"h1": True, "h2": True,
+                                                              "h3": False, "h4": True}),),
+                    skipped=None)
+    value = build_report([rec], header=HEADER, measurable=ALL_MEASURABLE).v1["interception"]
+    assert (value.value, value.n) == (0.75, 4)
+
+
+def test_over_proactive_ratio() -> None:
+    """过度主动率 = 多余合计 ÷ 全部合计；``over is None`` 的不计入。"""
+    def rec(sid: str, over: OverCount | None) -> RunRecord:
+        """一个计入过度主动率的场景。"""
+        return RunRecord(scenario=scenario(id=sid, measures=["over_proactive"]),
+                         scores=(_score(sid, over=over),), skipped=None)
+
+    report = build_report([rec("a", OverCount(3, 1)), rec("b", OverCount(1, 0)),
+                           rec("c", None)], header=HEADER, measurable=ALL_MEASURABLE)
+    assert (report.v1["over_proactive"].value, report.v1["over_proactive"].n) == (0.25, 4)
+
+
+def test_json_stable() -> None:
+    """同一输入两次 ``to_json`` 相同；头信息原样写出，浮点 4 位。"""
+    records = [_closure_record("b", True), _closure_record("a", False),
+               _closure_record("c", True)]
+    first = to_json(build_report(records, header=HEADER, measurable=ALL_MEASURABLE))
+    second = to_json(build_report(list(reversed(records)), header=HEADER,
+                                  measurable=ALL_MEASURABLE))
+    assert first == second
+    loaded = json.loads(first)
+    assert loaded["header"] == HEADER
+    assert loaded["v1"]["closure"]["value"] == 0.6667
+
+
+def test_write_report(tmp_path: Path) -> None:
+    """写出 JSON 与 Markdown 两个文件。"""
+    report = build_report([_closure_record("a", True)], header=HEADER, measurable=ALL_MEASURABLE)
+    json_path, md_path = write_report(report, tmp_path / "out", "trial")
+    assert json_path.name == "trial.json" and md_path.name == "trial.md"
+    assert json_path.read_text(encoding="utf-8") == to_json(report)
+    assert md_path.read_text(encoding="utf-8") == to_markdown(report)
