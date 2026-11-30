@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+import anyio
 import pytest
 
 from server.kernel.errors import (
@@ -439,3 +440,116 @@ async def test_register_without_login_for_migration(
     profile, _, _ = await ProfileStore(storage).read(scope_for(oid))
     assert profile.display_name == "老员工" and profile.email is None
     assert await storage.read(scope_for(oid), types=["owner.Registered"]) == []
+
+
+async def test_later_signup_keeps_pending_verify_link(accounts: AccountsFactory,
+                                                      mail: FakeTransactionalMail) -> None:
+    """别人随后拿同一邮箱再注册，不作废真主人还没点的验证链接。"""
+    acc = accounts()
+    await acc.signup(email=EMAIL, password=PW, client_ip=IP)
+    mine = link_token(mail)
+    await acc.signup(email=EMAIL, password=PW2, client_ip="10.0.0.9")
+    done = await acc.verify_email(mine)
+    assert (await acc.login(EMAIL, PW)).owner_id == done.owner_id
+
+
+async def test_already_registered_notice_keeps_pending_reset(
+        accounts: AccountsFactory, mail: FakeTransactionalMail) -> None:
+    """「你已有账号」那封信多签一张令牌，不作废主人手里的重置链接。"""
+    acc = accounts()
+    await _registered(acc, mail)
+    await acc.forgot_password(EMAIL)
+    mine = link_token(mail)
+    await acc.signup(email=EMAIL, password=PW2, client_ip="10.0.0.9")
+    assert mail.sent[-1].subject == "你已经有玄圃账号了"
+    notice = link_token(mail)
+    await acc.reset_password(mine, PW2)
+    assert (await acc.login(EMAIL, PW2)).owner_id
+    await acc.reset_password(notice, "a third long secret")
+
+
+async def test_verify_payload_missing_key_is_invalid_link(accounts: AccountsFactory) -> None:
+    """验证令牌的 payload 缺字段：按链接无效处理（400），不漏出 KeyError。"""
+    acc = accounts()
+    token = await acc.issue_token("verify_email", email=EMAIL, ttl=timedelta(hours=1),
+                                  payload={"display_name": "x"})
+    with pytest.raises(InvalidRequestError) as e:
+        await acc.verify_email(token)
+    assert str(e.value) == "链接无效或已过期"
+
+
+async def test_register_compensation_failure_keeps_original_error(
+        accounts: AccountsFactory, clock: AdjustableClock, directory: MemoryOwnerDirectory,
+        control: InMemoryControlPlane, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture) -> None:
+    """补偿自己失败：记日志，抛出的仍是原来的 ``LoginTaken``。"""
+    taken = OwnerId("own_01JTAKEN0000000000000000000")
+    await directory.create_owner(Owner(taken, "active", clock.now),
+                                 LoginMethod(owner_id=taken, kind="password", subject=EMAIL,
+                                             verified_at=clock.now, created_at=clock.now))
+
+    async def broken(tenant_id: str) -> None:
+        """补偿删租户数据时出错。"""
+        raise RuntimeError("控制面坏了")
+
+    monkeypatch.setattr(control, "erase_tenant_data", broken)
+    with caplog.at_level("ERROR", logger="server.kernel.owner.accounts"), \
+            pytest.raises(LoginTaken):
+        await accounts().register(login=_placeholder_login(clock), display_name="x",
+                                  email=EMAIL, locale="zh-CN", timezone="Asia/Shanghai",
+                                  method="password")
+    assert "注册补偿失败" in caplog.text
+
+
+async def test_register_compensates_on_cancel(
+        accounts: AccountsFactory, clock: AdjustableClock, directory: MemoryOwnerDirectory,
+        control: InMemoryControlPlane, monkeypatch: pytest.MonkeyPatch) -> None:
+    """建目录时被取消：照样删掉影子租户。"""
+    fresh = OwnerId("own_01JFRESH0000000000000000000")
+    monkeypatch.setattr(accounts_module, "new_owner_id", lambda: fresh)
+    entered = anyio.Event()
+
+    async def hang(owner: Owner, login: LoginMethod | None) -> None:
+        """进来后一直等，直到被取消。"""
+        entered.set()
+        await anyio.sleep_forever()
+
+    monkeypatch.setattr(directory, "create_owner", hang)
+    acc = accounts()
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(lambda: acc.register(
+            login=_placeholder_login(clock), display_name="x", email=EMAIL, locale="zh-CN",
+            timezone="Asia/Shanghai", method="password"))
+        await entered.wait()
+        assert await control.get_tenant(fresh) is not None
+        tg.cancel_scope.cancel()
+    assert await control.get_tenant(fresh) is None
+
+
+async def test_remove_login_method_normalizes_email(accounts: AccountsFactory,
+                                                    mail: FakeTransactionalMail,
+                                                    clock: AdjustableClock,
+                                                    directory: MemoryOwnerDirectory) -> None:
+    """口令方式的标识按邮箱规整后再找。"""
+    acc = accounts()
+    done = await _registered(acc, mail)
+    await directory.add_login(LoginMethod(owner_id=done.owner_id, kind="google",
+                                          subject="g-1", verified_at=clock.now,
+                                          created_at=clock.now))
+    await acc.remove_login_method(done.owner_id, "password", " ME@Example.com ")
+    assert await directory.find_login("password", EMAIL) is None
+
+
+async def test_setup_token_refused_once_owner_exists(accounts: AccountsFactory,
+                                                     mail: FakeTransactionalMail) -> None:
+    """已有主人后，设置令牌不再能建主人；邀请令牌不受影响。"""
+    acc = accounts("closed")
+    setup = await acc.issue_token("setup", ttl=SETUP_TTL)
+    invite = await acc.issue_token("invite", ttl=timedelta(days=7))
+    await acc.signup(email=EMAIL, password=PW, setup_token=await acc.issue_token(
+        "setup", ttl=SETUP_TTL), client_ip=IP)
+    with pytest.raises(InvalidRequestError) as e:
+        await acc.signup(email="you@example.com", password=PW, setup_token=setup, client_ip=IP)
+    assert str(e.value) == "链接无效或已过期"
+    assert await acc.signup(email="you@example.com", password=PW, setup_token=invite,
+                            client_ip=IP) is not None

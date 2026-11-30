@@ -34,6 +34,7 @@ from server.kernel.storage.migrations.runner import apply_sqlite
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable
+    from datetime import timedelta
     from pathlib import Path
 
 _BUSY_TIMEOUT_MS = 5000
@@ -258,16 +259,47 @@ class SqliteOwnerDirectory:
             await self._insert_login(conn, login)
 
     async def update_login(self, login: LoginMethod) -> None:
-        """替换可变字段；不存在或主人对不上抛 ``NotFoundError``。"""
+        """只改验证时间与邮箱；不存在或主人对不上抛 ``NotFoundError``。"""
         async with self._tx() as conn:
             cur = await conn.execute(
-                "UPDATE xp_owner_logins SET verified_at = ?, password_hash = ?, email = ?, "
-                "failed_count = ?, locked_until = ? "
+                "UPDATE xp_owner_logins SET verified_at = ?, email = ? "
                 "WHERE kind = ? AND subject = ? AND owner_id = ?",
-                (_ts(login.verified_at), login.password_hash, login.email, login.failed_count,
-                 _ts(login.locked_until), login.kind, login.subject, login.owner_id))
+                (_ts(login.verified_at), login.email, login.kind, login.subject,
+                 login.owner_id))
             if cur.rowcount == 0:
                 raise NotFoundError("登录方式不存在")
+
+    async def record_login_failure(self, kind: LoginKind, subject: str, *, now: datetime,
+                                   threshold: int, lock_for: timedelta) -> None:
+        """一条 UPDATE 原子地加一；到阈值锁定并清零。"""
+        async with self._tx() as conn:
+            cur = await conn.execute(
+                "UPDATE xp_owner_logins SET "
+                "failed_count = CASE WHEN failed_count + 1 >= ? THEN 0 ELSE failed_count + 1 END, "
+                "locked_until = CASE WHEN failed_count + 1 >= ? THEN ? ELSE locked_until END "
+                "WHERE kind = ? AND subject = ?",
+                (threshold, threshold, _ts(now + lock_for), kind, subject))
+            if cur.rowcount == 0:
+                raise NotFoundError("登录方式不存在")
+
+    async def reset_login_failures(self, kind: LoginKind, subject: str) -> None:
+        """清失败计数与锁定。"""
+        async with self._tx() as conn:
+            cur = await conn.execute(
+                "UPDATE xp_owner_logins SET failed_count = 0, locked_until = NULL "
+                "WHERE kind = ? AND subject = ?", (kind, subject))
+            if cur.rowcount == 0:
+                raise NotFoundError("登录方式不存在")
+
+    async def replace_password_hash(self, kind: LoginKind, subject: str, *, new_hash: str,
+                                    expected_old: str | None) -> bool:
+        """换摘要；给了 ``expected_old`` 时只在库里仍是它时换。"""
+        async with self._tx() as conn:
+            cur = await conn.execute(
+                "UPDATE xp_owner_logins SET password_hash = ? "
+                "WHERE kind = ? AND subject = ? AND (? IS NULL OR password_hash = ?)",
+                (new_hash, kind, subject, expected_old, expected_old))
+            return cur.rowcount > 0
 
     async def remove_login(self, owner_id: OwnerId, kind: LoginKind, subject: str) -> bool:
         """删登录方式，返回是否真删了。"""

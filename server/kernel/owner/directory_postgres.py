@@ -27,7 +27,7 @@ from server.kernel.owner.domain import (
 from server.kernel.scope import OwnerId
 
 if TYPE_CHECKING:
-    from datetime import datetime
+    from datetime import datetime, timedelta
 
     from asyncpg.pool import PoolConnectionProxy
     from taifeng_stores import SqlNamespace
@@ -216,15 +216,41 @@ class PostgresOwnerDirectory:
             await self._insert_login(conn, login)
 
     async def update_login(self, login: LoginMethod) -> None:
-        """替换可变字段；不存在或主人对不上抛 ``NotFoundError``。"""
+        """只改验证时间与邮箱；不存在或主人对不上抛 ``NotFoundError``。"""
         done = await self._pool.execute(
-            f"UPDATE {self._t['owner_logins']} SET verified_at = $4, password_hash = $5, "  # noqa: S608
-            "email = $6, failed_count = $7, locked_until = $8 "
+            f"UPDATE {self._t['owner_logins']} SET verified_at = $4, email = $5 "  # noqa: S608
             "WHERE kind = $1 AND subject = $2 AND owner_id = $3",
-            login.kind, login.subject, login.owner_id, login.verified_at, login.password_hash,
-            login.email, login.failed_count, login.locked_until)
+            login.kind, login.subject, login.owner_id, login.verified_at, login.email)
         if _count(done) == 0:
             raise NotFoundError("登录方式不存在")
+
+    async def record_login_failure(self, kind: LoginKind, subject: str, *, now: datetime,
+                                   threshold: int, lock_for: timedelta) -> None:
+        """一条 UPDATE 原子地加一；到阈值锁定并清零（行锁让并发的失败排队，不丢计数）。"""
+        done = await self._pool.execute(
+            f"UPDATE {self._t['owner_logins']} SET "  # noqa: S608
+            "failed_count = CASE WHEN failed_count + 1 >= $3 THEN 0 ELSE failed_count + 1 END, "
+            "locked_until = CASE WHEN failed_count + 1 >= $3 THEN $4 ELSE locked_until END "
+            "WHERE kind = $1 AND subject = $2", kind, subject, threshold, now + lock_for)
+        if _count(done) == 0:
+            raise NotFoundError("登录方式不存在")
+
+    async def reset_login_failures(self, kind: LoginKind, subject: str) -> None:
+        """清失败计数与锁定。"""
+        done = await self._pool.execute(
+            f"UPDATE {self._t['owner_logins']} SET failed_count = 0, locked_until = NULL "  # noqa: S608
+            "WHERE kind = $1 AND subject = $2", kind, subject)
+        if _count(done) == 0:
+            raise NotFoundError("登录方式不存在")
+
+    async def replace_password_hash(self, kind: LoginKind, subject: str, *, new_hash: str,
+                                    expected_old: str | None) -> bool:
+        """换摘要；给了 ``expected_old`` 时只在库里仍是它时换。"""
+        done = await self._pool.execute(
+            f"UPDATE {self._t['owner_logins']} SET password_hash = $3 "  # noqa: S608
+            "WHERE kind = $1 AND subject = $2 AND ($4::text IS NULL OR password_hash = $4)",
+            kind, subject, new_hash, expected_old)
+        return _count(done) > 0
 
     async def remove_login(self, owner_id: OwnerId, kind: LoginKind, subject: str) -> bool:
         """删登录方式，返回是否真删了。"""

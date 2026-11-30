@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
 
 T0 = datetime(2026, 12, 1, 9, tzinfo=UTC)
 H = timedelta(hours=1)
+MIN = timedelta(minutes=1)
 
 
 def mk_owner(owner_id: OwnerId | None = None) -> Owner:
@@ -233,16 +235,17 @@ class DirectoryContract:
         assert await directory.erasure_done(b.owner_id) == frozenset({"x"})
 
     async def test_update_login_and_remove(self, directory: OwnerDirectory) -> None:
-        """整行更新读回一致；删除返回是否真删了。"""
+        """update_login 只改验证时间与邮箱（摘要、计数、锁定不动）；删除返回是否真删了。"""
         o = mk_owner()
         login = mk_login(o)
         await directory.create_owner(o, login)
         changed = LoginMethod(
-            login.owner_id, login.kind, login.subject, login.verified_at,
-            password_hash="h2", email=login.email, failed_count=3,
+            login.owner_id, login.kind, login.subject, T0 + H,
+            password_hash="h2", email="new@example.com", failed_count=3,
             locked_until=T0 + H, created_at=login.created_at)
         await directory.update_login(changed)
-        assert await directory.find_login("password", "me@example.com") == changed
+        assert await directory.find_login("password", "me@example.com") == replace(
+            login, verified_at=T0 + H, email="new@example.com")
         assert await directory.remove_login(o.owner_id, "password", "me@example.com") is True
         assert await directory.remove_login(o.owner_id, "password", "me@example.com") is False
 
@@ -357,6 +360,67 @@ class DirectoryContract:
         await directory.create_owner(b, None)
         assert await directory.remove_login(b.owner_id, "password", "me@example.com") is False
         assert await directory.find_login("password", "me@example.com") is not None
+
+    async def test_record_login_failure_locks_at_threshold(
+            self, directory: OwnerDirectory) -> None:
+        """失败计数逐次加一；到阈值锁定并清零；不碰摘要；登录方式不存在抛 NotFoundError。"""
+        o = mk_owner()
+        await directory.create_owner(o, mk_login(o))
+        for _ in range(4):
+            await directory.record_login_failure("password", "me@example.com", now=T0,
+                                                 threshold=5, lock_for=15 * MIN)
+        got = await directory.find_login("password", "me@example.com")
+        assert got is not None and got.failed_count == 4 and got.locked_until is None
+        await directory.record_login_failure("password", "me@example.com", now=T0,
+                                             threshold=5, lock_for=15 * MIN)
+        got = await directory.find_login("password", "me@example.com")
+        assert got is not None and got.failed_count == 0
+        assert got.locked_until == T0 + 15 * MIN and got.password_hash == "h"
+        with pytest.raises(NotFoundError):
+            await directory.record_login_failure("password", "nobody@example.com", now=T0,
+                                                 threshold=5, lock_for=15 * MIN)
+
+    async def test_concurrent_login_failures_not_lost(self, directory: OwnerDirectory) -> None:
+        """并发 7 次失败（阈值 5）：一次不丢，结束时已锁定、计数为 2。"""
+        o = mk_owner()
+        await directory.create_owner(o, mk_login(o))
+        await asyncio.gather(*(
+            directory.record_login_failure("password", "me@example.com", now=T0, threshold=5,
+                                           lock_for=15 * MIN) for _ in range(7)))
+        got = await directory.find_login("password", "me@example.com")
+        assert got is not None and got.locked_until == T0 + 15 * MIN
+        assert got.failed_count == 2
+
+    async def test_reset_login_failures(self, directory: OwnerDirectory) -> None:
+        """清计数与锁定，摘要不动；登录方式不存在抛 NotFoundError。"""
+        o = mk_owner()
+        await directory.create_owner(o, mk_login(o))
+        for _ in range(6):
+            await directory.record_login_failure("password", "me@example.com", now=T0,
+                                                 threshold=5, lock_for=15 * MIN)
+        await directory.reset_login_failures("password", "me@example.com")
+        got = await directory.find_login("password", "me@example.com")
+        assert got is not None and got.failed_count == 0 and got.locked_until is None
+        assert got.password_hash == "h"
+        with pytest.raises(NotFoundError):
+            await directory.reset_login_failures("password", "nobody@example.com")
+
+    async def test_replace_password_hash(self, directory: OwnerDirectory) -> None:
+        """有条件的换：旧值对不上回 False 且不改；对得上或无条件都换；不存在回 False。"""
+        o = mk_owner()
+        await directory.create_owner(o, mk_login(o))
+        assert await directory.replace_password_hash(
+            "password", "me@example.com", new_hash="h2", expected_old="stale") is False
+        got = await directory.find_login("password", "me@example.com")
+        assert got is not None and got.password_hash == "h"
+        assert await directory.replace_password_hash(
+            "password", "me@example.com", new_hash="h2", expected_old="h") is True
+        assert await directory.replace_password_hash(
+            "password", "me@example.com", new_hash="h3", expected_old=None) is True
+        got = await directory.find_login("password", "me@example.com")
+        assert got is not None and got.password_hash == "h3" and got.failed_count == 0
+        assert await directory.replace_password_hash(
+            "password", "nobody@example.com", new_hash="x", expected_old=None) is False
 
 
 __all__ = ["DirectoryContract"]

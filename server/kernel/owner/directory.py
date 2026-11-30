@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Protocol
 from server.kernel.errors import ConflictError
 
 if TYPE_CHECKING:
-    from datetime import datetime
+    from datetime import datetime, timedelta
 
     from server.kernel.export import LegacyLink
     from server.kernel.owner.domain import (
@@ -82,10 +82,34 @@ class OwnerDirectory(Protocol):
         ...
 
     async def update_login(self, login: LoginMethod) -> None:
-        """按 (种类, 标识) 替换可变字段：验证时间、口令摘要、邮箱、失败计数、锁定时间。
+        """按 (种类, 标识) 只改验证时间与邮箱；口令摘要、失败计数、锁定时间一律不动。
 
+        摘要与计数各有原子的专门方法（见下），免得拿着读出来的旧行整行写回、盖掉并发的改动。
         该登录方式不存在，或 ``login.owner_id`` 与库里那行的主人不同（不许把登录方式挪给别人），
         抛 ``NotFoundError``。
+        """
+        ...
+
+    async def record_login_failure(self, kind: LoginKind, subject: str, *, now: datetime,
+                                   threshold: int, lock_for: timedelta) -> None:
+        """原子地记一次口令失败：计数加一；加到 ``threshold`` 时锁到 ``now + lock_for`` 并把计数清零。
+
+        清零让锁定期过后重新从 0 数起（与旧 ``/v1`` 口令登录同一口径）。不碰口令摘要。
+        登录方式不存在抛 ``NotFoundError``。
+        """
+        ...
+
+    async def reset_login_failures(self, kind: LoginKind, subject: str) -> None:
+        """清失败计数与锁定时间，别的不动；登录方式不存在抛 ``NotFoundError``。"""
+        ...
+
+    async def replace_password_hash(self, kind: LoginKind, subject: str, *, new_hash: str,
+                                    expected_old: str | None) -> bool:
+        """换口令摘要，返回是否真换了。
+
+        给了 ``expected_old`` 时有条件：库里的摘要不等于它（期间被重置或改过）就不换、回 ``False``
+        ——登录成功后按新参数重算摘要写回用。``None`` 时无条件换（重置、改口令用）。
+        登录方式不存在回 ``False``。
         """
         ...
 

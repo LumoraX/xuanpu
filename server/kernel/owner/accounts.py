@@ -22,9 +22,12 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Literal, cast
+
+import anyio
 
 from server.composition._parts import Lazy
 from server.kernel.errors import (
@@ -84,6 +87,7 @@ DEFAULT_DISPLAY_NAME = "主人"
 PLACEHOLDER_OWNER = OwnerId("own_pending")
 """注册前登录方式里的占位主人 id，``register`` 会换成新 id。"""
 _LOCK = timedelta(seconds=LOCK_SECONDS)
+_log = logging.getLogger(__name__)
 
 
 class SignupClosed(PermissionDeniedError):
@@ -222,14 +226,19 @@ class OwnerAccounts:
             or await d.take_token(token_hash, "invite", now)
         if t is None:
             raise InvalidRequestError(LINK_INVALID)
+        if t.purpose == "setup" and await d.has_owner():
+            # 设置令牌只用来开通首位主人；已有主人后作废
+            raise InvalidRequestError(LINK_INVALID)
         if t.purpose == "invite" and t.email is not None and t.email != email:
             await d.put_token(t)
             raise InvalidRequestError("这条邀请不是给这个邮箱的")
         return t
 
     async def _send_verification(self, form: _Pending) -> None:
-        """存验证令牌（只认这个邮箱最新的一条）并发确认信。"""
-        await self._dir().delete_tokens(email=form.email, purpose="verify_email")
+        """存验证令牌并发确认信。
+
+        不删这个邮箱先前的验证令牌：否则别人随后用同一邮箱再注册，就能作废真主人还没点的链接。
+        """
         payload = {"password_hash": form.password_hash, "display_name": form.display_name,
                    "locale": form.locale, "timezone": form.timezone}
         token = await self.issue_token("verify_email", email=form.email, ttl=VERIFY_TTL,
@@ -248,8 +257,11 @@ class OwnerAccounts:
         if t is None or t.email is None:
             raise InvalidRequestError(LINK_INVALID)
         p = t.payload
-        form = _Pending(t.email, p["password_hash"], p["display_name"], p["locale"],
-                        p["timezone"])
+        try:
+            form = _Pending(t.email, p["password_hash"], p["display_name"], p["locale"],
+                            p["timezone"])
+        except KeyError as e:
+            raise InvalidRequestError(LINK_INVALID) from e
         owner_id = await self._register_password(form)
         return await self._open_session(owner_id, "web", created=True)
 
@@ -274,25 +286,37 @@ class OwnerAccounts:
             LoginTaken: 登录方式已被别的主人占用（影子租户已删掉）。
         """
         owner_id, now = new_owner_id(), self._clock()
-        control, identity = _get(self._control), _get(self._identity)
-        await create_shadow_tenant(control, owner_id, now=now)
+        await create_shadow_tenant(_get(self._control), owner_id, now=now)
         first = None if login is None else replace(login, owner_id=owner_id)
         try:
             await self._dir().create_owner(Owner(owner_id, "active", now), first)
-        except Exception:
-            # 目录没写成：删掉刚建的影子租户，原错照抛
-            await erase_shadow_tenant(control, identity, owner_id)
+        except BaseException:
+            # 目录没写成（含被取消）：删掉刚建的影子租户，原错照抛
+            await self._compensate(owner_id, drop_owner=False)
             raise
         profile = OwnerProfile(owner_id=owner_id, display_name=display_name, email=email,
                                locale=locale, timezone=timezone)
         try:
             await self._write_profile(profile, method)
-        except Exception:
-            # 资料没写成：删主人与影子租户，不留半个主人
-            await self._dir().delete_owner(owner_id)
-            await erase_shadow_tenant(control, identity, owner_id)
+        except BaseException:
+            # 资料没写成（含被取消）：删主人与影子租户，不留半个主人
+            await self._compensate(owner_id, drop_owner=True)
             raise
         return owner_id
+
+    async def _compensate(self, owner_id: OwnerId, *, drop_owner: bool) -> None:
+        """注册补偿：（按需删主人，）再按三步删影子租户。
+
+        屏蔽取消，免得补偿做到一半被打断；补偿本身失败只记日志，由调用方抛原来的错，不让补偿的错
+        盖住真正的原因。
+        """
+        with anyio.CancelScope(shield=True):
+            try:
+                if drop_owner:
+                    await self._dir().delete_owner(owner_id)
+                await erase_shadow_tenant(_get(self._control), _get(self._identity), owner_id)
+            except Exception:
+                _log.exception("注册补偿失败：主人 %s 可能残留目录行或影子租户", owner_id)
 
     async def _write_profile(self, profile: OwnerProfile, method: LoginKind | None) -> None:
         """经签发器取主人作用域，一个事务里写资料文档并追加 ``owner.Registered``。"""
@@ -322,9 +346,13 @@ class OwnerAccounts:
             raise AuthenticationError(REJECTED)
         return await self._open_session(m.owner_id, client, created=False)
 
-    async def _check_password(self, m: LoginMethod, password: str) -> LoginMethod:
-        """核对口令（锁定期内不核对）；错了计入失败并抛 401，对了清计数、按需写回新摘要。"""
-        now = self._clock()
+    async def _check_password(self, m: LoginMethod, password: str) -> None:
+        """核对口令（锁定期内不核对）；错了原子地计一次失败并抛 401。
+
+        对了清计数与锁定；参数过时就按新参数重算，只在库里仍是刚核对的那份摘要时写回（期间被
+        重置或改过就不写，不拿旧口令盖掉新口令）。
+        """
+        d, now = self._dir(), self._clock()
         if m.locked_until is not None and m.locked_until > now:
             raise AuthenticationError(REJECTED)
         if m.password_hash is None:
@@ -332,22 +360,13 @@ class OwnerAccounts:
             raise AuthenticationError(REJECTED)
         ok, rehashed = await self._hashing.verify(m.password_hash, password)
         if not ok:
-            await self._record_failure(m, now)
+            await d.record_login_failure(m.kind, m.subject, now=now,
+                                         threshold=LOCK_AFTER_FAILURES, lock_for=_LOCK)
             raise AuthenticationError(REJECTED)
-        if m.failed_count or m.locked_until is not None or rehashed is not None:
-            m = replace(m, failed_count=0, locked_until=None,
-                        password_hash=rehashed or m.password_hash)
-            await self._dir().update_login(m)
-        return m
-
-    async def _record_failure(self, m: LoginMethod, now: datetime) -> None:
-        """失败次数加一；到阈值锁定并清零计数。"""
-        failures = m.failed_count + 1
-        if failures >= LOCK_AFTER_FAILURES:
-            updated = replace(m, failed_count=0, locked_until=now + _LOCK)
-        else:
-            updated = replace(m, failed_count=failures)
-        await self._dir().update_login(updated)
+        await d.reset_login_failures(m.kind, m.subject)
+        if rehashed is not None:
+            await d.replace_password_hash(m.kind, m.subject, new_hash=rehashed,
+                                          expected_old=m.password_hash)
 
     async def start_session(self, owner_id: OwnerId, *, client: ClientKind) -> SignedIn:
         """给已认出的主人开一条新会话（OAuth、桌面接力、旧会话复用）。
@@ -409,8 +428,17 @@ class OwnerAccounts:
                                       ttl=RESET_TTL)
 
     async def _send_reset(self, m: LoginMethod, *, notice: bool) -> None:
-        """发重置信；``notice`` 为真时是「你已有账号」那封。"""
-        link = self.link("reset-password", await self.reset_token(m))
+        """发重置信；``notice`` 为真时是「你已有账号」那封。
+
+        「你已有账号」那封是别人拿这个邮箱注册触发的，只多签一张令牌、不删已有的：否则谁都能用
+        注册接口作废主人手里还没用的重置链接。主人自己点「忘记口令」才只认最新一条。
+        """
+        if notice:
+            token = await self.issue_token("reset_password", email=m.subject,
+                                           owner_id=m.owner_id, ttl=RESET_TTL)
+        else:
+            token = await self.reset_token(m)
+        link = self.link("reset-password", token)
         subject, body = already_registered_mail(link) if notice else reset_mail(link)
         await _get(self._mail).send(m.subject, subject, body, purpose="reset_password")
 
@@ -433,8 +461,13 @@ class OwnerAccounts:
             await d.put_token(t)
             raise
         new_hash = await self._hashing.hash(password)
-        await d.update_login(replace(m, password_hash=new_hash, failed_count=0,
-                                     locked_until=None, verified_at=m.verified_at or now))
+        if not await d.replace_password_hash(m.kind, m.subject, new_hash=new_hash,
+                                             expected_old=None):
+            raise InvalidRequestError(LINK_INVALID)
+        await d.reset_login_failures(m.kind, m.subject)
+        if m.verified_at is None:
+            # 能收到重置信就证明邮箱是他的
+            await d.update_login(replace(m, verified_at=now))
         await d.delete_sessions(m.owner_id)
 
     async def change_password(self, owner_id: OwnerId, current: str, new: str, *,
@@ -448,9 +481,12 @@ class OwnerAccounts:
         found = [x for x in await self._dir().logins(owner_id) if x.kind == "password"]
         if not found:
             raise InvalidRequestError("这个账号还没有设口令")
-        validate_new_password(new, username=found[0].subject)
-        m = await self._check_password(found[0], current)
-        await self._dir().update_login(replace(m, password_hash=await self._hashing.hash(new)))
+        m = found[0]
+        validate_new_password(new, username=m.subject)
+        await self._check_password(m, current)
+        if not await self._dir().replace_password_hash(
+                m.kind, m.subject, new_hash=await self._hashing.hash(new), expected_old=None):
+            raise NotFoundError("没有这个登录方式")
         await self._dir().delete_sessions(owner_id, keep=keep_hash)
 
     # --- 登录方式与令牌 ---
@@ -462,7 +498,10 @@ class OwnerAccounts:
         Raises:
             NotFoundError: 不是这位主人的登录方式。
             ConflictError: 只剩这一种。
+            InvalidRequestError: 口令方式的标识不像邮箱。
         """
+        if kind == "password":
+            subject = normalize_email(subject)
         mine = await self._dir().logins(owner_id)
         if not any(x.kind == kind and x.subject == subject for x in mine):
             raise NotFoundError("没有这个登录方式")

@@ -21,7 +21,7 @@ from server.kernel.owner.domain import (
 )
 
 if TYPE_CHECKING:
-    from datetime import datetime
+    from datetime import datetime, timedelta
 
     from server.kernel.export import LegacyLink
     from server.kernel.scope import OwnerId
@@ -127,16 +127,48 @@ class MemoryOwnerDirectory:
             self._add_login(login)
 
     async def update_login(self, login: LoginMethod) -> None:
-        """替换可变字段；不存在或主人对不上抛 ``NotFoundError``。"""
+        """只改验证时间与邮箱；不存在或主人对不上抛 ``NotFoundError``。"""
         async with self._lock:
             key = (login.kind, login.subject)
             cur = self._logins.get(key)
             if cur is None or cur.owner_id != login.owner_id:
                 raise NotFoundError("登录方式不存在")
-            self._logins[key] = replace(
-                cur, verified_at=login.verified_at, password_hash=login.password_hash,
-                email=login.email, failed_count=login.failed_count,
-                locked_until=login.locked_until)
+            self._logins[key] = replace(cur, verified_at=login.verified_at, email=login.email)
+
+    def _require_login(self, kind: LoginKind, subject: str) -> LoginMethod:
+        """取登录方式（调用方已持锁）；不存在抛 ``NotFoundError``。"""
+        cur = self._logins.get((kind, subject))
+        if cur is None:
+            raise NotFoundError("登录方式不存在")
+        return cur
+
+    async def record_login_failure(self, kind: LoginKind, subject: str, *, now: datetime,
+                                   threshold: int, lock_for: timedelta) -> None:
+        """计数加一；到阈值锁定并清零。"""
+        async with self._lock:
+            cur = self._require_login(kind, subject)
+            failures = cur.failed_count + 1
+            if failures >= threshold:
+                updated = replace(cur, failed_count=0, locked_until=now + lock_for)
+            else:
+                updated = replace(cur, failed_count=failures)
+            self._logins[(kind, subject)] = updated
+
+    async def reset_login_failures(self, kind: LoginKind, subject: str) -> None:
+        """清失败计数与锁定。"""
+        async with self._lock:
+            cur = self._require_login(kind, subject)
+            self._logins[(kind, subject)] = replace(cur, failed_count=0, locked_until=None)
+
+    async def replace_password_hash(self, kind: LoginKind, subject: str, *, new_hash: str,
+                                    expected_old: str | None) -> bool:
+        """换摘要；给了 ``expected_old`` 而库里不等于它就不换。"""
+        async with self._lock:
+            cur = self._logins.get((kind, subject))
+            if cur is None or (expected_old is not None and cur.password_hash != expected_old):
+                return False
+            self._logins[(kind, subject)] = replace(cur, password_hash=new_hash)
+            return True
 
     async def remove_login(self, owner_id: OwnerId, kind: LoginKind, subject: str) -> bool:
         """删登录方式。"""
