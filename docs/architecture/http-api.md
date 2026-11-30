@@ -1290,9 +1290,9 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | 方法与路径 | 说明 |
 | --- | --- |
 | `GET /v2/decisions` | 还在等主人定的事：`{"decisions": [...]}` |
-| `POST /v2/decisions/{id}` | 对待定事项拍板，请求体 `{"approved": true|false}`（缺字段或类型不对 422；入参校验不过 400）；只记主人的决定，不会接着执行原请求；没有或属于别的主人 404 |
+| `POST /v2/decisions/{id}` | 对待定事项拍板，请求体 `{"approved": true|false}`（缺字段或类型不对 400，`invalid_request`）；只记主人的决定，不会接着执行原请求；没有或属于别的主人 404（`decision_not_found`）；不是主人本人 403 |
 | `GET /v2/records?after=&limit=` | 留痕，新的在前：`{"records": [...], "next_after": ...}`；`limit` 1–200，默认 50；`after` 是上一页的 `next_after`，不是自己的留痕 404 |
-| `POST /v2/undo/{undo_id}` | 撤回一次改动，响应是 `CommandResult`；没有或属于别的主人 404（`not_found`），超过 30 天 409（`undo_expired`） |
+| `POST /v2/undo/{undo_id}` | 撤回一次改动，响应是 `CommandResult`；没有或属于别的主人 404（`undo_not_found`），超过 30 天 409（`undo_expired`） |
 
 四条接口都只经命令总线办事（`governance.pending_decisions`、`governance.resolve_decision`、`governance.records`、`governance.undo`），权限、闸门、留痕在总线里。
 

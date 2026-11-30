@@ -11,7 +11,7 @@ from server.contexts.governance import events as _events  # noqa: F401 —— �
 from server.contexts.governance.adapters.documents import GovernanceDocuments, label_for
 from server.contexts.governance.domain.models import Decision, RecordItem
 from server.contexts.governance.domain.summary import check_summary
-from server.kernel.errors import ConflictError
+from server.kernel.errors import ConflictError, PermissionDeniedError
 from server.kernel.gate.policy import PolicyContext, is_tainted, judge, needs_budget
 from server.kernel.gate.ports import DecisionNotFound, GateDecision
 
@@ -101,7 +101,10 @@ class GovernedGate:
             await self._append_row(uow, scope, "outcome", updated)
 
     async def resolve(self, scope: Scope, decision_id: str, *, approved: bool) -> None:
-        """主人对停在门前的事拍板：只记结论，不执行、不重试。"""
+        """主人对停在门前的事拍板：只记结论，不执行、不重试；只有主人本人能拍板。"""
+        actor = scope.actor
+        if not (actor.kind == "owner" and actor.id == scope.owner_id):
+            raise PermissionDeniedError("只有主人本人能拍板")
         storage = self._storage()
         decision, version = await self._load(scope, decision_id)
         resolution: Literal["approved", "rejected"] = "approved" if approved else "rejected"

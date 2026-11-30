@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from server.kernel.audit import AuditLog, digest
+from server.kernel.audit import AuditLog, digest, for_record
 from server.kernel.owner.tenancy import system_principal
 from server.kernel.storage.controlplane import AuditQuery, AuditRecord, InMemoryControlPlane
 
@@ -128,3 +128,19 @@ async def test_sensitive_inside_content_key_redacted_before_digest() -> None:
     assert data["arguments"] == redacted
     assert data["arguments"] != digest({"token": "t" * 50, "q": "x"})
     assert data["output"] == digest([1, 2])
+
+
+def test_container_under_sensitive_key_redacted() -> None:
+    """敏感键下的列表与字典（含字符串）整个脱敏，不算摘要。"""
+    out = for_record("tool_call_completed", {"token": ["x" * 300], "api_key": {"a": "b"}},
+                     source="engine")
+    assert out == {"token": "[已脱敏]", "api_key": "[已脱敏]"}
+
+
+def test_reduce_depth_capped() -> None:
+    """极深嵌套不会无限递归：超过深度上限的部分换成摘要。"""
+    deep: Any = "x"
+    for _ in range(50):
+        deep = {"k": deep}
+    out = for_record("tool_call_completed", {"data": deep}, source="engine")
+    assert len(json.dumps(out)) < 400  # 深处被整体换成摘要或截断记号，没有一路展开 50 层

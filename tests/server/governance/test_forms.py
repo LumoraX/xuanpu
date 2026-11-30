@@ -12,10 +12,11 @@ from server.contexts.governance.application.governance_service import Governance
 from server.contexts.governance.application.undo_service import GovernedUndo
 from server.contexts.governance.forms import command_specs, query_specs
 from server.kernel.commands import CommandResult, CommandSpec, InMemoryCommandBus
+from server.kernel.errors import PermissionDeniedError
 from server.kernel.forms import form_from_model
 from server.kernel.gate.policy import PolicyContext, Verdict
 from server.kernel.gate.ports import EffectClass, GateRequest, Origin
-from server.kernel.scope import Label
+from server.kernel.scope import OWNER_LABEL, Actor, Label
 from server.kernel.storage.memory import MemoryStorage
 from tests.fakes.models import FakeBudget
 from tests.fakes.scheduler import FakeClock
@@ -135,3 +136,24 @@ async def test_records_query_pages() -> None:
                                                          "limit": "2"})
     assert len(rest["records"]) == 1
     assert rest["next_after"] is None
+
+
+async def test_butler_cannot_resolve_via_bus() -> None:
+    """管家起草的拍板被拒：判定仍在等主人定。"""
+    env = Env()
+    decision = await env.gate.decide(GateRequest(
+        scope=A, effect=EffectClass.OUTWARD, action="mail.send", target="x@y.z",
+        input_labels=(Label(A.compartment, "owner"),), origin=Origin.OWNER_SAID,
+        summary="发一封信"))
+    await env.gate.request_confirmation(A, decision.decision_id)
+    butler = scope_for("own_a", Actor("butler", "butler"))
+    try:
+        result = await env.bus.dispatch(
+            butler, "governance.resolve_decision",
+            {"decision_id": decision.decision_id, "approved": True},
+            origin=Origin.BUTLER_DRAFTED, labels=(OWNER_LABEL,))
+        assert not result.ok
+    except PermissionDeniedError:
+        pass
+    pending = await env.bus.query(A, "governance.pending_decisions", {})
+    assert [d["decision_id"] for d in pending["decisions"]] == [decision.decision_id]

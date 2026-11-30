@@ -55,7 +55,10 @@ class ForgottenTrail:
         self._docs = GovernanceDocuments()
 
     async def __call__(self, envelope: EventEnvelope) -> None:
-        """处理一条 ``memory.AssertionForgotten``；载荷缺 ``kind`` 就抛 ``KeyError``。"""
+        """处理一条 ``memory.AssertionForgotten``；载荷缺 ``kind`` 就抛 ``KeyError``。
+
+        主人不是 active 时签发作用域抛 ``OwnerInactive``，不吞掉：事件留着，主人恢复后会重投。
+        """
         kind = envelope.payload["kind"]
         scope = await self._issuer().system(envelope.owner_id, actor_id="governance.forgotten")
         record_id = f"rec_forgot_{envelope.event_id}"
@@ -116,12 +119,19 @@ class Sweeper:
                                          payload={})
 
     async def on_decided(self, envelope: EventEnvelope) -> None:
-        """有了判定或撤回登记，就保证这位主人有清理定时。"""
-        scope = await self._issuer().system(envelope.owner_id, actor_id="governance.sweep")
+        """有了判定或撤回登记，就保证这位主人有清理定时；主人不是 active 就跳过并记警告。"""
+        try:
+            scope = await self._issuer().system(envelope.owner_id, actor_id="governance.sweep")
+        except OwnerInactive:
+            logger.warning("主人 %s 不是 active，跳过排清理定时", envelope.owner_id)
+            return
         await self.ensure(scope)
 
     async def on_timer(self, envelope: EventEnvelope) -> None:
-        """清理定时到点：清一遍，再排下一次（清失败也要排，免得从此不清）。"""
+        """清理定时到点：清一遍，再排下一次（清失败也要排，免得从此不清）。
+
+        主人不是 active 时签发抛 ``OwnerInactive``，不吞掉：定时事件留着，主人恢复后会重投。
+        """
         if envelope.payload["topic"] != SWEEP_TOPIC:
             return
         scope = await self._issuer().system(envelope.owner_id, actor_id="governance.sweep")

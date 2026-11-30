@@ -57,18 +57,18 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 | R8 | 放行 | 读外部，结果标为外部内容 |
 | R9 | 拒 | 不认识的动作 |
 
-**三个集合**（都在 `governance.*` 文档集合里，行都带主人与隔间作用域）：`governance.decision`（一次过闸：判定、规则、理由、结果 `done/failed/unknown`、等待状态与主人的拍板）、`governance.undo`（撤回句柄：命令、反向入参、快照、状态 `available/running/done/unknown`、截止时间）、`governance.record`（留痕，主人读得懂的一行摘要加引用）。判定与撤回句柄的 ID 前缀是 `dec_`、`und_`，留痕是 `rec_`（忘掉的痕迹是 `rec_forgot_` 加原事件号）。
+**三个集合**（都在 `governance.*` 文档集合里，行都带主人与隔间作用域）：`governance.decision`（一次过闸：判定、规则、理由、结果 `done/failed/unknown`、等待状态与主人的拍板）、`governance.undo`（撤回句柄：命令、反向入参、快照、状态 `available/running/done/unknown/discarded`、截止时间）、`governance.record`（留痕，主人读得懂的一行摘要加引用）。判定与撤回句柄的 ID 前缀是 `dec_`、`und_`，留痕是 `rec_`（忘掉的痕迹是 `rec_forgot_` 加原事件号）。
 
-**留痕只增**：`governance.record` 只有 `append_record`，没有改与删的路径，每日清理也不碰它；摘要超过 200 字抛 `ValueError`，不截断，并拒收形似凭据的片段（`sk-`、`Bearer `、`ghp_`、`xox[bp]-`、32 位以上连续的十六进制或 base64 字符），因为治理不持有任何密钥明文，没法像设计稿那样「去除」。留痕里只有引用和摘要，不存外部内容原文。
+**留痕只增**：`governance.record` 只有 `append_record`，没有改与删的路径，每日清理也不碰它；摘要超过 200 字抛 `ValueError`，不截断，并拒收形似凭据的片段（`sk-`、`Bearer `、`ghp_`、`xox[bp]-`、32 位以上连续的十六进制，或 32 位以上同时含数字与字母的 base64 字符段；`_`、`-` 连接的普通长标识符不算），因为治理不持有任何密钥明文，没法像设计稿那样「去除」。留痕里只有引用和摘要，不存外部内容原文。
 
-**判定的结局与等待**：`GovernedGate.record` 记结果；结果是 `unknown` 时判定进入「等我」（`waiting="unknown_outcome"`），之后同键的请求被 R0 拦下，等主人用 `governance.resolve_decision` 看过。`governance.resolve_decision` 只记主人的拍板，不会接着执行原请求（批准后要重新提交）。
+**判定的结局与等待**：`GovernedGate.record` 记结果；结果是 `unknown` 时判定进入「等我」（`waiting="unknown_outcome"`），之后同键的请求被 R0 拦下，等主人用 `governance.resolve_decision` 看过。`governance.resolve_decision` 只有主人本人能调（管家、匠人、连接的作用域抛 `PermissionDeniedError`，403），只记主人的拍板，不会接着执行原请求（批准后要重新提交）。
 
 **撤回流程**（`GovernedUndo`，期限 30 天）：
 
 1. 各线改数据前先 `register`（命令、反向入参、快照）拿句柄；`register` 不能在调用方自己的事务里调，因为存储规定同一上下文不能嵌套 `unit_of_work`。约定是先 `register`、再开自己的事务改数据、改失败就 `discard`。
-2. `undo` 先在一个事务里用版本号把 `available` 改成 `running`，事务外经命令总线派发反向命令，再在第二个事务里写结局；写结局屏蔽取消，句柄不会停在 `running`。
+2. `undo` 先在一个事务里用版本号把 `available` 改成 `running`，事务外经命令总线派发反向命令，再在第二个事务里写结局；写结局屏蔽取消，进程内的取消与超时都会把句柄写成 `unknown`；只有进程在派发途中崩溃才可能留在 `running`——每日清理对 `running` 一律跳过（可能正在撤），所以这样的句柄不会自己恢复，也不会被清掉，要人工查看。
 3. 同一进程里同一句柄的并发撤回合并成一次，拿到同一个结果；别的进程看到 `running` 答「正在撤回」。
-4. 成功后句柄用掉，再撤抛 `UndoNotFound`；超过 30 天抛 `UndoExpired`（409，`undo_expired`）；反向命令失败，句柄回到 `available` 可再试，结果原样交回；反向命令超过 `v1.gate.undo_timeout_seconds` 或撤回的人被取消，句柄记 `unknown`，不再派发，等主人看过。
+4. 成功后句柄用掉，再撤抛 `UndoNotFound`；超过 30 天抛 `UndoExpired`（409，`undo_expired`）；反向命令失败，句柄回到 `available` 可再试，结果原样交回；反向命令超过 `v1.gate.undo_timeout_seconds` 或撤回的人被取消，句柄记 `unknown`：为免重复不再派发，也没有后续流程，只告诉主人「撤回结果不明；为免重复不会再撤，请到原处核对」，到期后由每日清理删掉；成功的撤回交回的结果不带反向命令自己的撤回句柄（已丢弃）。
 5. 目标已被改过（快照对不上）时保留现有数据，不覆盖。
 
 **事件与订阅**：发 7 个事件（`governance.GateDecided`、`EffectRecorded`、`DecisionRequested`、`DecisionMade`、`UndoRegistered`、`UndoPerformed`、`Forgotten`）。每位主人每天在当地 `v1.gate.sweep_hour` 点由 `Sweeper` 排一个定时，删过期的撤回句柄（快照随之消失）与 30 天前已了结的判定；留痕与事件日志不删。`ForgottenTrail` 订阅记忆线的 `memory.AssertionForgotten`，只读 `kind`、只记一行「删过一个/一条」，被忘掉的内容不会在留痕里复活；组合模块只在这个事件已登记时才订阅，没登记就打一条 WARNING 跳过。

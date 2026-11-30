@@ -5,12 +5,14 @@
 - ``available``：可以撤；登记时就是它，反向命令没办成或抛错后回到它（之后可再试）；
 - ``running``：正在撤；用版本号从 ``available`` 改过来，别的进程看到它就答「正在撤回」；
 - ``done``：撤成了，快照（``inverse``）清空，之后再撤当作没有这个句柄；
-- ``unknown``：派发超时或撤回的人被取消，做到哪一步不清楚；不再派发，等主人看过；
+- ``unknown``：派发超时或撤回的人被取消，做到哪一步不清楚；为免重复，这个句柄不再派发，
+  也没有后续流程（提醒主人到原处核对），到期后由每日清理删掉；
 - ``discarded``：丢弃了（「忘掉」或反向命令自己交回的句柄），快照清空。
 
 存储规定同一上下文里不能嵌套事务，而命令总线的闸门会自己开事务，所以派发反向命令时不能开着
 事务：先在一个事务里改成 ``running``，事务外派发，再在第二个事务里写结局。写结局屏蔽取消，
-任何一条路都不会让句柄停在 ``running``。
+进程内的取消与超时都会写成 ``unknown``；进程在派发途中崩溃则可能停在 ``running``，之后同样
+不会自己恢复；每日清理对 ``running`` 的句柄一律跳过（可能正在撤），所以它会一直留着，要人工查看。
 """
 
 from __future__ import annotations
@@ -47,8 +49,8 @@ UNDO_ACTION = "governance.undo"
 
 EXPIRED = "超过 30 天了，撤不了"
 BUSY = "正在撤回"
-UNCLEAR_BEFORE = "上次撤回结果不明，等你看过再说"
-UNCLEAR_NOW = "撤回结果不明，已放进「等我」"
+UNCLEAR_BEFORE = "上次撤回结果不明；为免重复不会再撤，请到原处核对"
+UNCLEAR_NOW = "撤回结果不明；为免重复不会再撤，请到原处核对"
 ERRORED = "反向命令出错，没撤成"
 
 _GONE = frozenset({"done", "discarded"})
@@ -232,7 +234,7 @@ class GovernedUndo:
             await self._settle(scope, entry, _UNCLEAR)
             raise
         if result is None:
-            # 超时：总线已把那次判定记成 unknown，它在「等我」里；不再派发
+            # 超时：总线已把那次判定记成 unknown；句柄同样停在 unknown，不再派发
             await self._settle(scope, entry, _UNCLEAR)
             return _answer(entry.id, UNCLEAR_NOW)
         if not result.ok:
@@ -241,9 +243,10 @@ class GovernedUndo:
             return result
         await self._settle(scope, entry, _DONE)
         if result.undo is not None:
-            # 第一版不做重做：反向命令自己交回的句柄立即丢弃
+            # 第一版不做重做：反向命令自己交回的句柄立即丢弃，也不再交给调用方
             with anyio.CancelScope(shield=True):
                 await self.discard(scope, result.undo.undo_id)
+            result = replace(result, undo=None)
         return result
 
     async def _settle(self, scope: Scope, entry: UndoEntry, out: _Outcome) -> None:

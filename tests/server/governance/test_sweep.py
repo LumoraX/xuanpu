@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from server.contexts.governance import events as _events  # noqa: F401 —— 登记事件类型
 from server.contexts.governance.adapters.documents import (
@@ -15,12 +15,17 @@ from server.contexts.governance.adapters.documents import (
 from server.contexts.governance.application.handlers import SWEEP_TOPIC, Sweeper, next_sweep_at
 from server.contexts.governance.application.undo_service import GovernedUndo
 from server.contexts.governance.domain.models import Decision
+from server.kernel.events.envelope import EventEnvelope
 from server.kernel.events.memory import InMemoryEventBus
 from server.kernel.gate.ports import Origin
+from server.kernel.scope import OWNER_LABEL, Actor, OwnerId
 from server.kernel.storage.memory import MemoryStorage
 from tests.fakes.owner import FakeOwnerProfiles
 from tests.fakes.scheduler import FakeClock, FakeScheduler
 from tests.fakes.scope import FakeScopeIssuer, scope_for
+
+if TYPE_CHECKING:
+    import pytest
 
 A = scope_for("own_a")
 START = datetime(2026, 12, 1, 9, tzinfo=UTC)
@@ -106,3 +111,16 @@ async def test_ensure_is_idempotent() -> None:
                     clock=lambda: env.clock.now)
     await again.ensure(A)
     assert len(await env.scheduler.pending(A, topic=SWEEP_TOPIC)) == 1
+
+
+async def test_on_decided_skips_inactive_owner(caplog: pytest.LogCaptureFixture) -> None:
+    """主人不是 active：on_decided 跳过并记警告，不抛、不排定时。"""
+    env = Env()
+    env.issuer.inactive.add("own_a")
+    envelope = EventEnvelope(
+        event_id="evt_1", owner_id=OwnerId("own_a"), seq=1, type="governance.GateDecided",
+        actor=Actor("owner", "own_a"), label=OWNER_LABEL, at=START, commission_id=None,
+        causation_id=None, payload={})
+    with caplog.at_level("WARNING"):
+        await env.sweeper.on_decided(envelope)
+    assert "不是 active" in caplog.text

@@ -202,11 +202,11 @@ async def test_timeout_goes_unknown(env: Env) -> None:
     env.notes.delay = 10
     result = await undo.undo(A, undo_id)
     assert not result.ok and result.reason is not None and "结果不明" in result.reason
-    assert result.reason == "撤回结果不明，已放进「等我」"
+    assert result.reason == "撤回结果不明；为免重复不会再撤，请到原处核对"
     assert (await env.doc(undo_id))["status"] == "unknown"
     assert [d.outcome for d in env.gate.decisions.values()] == ["unknown"]
     again = await undo.undo(A, undo_id)
-    assert not again.ok and again.reason == "上次撤回结果不明，等你看过再说"
+    assert not again.ok and again.reason == "上次撤回结果不明；为免重复不会再撤，请到原处核对"
     assert env.notes.calls == 1
 
 
@@ -287,7 +287,7 @@ async def test_cancelled_caller_goes_unknown(env: Env) -> None:
         tg.cancel_scope.cancel()
     assert (await env.doc(undo_id))["status"] == "unknown"
     again = await undo.undo(A, undo_id)
-    assert again.reason == "上次撤回结果不明，等你看过再说"
+    assert again.reason == "上次撤回结果不明；为免重复不会再撤，请到原处核对"
 
 
 async def test_available_lists_live_handles_newest_first(env: Env) -> None:
@@ -302,3 +302,14 @@ async def test_available_lists_live_handles_newest_first(env: Env) -> None:
     assert await undo.available(B) == []
     await env.clock.advance(timedelta(days=30).total_seconds() - 30)
     assert [e.id for e in await undo.available(A)] == [new]
+
+
+async def test_success_result_drops_inverse_handle(env: Env) -> None:
+    """成功的撤回交回的结果不带反向命令自己的（已丢弃的）句柄。"""
+    undo = env.undo()
+    undo_id = await env.register(undo)
+    env.notes.handle = await undo.register(A, command=COMMAND,
+                                           inverse={"title": "新标题", "version": 3},
+                                           summary="撤回了改标题")
+    result = await undo.undo(A, undo_id)
+    assert result.ok and result.undo is None

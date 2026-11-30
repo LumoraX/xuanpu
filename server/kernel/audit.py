@@ -159,25 +159,38 @@ def digest(value: Any) -> dict[str, Any]:
     return {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "chars": len(text)}
 
 
-def _reduce_item(key: str, item: Any, *, content_keys: bool) -> Any:
-    """一个键值对的整理：敏感键的字符串脱敏、内容键换摘要、其余递归。"""
-    if isinstance(item, str) and _looks_sensitive(key):
+def _has_string(value: Any) -> bool:
+    """容器里（任意深度）有没有字符串叶子；数字与布尔不是凭据。"""
+    if isinstance(value, str):
+        return True
+    if isinstance(value, dict):
+        return any(_has_string(item) for item in value.values())
+    if isinstance(value, list | tuple):
+        return any(_has_string(item) for item in value)
+    return False
+
+
+def _reduce_item(key: str, item: Any, *, content_keys: bool, depth: int) -> Any:
+    """一个键值对的整理：敏感键下的字符串与带字符串的容器脱敏、内容键换摘要、其余递归。"""
+    if _looks_sensitive(key) and _has_string(item):
         return _REDACTED  # 凭据不进摘要：摘要也能被撞库
     if content_keys and key in CONTENT_KEYS:
         # 非字符串内容先脱敏再算摘要，摘要里不混进任何凭据明文
         return digest(item if isinstance(item, str) else sanitize(item))
-    return _reduce(item, content_keys=content_keys)
+    return _reduce(item, content_keys=content_keys, depth=depth)
 
 
-def _reduce(value: Any, *, content_keys: bool) -> Any:
-    """递归：内容键的值与超长字符串换成摘要。"""
+def _reduce(value: Any, *, content_keys: bool, depth: int = 0) -> Any:
+    """递归：内容键的值与超长字符串换成摘要；超过 ``_MAX_DEPTH`` 层的剩余部分整体换成摘要。"""
+    if isinstance(value, dict | list | tuple) and depth > _MAX_DEPTH:
+        return digest(sanitize(value))
     if isinstance(value, dict):
         return {
-            str(key): _reduce_item(str(key), item, content_keys=content_keys)
+            str(key): _reduce_item(str(key), item, content_keys=content_keys, depth=depth + 1)
             for key, item in value.items()
         }
     if isinstance(value, list | tuple):
-        return [_reduce(item, content_keys=content_keys) for item in value]
+        return [_reduce(item, content_keys=content_keys, depth=depth + 1) for item in value]
     if isinstance(value, str) and len(value) > MAX_PLAIN:
         return digest(value)
     return value
@@ -201,7 +214,8 @@ def for_record(kind: str, data: Mapping[str, Any], *, source: str) -> dict[str, 
     content_keys = source in _CONTENT_SOURCES
     # 先按原文算摘要（字符数是原文的），再 sanitize：摘要里没有可脱敏的内容
     reduced = {
-        key: item if key in keep else _reduce_item(key, item, content_keys=content_keys)
+        key: item if key in keep
+        else _reduce_item(key, item, content_keys=content_keys, depth=1)
         for key, item in data.items()
     }
     return dict(sanitize(reduced))

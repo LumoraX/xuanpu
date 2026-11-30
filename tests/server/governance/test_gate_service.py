@@ -10,14 +10,15 @@ import pytest
 from server.contexts.governance import events as _events  # noqa: F401 —— 登记事件类型
 from server.contexts.governance.adapters.documents import RECORDS, GovernanceDocuments
 from server.contexts.governance.application.gate_service import GovernedGate
-from server.kernel.errors import ConflictError
+from server.kernel.errors import ConflictError, PermissionDeniedError
 from server.kernel.gate.policy import PolicyContext, Verdict, judge
 from server.kernel.gate.ports import DecisionNotFound, EffectClass, GateRequest
 from server.kernel.models.ports import UsagePurpose
-from server.kernel.scope import EXTERNAL_LABEL
+from server.kernel.scope import EXTERNAL_LABEL, Actor
 from server.kernel.storage.memory import MemoryStorage
 from tests.contracts.gate_suite import A, B, req
 from tests.fakes.models import FakeBudget
+from tests.fakes.scope import scope_for
 
 T = datetime(2026, 11, 30, 8, 0, tzinfo=UTC)
 DOCS = GovernanceDocuments()
@@ -195,3 +196,17 @@ async def test_record_of_other_owners_decision_not_found() -> None:
     d = await gate.decide(req(EffectClass.OWNER_DOMAIN))
     with pytest.raises(DecisionNotFound):
         await gate.record(B, d.decision_id, outcome="done", receipt_ref=None)
+
+
+async def test_resolve_owner_only() -> None:
+    """只有主人本人能拍板：管家的作用域被拒，什么都没写。"""
+    gate, storage, _ = _make()
+    d = await gate.decide(req(EffectClass.OWNER_DOMAIN, key="k"))
+    await gate.record(A, d.decision_id, outcome="unknown", receipt_ref=None)
+    before = len(await storage.read(A))
+    with pytest.raises(PermissionDeniedError, match="只有主人本人"):
+        await gate.resolve(scope_for("own_a", Actor("butler", "butler")), d.decision_id,
+                           approved=True)
+    assert len(await storage.read(A)) == before
+    found = await DOCS.decision(storage.documents, A, d.decision_id)
+    assert found is not None and found[0].resolution is None

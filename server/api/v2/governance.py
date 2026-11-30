@@ -22,7 +22,7 @@ __all__ = ["router"]
 
 
 class ResolveBody(BaseModel):
-    """对待定事项拍板的请求体；缺 ``approved`` 或类型不对一律 422。"""
+    """对待定事项拍板的请求体；缺 ``approved`` 或类型不对一律 400（``invalid_request``）。"""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
