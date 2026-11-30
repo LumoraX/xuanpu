@@ -28,7 +28,12 @@ BUILTIN_PLUGIN_DEFAULTS: dict[str, bool] = {
 
 
 class BaselineSection(LaneSection):
-    """``v1.baseline`` 段：造匠、市场与内置插件的开关。"""
+    """``v1.baseline`` 段：造匠、市场与内置插件的开关。
+
+    只在构造 ``Platform`` 时读一次：插件在构造时登记、路由在建应用时决定挂不挂，运行中改这些值不起
+    作用。``builtin_plugins`` 是普通字典（YAML 里写映射最自然），所以本段与 ``V1Config`` 不可哈希；
+    目前没有代码拿配置当字典键或缓存键，以后要这样用时先把它换成不可变映射。
+    """
 
     forge_enabled: bool = False
     marketplace_enabled: bool = False

@@ -101,6 +101,8 @@ async def test_platform_refuses_open_allowlist(
     """平台构造时拦住空名单，错误里写出字段名。"""
     with pytest.raises(ValueError, match=f"{kwarg}.tenant_ids"):
         world.sibling("inst-open", data_dir=tmp_path / "open", **{kwarg: config})
+    # 拒绝发生在任何文件系统副作用之前（实例锁、数据目录都还没碰）
+    assert not (tmp_path / "open").exists()
 
 
 async def test_default_platform_registers_five_plugins(world: Any) -> None:
@@ -123,13 +125,26 @@ async def test_platform_registers_switched_on_plugins(world: Any, tmp_path: Path
         await sibling.close()
 
 
-def test_importing_platform_does_not_import_playwright() -> None:
-    """导入平台与应用不会带进 playwright。"""
-    code = (
-        "import sys, server.platform, server.api.app; "
-        "import server.kernel.plugins.builtin_registry; "
-        "assert 'playwright' not in sys.modules"
-    )
+def test_default_registration_does_not_import_browser_or_playwright(tmp_path: Path) -> None:
+    """默认开关下登记内置插件之后，浏览器插件模块与 playwright 都没有进进程。
+
+    在子进程里跑：同一进程里别的用例可能已经导入过浏览器插件。登记用一个只有 ``plugins``、
+    ``trace_artifacts``、``data_dir`` 的替身平台，登记逻辑与真平台相同。
+    """
+    code = "\n".join([
+        "import sys, types",
+        "import server.platform, server.api.app",
+        "from server.kernel.config_sections.baseline import BaselineSection",
+        "from server.kernel.plugins.builtin_registry import register_builtin_plugins",
+        "registered = []",
+        "fake = types.SimpleNamespace(",
+        "    plugins=types.SimpleNamespace(register=registered.append),",
+        f"    trace_artifacts=None, data_dir=__import__('pathlib').Path({str(tmp_path)!r}))",
+        "ids = register_builtin_plugins(fake, BaselineSection().builtin_plugins, im_transport=None)",
+        "assert 'browser-sandbox' not in ids and 'im-outreach' not in ids, ids",
+        "assert 'server.kernel.plugins.builtin.browser_plugin' not in sys.modules",
+        "assert 'playwright' not in sys.modules",
+    ])
     proc = subprocess.run(
         [sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, check=False
     )

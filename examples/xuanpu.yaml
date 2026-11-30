@@ -307,9 +307,9 @@ approvals:
 #   workshop: {}           # 匠人
 #   usage: {}              # 模型与用量
 #   notify: {}             # 通知
-#   baseline:              # 底线修复（不论 v1.enabled 开没开都生效）；默认值即第一版的安全状态
+#   baseline:              # 底线修复（管旧路径，与 v1.enabled 无关；生产装配接上它之前按默认值运行）；默认值即第一版的安全状态
 #     forge_enabled: false        # 造匠与发布节点接口；关着时 /v1/forge/**、/v1/releases/** 一律 404
 #     marketplace_enabled: false  # 能力市场；关着时 /v1/marketplace/** 一律 404
 #     builtin_plugins:            # 进程内置插件逐个开关，只写要改的键；不认识的 id 拒绝启动
 #       browser-sandbox: false    # 默认关：在服务进程里起浏览器
-#       im-outreach: false        # 默认关：第一版没有真实发送器，打开会启动失败
+#       im-outreach: false        # 默认关：第一版没有真实发送器，打开而没有注入发送器时挂载被拒、启动失败
