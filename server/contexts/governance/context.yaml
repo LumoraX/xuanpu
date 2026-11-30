@@ -1,0 +1,29 @@
+# 治理上下文的登记描述（目标架构第 3 节）：目前没有程序在运行时读它，
+# 它是给插件式登记准备的清单，与代码里的登记保持一致。
+name: governance
+owner: L6
+commands:
+  - governance.undo
+  - governance.resolve_decision
+queries:
+  - governance.records
+  - governance.pending_decisions
+  - governance.undoables
+events:
+  - governance.GateDecided
+  - governance.EffectRecorded
+  - governance.DecisionRequested
+  - governance.DecisionMade
+  - governance.UndoRegistered
+  - governance.UndoPerformed
+  - governance.Forgotten
+subscribes:
+  - memory.AssertionForgotten
+  - workflow.TimerFired
+  - governance.GateDecided
+  - governance.UndoRegistered
+collections:
+  - governance.decision
+  - governance.undo
+  - governance.record
+migration_set: governance

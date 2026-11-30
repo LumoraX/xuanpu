@@ -307,6 +307,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 
 闸门与撤回（L6）：判定、等我定、留痕、撤回。
 
+| 字段 | 缺省 | 含义 |
+| --- | --- | --- |
+| `sweep_hour` | `3` | 每天清理过期撤回快照与 30 天前已了结判定的钟点，0–23，按主人当地时间 |
+| `undo_timeout_seconds` | `30.0` | 撤回时派发反向命令的超时（秒），必须大于 0；超时记结果不明，句柄停在 `unknown`：不再派发，也没有后续流程，只提示主人到原处核对，到期后由每日清理删掉 |
+
 #### `v1.memory`
 
 记忆（L7）：记什么、怎么检索、怎么忘。
