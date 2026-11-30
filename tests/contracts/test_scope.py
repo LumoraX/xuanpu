@@ -49,6 +49,14 @@ def test_as_actor_keeps_owner_and_compartment() -> None:
     assert (s.owner_id, s.compartment, s.actor.kind) == ("own_a", Compartment.private(), "artisan")
 
 
+def test_as_actor_cannot_promote_to_owner() -> None:
+    """换执行者不能换成主人本人（含同一主人自己）：主人作用域只经签发器。"""
+    butler = scope_for("own_a", Actor("butler", "butler"))
+    for actor in (Actor("owner", "own_a"), Actor("owner", "own_b")):
+        with pytest.raises(ValueError, match="主人"):
+            butler.as_actor(actor)
+
+
 def test_new_owner_id_shape() -> None:
     """主人 id 形如 own_ 加 ULID。"""
     assert re.fullmatch(r"own_[0-9A-HJKMNP-TV-Z]{26}", new_owner_id())

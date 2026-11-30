@@ -13,6 +13,7 @@ from tests.contracts.test_storage_postgres import PgEnv, close_env, open_env
 from tests.fakes.scheduler import FakeClock, FakeScheduler
 
 if TYPE_CHECKING:
+    from server.kernel.scope import ScopeIssuer
     from server.kernel.storage.ports import Storage
     from server.kernel.workflow.ports import Scheduler
 
@@ -20,9 +21,10 @@ if TYPE_CHECKING:
 class _FakeSchedulerMixin:
     """假定时器的造法。"""
 
-    def make_scheduler(self, clock: FakeClock, storage: Storage) -> Scheduler:
+    def make_scheduler(self, clock: FakeClock, storage: Storage,
+                       issuer: ScopeIssuer) -> Scheduler:
         """造 ``FakeScheduler``。"""
-        return FakeScheduler(clock, storage)
+        return FakeScheduler(clock, storage, issuer=issuer)
 
 
 class TestFakeSchedulerMemory(_FakeSchedulerMixin, SchedulerContract):

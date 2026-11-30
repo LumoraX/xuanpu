@@ -12,10 +12,11 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from server.kernel.scope import OWNER_LABEL
+from server.kernel.scope import OWNER_LABEL, OwnerInactive
 from server.kernel.storage.ports import NotFound, VersionConflict
 from server.kernel.workflow import events as _events  # noqa: F401  导入即登记 TimerFired
 from server.kernel.workflow.ports import Timer
@@ -26,6 +27,8 @@ if TYPE_CHECKING:
 
     from server.kernel.scope import Scope, ScopeIssuer
     from server.kernel.storage.ports import Document, Storage
+
+logger = logging.getLogger(__name__)
 
 COLLECTION = "workflow.timer"
 """定时文档所在的集合。"""
@@ -149,13 +152,24 @@ class FakeScheduler:
         return [_timer_of(doc) for doc in await self._all(scope, where)]
 
     async def fire_due(self) -> int:
-        """触发所有主人名下已到点的定时（也用于「重启」后补发）；返回触发条数。"""
+        """触发所有主人名下已到点的定时（也用于「重启」后补发）；返回触发条数。
+
+        主人不是 active（签发器抛 ``OwnerInactive``）时跳过他，其余主人照常触发；他的定时原样留着，
+        恢复 active 后的下一轮补发。每一轮只记一条日志，列出这轮跳过的主人。
+        """
         now = self._clock.now
         due: list[tuple[datetime, Scope, Document]] = []
+        skipped: list[str] = []
         async for owner in self._storage.owners():
-            scope = await self._issuer.system(owner, actor_id="scheduler")
+            try:
+                scope = await self._issuer.system(owner, actor_id="scheduler")
+            except OwnerInactive:
+                skipped.append(owner)
+                continue
             for doc in await self._all(scope, {"at": {"$lte": now.isoformat()}}):
                 due.append((_timer_of(doc).at, scope, doc))
+        if skipped:
+            logger.warning("这轮跳过了不是 active 的主人的定时：%s", "、".join(skipped))
         due.sort(key=lambda item: item[0])
         fired = 0
         for at, scope, doc in due:

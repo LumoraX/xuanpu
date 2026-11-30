@@ -69,7 +69,16 @@ class Scope:
     actor: Actor
 
     def as_actor(self, actor: Actor) -> Scope:
-        """同一主人、同一隔间，换执行者。"""
+        """同一主人、同一隔间，换执行者。
+
+        不能换成主人本人：主人本人的作用域只经 ``ScopeIssuer.owner`` 或 ``require_scope`` 签发
+        （签发时核对主人是 active），否则管家、匠人或系统能自己把身份抬成主人，绕过来源规则。
+
+        Raises:
+            ValueError: ``actor.kind == "owner"``。
+        """
+        if actor.kind == "owner":
+            raise ValueError("as_actor 不能换成主人本人：主人的作用域只经 ScopeIssuer.owner 签发")
         return Scope(self.owner_id, self.compartment, actor)
 
 

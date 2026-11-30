@@ -1,6 +1,7 @@
 """持久定时端口的契约：假实现与 L3 的真实现都要过。
 
-子类实现 ``make_storage``（可覆盖 ``close_storage``）、``make_scheduler``，必要时覆盖
+子类实现 ``make_storage``（可覆盖 ``close_storage``）、``make_scheduler``（收时钟、存储与作用域
+签发器；定时器触发时必须经这个签发器取主人的系统作用域），必要时覆盖
 ``advance``（假实现推进 ``FakeClock``，真实现按自己的办法让时间走到点上）。
 本模块不以 ``test_`` 开头、基类不以 ``Test`` 开头，pytest 不会单独收集它。
 """
@@ -15,14 +16,14 @@ import pytest
 from server.kernel.workflow import events as _events  # noqa: F401  导入即登记 TimerFired
 from tests.fakes.race_storage import RaceStorage
 from tests.fakes.scheduler import COLLECTION, FakeClock
-from tests.fakes.scope import scope_for
+from tests.fakes.scope import FakeScopeIssuer, scope_for
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from pathlib import Path
 
     from server.kernel.events.envelope import EventEnvelope
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Scope, ScopeIssuer
     from server.kernel.storage.ports import Document, Storage
     from server.kernel.workflow.ports import Scheduler
 
@@ -50,8 +51,9 @@ class SchedulerContract:
     async def close_storage(self, storage: Storage) -> None:
         """收尾；默认什么都不做。"""
 
-    def make_scheduler(self, clock: FakeClock, storage: Storage) -> Scheduler:
-        """造指向这个存储与时钟的定时器；同一存储上再造一个就是「重启」。"""
+    def make_scheduler(self, clock: FakeClock, storage: Storage,
+                       issuer: ScopeIssuer) -> Scheduler:
+        """造指向这个存储、时钟与签发器的定时器；同一存储上再造一个就是「重启」。"""
         raise NotImplementedError
 
     async def advance(self, clock: FakeClock, seconds: float) -> None:
@@ -72,7 +74,8 @@ class SchedulerContract:
         self.clock = FakeClock(T0)
         raw = await self.make_storage()
         self.storage = RaceStorage(raw, collection=COLLECTION)  # 定时器拿到的是带争用注入的包装
-        self.sched = self.make_scheduler(self.clock, self.storage)
+        self.issuer = FakeScopeIssuer()
+        self.sched = self.make_scheduler(self.clock, self.storage, self.issuer)
         yield
         await self.close_storage(raw)
 
@@ -165,13 +168,27 @@ class SchedulerContract:
         await self.advance(self.clock, 70)  # 没有定时器在跑
         assert await self.fired(A) == []
         assert await self.fired(B) == []
-        self.sched = self.make_scheduler(self.clock, self.storage)
+        self.sched = self.make_scheduler(self.clock, self.storage, self.issuer)
         assert [t.key for t in await self.sched.pending(A)] == ["k1"]
         await self.advance(self.clock, 10)
         assert [e.payload["late_by_seconds"] for e in await self.fired(A)] == [70.0]
         assert [e.payload["late_by_seconds"] for e in await self.fired(B)] == [50.0]
         await self.advance(self.clock, 100)
         assert len(await self.fired(A)) == 1
+        assert len(await self.fired(B)) == 1
+
+    async def test_inactive_owner_is_skipped_others_fire(self) -> None:
+        """有主人不是 active：跳过他、其余主人照常触发；他恢复后补发一次。"""
+        await self.put(A, "ka", 10)
+        await self.put(B, "kb", 10)
+        self.issuer.inactive.add(A.owner_id)
+        await self.advance(self.clock, 20)
+        assert await self.fired(A) == []
+        assert [e.payload["key"] for e in await self.fired(B)] == ["kb"]
+        assert [t.key for t in await self.sched.pending(A)] == ["ka"]
+        self.issuer.inactive.discard(A.owner_id)
+        await self.advance(self.clock, 5)
+        assert [e.payload["late_by_seconds"] for e in await self.fired(A)] == [15.0]
         assert len(await self.fired(B)) == 1
 
     # ---- 与别的写者争用 ----
