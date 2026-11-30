@@ -166,7 +166,7 @@ async def test_fake_web_search() -> None:
         ("北京明天晴", "https://weather.example.com", EXTERNAL_LABEL)]
     assert search.queries == [("own_a", "天气", UsagePurpose.VERIFICATION)]
     assert await search.search(A, "没有的", purpose=UsagePurpose.OWNER_TASK) == []
-    off = FakeWebSearch({}, unavailable="off")
+    off = FakeWebSearch({}, unavailable="off", clock=FakeClock(T0))
     with pytest.raises(SearchUnavailable) as caught:
         await off.search(A, "x", purpose=UsagePurpose.OWNER_TASK)
     assert caught.value.reason == "off"
@@ -191,4 +191,4 @@ async def test_source_directory_primary_and_sources() -> None:
         directory.require(B, "calendar")
     assert caught.value.kind == "calendar"
     with pytest.raises(ValueError, match="为准"):
-        directory.connect("own_a", "mail", FakeMail(), primary=True)
+        directory.connect("own_a", "mail", FakeMail(clock=FakeClock(T0)), primary=True)

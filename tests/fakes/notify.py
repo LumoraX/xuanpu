@@ -1,12 +1,8 @@
 """通知端口的假实现（规范第 7.3 节）：记下每一条的 ``RecordingNotifier`` 与 ``FakeTransactionalMail``。
 
-``RecordingNotifier`` 照规范的计数规则做：
-
-- 先看静默时段（主人本地时间），落在里面的一律推迟（``quiet_hours``），不占名额；
-- 是否「主动」按 ``kind`` 校验，不信调用方：``concern`` 与不认识的 kind 总算主动；
-  ``result``、``decision``、``follow_up``、``reminder`` 只有带了 ``ref``（指向主人交代的事、
-  主人设的提醒）才算不是主动的；调用方说自己是主动的就照算；
-- 只有「主动且不是晨报」的计数；当天（主人本地日期）已满 ``daily_limit`` 就推迟（``daily_limit``）。
+``RecordingNotifier`` 照 ``server.kernel.notify.ports`` 模块文档串里写定的规则做（L11 的真实现同样
+照它）：是否主动按 ``kind`` 与 ``ref`` 判定、不信调用方；静默时段只推迟主动的（含晨报），主人交代过
+的照常送达；每天的上限只数主动且不是晨报的。时钟必须注入（不用真实时间，测试结果不随钟点变）。
 """
 
 from __future__ import annotations
@@ -19,7 +15,6 @@ from zoneinfo import ZoneInfo
 from ulid import ULID
 
 from server.kernel.notify.ports import Notification, NotifyOutcome, NotifySettings
-from tests.fakes.clock import SystemClock
 from tests.fakes.owner import FakeOwnerProfiles
 
 if TYPE_CHECKING:
@@ -36,22 +31,25 @@ OWNER_COMMISSIONED = frozenset({"result", "decision", "follow_up", "reminder"})
 """带了 ``ref`` 才算主人交代过的 kind：回报、等主人定的事、跟进、主人设的提醒。"""
 
 
-def counts_toward_limit(notification: Notification) -> bool:
-    """这条是否占每天的名额：按 kind 判定是否主动，晨报不占。"""
-    if notification.kind == "brief":
-        return False
+def is_proactive(notification: Notification) -> bool:
+    """按 kind 判定是否主动：只有主人交代过的 kind 且带 ``ref`` 才不算；调用方说主动就照算。"""
     commissioned = notification.kind in OWNER_COMMISSIONED and notification.ref is not None
     return notification.proactive or not commissioned
+
+
+def counts_toward_limit(notification: Notification) -> bool:
+    """这条是否占每天的名额：主动的才占，晨报不占。"""
+    return notification.kind != "brief" and is_proactive(notification)
 
 
 class RecordingNotifier:
     """记下每一条通知的假通知线。"""
 
-    def __init__(self, settings: NotifySettings = DEFAULT_SETTINGS, *,
-                 clock: Clock | None = None, profiles: OwnerProfiles | None = None) -> None:
-        """设置、时钟（缺省用真实时间）与主人资料（取时区，缺省 ``FakeOwnerProfiles()``）。"""
+    def __init__(self, settings: NotifySettings = DEFAULT_SETTINGS, *, clock: Clock,
+                 profiles: OwnerProfiles | None = None) -> None:
+        """设置、时钟（必须注入）与主人资料（取时区，缺省 ``FakeOwnerProfiles()``）。"""
         self._settings = settings
-        self._clock: Clock = clock or SystemClock()
+        self._clock = clock
         self._profiles: OwnerProfiles = profiles or FakeOwnerProfiles()
         self._counted: dict[tuple[str, date], int] = {}
         self.sent: list[tuple[str, Notification, NotifyOutcome]] = []
@@ -69,7 +67,7 @@ class RecordingNotifier:
         key = (scope.owner_id, today)
         status: Literal["delivered", "deferred"] = "delivered"
         reason = ""
-        if self._settings.in_quiet_hours(now):
+        if self._settings.in_quiet_hours(now) and is_proactive(notification):
             status, reason = "deferred", "quiet_hours"
         elif counted and self._counted.get(key, 0) >= self._settings.daily_limit:
             status, reason = "deferred", "daily_limit"

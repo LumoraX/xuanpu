@@ -71,8 +71,27 @@ async def test_quiet_hours_defer_by_owner_timezone(clock: FakeClock) -> None:
     await clock.advance(13 * HOUR)  # UTC 15:00：上海 23:00，纽约 10:00
     quiet = await notifier.notify(A, note("concern"))
     assert (quiet.status, quiet.reason) == ("deferred", "quiet_hours")
+    assert (await notifier.notify(A, note("brief"))).reason == "quiet_hours"
     assert await notifier.remaining_today(A) == 3
     assert (await notifier.notify(B, note("concern"))).status == "delivered"
+
+
+async def test_quiet_hours_deliver_owner_commissioned(clock: FakeClock) -> None:
+    """静默时段里，主人交代过的（带 ref 的回报、主人设的提醒）照常送达；冒充的照样推迟。"""
+    notifier = RecordingNotifier(clock=clock)
+    await clock.advance(13 * HOUR)  # 上海 23:00
+    for kind, ref in (("reminder", "rem_1"), ("result", "cm_1"), ("decision", "dec_1"),
+                      ("follow_up", "cm_2")):
+        outcome = await notifier.notify(A, note(kind, proactive=False, ref=ref))
+        assert outcome.status == "delivered", kind
+    fake = await notifier.notify(A, note("reminder", proactive=False, ref=None))
+    assert (fake.status, fake.reason) == ("deferred", "quiet_hours")
+
+
+def test_notifier_requires_clock() -> None:
+    """时钟必须注入：不偷偷用真实时间。"""
+    with pytest.raises(TypeError):
+        RecordingNotifier()  # type: ignore[call-arg]
 
 
 async def test_daily_count_resets_on_owner_local_day(notifier: RecordingNotifier,

@@ -22,7 +22,6 @@ from server.kernel.connectors.sources import (
 )
 from server.kernel.errors import NotFoundError
 from server.kernel.scope import EXTERNAL_LABEL
-from tests.fakes.clock import SystemClock
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -244,10 +243,10 @@ class _FakeObservations(_FakeSource):
 
     kind = "item"
 
-    def __init__(self, source_id: str, clock: Clock | None) -> None:
-        """空收件箱；``clock`` 给读的时间。"""
+    def __init__(self, source_id: str, clock: Clock) -> None:
+        """空收件箱；``clock`` 给读的时间（必须注入）。"""
         super().__init__(source_id)
-        self._clock: Clock = clock or SystemClock()
+        self._clock = clock
         self._items: dict[str, dict[str, tuple[Observation, datetime]]] = {}
 
     def seed(self, scope: Scope, *, summary: str, ref: str | None = None,
@@ -287,7 +286,7 @@ class FakeMail(_FakeObservations):
 
     kind = "mail"
 
-    def __init__(self, *, source_id: str = "fake.mail", clock: Clock | None = None) -> None:
+    def __init__(self, *, source_id: str = "fake.mail", clock: Clock) -> None:
         """空邮箱。"""
         super().__init__(source_id, clock)
 
@@ -297,7 +296,7 @@ class FakeDocs(_FakeObservations):
 
     kind = "doc"
 
-    def __init__(self, *, source_id: str = "fake.doc", clock: Clock | None = None) -> None:
+    def __init__(self, *, source_id: str = "fake.doc", clock: Clock) -> None:
         """空文档库。"""
         super().__init__(source_id, clock)
 
@@ -307,7 +306,7 @@ class FakeMessages(_FakeObservations):
 
     kind = "message"
 
-    def __init__(self, *, source_id: str = "fake.message", clock: Clock | None = None) -> None:
+    def __init__(self, *, source_id: str = "fake.message", clock: Clock) -> None:
         """空消息。"""
         super().__init__(source_id, clock)
 
@@ -342,12 +341,12 @@ class FakeWebSearch(_FakeSource):
 
     def __init__(self, results: Mapping[str, list[tuple[str, str]]], *,
                  unavailable: SearchUnavailableReason | None = None,
-                 clock: Clock | None = None) -> None:
+                 clock: Clock) -> None:
         """``results``：查询词 →（摘要，链接）列表；``unavailable`` 给了就一律抛 ``SearchUnavailable``。"""
         super().__init__("fake.web_search")
         self._results = dict(results)
         self.unavailable = unavailable
-        self._clock: Clock = clock or SystemClock()
+        self._clock = clock
         self.queries: list[tuple[str, str, UsagePurpose]] = []
 
     async def search(self, scope: Scope, query: str, *,
