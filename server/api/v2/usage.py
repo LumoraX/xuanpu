@@ -111,6 +111,15 @@ def _key_refusal(result: CommandResult) -> PlatformError:
     return _RefusedError(409, "command_refused", reason)
 
 
+def _cap_refusal(result: CommandResult) -> PlatformError:
+    """``usage.set_cap`` 的拒绝：金额或比例不合法 422 ``invalid_cap``，其余（如没价格）409。"""
+    code = result.data.get("error") if isinstance(result.data, dict) else None
+    reason = result.reason or "没办成"
+    if code == "invalid_cap":
+        return _RefusedError(422, "invalid_cap", reason)
+    return _RefusedError(409, "cap_refused", reason)
+
+
 def router(composer: Composer) -> APIRouter:
     """用量与模型密钥的四条接口。"""
     api = APIRouter()
@@ -127,7 +136,7 @@ def router(composer: Composer) -> APIRouter:
 
     @api.put("/usage/cap")
     async def put_cap(request: Request, scope: ScopeDep) -> dict[str, Any]:
-        """设、改或去掉月上限；没办成 409。"""
+        """设、改或去掉月上限；不带 ``near_ratio`` 沿用原来的；不合法 422，冲突 409。"""
         body = await _parse(request, CapBody)
         if "amount" not in body.model_fields_set:
             # 漏写金额不能当成「去掉上限」：去掉要明确写 null
@@ -136,7 +145,7 @@ def router(composer: Composer) -> APIRouter:
         payload["amount"] = body.amount
         result = await bus().dispatch(scope, "usage.set_cap", payload)
         if not result.ok:
-            raise _RefusedError(409, "cap_refused", result.reason or "没办成")
+            raise _cap_refusal(result)
         return {"cap": jsonable_encoder(result.data), "undo": _undo_json(result)}
 
     @api.put("/models/key")

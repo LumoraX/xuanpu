@@ -104,6 +104,12 @@ def _empty_month(month: str) -> dict[str, Any]:
             "search": {"calls": 0, "cost": "0"}, "by_day": {}, "unpriced": 0}
 
 
+def _purpose_bucket(body: dict[str, Any], purpose: UsagePurpose) -> dict[str, Any]:
+    """月度文档里某用途的汇总桶；用途只增不删，旧文档里还没有的就补一个空桶。"""
+    bucket: dict[str, Any] = body["by_purpose"].setdefault(purpose.value, _bucket())
+    return bucket
+
+
 def _book_call(body: dict[str, Any], record: CallRecord, day: str) -> None:
     """把一次模型调用记进月度文档。
 
@@ -111,7 +117,7 @@ def _book_call(body: dict[str, Any], record: CallRecord, day: str) -> None:
     （``estimate_cost`` 一并算了），不再重复计入 ``search.cost``。
     """
     cost = record.cost_estimate or Decimal(0)
-    for bucket in (body["totals"], body["by_purpose"][record.purpose.value],
+    for bucket in (body["totals"], _purpose_bucket(body, record.purpose),
                    body["by_day"].setdefault(day, _bucket())):
         _add(bucket, tokens_in=record.input_tokens, tokens_out=record.output_tokens, calls=1,
              cost=cost)
@@ -124,7 +130,7 @@ def _book_search(body: dict[str, Any], purpose: UsagePurpose, calls: int, cost: 
                  day: str) -> None:
     """把搜索记进月度文档：花费计入合计，次数单列，不算模型调用。"""
     spend = cost or Decimal(0)
-    for bucket in (body["totals"], body["by_purpose"][purpose.value],
+    for bucket in (body["totals"], _purpose_bucket(body, purpose),
                    body["by_day"].setdefault(day, _bucket())):
         _add(bucket, tokens_in=0, tokens_out=0, calls=0, cost=spend)
     body["search"]["calls"] += calls
@@ -335,8 +341,9 @@ class UsageLedger:
             "cap": None if cap is None else {"amount": _money(cap.amount), "unit": cap.unit,
                                               "near_ratio": _money(cap.near_ratio)},
             "totals": _totals_view(body["totals"]),
-            "by_purpose": {p: _totals_view(body["by_purpose"][p]) for p in
-                           (x.value for x in UsagePurpose)},
+            # 用途只增不删：旧文档里没有的用途给空桶，总是给出全部当前用途
+            "by_purpose": {p.value: _totals_view(body["by_purpose"].get(p.value, _bucket()))
+                           for p in UsagePurpose},
             "search": {"calls": body["search"]["calls"], "cost_estimate": body["search"]["cost"]},
             "by_day": [{"date": d, **_totals_view(body["by_day"][d])}
                        for d in sorted(body["by_day"])],

@@ -126,10 +126,33 @@ async def test_base_url_refused_and_key_required_are_422(client: httpx.AsyncClie
     assert needed.status_code == 422 and needed.json()["error"]["code"] == "key_required"
 
 
-async def test_invalid_cap_is_409(client: httpx.AsyncClient) -> None:
-    """金额不合法：409 cap_refused。"""
-    response = await client.put("/v2/usage/cap", headers=OWNER, json={"amount": -5})
-    assert response.status_code == 409 and response.json()["error"]["code"] == "cap_refused"
+async def test_invalid_cap_is_422(client: httpx.AsyncClient) -> None:
+    """金额或提醒比例不合法：422 invalid_cap。"""
+    for body in ({"amount": -5}, {"amount": 5, "near_ratio": 1.5}):
+        response = await client.put("/v2/usage/cap", headers=OWNER, json=body)
+        assert response.status_code == 422 and response.json()["error"]["code"] == "invalid_cap"
+
+
+async def test_unpriced_conflicts_are_409(client: httpx.AsyncClient) -> None:
+    """没价格的模型配美元上限：409 cap_refused；有美元上限再换没价格的模型：409 unpriced_model。"""
+    compatible = {"provider": "openai_compatible", "api_key": SECRET,
+                  "base_url": "https://llm.example/v1", "models": {"balanced": "mystery"}}
+    assert (await client.put("/v2/models/key", headers=OWNER, json=compatible)).status_code == 200
+    usd = await client.put("/v2/usage/cap", headers=OWNER, json={"amount": 5, "unit": "usd"})
+    assert usd.status_code == 409 and usd.json()["error"]["code"] == "cap_refused"
+    assert (await client.put("/v2/models/key", headers=OWNER,
+                             json={"provider": "openai", "api_key": SECRET})).status_code == 200
+    assert (await client.put("/v2/usage/cap", headers=OWNER,
+                             json={"amount": 5, "unit": "usd"})).status_code == 200
+    back = await client.put("/v2/models/key", headers=OWNER, json=compatible)
+    assert back.status_code == 409 and back.json()["error"]["code"] == "unpriced_model"
+
+
+async def test_cap_near_ratio_kept_when_omitted(client: httpx.AsyncClient) -> None:
+    """PUT 上限不带 near_ratio：沿用已有的比例。"""
+    await client.put("/v2/usage/cap", headers=OWNER, json={"amount": 10, "near_ratio": 0.6})
+    put = await client.put("/v2/usage/cap", headers=OWNER, json={"amount": 30})
+    assert put.status_code == 200 and put.json()["cap"]["near_ratio"] == "0.6"
 
 
 async def test_v2_closed_is_404(world: Any) -> None:

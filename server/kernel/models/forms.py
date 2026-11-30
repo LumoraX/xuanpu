@@ -23,7 +23,12 @@ from server.kernel.models.ports import (
     ModelNotConfigured,
     ModelProviderUnavailable,
 )
-from server.kernel.models.providers import BaseUrlRefused, provider_config
+from server.kernel.models.providers import (
+    BaseUrlRefused,
+    ProviderConfig,
+    has_unpriced_model,
+    provider_config,
+)
 from server.kernel.models.usage import Cap
 
 if TYPE_CHECKING:
@@ -32,7 +37,7 @@ if TYPE_CHECKING:
     from server.kernel.gate.ports import UndoRegistry
     from server.kernel.models.gateway import OwnerModelGateway
     from server.kernel.models.keys import ProviderSettings
-    from server.kernel.models.providers import ProviderConfig, ProviderKind, ProviderPreset
+    from server.kernel.models.providers import ProviderKind, ProviderPreset
     from server.kernel.models.usage import UsageLedger
     from server.kernel.scope import Scope
 
@@ -98,15 +103,17 @@ class RemoveKeyInput(BaseModel):
 
 
 class SetCapInput(BaseModel):
-    """``usage.set_cap`` 的入参；金额不填表示去掉上限。"""
+    """``usage.set_cap`` 的入参；金额不填表示去掉上限，提醒比例不填沿用原来的（原来没有为 0.8）。"""
 
     amount: Decimal | None = Field(
         default=None,
         json_schema_extra=_label("月上限（不填为去掉）", "Monthly cap (empty to remove)"))
     unit: Literal["usd", "tokens"] = Field(
         default="usd", json_schema_extra=_label("单位", "Unit"))
-    near_ratio: Decimal = Field(
-        default=Decimal("0.8"), json_schema_extra=_label("提醒比例", "Warning ratio"))
+    near_ratio: Decimal | None = Field(
+        default=None,
+        json_schema_extra=_label("提醒比例（不填沿用原来的）",
+                                 "Warning ratio (empty keeps current)"))
 
 
 class MonthParams(BaseModel):
@@ -128,6 +135,18 @@ def _models_of(inp: SetKeyInput | TierModelsInput) -> dict[str, str]:
 def _refuse(reason: str, **data: Any) -> CommandResult:
     """一次被拒的结果：一句话理由加机器可读的错误码。"""
     return CommandResult(ok=False, data=dict(data), reason=reason)
+
+
+_UNPRICED_SWITCH = "先把上限改成按 token 设"
+"""有按美元的上限时，不许换到没价格的模型（换过去之后花费记 0，上限就再也到不了）。"""
+
+
+async def _blocks_unpriced(svc: UsageServices, scope: Scope, config: ProviderConfig) -> bool:
+    """当前有按美元的月上限，而 ``config`` 里有没价格的模型。"""
+    if not has_unpriced_model(config, svc.presets):
+        return False
+    cap = await svc.ledger.cap(scope)
+    return cap is not None and cap.unit == "usd"
 
 
 async def _info(services: UsageServices, scope: Scope) -> dict[str, Any]:
@@ -175,6 +194,8 @@ def _set_key(services: Callable[[], UsageServices]) -> Callable[..., Any]:
                                      models=_models_of(inp), presets=svc.presets)
         except InvalidRequestError as exc:
             return _refuse(str(exc), error="invalid_config")
+        if await _blocks_unpriced(svc, scope, config):
+            return _refuse(_UNPRICED_SWITCH, error="unpriced_model")
         key = inp.api_key.get_secret_value() if inp.api_key is not None else ""
         refused = await _verify(svc, scope, config, key)
         if refused is not None:
@@ -192,10 +213,13 @@ def _restore_key(services: Callable[[], UsageServices]) -> Callable[..., Any]:
     """造 ``models.restore_key`` 的处理函数：令牌对不上（被盖过或过期）就拒绝。"""
 
     async def handler(scope: Scope, model: Any, ctx: CommandContext) -> CommandResult:
-        """按令牌撤回到上一份配置。"""
+        """按令牌撤回到上一份配置；有按美元的上限而那份配置没价格时拒绝。"""
         inp: RestoreKeyInput = model
         svc = services()
-        if not await svc.settings.restore(scope, inp.token):
+        valid, target = await svc.settings.restorable(scope, inp.token)
+        if valid and target is not None and await _blocks_unpriced(svc, scope, target.config):
+            return _refuse(_UNPRICED_SWITCH, error="unpriced_model")
+        if not valid or not await svc.settings.restore(scope, inp.token):
             return _refuse("这次改动已被更新的配置盖过，或已超过撤回期限", error="stale_undo")
         return CommandResult(ok=True, data=await _info(svc, scope))
 
@@ -212,6 +236,12 @@ def _set_tier_models(services: Callable[[], UsageServices]) -> Callable[..., Any
         given = _models_of(inp)
         if not given:
             return _refuse("至少要改一档的模型", error="nothing_to_change")
+        stored = await svc.settings.current(scope)
+        if stored is not None:
+            merged = ProviderConfig(kind=stored.kind, base_url=stored.base_url,
+                                    models={**stored.models, **given})
+            if await _blocks_unpriced(svc, scope, merged):
+                return _refuse(_UNPRICED_SWITCH, error="unpriced_model")
         try:
             old = await svc.settings.set_models(scope, given)
         except ModelNotConfigured:
@@ -245,22 +275,30 @@ def _cap_data(cap: Cap | None) -> dict[str, Any]:
 
 
 async def _unpriced(svc: UsageServices, scope: Scope) -> bool:
-    """当前配了供应商、且某档模型在预设里没有价格。"""
+    """当前配了供应商、且某档模型在预设里没有价格（本机模型不算，与网关记账一致）。"""
     stored = await svc.settings.current(scope)
-    if stored is None:
-        return False
-    prices = svc.presets[stored.kind].prices
-    return any(name not in prices for name in stored.models.values())
+    return stored is not None and has_unpriced_model(stored.config, svc.presets)
 
 
-def _new_cap(inp: SetCapInput) -> Cap | None:
-    """按入参造上限；金额为空表示去掉；不合法抛 ``InvalidRequestError``。"""
+_DEFAULT_NEAR_RATIO = Decimal("0.8")
+"""从没设过上限、也没给提醒比例时用的比例。"""
+
+
+def _new_cap(inp: SetCapInput, current: Cap | None) -> Cap | None:
+    """按入参造上限；金额为空表示去掉；提醒比例不填沿用 ``current`` 的（没有则 0.8）。
+
+    不合法抛 ``InvalidRequestError``。
+    """
     if inp.amount is None:
         return None
+    ratio = inp.near_ratio
+    if ratio is None:
+        ratio = current.near_ratio if current is not None else _DEFAULT_NEAR_RATIO
     try:
-        return Cap(amount=inp.amount, unit=inp.unit, near_ratio=inp.near_ratio)
+        return Cap(amount=inp.amount, unit=inp.unit, near_ratio=ratio)
     except ValueError as exc:
         raise InvalidRequestError(str(exc)) from exc
+
 
 
 def _set_cap(services: Callable[[], UsageServices]) -> Callable[..., Any]:
@@ -271,7 +309,7 @@ def _set_cap(services: Callable[[], UsageServices]) -> Callable[..., Any]:
         inp: SetCapInput = model
         svc = services()
         try:
-            cap = _new_cap(inp)
+            cap = _new_cap(inp, await svc.ledger.cap(scope))
         except InvalidRequestError as exc:
             return _refuse(str(exc), error="invalid_cap")
         if cap is not None and cap.unit == "usd" and await _unpriced(svc, scope):

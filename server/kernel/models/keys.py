@@ -267,17 +267,32 @@ class ProviderSettings:
                    {"provider": config.kind, "models": dict(config.models)}))
         return token
 
+    async def _previous_for(self, scope: Scope, token: str) -> dict[str, Any] | None:
+        """``token`` 对得上且没过期时给出 ``previous`` 文档的内容，否则 None。"""
+        prev = await self._body(scope, _PREVIOUS)
+        if prev is None or prev["token"] != token:
+            return None
+        if datetime.fromisoformat(prev["expires_at"]) <= self._clock():
+            return None
+        return prev
+
+    async def restorable(self, scope: Scope, token: str) -> tuple[bool, StoredProvider | None]:
+        """不改任何东西，看这个令牌能否撤回，以及撤回后会是哪份配置（回到没配为 None）。"""
+        prev = await self._previous_for(scope, token)
+        if prev is None:
+            return False, None
+        body = prev["body"]
+        return True, None if body is None else StoredProvider.from_body(body)
+
     async def restore(self, scope: Scope, token: str) -> bool:
         """撤回到上一份配置；令牌不是 ``previous`` 里的（或已过期）返回 ``False``。
 
         旧的是 ``null``（第一次配置）就删光密钥与文档并追加 ``KeyRemoved``；否则恢复旧密钥
-        与旧文档、删 ``model-key-prev`` 与 ``previous``、追加 ``ProviderChanged``。
-        顺序同模块说明。
+        与旧文档（连同其中的密钥指纹）、删 ``model-key-prev`` 与 ``previous``、追加
+        ``ProviderChanged``。顺序同模块说明。
         """
-        prev = await self._body(scope, _PREVIOUS)
-        if prev is None or prev["token"] != token:
-            return False
-        if datetime.fromisoformat(prev["expires_at"]) <= self._clock():
+        prev = await self._previous_for(scope, token)
+        if prev is None:
             return False
         old_key = await self._secret(scope, PREV_KEY_NAME)
         body = prev["body"]

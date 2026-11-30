@@ -54,7 +54,7 @@ from server.kernel.models.ports import (
     WebSearchUnsupported,
     refuse_secret_inputs,
 )
-from server.kernel.models.providers import TIERS, check_base_url, estimate_cost
+from server.kernel.models.providers import TIERS, check_base_url, estimate_cost, is_free_local
 from server.kernel.models.usage import CallRecord
 
 if TYPE_CHECKING:
@@ -391,7 +391,7 @@ class OwnerModelGateway:
             input_tokens, output_tokens = meter.usage.input_tokens, meter.usage.output_tokens
         search_calls = len(meter.search_ids)
         cost: Decimal | None
-        if config.kind == "openai_compatible" and config.is_loopback():
+        if is_free_local(config):
             cost = Decimal(0)
         else:
             cost = estimate_cost(self._presets[config.kind], model, input_tokens=input_tokens,

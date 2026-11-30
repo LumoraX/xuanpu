@@ -119,6 +119,21 @@ def estimate_cost(
     return total
 
 
+def is_free_local(config: ProviderConfig) -> bool:
+    """回环上的兼容接口（本机模型）：花费按 0 算，不算「没价格」。"""
+    return config.kind == "openai_compatible" and config.is_loopback()
+
+
+def has_unpriced_model(
+    config: ProviderConfig, presets: Mapping[ProviderKind, ProviderPreset]
+) -> bool:
+    """某档模型在预设里没有价格（记账时花费为 null）；本机模型不算。"""
+    if is_free_local(config):
+        return False
+    prices = presets[config.kind].prices
+    return any(name not in prices for name in config.models.values())
+
+
 @dataclass(frozen=True)
 class ProviderConfig:
     """主人选定的供应商：种类、地址、三档模型。"""
@@ -318,6 +333,8 @@ __all__ = [
     "TaifengEgress",
     "check_base_url",
     "estimate_cost",
+    "has_unpriced_model",
+    "is_free_local",
     "load_presets",
     "provider_config",
     "system_resolve",

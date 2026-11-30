@@ -207,3 +207,25 @@ async def test_model_search_calls_counted(ledger: UsageLedger) -> None:
     data = await ledger.month(A)
     assert data["search"] == {"calls": 2, "cost_estimate": "0"}
     assert data["totals"]["calls"] == 1 and data["totals"]["cost_estimate"] == "0.02"
+
+
+async def test_month_doc_missing_purpose_bucket(ledger: UsageLedger,
+                                                storage: MemoryStorage) -> None:
+    """用途只增不删：旧月度文档里还没有某个用途的桶时，记账补上，查询照样给全部用途。"""
+    await ledger.record_call(A, call("0.1"))
+    doc = await storage.documents.get(A, "usage.month", "2026-11")
+    assert doc is not None
+    old = {**doc.body, "by_purpose": {k: v for k, v in doc.body["by_purpose"].items()
+                                      if k != "onboarding"}}
+    async with storage.unit_of_work(A) as uow:
+        await uow.documents.put(A, "usage.month", "2026-11", old, label=doc.label,
+                                expected_version=doc.version)
+    data = await ledger.month(A)
+    assert set(data["by_purpose"]) == {p.value for p in UsagePurpose}
+    assert data["by_purpose"]["onboarding"]["calls"] == 0
+    await ledger.record_call(A, call("0.2", purpose=UsagePurpose.ONBOARDING))
+    await ledger.record_search(A, purpose=UsagePurpose.ONBOARDING, provider="p",
+                               cost_estimate=Decimal("0.01"))
+    data = await ledger.month(A)
+    assert data["by_purpose"]["onboarding"]["calls"] == 1
+    assert data["by_purpose"]["onboarding"]["cost_estimate"] == "0.21"

@@ -304,3 +304,64 @@ async def test_set_key_truncated_probe_is_verified(composer: Composer) -> None:
     """探测被输出上限截断（推理模型常见）：密钥已过鉴权，照样存下。"""
     _egress(composer).script.append(FakeTurn(error="context_window"))
     assert (await _set_key(composer)).ok
+
+
+async def _usd_cap(composer: Composer, amount: str = "10") -> None:
+    """设一个按美元的月上限。"""
+    assert (await _bus(composer).dispatch(A, "usage.set_cap", {"amount": amount})).ok
+
+
+async def test_usd_cap_refuses_switch_to_unpriced_model(composer: Composer) -> None:
+    """有按美元的上限时：换成没价格的模型（set_key、set_tier_models）被拒，不先发验证调用。"""
+    bus = _bus(composer)
+    await _usd_cap(composer)
+    assert (await _set_key(composer)).ok
+    unpriced = await bus.dispatch(A, "models.set_key", {
+        "provider": "openai_compatible", "api_key": SECRET, "base_url": "https://llm.example/v1",
+        "balanced_model": "mystery"})
+    assert not unpriced.ok and unpriced.data["error"] == "unpriced_model"
+    assert unpriced.reason == "先把上限改成按 token 设"
+    assert len(_egress(composer).calls) == 1
+    tier = await bus.dispatch(A, "models.set_tier_models", {"fast_model": "mystery"})
+    assert not tier.ok and tier.data["error"] == "unpriced_model"
+    assert (await bus.query(A, "models.provider", {}))["provider"] == "openai"
+    assert (await bus.dispatch(A, "models.set_tier_models", {"fast_model": "gpt-5.6"})).ok
+
+
+async def test_usd_cap_refuses_restore_to_unpriced(composer: Composer) -> None:
+    """撤回会回到没价格的模型、而此时有按美元的上限：撤回被拒，理由同上。"""
+    bus = _bus(composer)
+    assert (await bus.dispatch(A, "models.set_key", {
+        "provider": "openai_compatible", "api_key": SECRET, "base_url": "https://llm.example/v1",
+        "balanced_model": "mystery"})).ok
+    second = await _set_key(composer, SECRET_B)
+    assert second.ok and second.undo is not None
+    await _usd_cap(composer)
+    undo = cast("UndoRegistry", composer.port(UndoRegistry))
+    refused = await undo.undo(A, second.undo.undo_id)
+    assert not refused.ok and refused.data["error"] == "unpriced_model"
+    assert refused.reason == "先把上限改成按 token 设"
+    assert (await bus.query(A, "models.provider", {}))["provider"] == "openai"
+
+
+async def test_local_model_counts_as_priced() -> None:
+    """回环上的本机模型花费按 0 算，不算「没价格」：按美元的上限下也能换过去、也能设美元上限。"""
+    composer = build(allow_private_base_url=True)
+    bus = _bus(composer)
+    await _usd_cap(composer)
+    local = await bus.dispatch(A, "models.set_key", {
+        "provider": "openai_compatible", "base_url": "http://127.0.0.1:11434/v1",
+        "balanced_model": "llama"})
+    assert local.ok
+    assert (await bus.dispatch(A, "usage.set_cap", {"amount": "20", "unit": "usd"})).ok
+
+
+async def test_cap_keeps_near_ratio_when_omitted(composer: Composer) -> None:
+    """改上限没给提醒比例：沿用原来的；从没设过上限时默认 0.8。"""
+    bus = _bus(composer)
+    first = await bus.dispatch(A, "usage.set_cap", {"amount": "10"})
+    assert first.data["near_ratio"] == "0.8"
+    assert (await bus.dispatch(A, "usage.set_cap", {"amount": "10", "near_ratio": "0.5"})).ok
+    raised = await bus.dispatch(A, "usage.set_cap", {"amount": "20"})
+    assert raised.ok and raised.data["near_ratio"] == "0.5"
+    assert (await bus.query(A, "usage.month", {}))["cap"]["near_ratio"] == "0.5"
