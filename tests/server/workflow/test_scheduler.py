@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -195,6 +196,8 @@ async def test_transient_failure_while_firing_does_not_drop_timer() -> None:
     s._issuer = _FlakyIssuer(1)  # type: ignore[assignment]
     await clock.advance(10)
     assert await s.fire_due() == 0  # 单条失败被隔离，不抛
+    assert await s.fire_due() == 0  # 退避 1 秒内不重试
+    await clock.advance(1)
     assert await s.fire_due() == 1
     assert len(await _fired(storage)) == 1
 
@@ -240,5 +243,97 @@ async def test_poison_timer_does_not_block_others() -> None:
     assert len(await storage.read(b, after_seq=0, types=["workflow.TimerFired"])) == 1  # type: ignore[attr-defined]
     assert [t.key for t in await s.pending(A)] == ["ka"]
     issuer.poison.clear()
+    await clock.advance(1)  # 过了第一档退避
     assert await s.fire_due() == 1
     assert len(await _fired(storage)) == 1
+
+
+_HIDDEN = "机密-payload-内容"
+"""异常消息里不该进日志的内容（调用帧里的源码行只出现变量名）。"""
+
+
+class _SecretPoisonIssuer(FakeScopeIssuer):
+    """毒主人签发时抛带「机密」消息的 RuntimeError，并数被叫了几次。"""
+
+    def __init__(self) -> None:
+        """初始没有毒主人。"""
+        super().__init__()
+        self.poison: set[str] = set()
+        self.calls = 0
+
+    async def system(self, owner_id, *, actor_id):  # type: ignore[no-untyped-def]
+        """毒主人抛错（消息里有不该进日志的内容），其余正常。"""
+        if owner_id in self.poison:
+            self.calls += 1
+            raise RuntimeError(_HIDDEN)
+        return await super().system(owner_id, actor_id=actor_id)
+
+
+async def test_poison_timer_logs_once_backs_off_and_fires_when_fixed(
+        caplog: pytest.LogCaptureFixture) -> None:
+    """一直失败的定时：多轮只记一条日志、不带异常消息；按 1、5 秒退避重试，修好后触发。"""
+    caplog.set_level(logging.DEBUG, logger="server.kernel.workflow.scheduler")
+    storage, clock = MemoryStorage(), FakeClock(T0)
+    issuer = _SecretPoisonIssuer()
+    s = DurableScheduler(storage, issuer=issuer, now=lambda: clock.now)
+    await s.fire_due()  # 先把堆加载完
+    await s.schedule(A, key="ka", at=T0 + timedelta(seconds=1), topic="t", payload={})
+    issuer.poison.add("own_a")
+    await clock.advance(1)
+    for _ in range(40):  # 4 秒，每 0.1 秒一轮
+        assert await s.fire_due() == 0
+        await clock.advance(0.1)
+    # 第 1 秒失败一次，第 2 秒（退避 1 秒后）再试一次，下一次要等到第 7 秒
+    assert issuer.calls == 2
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 1
+    assert "RuntimeError" in warnings[0].getMessage()
+    assert _HIDDEN not in caplog.text
+    assert all(r.exc_info is None for r in caplog.records)
+    issuer.poison.clear()
+    assert await s.fire_due() == 0  # 退避没到
+    await clock.advance(2)
+    assert await s.fire_due() == 1
+    assert len(await _fired(storage)) == 1
+
+
+async def test_failing_owner_load_logs_once(caplog: pytest.LogCaptureFixture) -> None:
+    """加载一位主人一直失败：每轮重试，但只记一条日志、不带异常消息；恢复后补发。"""
+    caplog.set_level(logging.DEBUG, logger="server.kernel.workflow.scheduler")
+    storage, clock = MemoryStorage(), FakeClock(T0)
+    s1 = _sched(storage, clock)
+    await s1.schedule(A, key="k", at=T0 + timedelta(seconds=1), topic="t", payload={})
+    s1.close()
+    issuer = _SecretPoisonIssuer()
+    issuer.poison.add("own_a")
+    s2 = DurableScheduler(storage, issuer=issuer, now=lambda: clock.now)
+    await clock.advance(2)
+    for _ in range(10):
+        assert await s2.fire_due() == 0
+    assert issuer.calls == 10
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+    assert _HIDDEN not in caplog.text
+    issuer.poison.clear()
+    assert await s2.fire_due() == 1
+
+
+async def test_run_loop_round_failure_logs_once(caplog: pytest.LogCaptureFixture) -> None:
+    """``owners()`` 一直失败：工作者循环每轮重来，但只记一条日志、不带异常消息。"""
+    caplog.set_level(logging.DEBUG, logger="server.kernel.workflow.scheduler")
+
+    class _Broken(MemoryStorage):
+        """列主人时抛带内容的错误。"""
+
+        async def owners(self):  # type: ignore[no-untyped-def,override]
+            """总是失败。"""
+            raise RuntimeError(_HIDDEN)
+            yield  # pragma: no cover
+
+    s = DurableScheduler(_Broken(), issuer=FakeScopeIssuer(), now=lambda: T0,
+                         tick_seconds=0.01)
+    task = asyncio.create_task(s.run())
+    await asyncio.sleep(0.2)
+    s.close()
+    await asyncio.wait_for(task, 2)
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+    assert _HIDDEN not in caplog.text

@@ -9,19 +9,20 @@
   （没有的类型算 0），这样老处理器名新加一种类型时，该类型更早的事件也会补送。
 - ``last_seq``：送过或跳过的最大 seq（只做观测，不参与判定）。
 - ``attempts`` / ``next_attempt_at`` / ``error_code``：连续失败次数、下次可以重试的时间
-  （UTC ISO 字符串）与最近一次失败的异常类名；成功后清零。
+  （定宽 UTC 字符串，见 ``server.kernel.events.clock``）与最近一次失败的异常类名；成功后清零。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from server.kernel.events.clock import format_utc, parse_utc
 from server.kernel.scope import OWNER_LABEL
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from datetime import datetime
 
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Storage
@@ -75,7 +76,7 @@ class Cursor:
             "positions": dict(self.positions),
             "last_seq": self.last_seq,
             "attempts": self.attempts,
-            "next_attempt_at": None if at is None else at.astimezone(UTC).isoformat(),
+            "next_attempt_at": None if at is None else format_utc(at),
             "error_code": self.error_code,
         }
 
@@ -88,7 +89,7 @@ def decode(version: int, body: dict[str, Any]) -> Cursor:
         positions={str(t): int(s) for t, s in dict(body["positions"]).items()},
         last_seq=int(body["last_seq"]),
         attempts=int(body["attempts"]),
-        next_attempt_at=None if raw_at is None else datetime.fromisoformat(raw_at),
+        next_attempt_at=None if raw_at is None else parse_utc(raw_at),
         error_code=body["error_code"],
     )
 

@@ -264,7 +264,8 @@ async def test_three_failures_then_success() -> None:
         assert body["attempts"] == attempt
         assert body["error_code"] == "RuntimeError"
         expected = clock.now + timedelta(seconds=delay)
-        assert datetime.fromisoformat(body["next_attempt_at"]) == expected
+        # 定宽 UTC 写法，与定时器、委托一致
+        assert body["next_attempt_at"] == expected.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         assert d.stats()["blocked"] == 1
         clock.now += timedelta(seconds=3601)
         await d.retry_due()
@@ -492,8 +493,8 @@ async def test_backoff_caps_at_last(backoff: Sequence[float], attempts: int,
         await asyncio.wait_for(d.idle(), WAIT)
     body = await _cursor(storage, "own_a", "h")
     assert body["attempts"] == attempts
-    assert datetime.fromisoformat(body["next_attempt_at"]) == clock.now + timedelta(
-        seconds=expected)
+    assert body["next_attempt_at"] == (clock.now + timedelta(seconds=expected)).strftime(
+        "%Y-%m-%dT%H:%M:%S.%fZ")
     await d.aclose()
 
 

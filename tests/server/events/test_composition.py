@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from typing import TYPE_CHECKING, cast
+import contextlib
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -24,13 +25,17 @@ from server.kernel.events.ports import (
 from server.kernel.events.presence import StreamPresence
 from server.kernel.events.registry import UnknownEventType, registered
 from server.kernel.events.subscriber import StreamSubscriber
+from server.kernel.storage.ports import Storage
 from server.kernel.workflow.ports import Scheduler
 from server.kernel.workflow.scheduler import DurableScheduler
 from tests.fakes.scope import scope_for
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
     from server.composition import Composer
     from server.kernel.events.dispatcher import DurableDispatcher
+    from server.kernel.events.envelope import EventEnvelope
 
 MODULES = ["tests.server.events.l3_fakes", "server.composition.events"]
 KEY = base64.b64encode(b"k" * 32).decode()
@@ -144,3 +149,73 @@ async def test_dispatcher_resource_cleans_up_when_bind_fails() -> None:
         async with composer.run():
             pytest.fail("不该打开成功")
     assert "bind 失败" in repr(info.value)
+
+
+class _Probe:
+    """探针处理器：记下送到的 brief；brief 为「挂住」时一直等，被取消时记下。"""
+
+    def __init__(self) -> None:
+        """初始什么都没收到。"""
+        self.briefs: list[str] = []
+        self.blocking = asyncio.Event()
+        self.cancelled = asyncio.Event()
+
+    async def __call__(self, envelope: EventEnvelope) -> None:
+        """记下 brief；「挂住」那条一直等到被取消。"""
+        brief = envelope.payload["brief"]
+        if brief == "挂住":
+            self.blocking.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                self.cancelled.set()
+        self.briefs.append(brief)
+
+
+async def _until(predicate: Any, timeout: float = 2.0) -> None:
+    """轮询等条件成立，最多 ``timeout`` 秒。"""
+    async with asyncio.timeout(timeout):
+        while not predicate():
+            await asyncio.sleep(0.01)
+
+
+async def test_dispatching_lives_only_while_worker_runs() -> None:
+    """分发只在工作者跑着时发生：工作者启动前提交的事件由启动时的对账补上；停机时工作者先收掉
+    在送的处理，后打开的资源关闭时已经没有处理器在跑，游标里也没有记失败。"""
+    composer = compose_all(_config(), modules=MODULES)
+    probe = _Probe()
+    composer.port(EventHandlerRegistry).on("steward.CommissionOpened", probe, name="test.probe")
+    scope = scope_for("own_a")
+    before_workers: list[str] = []
+
+    async def ready(c: Composer) -> None:
+        """资源都开了、工作者还没起：提交一条，稍等，记下此时探针收到的。"""
+        await c.port(CommissionApi).open(scope, "早", source_message_id="m0")
+        await asyncio.sleep(0.1)
+        before_workers.extend(probe.briefs)
+
+    at_close: dict[str, bool] = {}
+
+    @contextlib.asynccontextmanager
+    async def last_resource(_: object) -> AsyncIterator[None]:
+        """最后打开、最先关闭的资源：关闭时看处理器是不是已经被收掉。"""
+        try:
+            yield None
+        finally:
+            at_close["handler_stopped"] = probe.cancelled.is_set()
+
+    composer.on_ready(ready)
+    composer.add_resource("test.last", last_resource)
+    async with composer.run():
+        storage = cast("Storage", composer.port(Storage))
+        dispatcher = cast("DurableDispatcher",
+                          composer.port(EventHandlerRegistry)._target)  # noqa: SLF001
+        await _until(lambda: probe.briefs == ["早"])
+        await composer.port(CommissionApi).open(scope, "挂住", source_message_id="m1")
+        await asyncio.wait_for(probe.blocking.wait(), 2)
+    assert before_workers == []
+    assert at_close == {"handler_stopped": True}
+    assert not dispatcher._tasks  # noqa: SLF001
+    doc = await storage.documents.get(scope, "events.cursor", "test.probe")
+    assert doc is not None
+    assert (doc.body["attempts"], doc.body["error_code"]) == (0, None)

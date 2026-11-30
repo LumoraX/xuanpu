@@ -23,8 +23,12 @@
 提交提示与对账都不越过 ``next_attempt_at``：重试只由 ``retry_due``（工作者每 ``tick_seconds`` 一次）
 按注入的时钟驱动；``next_attempt_at`` 落在游标里，重启后同样生效。
 
-主人不是 active（``OwnerInactive``）：这一轮跳过，等对账再来。``run()`` 只在组合根启动工作者时跑
-（此时平台已持有单实例权）。
+主人不是 active（``OwnerInactive``）：这一轮跳过，等对账再来。
+
+生命周期：分发只在工作者 ``run()`` 跑着时发生。``run()`` 先挂提交提示、对账一遍（工作者启动前
+已提交的事件由这次对账补上），退出时（含被取消）先 ``aclose``：取消并等完在送的任务，之后不再
+接提示。组合根停机时先取消工作者、再倒序关资源，所以资源关闭时已经没有处理器在跑。``run()``
+只在组合根启动工作者时跑（此时平台已持有单实例权）。
 """
 
 from __future__ import annotations
@@ -33,12 +37,14 @@ import asyncio
 import contextlib
 import contextvars
 import logging
-import traceback
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+import anyio
+
 from server.kernel.events import _cursor
 from server.kernel.events._cursor import CURSOR_COLLECTION
+from server.kernel.events.logsafe import log_error
 from server.kernel.events.registry import registered
 from server.kernel.scope import OwnerInactive
 
@@ -69,14 +75,8 @@ DISPATCH_ACTOR = "kernel.event_dispatcher"
 
 
 def _log_error(level: int, message: str, *args: object, exc: BaseException) -> None:
-    """记一条出错日志：只带异常类名，不带异常消息。
-
-    异常消息可能含事件内容（如 payload 校验失败时 pydantic 会带上 ``input_value``），所以不用
-    ``exc_info`` / ``str(exc)``；调用帧（只有文件、行号与源码行，没有消息）记在 DEBUG。
-    """
-    logger.log(level, message + "（%s）", *args, type(exc).__name__)
-    logger.debug("上一条的调用帧（不含异常消息）：\n%s",
-                 "".join(traceback.format_tb(exc.__traceback__)))
+    """记一条出错日志：只带异常类名，不带异常消息（见 ``server.kernel.events.logsafe``）。"""
+    log_error(logger, level, message, *args, exc=exc)
 
 
 class _Failed(Exception):  # noqa: N818 —— 内部信号，不是错误
@@ -178,21 +178,29 @@ class DurableDispatcher:
 
     async def run(self) -> None:
         """工作者循环：attach → reconcile → 每 tick 调 ``retry_due``、
-        每 ``reconcile_seconds`` 对账，直到 ``aclose``。单轮出错只记日志，下一轮再来。"""
-        self.attach()
-        loop = asyncio.get_running_loop()
-        last_reconcile = loop.time()
-        await self._guarded("对账", self.reconcile)
-        while not self._closed.is_set():
-            # 等到停机或一个 tick 到了；到点超时不是错误
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._closed.wait(), self._tick)
-            if self._closed.is_set():
-                return
-            await self._guarded("到期重试", self.retry_due)
-            if loop.time() - last_reconcile >= self._reconcile_seconds:
-                last_reconcile = loop.time()
-                await self._guarded("对账", self.reconcile)
+        每 ``reconcile_seconds`` 对账，直到 ``aclose`` 或被取消。单轮出错只记日志，下一轮再来。
+
+        退出时（含被取消）先停分发：取消并等完在送的任务（屏蔽外层取消，等得完），
+        所以工作者结束之后不会再有处理器在跑。
+        """
+        try:
+            self.attach()
+            loop = asyncio.get_running_loop()
+            last_reconcile = loop.time()
+            await self._guarded("对账", self.reconcile)
+            while not self._closed.is_set():
+                # 等到停机或一个 tick 到了；到点超时不是错误
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._closed.wait(), self._tick)
+                if self._closed.is_set():
+                    return
+                await self._guarded("到期重试", self.retry_due)
+                if loop.time() - last_reconcile >= self._reconcile_seconds:
+                    last_reconcile = loop.time()
+                    await self._guarded("对账", self.reconcile)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self.aclose()
 
     async def _guarded(self, what: str, step: Callable[[], Awaitable[None]]) -> None:
         """跑工作者的一步；普通异常记日志，不拖垮循环。"""
@@ -202,7 +210,7 @@ class DurableDispatcher:
             _log_error(logging.ERROR, "事件分发器%s失败，下一轮重试", what, exc=exc)
 
     async def aclose(self) -> None:
-        """停机：取消还在跑的分发任务并等它们结束；之后这个实例什么都不做。"""
+        """停机：取消还在跑的分发任务并等它们结束；之后这个实例什么都不做。可重复调。"""
         self._closed.set()
         tasks = list(self._tasks.values())
         for task in tasks:

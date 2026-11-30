@@ -5,6 +5,10 @@
 ``Scheduler``）→ ``steward.commission``（委托服务，交出 ``CommissionApi``，要用已打开的定时）。
 分发器与定时器各有一个常驻工作者。在线状态是纯内存的，同步交出。
 
+分发的寿命就是分发器工作者的寿命：资源只造分发器、把中继记下的登记转交给它，不挂提交提示；
+工作者 ``run()`` 才挂提示并先对账一遍（资源打开到工作者启动之间提交的事件由这次对账补上），
+停机时组合根先取消工作者，``run()`` 退出前收掉在送的处理，之后才倒序关资源。
+
 通知投影要的三种 ``notify.*`` 事件都已登记才订阅；否则不订阅、记一条 WARNING，概览的通知块
 报 ``unavailable``。
 """
@@ -14,7 +18,6 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 
 from server.contexts.agenda.api import AgendaApi
@@ -32,6 +35,7 @@ from server.contexts.steward.commission.application.commands import commission_c
 from server.contexts.steward.commission.application.overdue import OVERDUE_HANDLER, OverdueHandler
 from server.contexts.steward.commission.application.service import CommissionService
 from server.kernel.commands import QuerySpec
+from server.kernel.events.clock import utc_now
 from server.kernel.events.dispatcher import DurableDispatcher
 from server.kernel.events.ports import (
     EventHandlerRegistry,
@@ -68,11 +72,6 @@ logger = logging.getLogger(__name__)
 OVERVIEW_QUERY = "experience.overview"
 STAGE_QUERY = "experience.stage"
 TIMER_FIRED = "workflow.TimerFired"
-
-
-def utc_now() -> datetime:
-    """生产时钟：带时区的当前 UTC 时间（全线共用这一个）。"""
-    return datetime.now(UTC)
 
 
 @dataclass
@@ -215,14 +214,13 @@ def _add_resources(composer: Composer, section: EventsSection, holder: _Holder,
 
     @asynccontextmanager
     async def dispatcher(_: ServerConfig) -> AsyncIterator[DurableDispatcher]:
-        """分发器：挂上提交提示，退出时收掉在跑的处理。"""
+        """分发器：只造实例并转交登记（提交提示由工作者 ``run()`` 挂）；退出时再收一次（幂等）。"""
         d = DurableDispatcher(
             storage.get(), reader.get(), issuer=issuer.get(), now=utc_now,
             page_size=section.dispatcher_page_size, max_parallel=section.dispatcher_max_parallel,
             reconcile_seconds=section.dispatcher_reconcile_seconds,
             tick_seconds=section.scheduler_tick_seconds)
         try:
-            d.attach()
             relay.bind(d)
             holder.dispatcher = d
             yield d

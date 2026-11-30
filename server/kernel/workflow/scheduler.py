@@ -14,6 +14,11 @@
 签发 ``OwnerInactive`` 的主人本轮跳过、条目放回堆，恢复后下一轮补发；启动时没能加载的主人
 会在之后每一轮重试加载。
 
+失败：单条定时触发出错（普通异常）按与分发器相同的退避（``BACKOFF``：1、5、30、120、600 秒，
+之后每小时）放回堆，退避没到不重试，免得一个坏定时每轮空转；同 key 再 ``schedule`` 清掉退避。
+日志只带异常类名（经 ``log_error``，调用帧只在 DEBUG），同一条定时、同一位主人的加载、工作者的
+一轮各自只在第一次失败或异常类变了时记一条，恢复时记一条 INFO，故障期间不刷屏。
+
 时钟由构造函数注入（``now``，带时区）；``run()`` 是工作者循环，``close()`` 后返回。
 """
 
@@ -24,9 +29,13 @@ import heapq
 import json
 import logging
 import math
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
+from server.kernel.events.clock import format_utc, parse_utc
+from server.kernel.events.dispatcher import BACKOFF
+from server.kernel.events.logsafe import log_error
 from server.kernel.scope import OWNER_LABEL, OwnerId, OwnerInactive
 from server.kernel.storage.ports import NotFound, VersionConflict
 from server.kernel.workflow import events as _events  # noqa: F401  导入即登记 TimerFired
@@ -34,6 +43,7 @@ from server.kernel.workflow.ports import Timer
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+    from datetime import datetime
 
     from server.kernel.scope import Scope, ScopeIssuer
     from server.kernel.storage.ports import Document, Storage
@@ -51,33 +61,27 @@ SCHEDULER_ACTOR = "workflow.scheduler"
 
 _PAGE = 100
 _RETRIES = 10
-_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
 _HeapItem = tuple[str, str, str]
 """堆条目：(at 字符串, owner_id, key)。"""
 
-
-def _utc(at: datetime) -> datetime:
-    """要求带时区，并换成 UTC。"""
-    if at.tzinfo is None:
-        raise ValueError("定时的时间必须带时区")
-    return at.astimezone(UTC)
+type _TimerKey = tuple[str, str]
+"""（主人, key）。"""
 
 
-def _format(at: datetime) -> str:
-    """UTC 时间存成定宽字符串。"""
-    return _utc(at).strftime(_TIME_FORMAT)
+@dataclass
+class _Failure:
+    """一条触发失败的定时：连续失败次数、下次可以重试的时间与最近的异常类名。"""
 
-
-def _parse(text: str) -> datetime:
-    """定宽字符串还原成带时区的时间。"""
-    return datetime.strptime(text, _TIME_FORMAT).replace(tzinfo=UTC)
+    attempts: int
+    retry_at: datetime
+    error: str
 
 
 def _timer_of(doc: Document) -> Timer:
     """文档还原成 ``Timer``。"""
     body = doc.body
-    return Timer(key=body["key"], at=_parse(body["at"]), topic=body["topic"],
+    return Timer(key=body["key"], at=parse_utc(body["at"]), topic=body["topic"],
                  payload=dict(body["payload"]))
 
 
@@ -96,6 +100,12 @@ class DurableScheduler:
         self._unloaded: set[OwnerId] = set()
         """启动加载时因不是 active 而没读到定时的主人，之后每轮重试。"""
         self._last_skipped: frozenset[str] = frozenset()
+        self._failures: dict[_TimerKey, _Failure] = {}
+        """触发失败、停在退避里的定时。"""
+        self._load_errors: dict[OwnerId, str] = {}
+        """加载失败的主人与异常类名（只为日志去重）。"""
+        self._round_error: str | None = None
+        """工作者上一轮失败的异常类名（只为日志去重）。"""
         self._closed = asyncio.Event()
         self._wake = asyncio.Event()
 
@@ -108,7 +118,7 @@ class DurableScheduler:
     async def schedule(self, scope: Scope, *, key: str, at: datetime, topic: str,
                        payload: Mapping[str, Any]) -> None:
         """登记或改期：同 (主人, key) 整体替换，``generation`` 加一；与别的写者争用时重试。"""
-        at_text = _format(at)
+        at_text = format_utc(at)
         body_payload = dict(payload)
         if len(json.dumps(body_payload, ensure_ascii=False).encode()) > PAYLOAD_LIMIT_BYTES:
             raise ValueError(f"定时载荷超过 {PAYLOAD_LIMIT_BYTES} 字节（4KB）上限，请只放引用")
@@ -124,6 +134,7 @@ class DurableScheduler:
             except (VersionConflict, NotFound):
                 continue
             heapq.heappush(self._heap, (at_text, scope.owner_id, key))
+            self._failures.pop((scope.owner_id, key), None)  # 改了就重新算退避
             self._wake.set()
             return
         raise VersionConflict(f"定时 {key!r} 改期争用过多，重试 {_RETRIES} 次仍失败")
@@ -177,12 +188,19 @@ class DurableScheduler:
             heapq.heappush(self._heap, (doc.body["at"], owner, doc.id))
 
     async def _load_owner_isolated(self, owner: OwnerId, skipped: list[str]) -> None:
-        """加载一位主人；普通异常记日志并列入待重试，不拦其他主人。"""
+        """加载一位主人；普通异常列入待重试、不拦其他主人，同样的失败只记一条日志。"""
         try:
             await self._load_owner(owner, skipped)
-        except Exception:
-            logger.exception("加载主人 %s 的定时失败，下一轮重试", owner)
+        except Exception as exc:
             self._unloaded.add(owner)
+            error = type(exc).__name__
+            if self._load_errors.get(owner) != error:
+                log_error(logger, logging.WARNING,
+                          "加载主人 %s 的定时失败，之后每轮重试，同样的失败不再记", owner, exc=exc)
+            self._load_errors[owner] = error
+            return
+        if self._load_errors.pop(owner, None) is not None:
+            logger.info("主人 %s 的定时加载恢复", owner)
 
     async def _ensure_loaded(self, skipped: list[str]) -> None:
         """第一次遍历全部主人建堆；之后只重试当时没加载成的主人。
@@ -202,12 +220,13 @@ class DurableScheduler:
         """触发全部到点的定时，返回条数；停机后返回 0。
 
         出堆逐条处理：文档没了跳过；``at`` 晚于现在（改期后留在堆里的旧条目）跳过；
-        主人不是 active 的条目本轮放回堆；单条出错（普通异常）记日志后同样放回，不拦后面的定时，每轮只记一条日志列出这轮跳过的主人。
+        主人不是 active 的条目本轮放回堆；单条出错（普通异常）记下退避后同样放回，不拦后面的
+        定时；退避没到的条目不碰，直接放回。跳过的主人集合变了才记一条日志。
         """
         if self._closed.is_set():
             return 0
         now = self._now()
-        now_text = _format(now)
+        now_text = format_utc(now)
         skipped: list[str] = []
         await self._ensure_loaded(skipped)
         scopes: dict[OwnerId, Scope | None] = {}
@@ -216,17 +235,21 @@ class DurableScheduler:
         try:
             while self._heap and self._heap[0][0] <= now_text:
                 item = heapq.heappop(self._heap)
+                failure = self._failures.get((item[1], item[2]))
+                if failure is not None and failure.retry_at > now:
+                    held.append(item)  # 退避没到：不重试，放回堆
+                    continue
                 try:
                     scope = await self._scope_for(OwnerId(item[1]), scopes, skipped)
                     if scope is None:
                         held.append(item)
                         continue
                     fired += await self._fire_item(scope, item[2], now)
-                except Exception:
-                    # 单条隔离：记日志（只含主人与 key，不含载荷），留在待办里下一轮重试，
-                    # 不拦住后面的定时
-                    logger.exception("定时触发失败，留待下一轮重试：主人 %s，key %s",
-                                     item[1], item[2])
+                    self._recovered((item[1], item[2]))
+                except Exception as exc:
+                    # 单条隔离：记下退避（日志只含主人、key 与异常类名，不含载荷与消息），
+                    # 留在待办里，不拦住后面的定时
+                    self._failed((item[1], item[2]), exc, now)
                     held.append(item)
                 except BaseException:
                     # 取消等：正在处理的条目放回堆再往外抛，不能丢
@@ -237,6 +260,25 @@ class DurableScheduler:
                 heapq.heappush(self._heap, item)
         self._log_skipped(skipped)
         return fired
+
+    def _failed(self, key: _TimerKey, exc: Exception, now: datetime) -> None:
+        """一条定时触发失败：按 ``BACKOFF`` 定下次重试；第一次失败或异常类变了才记日志。"""
+        error = type(exc).__name__
+        previous = self._failures.get(key)
+        attempts = 1 if previous is None else previous.attempts + 1
+        delay = BACKOFF[min(attempts, len(BACKOFF)) - 1]
+        self._failures[key] = _Failure(attempts, now + timedelta(seconds=delay), error)
+        if previous is None or previous.error != error:
+            log_error(logger, logging.WARNING,
+                      "定时触发失败（主人 %s，key %s），按退避重试（先等 %s 秒），同样的失败不再记",
+                      key[0], key[1], delay, exc=exc)
+
+    def _recovered(self, key: _TimerKey) -> None:
+        """一条定时处理成功：清掉退避；此前失败过就记一条 INFO。"""
+        failure = self._failures.pop(key, None)
+        if failure is not None:
+            logger.info("定时恢复（主人 %s，key %s，此前连续失败 %s 次）",
+                        key[0], key[1], failure.attempts)
 
     def _log_skipped(self, skipped: list[str]) -> None:
         """跳过的主人集合有变化时才记一条日志，免得每轮刷屏。"""
@@ -260,7 +302,7 @@ class DurableScheduler:
         """读文档判到点，在主人事务里删文档并投事件；冲突则重读再判。"""
         for _ in range(_RETRIES):
             doc = await self._storage.documents.get(scope, COLLECTION, key)
-            if doc is None or doc.body["at"] > _format(now):
+            if doc is None or doc.body["at"] > format_utc(now):
                 return 0
             timer = _timer_of(doc)
             late = float(math.floor(max(0.0, (now - timer.at).total_seconds())))
@@ -281,20 +323,32 @@ class DurableScheduler:
     async def run(self) -> None:
         """工作者循环：每轮 ``fire_due``，睡到下一个到点或一个 tick；``close()`` 后返回。
 
-        ``fire_due`` 抛错只记 ``logger.exception``，下一轮再来（单轮失败不拖垮循环）。
+        ``fire_due`` 抛错只记异常类名，下一轮再来（单轮失败不拖垮循环）；同样的失败只记一条。
         """
         while not self._closed.is_set():
-            try:
-                await self.fire_due()
-            except Exception:  # noqa: BLE001  单轮失败隔离：记日志，下一轮重来
-                logger.exception("定时触发一轮失败，下一轮重试")
+            await self._round()
             await self._sleep()
+
+    async def _round(self) -> None:
+        """工作者的一轮：普通异常隔离，第一次失败或异常类变了才记日志，恢复时记 INFO。"""
+        try:
+            await self.fire_due()
+        except Exception as exc:  # 单轮失败隔离：记日志，下一轮重来
+            error = type(exc).__name__
+            if error != self._round_error:
+                log_error(logger, logging.ERROR, "定时触发一轮失败，每轮重试，同样的失败不再记",
+                          exc=exc)
+            self._round_error = error
+            return
+        if self._round_error is not None:
+            logger.info("定时触发恢复")
+            self._round_error = None
 
     async def _sleep(self) -> None:
         """睡 ``min(tick, 到下一个到点)``；停机或有新定时登记时提前醒。"""
         delay = self._tick
         if self._heap:
-            until = (_parse(self._heap[0][0]) - self._now()).total_seconds()
+            until = (parse_utc(self._heap[0][0]) - self._now()).total_seconds()
             if until > 0:  # 已到点还留在堆里的是被跳过的主人，不要空转
                 delay = min(delay, until)
         self._wake.clear()
