@@ -54,12 +54,12 @@ async def test_export_has_no_secrets_and_erase_clears_rows(
     assert exp.name == "owner"
     sink = _Sink()
     await exp.export(scope, sink)
-    assert set(sink.jsonl) == {"profile", "login_methods"}
-    assert len(sink.jsonl["profile"]) == 1
+    assert set(sink.jsonl) == {"owner/profile", "owner/login_methods"}
+    assert len(sink.jsonl["owner/profile"]) == 1
     blob = json.dumps(sink.jsonl, default=str)
     assert "$argon2id$" not in blob and "h_tok" not in blob
-    assert sink.jsonl["profile"][0]["display_name"] == "小明"
-    assert sink.jsonl["login_methods"][0]["kind"] == "password"
+    assert sink.jsonl["owner/profile"][0]["display_name"] == "小明"
+    assert sink.jsonl["owner/login_methods"][0]["kind"] == "password"
     await exp.erase(scope)
     assert await directory.logins(oid) == []
     assert await directory.sessions(oid, clock.now) == []

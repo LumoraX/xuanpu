@@ -36,13 +36,13 @@ class OwnerExportable:
         return d.get() if isinstance(d, Lazy) else d
 
     async def export(self, scope: Scope, sink: ExportSink) -> None:
-        """写 ``profile``（资料加偏好一行）与 ``login_methods``（每种登录方式一行）。"""
+        """写 ``owner/profile``（资料加偏好一行）与 ``owner/login_methods``（每种登录方式一行）。"""
         p, prefs, _ = await self._profiles.read(scope)
-        sink.write_jsonl("profile", [{
+        sink.write_jsonl(f"{self.name}/profile", [{
             "display_name": p.display_name, "email": p.email, "locale": p.locale,
             "timezone": p.timezone, "skin": prefs.skin, "tianyan": prefs.tianyan}])
         logins = await self._dir().logins(scope.owner_id)
-        sink.write_jsonl("login_methods", [{
+        sink.write_jsonl(f"{self.name}/login_methods", [{
             "kind": x.kind, "email": x.email,
             "verified_at": None if x.verified_at is None else x.verified_at.isoformat(),
             "created_at": x.created_at.isoformat()} for x in logins])
