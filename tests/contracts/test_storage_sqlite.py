@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import sqlite3
 from typing import TYPE_CHECKING
 
@@ -12,7 +11,7 @@ import pytest
 from server.kernel.scope import OWNER_LABEL
 from server.kernel.storage.ports import BlobRef, NotFound
 from server.kernel.storage.sqlite import SqliteStorage
-from server.kernel.storage.sqlite.blobs import blob_path
+from server.kernel.storage.sqlite.blobs import check_key
 from tests.contracts.storage_suite import A, B, StorageContract, commit_one_event, put
 
 if TYPE_CHECKING:
@@ -91,17 +90,73 @@ async def test_short_query_like_escapes_wildcards(tmp_path: Path) -> None:
 def test_blob_path_rejects_bad_keys(tmp_path: Path, key: str) -> None:
     """含 ``..``、绝对路径、空段、反斜杠、NUL 的 key 一律拒绝。"""
     with pytest.raises(ValueError):
-        blob_path(tmp_path, "own_a", key)
+        check_key("own_a", key)
 
 
-async def test_blob_files_are_flat_hashed_names(tmp_path: Path) -> None:
-    """对象文件平铺在主人目录下，文件名是 key 的 sha256，不随 key 建子目录。"""
+async def test_blob_files_are_flat_and_metadata_is_the_truth(tmp_path: Path) -> None:
+    """对象文件平铺在主人目录下；没有元数据行时，目录里有同名文件也读不到；覆盖后旧文件被清掉。"""
     storage = await SqliteStorage.open(tmp_path / "x.db", blob_dir=tmp_path / "blobs")
     try:
-        await storage.blobs.put(A, "a/b/c.txt", b"x", content_type="text/plain",
+        ref = await storage.blobs.put(A, "a/b/c.txt", b"x", content_type="text/plain",
+                                      label=OWNER_LABEL)
+        owner_dir = tmp_path / "blobs" / "own_a"
+        [first] = list(owner_dir.iterdir())
+        assert first.is_file()
+        await storage.blobs.put(A, "a/b/c.txt", b"y", content_type="text/plain",
                                 label=OWNER_LABEL)
-        [path] = [p for p in (tmp_path / "blobs" / "own_a").iterdir()]
-        assert path.name == hashlib.sha256(b"a/b/c.txt").hexdigest()
+        [second] = list(owner_dir.iterdir())
+        assert second != first
+        await storage.blobs.delete(A, ref)
+        assert list(owner_dir.iterdir()) == []
+        orphan = owner_dir / "orphan"
+        orphan.write_bytes(b"leftover")
+        with pytest.raises(NotFound):
+            await storage.blobs.get(A, BlobRef("orphan", 8, "text/plain"))
+    finally:
+        await storage.close()
+
+
+async def test_rolled_back_blob_ops_leave_no_stray_files(tmp_path: Path) -> None:
+    """回滚的事务里存、覆盖、删对象：磁盘上只剩原来的那个文件。"""
+    storage = await SqliteStorage.open(tmp_path / "x.db", blob_dir=tmp_path / "blobs")
+    try:
+        await storage.blobs.put(A, "k", b"orig", content_type="text/plain", label=OWNER_LABEL)
+        owner_dir = tmp_path / "blobs" / "own_a"
+        before = sorted(p.name for p in owner_dir.iterdir())
+        with pytest.raises(RuntimeError):
+            async with storage.unit_of_work(A):
+                await storage.blobs.put(A, "k", b"new", content_type="text/plain",
+                                        label=OWNER_LABEL)
+                await storage.blobs.put(A, "n", b"new", content_type="text/plain",
+                                        label=OWNER_LABEL)
+                await storage.blobs.delete(A, BlobRef("k", 3, "text/plain"))
+                raise RuntimeError("boom")
+        assert sorted(p.name for p in owner_dir.iterdir()) == before
+        assert await storage.blobs.get(A, BlobRef("k", 4, "text/plain")) == b"orig"
+    finally:
+        await storage.close()
+
+
+async def test_unrelated_task_waits_for_the_lock_then_applies(tmp_path: Path) -> None:
+    """事务外另起的任务写索引不并入事务：它排队等锁，事务回滚后它的写照常生效。"""
+    storage = await SqliteStorage.open(tmp_path / "x.db", blob_dir=tmp_path / "blobs")
+    try:
+        started = asyncio.Event()
+
+        async def outsider() -> None:
+            """事务开着时写索引。"""
+            await started.wait()
+            await storage.index.upsert(A, "memory", "o1", "局外人写的", fields={})
+
+        task = asyncio.create_task(outsider())
+        with pytest.raises(RuntimeError):
+            async with storage.unit_of_work(A):
+                started.set()
+                await asyncio.sleep(0.2)
+                assert not task.done()  # 在等写锁，没有并入事务
+                raise RuntimeError("boom")
+        await asyncio.wait_for(task, 5)
+        assert [h.id for h in await storage.index.search(A, "memory", "局外人")] == ["o1"]
     finally:
         await storage.close()
 
@@ -133,34 +188,43 @@ async def test_cancelled_begin_leaves_no_orphan_transaction(tmp_path: Path) -> N
         await storage.close()
 
 
-async def test_cancel_during_commit_is_consistent(tmp_path: Path) -> None:
-    """提交期间被取消：提交要么完成（回调触发、数据在），要么回滚；之后库仍可写。"""
+async def test_cancel_during_commit_still_commits(tmp_path: Path) -> None:
+    """COMMIT 进行中被取消：提交照样完成（文档、事件在，回调触发），取消随后才抛出。"""
     storage = await SqliteStorage.open(tmp_path / "x.db", blob_dir=tmp_path / "blobs")
     calls: list[int] = []
     storage.on_commit(lambda owner, seq: calls.append(seq))
-    try:
-        seen = 0
-        for delay in (0, 0.0005, 0.002):
-            async def tx() -> None:
-                """写文档与事件的事务。"""
-                async with storage.unit_of_work(A) as uow:
-                    await uow.documents.put(A, "c", f"x{delay}", {}, label=OWNER_LABEL,
-                                            expected_version=None)
-                    uow.events.append("test.Happened", {}, label=OWNER_LABEL)
+    writer = storage._db.writer  # noqa: SLF001 —— 测试要拦下提交这一步
+    real_execute = writer.execute
+    in_commit = asyncio.Event()
 
-            task = asyncio.create_task(tx())
-            await asyncio.sleep(delay)
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            doc = await storage.documents.get(A, "c", f"x{delay}")
-            events = await storage.read_events(A)
-            assert (doc is not None) == (len(events) > seen)  # 文档与事件同进同退
-            seen = len(events)
-            await asyncio.wait_for(put(storage, A, "c", f"after{delay}", {}), 5)
-        events = await storage.read_events(A)
-        assert [e.seq for e in events] == list(range(1, len(events) + 1))
-        assert len(calls) == len(events)
+    async def slow_execute(sql: str, *args: object) -> object:
+        """遇到 COMMIT 先停一会儿，让取消落在提交中间。"""
+        if sql == "COMMIT":
+            in_commit.set()
+            await asyncio.sleep(0.2)
+        return await real_execute(sql, *args)  # type: ignore[arg-type]
+
+    writer.execute = slow_execute  # type: ignore[method-assign,assignment]
+
+    async def tx() -> None:
+        """写文档与事件的事务。"""
+        async with storage.unit_of_work(A) as uow:
+            await uow.documents.put(A, "c", "x", {}, label=OWNER_LABEL, expected_version=None)
+            uow.events.append("test.Happened", {}, label=OWNER_LABEL)
+
+    try:
+        task = asyncio.create_task(tx())
+        await asyncio.wait_for(in_commit.wait(), 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert await storage.documents.get(A, "c", "x") is not None
+        assert [e.seq for e in await storage.read_events(A)] == [1]
+        assert calls == [1]
+        writer.execute = real_execute  # type: ignore[method-assign]
+        await asyncio.wait_for(put(storage, A, "c", "after", {}), 5)  # 锁已释放、库仍可写
     finally:
+        writer.execute = real_execute  # type: ignore[method-assign]
         await storage.close()
 
 

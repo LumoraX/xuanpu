@@ -1,10 +1,12 @@
 """SQLite 连接：一条写连接（串行）加一条只读连接（WAL 下读已提交的快照）。
 
 ``aiosqlite`` 的一条连接只在一个线程里工作，并发的事务必须排队：写连接配一把
-``asyncio.Lock``，事务从进入到退出一直持有它，并记下持有它的任务（``owner_task``）。
-同一个任务在事务里再写索引、对象元数据时直接用这条已开的事务（跟着它提交或回滚）；同一个任务
-再开第二个事务则立刻抛 ``RuntimeError``，不支持嵌套，也绝不挂起。事务外的读走只读连接，
-读不到写事务没提交的改动。
+``asyncio.Lock``，事务从进入到退出一直持有它。事务用 ``ContextVar`` 登记（``db.active``）：
+事务里派生的子任务继承上下文，所以它们写索引、对象元数据时直接用这条已开的事务（跟着提交或
+回滚）；无关的任务上下文里没有它，照常排队等锁。同一上下文再开第二个事务立刻抛
+``RuntimeError``，不支持嵌套，也绝不挂起。事务外的读走只读连接，读不到写事务没提交的改动。
+
+事务带「提交后」「回滚后」两组善后动作（``ActiveTx``），对象文件的清理挂在上面。
 
 取消的处理：``BEGIN IMMEDIATE`` 用「不等待加锁、短间隔重试」的方式取得（写连接的
 ``busy_timeout`` 为 0），所以任何时刻被取消都不会留下半开的事务；``COMMIT`` 一旦发出就被
@@ -14,8 +16,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import sqlite3
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
 import aiosqlite
@@ -23,12 +27,34 @@ import aiosqlite
 from server.kernel.storage.migrations.runner import apply_sqlite
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Awaitable, Callable
     from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 _BEGIN_DEADLINE = 10.0
 """取写事务最多等多少秒（外部进程占着写锁时）。"""
 _BEGIN_RETRY = 0.01
+
+
+class ActiveTx:
+    """一个进行中的写事务：写连接，加提交后与回滚后的善后动作。"""
+
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        """记下写连接。"""
+        self.conn = conn
+        self.is_open = False
+        self.on_commit: list[Callable[[], Awaitable[None]]] = []
+        self.on_rollback: list[Callable[[], Awaitable[None]]] = []
+
+    async def finish(self, committed: bool) -> None:
+        """跑善后动作；单个动作出错只记日志（善后是清理文件，不应让已定的提交失败）。"""
+        actions = self.on_commit if committed else self.on_rollback
+        for action in actions:
+            try:
+                await action()
+            except Exception:
+                logger.exception("事务善后动作出错（committed=%s）", committed)
 
 
 class SqliteDb:
@@ -39,8 +65,8 @@ class SqliteDb:
         self.writer = writer
         self.reader = reader
         self.lock = asyncio.Lock()
-        self.owner_task: asyncio.Task[object] | None = None
-        """当前持有写事务的任务；没有事务时为 None。"""
+        self.active: ContextVar[ActiveTx | None] = ContextVar("xp_sqlite_tx", default=None)
+        """当前上下文（含它派生的子任务）里的写事务。"""
 
     @classmethod
     async def open(cls, path: Path) -> SqliteDb:
@@ -65,29 +91,40 @@ class SqliteDb:
         await self.reader.close()
         await self.writer.close()
 
-    def in_own_transaction(self) -> bool:
-        """当前任务是否正持有写事务（此时可直接在写连接上做事，不能再取锁）。"""
-        return self.owner_task is not None and self.owner_task is asyncio.current_task()
+    def current_tx(self) -> ActiveTx | None:
+        """当前上下文里仍开着的写事务；没有或已结束返回 None。"""
+        tx = self.active.get()
+        return tx if tx is not None and tx.is_open else None
 
     @asynccontextmanager
-    async def write(self) -> AsyncIterator[aiosqlite.Connection]:
+    async def write(self) -> AsyncIterator[ActiveTx]:
         """做一次写。
 
-        当前任务已有写事务时直接用它（不另开、不提交，跟着事务走）；否则取锁、开事务，
-        正常退出提交，异常回滚。
+        当前上下文已有写事务时直接用它（不另开、不提交，跟着事务走）；否则取锁、开事务，
+        正常退出提交，异常回滚，并跑善后动作。
         """
-        if self.in_own_transaction():
-            yield self.writer
+        existing = self.current_tx()
+        if existing is not None:
+            yield existing
             return
         async with self.lock:
             await self.begin()
+            tx = ActiveTx(self.writer)
+            tx.is_open = True
+            committed = cancelled = False
             try:
-                yield self.writer
+                yield tx
+                tx.is_open = False
+                cancelled = await self.commit()
+                committed = True
             except BaseException:
+                tx.is_open = False
                 await self.rollback()
                 raise
-            if await self.commit():
-                raise asyncio.CancelledError
+            finally:
+                await tx.finish(committed)
+        if cancelled:
+            raise asyncio.CancelledError
 
     async def begin(self) -> None:
         """在写连接上开一个立即写事务（调用方须已持有锁）；任何时刻被取消都不留半开的事务。"""

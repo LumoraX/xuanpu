@@ -6,10 +6,10 @@
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import json
 import logging
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
@@ -320,12 +320,18 @@ class MemoryUnitOfWork:
         self.scope = scope
         self.state = storage.state
         self._phase: Literal["new", "open", "closed"] = "new"
-        self._task: asyncio.Task[Any] | None = None
+        self.blob_ops: dict[tuple[OwnerId, str], _Blob | None] = {}
+        self.index_ops: list[Callable[[], None]] = []
         # 对外按端口类型暴露（Protocol 的可写属性是不变的）；提交时用私有的具体对象
         self._documents = _UnitOfWorkDocuments(self)
         self._events = _UnitOfWorkEvents(self)
         self.documents: DocumentStore = self._documents
         self.events: EventAppender = self._events
+
+    @property
+    def is_open(self) -> bool:
+        """事务是否仍在进行中。"""
+        return self._phase == "open"
 
     def now(self) -> datetime:
         """当前时间（取自存储的时钟）。"""
@@ -342,11 +348,9 @@ class MemoryUnitOfWork:
         """开始事务；一个事务只能进一次。"""
         if self._phase != "new":
             raise RuntimeError("同一个事务对象不能重复进入")
-        task = asyncio.current_task()
-        if task in self._storage.open_tasks:
-            raise RuntimeError("不支持嵌套事务：这个任务已经开着一个 unit_of_work")
-        self._task = task
-        self._storage.open_tasks.add(task)
+        if self._storage.current_uow() is not None:
+            raise RuntimeError("不支持嵌套事务：这个上下文已经开着一个 unit_of_work")
+        self._storage.active.set(self)
         self._phase = "open"
         return self
 
@@ -354,10 +358,10 @@ class MemoryUnitOfWork:
         """无异常提交，有异常回滚。"""
         failed = exc[0] is not None if exc else False
         self._phase = "closed"
-        self._storage.open_tasks.discard(self._task)
         if failed:
             return
         max_seq = self._storage.commit(self.scope, self._documents, self._events.pending)
+        self._storage.apply_side_data(self)
         if max_seq is not None:
             self._storage.notify(self.scope.owner_id, max_seq)
 
@@ -377,41 +381,82 @@ class _Blob:
 class _MemoryBlobs:
     """内存版二进制对象存储，按主人隔离。"""
 
-    def __init__(self) -> None:
-        """空存储。"""
+    def __init__(self, current: Callable[[], MemoryUnitOfWork | None]) -> None:
+        """空存储；``current`` 给出当前上下文里开着的事务（没有则 None）。"""
         self._blobs: dict[tuple[OwnerId, str], _Blob] = {}
+        self._current = current
+
+    def _lookup(self, owner_id: OwnerId, key: str) -> _Blob | None:
+        """当前视角下的对象：事务里先看本事务没提交的改动。"""
+        uow = self._current()
+        if uow is not None and (owner_id, key) in uow.blob_ops:
+            return uow.blob_ops[(owner_id, key)]
+        return self._blobs.get((owner_id, key))
+
+    def _write(self, owner_id: OwnerId, key: str, blob: _Blob | None) -> None:
+        """事务里记进事务（提交时才生效），事务外立刻生效。"""
+        uow = self._current()
+        if uow is not None:
+            uow.blob_ops[(owner_id, key)] = blob
+        elif blob is None:
+            self._blobs.pop((owner_id, key), None)
+        else:
+            self._blobs[(owner_id, key)] = blob
+
+    def apply(self, ops: dict[tuple[OwnerId, str], _Blob | None]) -> None:
+        """事务提交时落下它攒的对象改动。"""
+        for (owner_id, key), blob in ops.items():
+            if blob is None:
+                self._blobs.pop((owner_id, key), None)
+            else:
+                self._blobs[(owner_id, key)] = blob
 
     async def put(self, scope: Scope, key: str, data: bytes, *, content_type: str,
                   label: Label) -> BlobRef:
-        """存一个对象；同一主人同名覆盖。"""
-        self._blobs[(scope.owner_id, key)] = _Blob(bytes(data), content_type, label)
+        """存一个对象；同一主人同名覆盖。事务里随事务提交或回滚。"""
+        self._write(scope.owner_id, key, _Blob(bytes(data), content_type, label))
         return BlobRef(key, len(data), content_type)
 
     async def get(self, scope: Scope, ref: BlobRef) -> bytes:
         """读一个对象；不存在抛 NotFound。"""
-        blob = self._blobs.get((scope.owner_id, ref.key))
+        blob = self._lookup(scope.owner_id, ref.key)
         if blob is None:
             raise NotFound(f"对象 {ref.key} 不存在")
         return blob.data
 
     async def delete(self, scope: Scope, ref: BlobRef) -> None:
         """删一个对象；不存在抛 NotFound。"""
-        if self._blobs.pop((scope.owner_id, ref.key), None) is None:
+        if self._lookup(scope.owner_id, ref.key) is None:
             raise NotFound(f"对象 {ref.key} 不存在")
+        self._write(scope.owner_id, ref.key, None)
 
 
 class _MemoryIndex:
     """内存版全文检索：对正文做不分大小写的子串匹配，空白分开的每个词都要命中。"""
 
-    def __init__(self) -> None:
-        """空索引。"""
+    def __init__(self, current: Callable[[], MemoryUnitOfWork | None]) -> None:
+        """空索引；``current`` 给出当前上下文里开着的事务（没有则 None）。"""
         self._entries: dict[tuple[OwnerId, str], dict[str, tuple[str, dict[str, str]]]] = {}
+        self._current = current
+
+    def _run(self, op: Callable[[], None]) -> None:
+        """事务里把改动记进事务（提交时才生效），事务外立刻生效。"""
+        uow = self._current()
+        if uow is not None:
+            uow.index_ops.append(op)
+        else:
+            op()
 
     async def upsert(self, scope: Scope, namespace: str, id: str, text: str, *,
                      fields: Mapping[str, str]) -> None:
-        """建或替换一条索引。"""
-        bucket = self._entries.setdefault((scope.owner_id, namespace), {})
-        bucket[id] = (text, dict(fields))
+        """建或替换一条索引；事务里随事务提交或回滚。"""
+        entry = (text, dict(fields))
+
+        def apply() -> None:
+            """落下这条索引。"""
+            self._entries.setdefault((scope.owner_id, namespace), {})[id] = entry
+
+        self._run(apply)
 
     async def search(self, scope: Scope, namespace: str, query: str, *,
                      limit: int = 20) -> list[Hit]:
@@ -431,8 +476,12 @@ class _MemoryIndex:
 
     async def remove(self, scope: Scope, namespace: str, id: str) -> None:
         """删一条索引；不存在是空操作（索引是派生数据，事件处理器要能重复执行）。"""
-        bucket = self._entries.get((scope.owner_id, namespace), {})
-        bucket.pop(id, None)
+
+        def apply() -> None:
+            """删掉这条索引。"""
+            self._entries.get((scope.owner_id, namespace), {}).pop(id, None)
+
+        self._run(apply)
 
 
 # ---- 存储 ----
@@ -445,12 +494,18 @@ class MemoryStorage:
         """可注入时钟（须返回带时区的时间）；不注入就用 UTC 当前时间。"""
         self._clock = clock or (lambda: datetime.now(UTC))
         self.state = _State()
-        self.open_tasks: set[asyncio.Task[Any] | None] = set()
-        """正开着事务的任务；同一个任务不能嵌套开事务（与 SQLite 实现一致）。"""
+        self.active: ContextVar[MemoryUnitOfWork | None] = ContextVar("xp_memory_uow", default=None)
+        """当前上下文（含它派生的子任务）里的事务；同一上下文不能嵌套开事务。"""
         self._listeners: list[Callable[[OwnerId, int], None]] = []
         self.documents: DocumentStore = _ReadOnlyDocuments(self.state)
-        self.blobs: BlobStore = _MemoryBlobs()
-        self.index: TextIndex = _MemoryIndex()
+        self._blob_impl = _MemoryBlobs(self.current_uow)
+        self.blobs: BlobStore = self._blob_impl
+        self.index: TextIndex = _MemoryIndex(self.current_uow)
+
+    def current_uow(self) -> MemoryUnitOfWork | None:
+        """当前上下文里仍开着的事务；没有或已结束返回 None。"""
+        uow = self.active.get()
+        return uow if uow is not None and uow.is_open else None
 
     def now(self) -> datetime:
         """当前时间。"""
@@ -507,6 +562,12 @@ class MemoryStorage:
                                      event.payload))
         self.state.last_seq[owner_id] = seq
         return seq
+
+    def apply_side_data(self, uow: MemoryUnitOfWork) -> None:
+        """提交成功后落下事务攒的对象与索引改动（没有 await，与文档同一步）。"""
+        self._blob_impl.apply(uow.blob_ops)
+        for op in uow.index_ops:
+            op()
 
     def notify(self, owner_id: OwnerId, max_seq: int) -> None:
         """提交后回调各监听者；某个监听者出错只记日志，不影响已提交的事务与其他监听者。"""

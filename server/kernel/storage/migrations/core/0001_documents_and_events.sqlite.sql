@@ -62,6 +62,7 @@ END;
 CREATE TABLE xp_blobs (
     owner_id      TEXT    NOT NULL,
     key           TEXT    NOT NULL,
+    file          TEXT    NOT NULL,
     size          INTEGER NOT NULL,
     content_type  TEXT    NOT NULL,
     label         TEXT    NOT NULL CHECK (json_valid(label)),

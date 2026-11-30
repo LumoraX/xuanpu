@@ -557,6 +557,75 @@ class StorageContract:
 
         await asyncio.wait_for(scenario(), 5)
 
+    async def test_index_write_in_failed_unit_of_work_is_discarded(self) -> None:
+        """事务里建的索引，事务抛异常回滚后搜不到。"""
+
+        async def scenario() -> None:
+            """回滚的事务里 upsert。"""
+            storage = await self.new_storage()
+            with pytest.raises(_Boom):
+                async with storage.unit_of_work(A):
+                    await storage.index.upsert(A, "memory", "m1", "季度预算复盘", fields={})
+                    raise _Boom
+            assert await storage.index.search(A, "memory", "预算") == []
+
+        await asyncio.wait_for(scenario(), 5)
+
+    async def test_blob_writes_in_rolled_back_unit_of_work_are_discarded(self) -> None:
+        """回滚的事务里：新存的对象读不到；删的对象仍在；覆盖的对象仍是原内容。"""
+
+        async def scenario() -> None:
+            """三种回滚。"""
+            storage = await self.new_storage()
+            ref = await storage.blobs.put(A, "keep", b"orig", content_type="text/plain",
+                                          label=OWNER_LABEL)
+            await storage.blobs.put(A, "over", b"orig", content_type="text/plain",
+                                    label=OWNER_LABEL)
+            over = BlobRef("over", 4, "text/plain")
+            new = BlobRef("new", 3, "text/plain")
+            with pytest.raises(_Boom):
+                async with storage.unit_of_work(A):
+                    await storage.blobs.put(A, "new", b"new", content_type="text/plain",
+                                            label=OWNER_LABEL)
+                    await storage.blobs.delete(A, ref)
+                    await storage.blobs.put(A, "over", b"changed", content_type="text/plain",
+                                            label=OWNER_LABEL)
+                    assert await storage.blobs.get(A, over) == b"changed"  # 事务里看得到自己的
+                    raise _Boom
+            with pytest.raises(NotFound):
+                await storage.blobs.get(A, new)
+            assert await storage.blobs.get(A, ref) == b"orig"
+            assert await storage.blobs.get(A, over) == b"orig"
+
+        await asyncio.wait_for(scenario(), 5)
+
+    async def test_child_tasks_inside_unit_of_work_join_it(self) -> None:
+        """事务里 gather 出的子任务写索引与对象：不挂起，提交后可见；子任务里再开事务抛错。"""
+
+        async def scenario() -> None:
+            """子任务写索引与对象。"""
+            storage = await self.new_storage()
+
+            async def child() -> None:
+                """子任务里写索引与对象。"""
+                await storage.index.upsert(A, "memory", "m1", "季度预算复盘", fields={})
+                await storage.blobs.put(A, "k", b"v", content_type="text/plain",
+                                        label=OWNER_LABEL)
+
+            async def nested() -> None:
+                """子任务里嵌套开事务。"""
+                async with storage.unit_of_work(A):
+                    pass
+
+            async with storage.unit_of_work(A):
+                await asyncio.gather(child())
+                with pytest.raises(RuntimeError, match="嵌套"):
+                    await asyncio.gather(nested())
+            assert [h.id for h in await storage.index.search(A, "memory", "预算")] == ["m1"]
+            assert await storage.blobs.get(A, BlobRef("k", 1, "text/plain")) == b"v"
+
+        await asyncio.wait_for(scenario(), 5)
+
     async def test_blob_keys_differing_in_case_or_prefix_are_distinct(self) -> None:
         """``Report`` 与 ``report``、``a`` 与 ``a/b`` 是不同的 key，各存各的。"""
         storage = await self.new_storage()

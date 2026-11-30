@@ -44,8 +44,8 @@ class SqliteTextIndex:
                      fields: Mapping[str, str]) -> None:
         """建或替换一条索引。"""
         payload = json.dumps(dict(fields), ensure_ascii=False)
-        async with self._db.write() as conn:
-            await conn.execute(
+        async with self._db.write() as tx:
+            await tx.conn.execute(
                 "INSERT INTO xp_text_docs (owner_id, namespace, id, text, fields) "
                 "VALUES (?, ?, ?, ?, ?) ON CONFLICT (owner_id, namespace, id) "
                 "DO UPDATE SET text = excluded.text, fields = excluded.fields",
@@ -80,7 +80,7 @@ class SqliteTextIndex:
 
     async def remove(self, scope: Scope, namespace: str, id: str) -> None:
         """删一条索引；不存在是空操作。"""
-        async with self._db.write() as conn:
-            await conn.execute(
+        async with self._db.write() as tx:
+            await tx.conn.execute(
                 "DELETE FROM xp_text_docs WHERE owner_id = ? AND namespace = ? AND id = ?",
                 (scope.owner_id, namespace, id))

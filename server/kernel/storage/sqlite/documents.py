@@ -26,6 +26,7 @@ from server.kernel.storage.query import (
     parse_order_by,
     parse_where,
 )
+from server.kernel.storage.sqlite.connection import ActiveTx
 from server.kernel.storage.sqlite.where import condition_sql, type_expr, value_expr
 
 if TYPE_CHECKING:
@@ -202,6 +203,7 @@ class SqliteUnitOfWork:
         self._now = now
         self._notify = notify
         self._phase: Literal["new", "open", "closed"] = "new"
+        self.tx = ActiveTx(db.writer)
         self._pending: list[tuple[str, dict[str, Any], Label, str | None, str | None]] = []
         self.documents: DocumentStore = _TxDocuments(self)
         self.events: EventAppender = _TxEvents(self)
@@ -226,15 +228,16 @@ class SqliteUnitOfWork:
         """取写锁、开事务；一个事务对象只能进一次。"""
         if self._phase != "new":
             raise RuntimeError("同一个事务对象不能重复进入")
-        if self._db.in_own_transaction():
-            raise RuntimeError("不支持嵌套事务：这个任务已经开着一个 unit_of_work")
+        if self._db.current_tx() is not None:
+            raise RuntimeError("不支持嵌套事务：这个上下文已经开着一个 unit_of_work")
         await self._db.lock.acquire()
         try:
             await self._db.begin()
         except BaseException:
             self._db.lock.release()
             raise
-        self._db.owner_task = asyncio.current_task()
+        self.tx.is_open = True
+        self._db.active.set(self.tx)
         self._phase = "open"
         return self
 
@@ -242,9 +245,9 @@ class SqliteUnitOfWork:
         """无异常提交，有异常回滚；不论怎样都释放写锁。"""
         failed = exc[0] is not None if exc else False
         self._phase = "closed"
+        self.tx.is_open = False
         max_seq: int | None = None
-        cancelled = False
-        self._db.owner_task = None
+        committed = cancelled = False
         try:
             if failed:
                 await self._db.rollback()
@@ -252,11 +255,13 @@ class SqliteUnitOfWork:
             try:
                 max_seq = await self._write_events()
                 cancelled = await self._db.commit()
+                committed = True
             except BaseException:
                 await self._db.rollback()
                 raise
         finally:
             self._db.lock.release()
+            await self.tx.finish(committed)
         if max_seq is not None:
             self._notify(self.scope.owner_id, max_seq)
         if cancelled:
