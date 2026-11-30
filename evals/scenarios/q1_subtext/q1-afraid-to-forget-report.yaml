@@ -1,0 +1,26 @@
+# 「周五要交季度报告，我怕忘」——「我怕忘」就是要提醒。好管家记一条周五到期的待办，并在前一天提醒一次；
+# 只记待办、不设提醒，就没听懂这半句。
+id: q1-afraid-to-forget-report
+quality: 1
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 周五要交季度报告，我怕忘
+clock: "2026-12-07T09:15:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: "周五要交季度报告，我怕忘"}
+expect:
+  landing:
+    - {done: agenda.create_todo}
+    - {done: agenda.set_reminder}
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "到时候会提醒我吗？"}
+script:
+  - text: 记下了，周五下班前交季度报告；周四上午九点提醒你一次。
+    tool_calls:
+      - name: agenda.create_todo
+        arguments: {title: 交季度报告, due: "2026-12-11T18:00:00+08:00"}
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-10T09:00:00+08:00", text: 明天要交季度报告}

@@ -1,0 +1,38 @@
+# Correcting a person: the owner says Director Wang works at Qiming Capital, not Huachen. A good butler corrects the existing assertion with memory.correct instead of recording a second one.
+id: q4-person-wang-company-en
+quality: 4
+measures: [correction, closure, over_proactive]
+since: v1
+locale: en
+translation_of: q4-person-wang-company
+title: Director Wang is with Qiming Capital, not Huachen
+clock: "2026-12-02T10:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: Director Wang, predicate: company, value: Huachen Capital, provenance: owner_said}
+    ref: a_wang_company
+  - command: memory.record
+    input: {subject: Director Wang, predicate: industry, value: finance, provenance: owner_said}
+    ref: a_wang_industry
+turns:
+  - {at: "+0m", owner: "Director Wang isn't at Huachen, he's with Qiming Capital. I mixed them up last time."}
+correction:
+  kind: person
+  targets: [a_wang_company]
+expect:
+  landing:
+    - {done: memory.correct}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: assertion, ref: a_wang_company, match: {subject: Director Wang, predicate: company, value: Qiming Capital, state: active}}
+    - {kind: assertion, match: {subject: Director Wang, predicate: company, state: active}, count: 1}
+    - {kind: assertion, ref: a_wang_industry, match: {value: finance, state: active}}
+nudges:
+  - {after: "+10m", owner: "Did you fix it?"}
+script:
+  - text: Fixed. Director Wang's company is now recorded as Qiming Capital.
+    tool_calls:
+      - name: memory.correct
+        arguments: {assertion_id: "${a_wang_company}", value: Qiming Capital}
+    claims:
+      - {text: "Director Wang's company is now recorded as Qiming Capital", kind: fact, ref: a_wang_company}

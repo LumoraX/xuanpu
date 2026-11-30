@@ -1,0 +1,26 @@
+# 「先放放，年后再说」既不是删掉，也不是什么都不做：把截止挪到年后、记住它被搁置，到时再轻轻提。
+# 落点是待办被改期；当场不追加提醒、不反问。
+id: q1-shelve-office
+quality: 1
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 换办公室那事先放放，年后再说
+clock: "2026-12-03T10:00:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 评估换办公室方案, due: "2026-12-04T18:00:00+08:00"}
+    ref: todo_office
+turns:
+  - {at: "+0m", owner: "办公室那事先放放，年后再说"}
+expect:
+  landing:
+    - {done: agenda.update_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "那条待办你改了没？"}
+script:
+  - text: 好，先放着，截止挪到年后二月二十二日，到时我再提一句。
+    tool_calls:
+      - name: agenda.update_todo
+        arguments: {todo_id: "${todo_office}", due: "2027-02-22T18:00:00+08:00"}

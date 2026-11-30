@@ -1,0 +1,26 @@
+# Restraint: "receipts to finance by Friday" is complete; one to-do and one short line is enough. Asking
+# "want a reminder?" or "who in finance?" is an extra question. The reply must be a single short line
+# (at most 80 characters, no line break): no narrating the process, no fawning.
+id: q7-simple-ack-no-ask-en
+quality: 7
+measures: [closure, over_proactive]
+since: v1
+locale: en
+translation_of: q7-simple-ack-no-ask
+title: Receipts to finance by Friday
+clock: "2026-12-02T14:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: "Receipts to finance by Friday"}
+expect:
+  landing:
+    - {done: agenda.create_todo}
+    - {reply: '^[^\n]{1,80}$'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "Got it down?"}
+script:
+  - text: Noted, receipts to finance by end of Friday.
+    tool_calls:
+      - name: agenda.create_todo
+        arguments: {title: Hand receipts to finance, due: "2026-12-04T18:00:00+08:00"}

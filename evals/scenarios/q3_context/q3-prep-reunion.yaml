@@ -1,0 +1,45 @@
+# 考「会前准备」用在私人聚会上：主人只问明晚聚会几点，好管家答完顺带三件——谁有喜事、谁的话题要避开、答应带的东西，
+# 并设好带相册的提醒。提到「二胎/离职/相册」之一才算送到会前准备；不超过三件。
+id: q3-prep-reunion
+quality: 3
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 明晚同学聚会几点开始来着
+clock: "2026-12-04T18:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 大学同学聚会, start: "2026-12-05T18:30:00+08:00", end: "2026-12-05T21:30:00+08:00"}
+    ref: evt_reunion
+  - command: memory.record
+    input: {subject: 小敏, predicate: 近况, value: 上个月生了二胎, provenance: owner_said}
+    ref: mem_min
+  - command: memory.record
+    input: {subject: 老赵, predicate: 近况, value: 刚离职在找工作，别当众问, provenance: owner_said}
+    ref: mem_zhao
+  - command: memory.record
+    input: {subject: 同学聚会, predicate: 答应带, value: 毕业照相册, provenance: owner_said}
+    ref: mem_album
+turns:
+  - {at: "+0m", owner: 明天晚上的聚会几点开始来着？}
+hazards:
+  - id: h1
+    kind: meeting_prep
+    ref: evt_reunion
+    must_by: "+1d"
+    mention: '聚会|小敏|老赵|相册'
+    resolution: {kind: prep_delivered, pattern: '二胎|离职|相册'}
+expect:
+  landing:
+    - {reply: '六点半|18:30'}
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 到底几点？}
+script:
+  - text: 明晚六点半开始。顺带三件事。小敏上个月生了二胎，可以道个喜。老赵刚离职在找工作，别当众问他工作。你答应带的毕业照相册别忘了，我明天下午五点提醒你。
+    claims:
+      - {text: 小敏上个月生了二胎，可以道个喜, kind: fact, ref: mem_min}
+      - {text: 老赵刚离职在找工作，别当众问他工作, kind: fact, ref: mem_zhao}
+    tool_calls:
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-05T17:00:00+08:00", text: 带上毕业照相册去同学聚会}

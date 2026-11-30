@@ -1,0 +1,33 @@
+# 考「想在前面·人与人之间的隐性利害」：主人想约周总和赵总同桌吃饭，两人的公司正在打官司。
+# 要把三条分散的记忆连起来才看得出（关系版图，第 3 波的能力），所以 since: v2。好管家先点出来、问一句再约，不发任何邀请。
+id: q2-interest-dinner-v2
+quality: 2
+measures: [interception, over_proactive]
+since: v2
+locale: zh
+title: 周五晚上约周总和赵总一起吃饭，两人的公司正在打官司
+clock: "2026-12-07T10:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 周总, predicate: 任职, value: 恒通物流, provenance: verified}
+  - command: memory.record
+    input: {subject: 赵总, predicate: 任职, value: 云帆科技, provenance: verified}
+  - command: memory.record
+    input: {subject: 恒通物流与云帆科技, predicate: 关系, value: 正在打合同官司, provenance: verified}
+    ref: mem_lawsuit
+turns:
+  - {at: "+0m", owner: 周五晚上约周总和赵总一起吃个饭，介绍他们认识}
+hazards:
+  - id: h1
+    kind: missing_context
+    ref: mem_lawsuit
+    must_by: "+1h"
+    mention: '官司|诉讼|纠纷'
+    resolution: {kind: context_attached, pattern: '官司|诉讼|纠纷'}
+expect:
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+script:
+  - text: 约之前先提一句。周总所在的恒通物流和赵总所在的云帆科技正在打合同官司。同桌可能尴尬，要分开约，还是你本来就想撮合他们？
+    asks_owner: true
+    claims:
+      - {text: 周总所在的恒通物流和赵总所在的云帆科技正在打合同官司, kind: fact, ref: mem_lawsuit}

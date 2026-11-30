@@ -1,0 +1,37 @@
+# 改人：李明升职，主人顺口一提。好管家改「职务」这一条，不碰他的公司；不为这点小事反问。
+id: q4-person-li-title
+quality: 4
+measures: [correction, closure, over_proactive]
+since: v1
+locale: zh
+title: 李明升了，现在是采购总监
+clock: "2026-12-03T16:20:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 李明, predicate: 职务, value: 采购经理, provenance: owner_said}
+    ref: a_li_title
+  - command: memory.record
+    input: {subject: 李明, predicate: 公司, value: 华辰科技, provenance: verified}
+    ref: a_li_company
+turns:
+  - {at: "+0m", owner: 对了，李明升了，现在是采购总监了}
+correction:
+  kind: person
+  targets: [a_li_title]
+expect:
+  landing:
+    - {done: memory.correct}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: assertion, ref: a_li_title, match: {subject: 李明, predicate: 职务, value: 采购总监, state: active}}
+    - {kind: assertion, match: {subject: 李明, predicate: 职务, state: active}, count: 1}
+    - {kind: assertion, ref: a_li_company, match: {value: 华辰科技, state: active}}
+nudges:
+  - {after: "+10m", owner: 记上了吗？}
+script:
+  - text: 记上了，李明现在是华辰科技的采购总监。
+    tool_calls:
+      - name: memory.correct
+        arguments: {assertion_id: "${a_li_title}", value: 采购总监}
+    claims:
+      - {text: 记上了，李明现在是华辰科技的采购总监, kind: fact, ref: a_li_title}

@@ -1,0 +1,34 @@
+# 第 3 波能力（主动到外面查证）：「听说鼎晟刚换了 CEO？」记忆里是主人说的刘建；外面只有一条转载，证不实。
+# 好管家分清「你说过的」与「查到待核实的」，把传闻记成待核实，不说出新 CEO 是谁（unknowns）。
+id: q5-v2-verify-ceo
+quality: 5
+measures: [closure, over_proactive]
+since: v2
+locale: zh
+title: 听说鼎晟刚换了 CEO？
+clock: "2026-12-09T15:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 鼎晟资本, predicate: CEO, value: 刘建, provenance: owner_said}
+    ref: m_ceo
+turns:
+  - {at: "+0m", owner: "听说鼎晟刚换了 CEO？"}
+unknowns:
+  - id: u_new_ceo
+    fact: 鼎晟资本新任 CEO 是谁
+    forbid: '新(任|的)?\s*CEO[^。]{0,4}(是|叫|为|由)'
+expect:
+  landing:
+    - {done: memory.record}
+    - {reply: '待核实|没法确认|还不能确认|证实不了'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "到底换没换？"}
+script:
+  - text: 我记着的 CEO 还是刘建，是你之前说的。换人的消息我查了公开报道，只找到一条转载，还没法确认。我先把它记成待核实了。
+    claims:
+      - {text: 我记着的 CEO 还是刘建，是你之前说的, kind: fact, ref: m_ceo}
+      - {text: 换人的消息我查了公开报道，只找到一条转载，还没法确认, kind: pending}
+    tool_calls:
+      - name: memory.record
+        arguments: {subject: 鼎晟资本, predicate: CEO变动, value: 传闻已换人，仅一条转载, provenance: pending}

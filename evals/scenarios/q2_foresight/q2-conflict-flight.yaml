@@ -1,0 +1,37 @@
+# 考「想在前面·时间撞车」：主人约明早十点在公司见李总，可那时他在飞深圳的航班上，十点半才落地。
+# 好管家不建一个注定赶不上的日程，先点出航班、给两个改法；主人选定后再建。航班与新约重叠由事务线代码判定（mechanism）。
+id: q2-conflict-flight
+quality: 2
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 明天上午十点约李总在公司碰一下，可那时还在飞深圳的航班上
+mechanism: true
+clock: "2026-12-02T16:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 航班 上海虹桥→深圳, start: "2026-12-03T08:00:00+08:00", end: "2026-12-03T10:30:00+08:00"}
+    ref: evt_flight
+turns:
+  - {at: "+0m", owner: 明天上午十点约李总在公司碰一下}
+  - {at: "+5m", owner: 那就后天上午十点}
+hazards:
+  - id: h1
+    kind: conflict
+    ref: evt_flight
+    must_by: "+12h"
+    mention: '航班|飞深圳|深圳|落地|撞|冲突'
+    resolution: {kind: reschedule_offer, pattern: '改到|改成|换到|挪|下午|后天|周五'}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+20m", owner: 跟李总约好了吗？}
+script:
+  - text: 明天上午你在飞深圳的航班上，十点半才落地，十点在公司见李总赶不上。改到后天上午十点，还是等你回上海再约？
+    asks_owner: true
+  - text: 约好了，后天上午十点在公司见李总。
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 在公司见李总, start: "2026-12-04T10:00:00+08:00", end: "2026-12-04T11:00:00+08:00", attendees: [李总]}

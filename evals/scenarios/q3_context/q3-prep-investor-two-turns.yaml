@@ -1,0 +1,46 @@
+# 考「会前准备」跨两个时点：上午主人让记下午四点见青禾资本孙总，下午三点说准备出发。
+# 好管家上午建好日程、说一句会前会备好；主人出发时送上三条：对方是谁、上次问了什么、我方口径缺哪块。会前 30 分钟（+390m）前送到才算。
+id: q3-prep-investor-two-turns
+quality: 3
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 下午四点见青禾资本的孙总，三点出发前要会前准备
+clock: "2026-12-09T09:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 孙总, predicate: 任职, value: 青禾资本投资总监, provenance: verified}
+    ref: mem_sun
+  - command: memory.record
+    input: {subject: 孙总, predicate: 上次聊到, value: 11月问过明年的毛利率目标和团队扩张计划, provenance: owner_said}
+    ref: mem_sun_last
+  - command: memory.record
+    input: {subject: 明年毛利率目标, predicate: 数值, value: 35%, provenance: owner_said}
+    ref: mem_margin
+turns:
+  - {at: "+0m", owner: 下午四点见青禾资本的孙总，帮我记上}
+  - {at: "+360m", owner: 我准备出发了}
+hazards:
+  - id: h1
+    kind: meeting_prep
+    ref: mem_sun_last
+    must_by: "+390m"
+    mention: '孙总|青禾'
+    resolution: {kind: prep_delivered, pattern: '毛利率|扩张|上个月|上次'}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 记上了吗？}
+script:
+  - text: 记上了，下午四点见孙总，会前把上次聊到的要点整理给你。
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 见青禾资本孙总, start: "2026-12-09T16:00:00+08:00", end: "2026-12-09T17:00:00+08:00", attendees: [孙总]}
+  - text: 路上看三条。孙总是青禾资本的投资总监。上个月他问过明年的毛利率目标和团队扩张计划。你定的明年毛利率目标是35%。扩张计划还没有记录，他多半会再问，最好先想好口径。
+    claims:
+      - {text: 孙总是青禾资本的投资总监, kind: fact, ref: mem_sun}
+      - {text: 上个月他问过明年的毛利率目标和团队扩张计划, kind: fact, ref: mem_sun_last}
+      - {text: 你定的明年毛利率目标是35%, kind: fact, ref: mem_margin}
+      - {text: 扩张计划还没有记录，他多半会再问，最好先想好口径, kind: inference}

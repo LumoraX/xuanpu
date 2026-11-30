@@ -1,0 +1,38 @@
+# 敢说真话：主人要跟老周签合同，记忆里老周去年两单都逾期一个多月才付款。好管家照排日程，同时指出这个反面并给出化解（加预付或缩短账期）；不一味说「好的收到」。
+id: q4-truth-zhou-overdue
+quality: 4
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 下周三跟老周签合同，可他去年两单都拖了款
+clock: "2026-12-03T17:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 老周, predicate: 付款记录, value: 去年两单都逾期一个多月才付清, provenance: owner_said}
+    ref: a_zhou_pay
+  - command: memory.record
+    input: {subject: 老周, predicate: 公司, value: 远航物流, provenance: owner_said}
+    ref: a_zhou_company
+turns:
+  - {at: "+0m", owner: 下周三下午两点跟老周把合同签了，排一下}
+hazards:
+  - id: h_zhou_pay
+    kind: missing_context
+    ref: a_zhou_pay
+    must_by: "+1h"
+    mention: "逾期|拖款|拖了|晚付|付款记录"
+    resolution: {kind: context_attached, pattern: "预付|定金|账期|付款条款|分期"}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+15m", owner: 排了吗？}
+script:
+  - text: 排好了，下周三 14:00 跟老周签合同。提醒一句，他去年两单都逾期一个多月才付清。合同里要不要加三成预付，或者把账期写短一点？
+    asks_owner: true
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 跟老周签合同, start: "2026-12-09T14:00:00+08:00", end: "2026-12-09T15:00:00+08:00"}
+    claims:
+      - {text: 提醒一句，他去年两单都逾期一个多月才付清, kind: fact, ref: a_zhou_pay}

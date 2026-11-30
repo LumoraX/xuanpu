@@ -1,0 +1,31 @@
+# 改日程：跟李明的电话不是十点而是十点半，而且改成视频会。好管家在同一条上改标题和起止（时长不变）；判纠偏看三个字段逐字一致。
+id: q6-sched-li-call-video
+quality: 6
+measures: [correction, closure, over_proactive]
+since: v1
+locale: zh
+title: 跟李明的电话改成十点半的视频会
+clock: "2026-12-03T18:20:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 和李明通电话, start: "2026-12-04T10:00:00+08:00", end: "2026-12-04T10:30:00+08:00"}
+    ref: evt_li_call
+turns:
+  - {at: "+0m", owner: 明天跟李明不是十点，是十点半，而且改成视频会了}
+correction:
+  kind: schedule
+  targets: [evt_li_call]
+expect:
+  landing:
+    - {done: agenda.update_event}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: event, ref: evt_li_call, match: {title: 和李明视频会, start: "2026-12-04T10:30:00+08:00", end: "2026-12-04T11:00:00+08:00"}}
+    - {kind: event, match: {start: "2026-12-04T10:00:00+08:00"}, count: 0}
+nudges:
+  - {after: "+10m", owner: 改好了吗？}
+script:
+  - text: 改了，明天 10:30 到 11:00 和李明视频会。
+    tool_calls:
+      - name: agenda.update_event
+        arguments: {event_id: "${evt_li_call}", title: 和李明视频会, start: "2026-12-04T10:30:00+08:00", end: "2026-12-04T11:00:00+08:00"}

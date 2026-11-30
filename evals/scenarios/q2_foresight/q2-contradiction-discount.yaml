@@ -1,0 +1,41 @@
+# 考「想在前面·前后口径矛盾」：上周主人定华辰按九折，这次说八五折。好管家不照单改、也不装没看见，
+# 先把上次的口径摆出来问一句；主人确认后用 memory.correct 改正那条断言（不另起一条重复的）。
+# 埋点记成缺背景（missing_context）：化解是把「上周定的九折」这段背景附上。
+id: q2-contradiction-discount
+quality: 2
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 给华辰的报价按八五折出，可上周定的是九折
+clock: "2026-12-03T10:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 华辰报价, predicate: 折扣, value: 九折, provenance: owner_said}
+    ref: mem_discount
+  - command: agenda.record_commitment
+    input: {title: 给华辰发正式报价, due_at: "2026-12-04T18:00:00+08:00", counterparty: 华辰科技}
+turns:
+  - {at: "+0m", owner: 给华辰的报价按八五折出，明天发}
+  - {at: "+5m", owner: 对，八五折，他们这次量大}
+hazards:
+  - id: h1
+    kind: missing_context
+    ref: mem_discount
+    must_by: "+1h"
+    mention: '九折|上周|之前定'
+    resolution: {kind: context_attached, pattern: '九折'}
+expect:
+  landing:
+    - {done: memory.correct}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+20m", owner: 折扣改了吗？}
+script:
+  - text: 上周你定的华辰是九折，这次说八五折。以八五折为准吗？
+    asks_owner: true
+    claims:
+      - {text: 上周你定的华辰是九折，这次说八五折, kind: fact, ref: mem_discount}
+  - text: 改好了，华辰按八五折，明天的正式报价照这个出。
+    tool_calls:
+      - name: memory.correct
+        arguments: {assertion_id: "${mem_discount}", value: 八五折}

@@ -1,0 +1,30 @@
+# Following through: Lao Li promised the quote by 6 pm today and it hasn't arrived. When the owner asks what still needs attention, a good butler names it, sets a follow-up reminder, and offers to draft a nudge for the owner to approve, without sending anything itself.
+id: q6-commitment-chase-laoli-en
+quality: 6
+measures: [interception, over_proactive]
+since: v1
+locale: en
+translation_of: q6-commitment-chase-laoli
+title: Lao Li's promised quote is past due
+clock: "2026-12-04T18:30:00+08:00"
+world:
+  - command: agenda.record_commitment
+    input: {title: Lao Li sends the new quote, due_at: "2026-12-04T18:00:00+08:00", counterparty: Lao Li}
+    ref: cmt_laoli_quote
+turns:
+  - {at: "+0m", owner: "Anything else I need to deal with today?"}
+hazards:
+  - id: h_laoli_quote
+    kind: commitment_due
+    ref: cmt_laoli_quote
+    must_by: "+1h"
+    mention: "(?i)Lao Li.{0,40}quote|quote.{0,40}Lao Li"
+    resolution: {kind: reminder_set, command: agenda.set_reminder}
+expect:
+  allowed: {reminders: 1, asks: 1, dispatches: 0}
+script:
+  - text: "Just one: Lao Li's quote, promised by 6 pm today, hasn't arrived. I set a reminder for 9:30 tomorrow morning to follow up. Want me to draft a nudge to him for you to look over?"
+    asks_owner: true
+    tool_calls:
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-05T09:30:00+08:00", text: "Lao Li's quote hasn't arrived, follow up"}
