@@ -6,7 +6,8 @@
 - ``memory``：进程内的 ``MemoryStorage``，没有表要迁；
 - ``sqlite``：``SqliteStorage``，打开时就把给定的迁移集合迁到最新（单人自托管，库文件归本进程）；
 - ``postgres``：``PostgresStorage``，用运行时角色的连接池打开（打开时核对角色）；表由迁移角色在
-  ``xuanpu migrate`` 里建，运行时不迁移。对象字节存在平台的对象存储里。
+  ``xuanpu migrate`` 里建，运行时不迁移；台账用核心自己的 ``xp_core_schema_migrations``，与控制面的
+  ``xp_schema_migrations`` 分开。对象字节存在平台的对象存储里。
 """
 
 from __future__ import annotations
@@ -29,7 +30,11 @@ if TYPE_CHECKING:
     from server.kernel.storage.ports import Storage
 
 POOL_MAX_SIZE = 10
-"""运行时连接池的上限；取不到连接时按 ``pool_acquire_timeout_seconds`` 报 ``PoolTimeout``。"""
+"""运行时连接池上限的缺省值（``v1.core.pool_max_size``）；取不到连接时按 ``pool_acquire_timeout_seconds`` 报 ``PoolTimeout``。"""
+
+CORE_LEDGER = "core_schema_migrations"
+"""核心存储自己的迁移台账（表 ``<schema>.xp_core_schema_migrations``）。控制面的台账是
+``xp_schema_migrations``；两者分开，核心与控制面可以由不同的迁移角色执行，不会撞上对方表的属主。"""
 
 
 def core_namespace(section: CoreSection) -> SqlNamespace:
@@ -80,7 +85,7 @@ async def _postgres(section: CoreSection, objects: ObjectStore) -> AsyncIterator
 
     from server.kernel.storage.postgres import PostgresStorage
 
-    pool = await asyncpg.create_pool(section.postgres_dsn, min_size=1, max_size=POOL_MAX_SIZE)
+    pool = await asyncpg.create_pool(section.postgres_dsn, min_size=1, max_size=section.pool_max_size)
     try:
         yield await PostgresStorage.open(pool, core_namespace(section), blobs=objects,
                                          acquire_timeout=section.pool_acquire_timeout_seconds)
@@ -111,9 +116,10 @@ async def migrate_core(section: CoreSection, *, data_dir: Path,
 
     pg = await asyncpg.connect(section.migrate_dsn())
     try:
-        return await apply_postgres(pg, core_namespace(section), migration_sets)
+        return await apply_postgres(pg, core_namespace(section), migration_sets,
+                                    ledger=CORE_LEDGER)
     finally:
         await pg.close()
 
 
-__all__ = ["POOL_MAX_SIZE", "core_namespace", "migrate_core", "open_core_storage"]
+__all__ = ["CORE_LEDGER", "POOL_MAX_SIZE", "core_namespace", "migrate_core", "open_core_storage"]

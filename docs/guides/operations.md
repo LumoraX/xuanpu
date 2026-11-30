@@ -250,10 +250,13 @@ identity:
 | `sqlite_path` | `<data_dir>/core.db` | `backend: sqlite` 时库文件的绝对路径；对象放在库文件旁的 `<库名>-blobs/` 目录（缺省 `<data_dir>/core-blobs/`） |
 | `postgres_dsn` | 无 | `backend: postgres` 时必填：**运行时角色**的连接串 |
 | `postgres_migrate_dsn` | 同 `postgres_dsn` | **迁移角色**的连接串，只有 `xuanpu migrate` 用它 |
-| `postgres_schema` | `public` | 核心表所在的 schema，表名都带 `xp_` 前缀（`xp_documents`、`xp_events`、`xp_event_seq`、`xp_text_docs`、`xp_blobs`，台账 `xp_schema_migrations`） |
-| `pool_acquire_timeout_seconds` | `10` | 从运行时连接池（上限 10 条）取连接最多等几秒；等不到就报 `storage_pool_timeout`（503），不会一直挂着 |
+| `postgres_schema` | `public` | 核心表所在的 schema，表名都带 `xp_` 前缀（`xp_documents`、`xp_events`、`xp_event_seq`、`xp_text_docs`、`xp_blobs`，台账 `xp_core_schema_migrations`） |
+| `pool_max_size` | `10` | 运行时连接池的连接数上限（至少 1）；按数据库允许的连接数与副本数调 |
+| `pool_acquire_timeout_seconds` | `10` | 从运行时连接池（上限 `pool_max_size`）取连接最多等几秒；等不到就报 `storage_pool_timeout`（503），不会一直挂着 |
 
 Postgres 的对象字节存在平台的对象存储里（`object_store` 段），库里只存元数据。
+
+核心存储的台账是 `xp_core_schema_migrations`，控制面的是 `xp_schema_migrations`；两者可以由不同的迁移角色执行。
 
 **两个角色。** 主人隔离靠行级安全（表上开着并 `FORCE`），只有运行时角色既不是超级用户、也没有 `BYPASSRLS` 时它才真正起作用；而 `owners()` 用的安全定义函数 `owner_ids()` 以它的属主（迁移角色）身份执行，属主必须能绕过行级安全，否则它什么都查不到。`serve` 打开核心存储时两项都核对，不满足就以 `RoleSetupError` 拒绝启动、说清是哪个角色缺什么。两个角色同库不同权限：
 
