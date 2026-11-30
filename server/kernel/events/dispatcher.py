@@ -18,7 +18,8 @@
 ``event_id`` 幂等兜住）。
 
 失败：``attempts`` 加一、``next_attempt_at = now() + backoff``、``error_code`` 记异常类名并写游标，
-记 WARNING（处理器名、主人、seq、事件类型、第几次、多久后重试；不含 payload），只停住这一对。
+记 WARNING（处理器名、主人、seq、事件类型、第几次、多久后重试、异常类名；不含 payload，也不含
+异常消息，调用帧只记在 DEBUG），只停住这一对。
 提交提示与对账都不越过 ``next_attempt_at``：重试只由 ``retry_due``（工作者每 ``tick_seconds`` 一次）
 按注入的时钟驱动；``next_attempt_at`` 落在游标里，重启后同样生效。
 
@@ -32,6 +33,7 @@ import asyncio
 import contextlib
 import contextvars
 import logging
+import traceback
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -64,6 +66,17 @@ BACKOFF: tuple[float, ...] = (1, 5, 30, 120, 600, 3600)
 
 DISPATCH_ACTOR = "kernel.event_dispatcher"
 """分发器读日志、写游标时用的系统执行者 id。"""
+
+
+def _log_error(level: int, message: str, *args: object, exc: BaseException) -> None:
+    """记一条出错日志：只带异常类名，不带异常消息。
+
+    异常消息可能含事件内容（如 payload 校验失败时 pydantic 会带上 ``input_value``），所以不用
+    ``exc_info`` / ``str(exc)``；调用帧（只有文件、行号与源码行，没有消息）记在 DEBUG。
+    """
+    logger.log(level, message + "（%s）", *args, type(exc).__name__)
+    logger.debug("上一条的调用帧（不含异常消息）：\n%s",
+                 "".join(traceback.format_tb(exc.__traceback__)))
 
 
 class _Failed(Exception):  # noqa: N818 —— 内部信号，不是错误
@@ -145,8 +158,16 @@ class DurableDispatcher:
                 self._kick_pair(pair)
 
     async def idle(self) -> None:
-        """等眼下的分发任务都结束（含途中又来的提示）；不等还没到期的重试。"""
-        while self._tasks:
+        """等眼下的分发任务都结束（含途中又来的提示）；不等还没到期的重试。
+
+        已结束的任务顺手清掉（被取消在第一步之前的任务跑不到自己的清理），剩下的都结束就返回。
+        """
+        while True:
+            for pair, task in list(self._tasks.items()):
+                if task.done():
+                    del self._tasks[pair]
+            if not self._tasks:
+                return
             await asyncio.gather(*self._tasks.values(), return_exceptions=True)
 
     def stats(self) -> Mapping[str, int]:
@@ -177,8 +198,8 @@ class DurableDispatcher:
         """跑工作者的一步；普通异常记日志，不拖垮循环。"""
         try:
             await step()
-        except Exception:
-            logger.exception("事件分发器%s失败，下一轮重试", what)
+        except Exception as exc:
+            _log_error(logging.ERROR, "事件分发器%s失败，下一轮重试", what, exc=exc)
 
     async def aclose(self) -> None:
         """停机：取消还在跑的分发任务并等它们结束；之后这个实例什么都不做。"""
@@ -187,6 +208,9 @@ class DurableDispatcher:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        # 取消在第一步之前的任务跑不到自己的清理，这里统一清掉
+        self._tasks.clear()
+        self._again.clear()
 
     # ---- 分发任务 ----
 
@@ -223,9 +247,9 @@ class DurableDispatcher:
             return  # 已记日志、已写退避
         except OwnerInactive:
             logger.info("主人 %s 不是 active，处理器 %s 本轮跳过，等对账再来", owner_id, name)
-        except Exception:
-            logger.exception("处理器 %s 对主人 %s 的分发出错，等下次提示或对账重试",
-                             name, owner_id)
+        except Exception as exc:
+            _log_error(logging.ERROR, "处理器 %s 对主人 %s 的分发出错，等下次提示或对账重试",
+                       name, owner_id, exc=exc)
 
     async def _round(self, owner_id: OwnerId, name: str) -> None:
         """一轮：读游标，退避未到就记下等 ``retry_due``；否则补写已送到的，再按页往后送。"""
@@ -284,6 +308,7 @@ class DurableDispatcher:
         cursor.succeed()
         await _cursor.save(self._storage, scope, name, cursor)
         self._acked.pop((scope.owner_id, name), None)
+        self._retry_at.pop((scope.owner_id, name), None)
 
     async def _record_failure(self, scope: Scope, name: str, cursor: _cursor.Cursor,
                               envelope: EventEnvelope, exc: Exception) -> None:
@@ -294,10 +319,10 @@ class DurableDispatcher:
         cursor.fail(type(exc).__name__, at)
         self._counts["failed"] += 1
         self._retry_at[(scope.owner_id, name)] = at
-        logger.warning(
-            "处理器 %s 处理事件失败（主人 %s，seq %s，%s，第 %s 次，%s），%s 秒后重试",
-            name, scope.owner_id, envelope.seq, envelope.type, attempt, type(exc).__name__,
-            delay, exc_info=exc)
+        # 只记异常类名，不记消息：消息里可能有 payload 的内容
+        _log_error(logging.WARNING,
+                   "处理器 %s 处理事件失败（主人 %s，seq %s，%s，第 %s 次），%s 秒后重试",
+                   name, scope.owner_id, envelope.seq, envelope.type, attempt, delay, exc=exc)
         await _cursor.save(self._storage, scope, name, cursor)
 
 

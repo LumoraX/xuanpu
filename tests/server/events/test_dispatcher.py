@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
@@ -493,4 +494,63 @@ async def test_backoff_caps_at_last(backoff: Sequence[float], attempts: int,
     assert body["attempts"] == attempts
     assert datetime.fromisoformat(body["next_attempt_at"]) == clock.now + timedelta(
         seconds=expected)
+    await d.aclose()
+
+
+async def test_failure_log_has_no_exception_text(caplog: pytest.LogCaptureFixture) -> None:
+    """处理器异常的消息可能带事件内容：日志（含 DEBUG 调用帧）里只有异常类名，没有消息。"""
+    caplog.set_level(logging.DEBUG, logger="server.kernel.events.dispatcher")
+    storage = MemoryStorage()
+    d = _make(storage, _Clock())
+    secret = "".join(["秘密", "内容"])  # 拼出来，免得调用帧里的源码行带上这串字
+
+    async def handler(envelope: EventEnvelope) -> None:
+        """抛出带「内容」的异常。"""
+        raise ValueError(f"{secret} {envelope.payload}")
+
+    d.on("test.Happened", handler, name="h")
+    await commit(storage, A)
+    await asyncio.wait_for(d.idle(), WAIT)
+    assert "ValueError" in caplog.text
+    assert secret not in caplog.text
+    assert (await _cursor(storage, "own_a", "h"))["error_code"] == "ValueError"
+    await d.aclose()
+
+
+async def test_idle_returns_after_aclose_of_unstarted_task() -> None:
+    """提交后立刻 ``aclose``（任务还没开始跑就被取消）：之后 ``idle`` 立即返回，不空转。"""
+    storage = MemoryStorage()
+    d = _make(storage, _Clock())
+
+    async def handler(envelope: EventEnvelope) -> None:
+        """什么都不做。"""
+
+    d.on("test.Happened", handler, name="h")
+    await commit(storage, A)
+    await d.aclose()
+    await asyncio.wait_for(d.idle(), 1.0)
+    assert d.stats()["delivered"] == 0
+
+
+async def test_success_clears_retry_hold() -> None:
+    """失败后由重试送成功：不再算作停在退避里。"""
+    storage = MemoryStorage()
+    clock = _Clock()
+    d = _make(storage, clock)
+    fail = [True]
+
+    async def handler(envelope: EventEnvelope) -> None:
+        """fail 为真就抛错。"""
+        if fail[0]:
+            raise RuntimeError("boom")
+
+    d.on("test.Happened", handler, name="h")
+    await commit(storage, A)
+    await asyncio.wait_for(d.idle(), WAIT)
+    assert d.stats()["blocked"] == 1
+    fail[0] = False
+    clock.now += timedelta(seconds=2)
+    await d.retry_due()
+    await asyncio.wait_for(d.idle(), WAIT)
+    assert d.stats()["blocked"] == 0
     await d.aclose()
