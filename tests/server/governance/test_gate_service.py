@@ -60,6 +60,47 @@ async def test_decide_writes_decision_event_and_record() -> None:
     assert (row["kind"], row["verdict"], row["ref"]) == ("decided", "allow", d.decision_id)
 
 
+def _always_deny(request: GateRequest, ctx: PolicyContext) -> Verdict:
+    """测试用策略：恒给 deny。"""
+    return Verdict("R1", "deny", "不让做")
+
+
+async def test_decided_event_and_record_carry_origin_change_and_target() -> None:
+    """GateDecided 带 origin 与 change；留痕行带 effect、target、origin、decision_id；allow 不发 GateDenied。"""
+    gate, storage, _ = _make()
+    d = await gate.decide(req(EffectClass.OWNER_DOMAIN, target="self", change="modify"))
+    ev = (await _events_of(storage, "governance.GateDecided"))[0]
+    assert ev.payload["origin"] == "owner_said" and ev.payload["change"] == "modify"
+    row = (await storage.documents.query(A, RECORDS)).items[0]
+    assert row.body["target"] == "self" and row.body["origin"] == "owner_said"
+    assert row.body["decision_id"] == d.decision_id
+    assert await _events_of(storage, "governance.GateDenied") == []
+
+
+async def test_deny_appends_gate_denied_in_same_unit() -> None:
+    """判 deny 时同一事务追加 GateDenied，载荷含判定号、规则、理由、效应、动作、来源。"""
+    gate, storage, _ = _make(_always_deny)
+    d = await gate.decide(req(EffectClass.OWNER_DOMAIN))
+    evs = await _events_of(storage, "governance.GateDenied")
+    assert len(evs) == 1
+    assert evs[0].payload == {
+        "decision_id": d.decision_id, "rule": "R1", "reason": "不让做",
+        "effect": str(EffectClass.OWNER_DOMAIN), "action": "test.act", "origin": "owner_said"}
+    assert len(await _events_of(storage, "governance.GateDecided")) == 1
+
+
+async def test_old_record_body_without_new_fields_still_reads() -> None:
+    """旧留痕行（没有 target / origin / decision_id）仍可读，新字段是 None。"""
+    from server.contexts.governance.domain.models import RecordItem
+
+    gate, storage, _ = _make()
+    await gate.decide(req(EffectClass.OWNER_DOMAIN))
+    doc = (await storage.documents.query(A, RECORDS)).items[0]
+    old = {k: v for k, v in doc.body.items() if k not in ("target", "origin", "decision_id")}
+    item = RecordItem.from_body(doc.id, old)
+    assert (item.target, item.origin, item.decision_id) == (None, None, None)
+
+
 async def test_external_label_marks_tainted() -> None:
     """标签含外部：判定与事件的 tainted 为真。"""
     gate, storage, _ = _make()

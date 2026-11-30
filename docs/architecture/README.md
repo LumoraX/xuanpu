@@ -71,7 +71,7 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 4. 成功后句柄用掉，再撤抛 `UndoNotFound`；超过 30 天抛 `UndoExpired`（409，`undo_expired`）；反向命令失败，句柄回到 `available` 可再试，结果原样交回；反向命令超过 `v1.gate.undo_timeout_seconds` 或撤回的人被取消，句柄记 `unknown`：为免重复不再派发，也没有后续流程，只告诉主人「撤回结果不明；为免重复不会再撤，请到原处核对」，到期后由每日清理删掉；成功的撤回交回的结果不带反向命令自己的撤回句柄（已丢弃）。
 5. 目标已被改过（快照对不上）时保留现有数据，不覆盖。
 
-**事件与订阅**：发 7 个事件（`governance.GateDecided`、`EffectRecorded`、`DecisionRequested`、`DecisionMade`、`UndoRegistered`、`UndoPerformed`、`Forgotten`）。每位主人每天在当地 `v1.gate.sweep_hour` 点由 `Sweeper` 排一个定时，删过期的撤回句柄（快照随之消失）与 30 天前已了结的判定；留痕与事件日志不删。`ForgottenTrail` 订阅记忆线的 `memory.AssertionForgotten`，只读 `kind`、只记一行「删过一个/一条」，被忘掉的内容不会在留痕里复活；组合模块只在这个事件已登记时才订阅，没登记就打一条 WARNING 跳过。
+**事件与订阅**：发 8 个事件（`governance.GateDecided`、`GateDenied`、`EffectRecorded`、`DecisionRequested`、`DecisionMade`、`UndoRegistered`、`UndoPerformed`、`Forgotten`）。每位主人每天在当地 `v1.gate.sweep_hour` 点由 `Sweeper` 排一个定时，删过期的撤回句柄（快照随之消失）与 30 天前已了结的判定；留痕与事件日志不删。`GateDecided` 另带可选的 `origin`、`change`（旧事件没有，仍可读）；判定为 deny 时在同一事务里再追加 `GateDenied`（判定号、规则、理由、效应、动作、来源），供评测与告警订阅。公开的 `Record` 在末尾加了可选的 `effect`、`target`、`origin`、`outcome`、`decision_id`（过闸留痕行才有值）。`ForgottenTrail` 订阅记忆线的 `memory.AssertionForgotten`，只读 `kind`、只记一行「删过一个/一条」，被忘掉的内容不会在留痕里复活；组合模块只在这个事件已登记时才订阅，没登记就打一条 WARNING 跳过。
 
 **命令与查询**：命令 `governance.undo`、`governance.resolve_decision`；查询 `governance.records`、`governance.pending_decisions`、`governance.undoables`；都带声明式表单，`/v2` 的四条接口只是它们的翻译（见[第一版接口](http-api.md#第一版接口-v2)）。
 
