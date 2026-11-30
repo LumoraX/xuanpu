@@ -1,4 +1,13 @@
-"""委托服务：事件溯源，快照与事件同事务落库；开启按来源去重；``expect_by`` 经定时跟进。"""
+"""委托服务：事件溯源，快照与事件同事务落库；开启按来源去重；``expect_by`` 经定时跟进。
+
+定时收敛到快照：每次提交成功后 ``_sync_expect_timer`` 重读当前快照，该有定时就按快照排
+（委托未收口、未卡住、最后一步有 ``expect_by``、这一版还没发过超期），否则撤掉，所以迟到的
+撤销不会删掉别人刚排的有效定时。``advance`` 带 ``expect_by`` 时仍在提交前先排一次，防止提交后、
+同步前崩溃丢跟进；陈旧定时到点经 ``revision`` 检查不发任何事。
+
+已知限制：同一件委托上两个写者的「重读快照」与「排或撤」交错时仍可能竞争；L8 对同一件委托
+串行写，所以不处理。
+"""
 
 from __future__ import annotations
 
@@ -154,8 +163,7 @@ class CommissionService:
 
         record = await self._mutate(scope, commission_id,
                                     lambda r: decide_advance(r, step, now), prepare)
-        if step.expect_by is None:
-            await self._scheduler.cancel(scope, key=expect_key(commission_id))
+        await self._sync_expect_timer(scope, commission_id)
         return record.commission
 
     async def block(self, scope: Scope, commission_id: str, blocker: Blocker) -> Commission:
@@ -163,7 +171,7 @@ class CommissionService:
         now = self._now()
         record = await self._mutate(scope, commission_id,
                                     lambda r: decide_block(r, blocker, now))
-        await self._scheduler.cancel(scope, key=expect_key(commission_id))
+        await self._sync_expect_timer(scope, commission_id)
         return record.commission
 
     async def close(self, scope: Scope, commission_id: str, outcome: str) -> Commission:
@@ -171,14 +179,30 @@ class CommissionService:
         now = self._now()
         record = await self._mutate(scope, commission_id,
                                     lambda r: decide_close(r, outcome, now))
-        await self._scheduler.cancel(scope, key=expect_key(commission_id))
+        await self._sync_expect_timer(scope, commission_id)
         return record.commission
 
     async def reopen(self, scope: Scope, commission_id: str) -> Commission:
         """收口 30 天内重开。"""
         now = self._now()
         record = await self._mutate(scope, commission_id, lambda r: decide_reopen(r, now))
+        await self._sync_expect_timer(scope, commission_id)
         return record.commission
+
+    async def _sync_expect_timer(self, scope: Scope, commission_id: str) -> None:
+        """让预期完成的定时与当前快照一致：该有就排（版本取当前），否则撤。"""
+        record = await self.record(scope, commission_id)
+        key = expect_key(commission_id)
+        step = None if record is None else record.commission.last_step
+        if (record is None or step is None or step.expect_by is None
+                or record.commission.state in ("closed", "blocked")
+                or record.overdue_revision == record.revision):
+            await self._scheduler.cancel(scope, key=key)
+            return
+        await self._scheduler.schedule(
+            scope, key=key, at=step.expect_by, topic=EXPECT_TOPIC,
+            payload={"commission_id": commission_id, "revision": record.revision,
+                     "expect_by": step.expect_by.isoformat()})
 
     async def _mutate(self, scope: Scope, commission_id: str,
                       decide: Callable[[CommissionRecord], Change],

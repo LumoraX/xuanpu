@@ -201,3 +201,46 @@ async def test_other_owner_cannot_touch(env: _Env) -> None:
     with pytest.raises(NotFoundError):
         await env.cm.close(B, c.id, "越权")
     assert await env.cm.get(B, c.id) is None
+
+
+async def test_late_sync_does_not_delete_newer_timer(env: _Env) -> None:
+    """A 的提交后同步迟到，B 已带 expect_by 推进：定时仍在 B 的时间。"""
+    gate = asyncio.Event()
+    entered = asyncio.Event()
+
+    class _Slow(CommissionService):
+        """第一次同步先等闸门，模拟迟到。"""
+
+        slowed = False
+
+        async def _sync_expect_timer(self, scope, commission_id):  # type: ignore[no-untyped-def]
+            """首个调用者等到 B 全做完。"""
+            if not _Slow.slowed:
+                _Slow.slowed = True
+                entered.set()
+                await gate.wait()
+            await super()._sync_expect_timer(scope, commission_id)
+
+    cm = _Slow(env.storage, env.sched, now=lambda: env.clock.now)
+    c = await cm.open(A, "x", source_message_id="m")
+    task = asyncio.create_task(cm.advance(A, c.id, _step("dispatched")))  # A：无 expect_by
+    await entered.wait()
+    by = T0 + timedelta(seconds=600)
+    await cm.advance(A, c.id, _step("progress", by))  # B：带 expect_by，已同步
+    gate.set()
+    await task
+    pending = await env.sched.pending(A, topic=EXPECT_TOPIC)
+    assert [(t.key, t.at) for t in pending] == [(expect_key(c.id), by)]
+    assert pending[0].payload["revision"] == 3
+
+
+async def test_reopen_rearms_timer(env: _Env) -> None:
+    """收口撤了定时，重开按最后一步的 expect_by 重新排。"""
+    by = T0 + timedelta(seconds=600)
+    c = await env.cm.open(A, "x", source_message_id="m")
+    await env.cm.advance(A, c.id, _step("dispatched", by))
+    await env.cm.close(A, c.id, "完")
+    assert await env.sched.pending(A) == []
+    await env.cm.reopen(A, c.id)
+    pending = await env.sched.pending(A, topic=EXPECT_TOPIC)
+    assert [t.at for t in pending] == [by]
