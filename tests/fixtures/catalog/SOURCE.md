@@ -1,0 +1,24 @@
+# 测试样本目录来源
+
+本目录是 `tests/cli/test_travel_skills.py`、`test_demo_artisans.py`、`tests/server/test_marketplace.py`、
+`test_skill_assembly.py` 读取的能力目录样本，布局与原先仓外的 `../lumorax-catalog` 一致
+（`skills/<技能库>`、`artisans/<匠人>`），测试不再依赖仓外目录。
+
+## 来源
+
+按测试需要构造，非从 lumorax-catalog 复制；拿到真目录后应以真目录替换并核对。
+
+构造时本机没有 `../lumorax-catalog`，依据是测试断言与被测代码（规范校验、市场扫描、技能装配）：
+
+| 样本 | 来源 |
+| --- | --- |
+| `artisans/order-desk`、`artisans/expense-helper` | 取自本仓 git 历史（提交 `e6746af` 之前的 `examples/order-desk`、`examples/expense-helper`），原样恢复，不是构造 |
+| `skills/common-skills`、`skills/web-skills`、`artisans/travel-planner`、`artisans/driver-dispatch`、`artisans/web-research` | 构造：只含测试实际读取的清单、技能、OpenAPI 与出发窗口脚本；技能正文是精简版，不代表真目录的提示词 |
+
+## 核对点（拿到真目录后）
+
+- 技能分类与标识：location / map-poi / map-route 为 geo，weather 为 environment，departure-window 为 planning，web-search / web-fetch 为 web
+- 高德 OpenAPI 的 8 个只读 operation，联网 OpenAPI 的 searchWeb / fetchWebpage（POST，连接器声明 read）
+- `calc_departure.py` 的缓冲规则：方式缓冲 驾车 10、专车 15；天气缓冲 小雨 10、暴雨 20；安全余量 10；
+  其余数值以真目录为准，若不同需同步调整测试里的期望值
+- 匠人对技能库与密钥的依赖顺序：travel-planner 依赖 common-skills、web-skills，密钥 amap-key、deepseek-api-key

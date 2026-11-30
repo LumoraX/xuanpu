@@ -1,0 +1,39 @@
+openapi: 3.0.3
+info:
+  title: 联网搜索与网页抓取
+  version: 1.0.0
+servers:
+  - url: https://api.deepseek.com
+paths:
+  /v1/tools/search:
+    post:
+      operationId: searchWeb
+      summary: 联网搜索（只读，POST 仅为携带查询体）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                query: {type: string, description: 搜索词}
+                count: {type: integer, description: 返回条数}
+                need_content: {type: boolean, description: 是否返回正文}
+              required: [query]
+      responses:
+        "200": {description: 搜索结果}
+  /v1/tools/fetch:
+    post:
+      operationId: fetchWebpage
+      summary: 抓取网页并转 Markdown（只读）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url: {type: string, description: 网页地址}
+              required: [url]
+      responses:
+        "200": {description: 网页 Markdown}

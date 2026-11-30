@@ -21,7 +21,7 @@ from spec import load_openapi, validate_package
 from spec.skills import scan_skills
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
-CATALOG = Path(__file__).resolve().parents[3] / "lumorax-catalog"
+CATALOG = Path(__file__).resolve().parents[1] / "fixtures" / "catalog"
 COMMON = CATALOG / "skills" / "common-skills"
 WEB = CATALOG / "skills" / "web-skills"
 TRAVEL = CATALOG / "artisans" / "travel-planner"

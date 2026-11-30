@@ -1,0 +1,30 @@
+# 测试样本：出行规划匠人（按测试需要构造，见 ../../SOURCE.md）。
+apiVersion: xuanpu/v1
+kind: Package
+metadata:
+  name: travel-planner
+  version: 1.0.0
+  description: 出行规划：定位、查路线、看天气，倒推出发与提醒时间
+spec:
+  skills:
+    entries: [trip-planner]
+    uses:
+      - package: common-skills
+      - package: web-skills
+  model:
+    tier: balanced
+  policy:
+    approval: standard
+    sandbox:
+      network: false
+      shell: false
+    budget:
+      maxSessionTokens: 200000
+      maxIterations: 40
+  evals:
+    - name: describe
+      entry: trip-planner
+      input: 你能帮我做什么？
+      expect:
+        contains: ["出行"]
+        maxTokens: 4000
