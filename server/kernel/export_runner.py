@@ -18,11 +18,12 @@ import json
 import logging
 import zipfile
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import anyio
 from ulid import ULID
 
+from server.composition._parts import Lazy
 from server.kernel.errors import NotFoundError
 from server.kernel.owner.scope_issuer import erasure_scope
 from server.kernel.owner.shadow_tenant import erase_shadow_tenant
@@ -113,6 +114,13 @@ class ZipSink:
         return self._buffer.getvalue()
 
 
+def _get[T](dep: Lazy[T] | T) -> T:
+    """取依赖：组合根的 ``Lazy`` 就现取，否则原样。"""
+    if isinstance(dep, Lazy):
+        return cast("T", dep.get())
+    return dep
+
+
 class ExportFailed(Exception):
     """某个 ``Exportable`` 导出失败（内部用：带上名字，由 ``run_export`` 转成文档上的点名）。"""
 
@@ -125,25 +133,54 @@ class ExportFailed(Exception):
 class ExportRunner:
     """导出、注销与过期清理的工作者；实现 ``ExportRequests``。"""
 
-    def __init__(self, *, storage: Storage, directory: OwnerDirectory, issuer: ScopeIssuer,
+    def __init__(self, *, storage: Lazy[Storage] | Storage,
+                 directory: Lazy[OwnerDirectory] | OwnerDirectory,
+                 issuer: Lazy[ScopeIssuer] | ScopeIssuer,
                  exportables: Callable[[], Sequence[Exportable]],
                  legacy: Callable[[], Sequence[LegacyImportable]],
-                 control: ControlPlaneStore, identity: IdentityStore,
+                 control: Lazy[ControlPlaneStore] | ControlPlaneStore,
+                 identity: Lazy[IdentityStore] | IdentityStore,
                  clock: Callable[[], datetime], retention: timedelta,
                  interval: float) -> None:
-        """依赖都经构造函数注入；``exportables``、``legacy`` 是取清单的函数（延迟到用时才取）。"""
-        self._storage = storage
-        self._directory = directory
-        self._issuer = issuer
+        """依赖都经构造函数注入，可以是组合根的 ``Lazy``（用时才取）；``exportables``、``legacy``
+        是取清单的函数（延迟到用时才取）。"""
+        self._storage_dep = storage
+        self._directory_dep = directory
+        self._issuer_dep = issuer
         self._exportables = exportables
         self._legacy = legacy
-        self._control = control
-        self._identity = identity
+        self._control_dep = control
+        self._identity_dep = identity
         self._clock = clock
         self._retention = retention
         self._interval = interval
         self._wake = anyio.Event()
         self._request_locks: dict[str, asyncio.Lock] = {}
+
+    @property
+    def _storage(self) -> Storage:
+        """核心存储。"""
+        return _get(self._storage_dep)
+
+    @property
+    def _directory(self) -> OwnerDirectory:
+        """主人目录。"""
+        return _get(self._directory_dep)
+
+    @property
+    def _issuer(self) -> ScopeIssuer:
+        """作用域签发器。"""
+        return _get(self._issuer_dep)
+
+    @property
+    def _control(self) -> ControlPlaneStore:
+        """控制面存储。"""
+        return _get(self._control_dep)
+
+    @property
+    def _identity(self) -> IdentityStore:
+        """旧身份存储。"""
+        return _get(self._identity_dep)
 
     def wake(self) -> None:
         """叫醒 ``run_forever``：有新的导出或注销要做。"""

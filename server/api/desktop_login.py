@@ -23,6 +23,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from server.api.login_http import login_response, read_bounded
+from server.api.v2.owner import _set_session_cookie
+from server.kernel.owner.accounts import OwnerAccounts
 from server.kernel.owner.identity.cookies import (
     cookie_values,
     login_attempt_cookie_name,
@@ -30,8 +32,10 @@ from server.kernel.owner.identity.cookies import (
     set_login_attempt_cookie,
 )
 from server.kernel.owner.identity.login import LOGIN_ATTEMPT_TTL_SECONDS
+from server.kernel.owner.legacy import LegacySessions
 
 if TYPE_CHECKING:
+    from server.kernel.owner.accounts import SignedIn
     from server.kernel.owner.identity.login import LoginRedirect
     from server.kernel.owner.identity.models import LoginClient
     from server.platform import Platform
@@ -180,6 +184,27 @@ def _single(values: list[str]) -> str | None:
     return values[0] if len(values) == 1 else None
 
 
+async def v2_session_for(request: Request, legacy_token: str | None) -> SignedIn | None:
+    """兑换成功拿到旧会话令牌后，顺带为同一位主人开一条 ``/v2`` 桌面会话。
+
+    第一版没开、没接主人线的服务、没有令牌、没配 ``public_url``、或令牌对不上主人（旧用户还没回填）时返回 None，
+    调用方照旧只写旧 cookie。
+    """
+    composer = getattr(request.app.state, "v2_composer", None)
+    if composer is None or not composer.enabled or legacy_token is None:
+        return None
+    if composer.server.public_url is None:
+        return None  # 没配 public_url 的 /v2 不认 cookie，不必开会话
+    ports = composer.ports()
+    if LegacySessions not in ports or OwnerAccounts not in ports:
+        return None
+    owner_id = await ports[LegacySessions].owner_for(legacy_token)
+    if owner_id is None:
+        return None
+    signed: SignedIn = await ports[OwnerAccounts].start_session(owner_id, client="desktop")
+    return signed
+
+
 def desktop_login_router(platform: Platform) -> APIRouter:
     """桌面接力的确认、轮询与换取路由。"""
     router = APIRouter()
@@ -213,7 +238,11 @@ def desktop_login_router(platform: Platform) -> APIRouter:
             _single(cookie_values(headers, name=login_attempt_cookie_name(secure))),
             _single(cookie_values(headers, name=login_cookie_name(secure))),
         )
-        return login_response(outcome, secure=secure, clear_attempt=True)
+        response = login_response(outcome, secure=secure, clear_attempt=True)
+        signed = await v2_session_for(request, outcome.session_token)
+        if signed is not None:
+            _set_session_cookie(response, signed, request.app.state.v2_composer.server.public_url.startswith("https://"))
+        return response
 
     return router
 
