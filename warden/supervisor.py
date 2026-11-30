@@ -3,7 +3,9 @@
 铁律：
 1. 裁判与选手物理分离：拒绝任何修改 ``protected_paths``（L0 自身脚本与红线配置）的候选内核变更；
 2. 迁移向后兼容：对候选新增 SQL 强制执行 Expand-and-Contract 静态检查；
-3. 自动熔断回滚：切流进入观察窗后，健康探针一旦失活立即回退到 ``last_known_good`` 节点。
+3. 失败即关：切流时没有配置门禁（``gate_runner``）直接拒绝，不当作没有错误；
+4. 人工批准：切流必须带与候选版本摘要对得上的 ``HumanApproval``（红线 7），缺少或对不上即拒绝、账本不动；
+5. 自动熔断回滚：切流进入观察窗后，健康探针一旦失活立即回退到 ``last_known_good`` 节点。
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from warden.approval import ApprovalError, HumanApproval, verify_approval
 from warden.l3_blue_green_release import KernelReleaseLedger, KernelReleaseNode
 from warden.migration_linter import lint_migration_sql
 
@@ -110,6 +113,29 @@ class L0Supervisor:
             shadow_ok=shadow_ok,
         )
 
+    @staticmethod
+    def _precheck(
+        *,
+        approval: HumanApproval | None,
+        gate_runner: Callable[[], list[str]] | None,
+        platform_commit: str,
+        kernel_commit: str,
+        migration_version: int,
+    ) -> str | None:
+        """切流前置检查：没配门禁或批准不成立时返回拒绝理由，都通过时返回 ``None``。"""
+        if gate_runner is None:
+            return "L0 拒绝切流：没有配置门禁（gate_runner），失败即关"
+        try:
+            verify_approval(
+                approval,
+                platform_commit=platform_commit,
+                kernel_commit=kernel_commit,
+                migration_version=migration_version,
+            )
+        except ApprovalError as exc:
+            return f"L0 拒绝切流：{exc}"
+        return None
+
     def promote_with_watchdog(
         self,
         *,
@@ -117,14 +143,31 @@ class L0Supervisor:
         kernel_commit: str,
         migration_version: int,
         changed_files: list[str],
+        approval: HumanApproval | None,
         candidate_migrations: dict[str, str] | None = None,
         gate_runner: Callable[[], list[str]] | None = None,
         shadow_health_url: str | None = None,
         active_health_url: str | None = None,
         health_probe: Callable[[str], bool] | None = None,
     ) -> L0PromotionOutcome:
-        """经 L0 独立门禁后切流至新槽位，并在观察窗内持续探活；失活立即自动回滚到上一健康节点。"""
+        """核对门禁配置与人工批准、经 L0 独立门禁后切流至新槽位，并在观察窗内持续探活；失活立即自动回滚。"""
         previous = self._ledger.active()
+        # 门禁之前先拦：没配门禁、没有批准或批准对不上，都不跑门禁、不写账本
+        refusal = self._precheck(
+            approval=approval,
+            gate_runner=gate_runner,
+            platform_commit=platform_commit,
+            kernel_commit=kernel_commit,
+            migration_version=migration_version,
+        )
+        if refusal is not None:
+            return L0PromotionOutcome(
+                promoted=False,
+                auto_rolled_back=False,
+                active_node=previous,
+                candidate_node=None,
+                reason=refusal,
+            )
         report = self.evaluate_candidate(
             changed_files=changed_files,
             candidate_migrations=candidate_migrations,
@@ -146,6 +189,7 @@ class L0Supervisor:
             platform_commit=platform_commit,
             kernel_commit=kernel_commit,
             migration_version=migration_version,
+            approval=approval,
             shadow_health_url=shadow_health_url,
             health_probe=health_probe,
         )
@@ -153,31 +197,9 @@ class L0Supervisor:
         # 切流后进入健康观察窗：任一次探针失活即触发自动熔断回滚
         probe_target = active_health_url or shadow_health_url
         if probe_target is not None and health_probe is not None:
-            for idx in range(self.policy.watchdog_checks):
-                if idx > 0 and self.policy.watchdog_interval_seconds > 0:
-                    self._sleep(self.policy.watchdog_interval_seconds)
-                if not health_probe(probe_target):
-                    if previous is not None:
-                        restored = self._ledger.rollback(
-                            previous.release_id,
-                            mode="revoked",
-                            liveness_check=lambda _node: True,
-                        )
-                        return L0PromotionOutcome(
-                            promoted=False,
-                            auto_rolled_back=True,
-                            active_node=restored,
-                            candidate_node=candidate,
-                            reason=f"观察窗第 {idx + 1} 次健康探活失败，已自动熔断回滚至 {previous.release_id}",
-                        )
-                    return L0PromotionOutcome(
-                        promoted=False,
-                        auto_rolled_back=False,
-                        active_node=candidate,
-                        candidate_node=candidate,
-                        reason=f"观察窗第 {idx + 1} 次健康探活失败，但无历史基线节点可回滚",
-                    )
-
+            failed = self._watch(previous, candidate, probe_target, health_probe)
+            if failed is not None:
+                return failed
         return L0PromotionOutcome(
             promoted=True,
             auto_rolled_back=False,
@@ -185,3 +207,38 @@ class L0Supervisor:
             candidate_node=candidate,
             reason=f"L0 蓝绿切流稳定通过观察窗，当前生效节点 {candidate.release_id}（slot={candidate.slot}）",
         )
+
+    def _watch(
+        self,
+        previous: KernelReleaseNode | None,
+        candidate: KernelReleaseNode,
+        probe_target: str,
+        health_probe: Callable[[str], bool],
+    ) -> L0PromotionOutcome | None:
+        """观察窗巡检：探活全部通过返回 ``None``；任一次失活即回滚到上一节点并返回结果。"""
+        for idx in range(self.policy.watchdog_checks):
+            if idx > 0 and self.policy.watchdog_interval_seconds > 0:
+                self._sleep(self.policy.watchdog_interval_seconds)
+            if health_probe(probe_target):
+                continue
+            if previous is not None:
+                restored = self._ledger.rollback(
+                    previous.release_id,
+                    mode="revoked",
+                    liveness_check=lambda _node: True,
+                )
+                return L0PromotionOutcome(
+                    promoted=False,
+                    auto_rolled_back=True,
+                    active_node=restored,
+                    candidate_node=candidate,
+                    reason=f"观察窗第 {idx + 1} 次健康探活失败，已自动熔断回滚至 {previous.release_id}",
+                )
+            return L0PromotionOutcome(
+                promoted=False,
+                auto_rolled_back=False,
+                active_node=candidate,
+                candidate_node=candidate,
+                reason=f"观察窗第 {idx + 1} 次健康探活失败，但无历史基线节点可回滚",
+            )
+        return None

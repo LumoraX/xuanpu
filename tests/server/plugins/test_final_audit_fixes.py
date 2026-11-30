@@ -245,6 +245,19 @@ def test_l0_supervisor_cli_entrypoints_work_standalone(tmp_path: Path) -> None:
     assert eval_data["total"] == 25
     assert len(eval_data["by_category"]) >= 6
 
+    # 4. L3 切流命令行不带 --approved-by -> argparse 拒绝（exit 2），账本不生成
+    ledger = tmp_path / "l3_ledger.json"
+    promote_res = subprocess.run(
+        [sys.executable, "-m", "warden.l3_blue_green_release", "--ledger", str(ledger), "promote", "--migration", "40"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert promote_res.returncode == 2
+    assert "--approved-by" in promote_res.stderr
+    assert not ledger.exists()
+
 
 def test_butler_forge_description_and_skill_cover_fullstack_ui() -> None:
     """验证管家工具描述与 SKILL.md 准确指引全栈 ui/ 插件造匠与 doc-analyst 能力。"""
