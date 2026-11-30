@@ -1305,3 +1305,13 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 **`Idempotency-Key` 的语义**：它只原样进 `GateRequest.idempotency_key`，闸门只按判定表 R0 用它——同一个键上一次的结果不明（`unknown`）、还在等主人看时，这一次拒绝。接口与命令总线**不对已完成的命令去重**：同一个键再发一次、上一次已经办成，命令会再执行一次（第一版没有回放上一次响应的存储）。要「不重复执行」的命令，由处理函数自己按 `CommandContext.idempotency_key` 判断。
 
 入参不合法、被闸门拦下或停在闸门前时 `ok` 为 `false`，`reason` 是给主人看的一句话（不回显入参），过了闸门判定的带 `decision_id`。没办成时这次上传的文件一律删掉——包括停在闸门前等主人定的：第一版没有「批准后接着执行原请求」的路径，主人批准后要重新提交。权限、闸门、留痕都在命令总线的 `dispatch` 里做一次，接口只做翻译。
+
+### 事件流、概览与舞台（L3）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/stream?after_seq=` | 主人自己的事件流（`text/event-stream`）。起点是 `max(after_seq, Last-Event-ID 请求头)`，两者都必须是 `0..2^63-1` 的整数，否则 400（`invalid_request`）；先补发起点之后的事件再实时推，补发与实时之间不丢不重。每条事件一帧：`id` 是 `seq`，`event` 是事件类型，`data` 是 JSON `{event_id, seq, type, actor: {kind, id}, at, commission_id, causation_id, payload, trust, stage}`，`stage` 是舞台映射（映射不上为 `null`，形状同下）。空闲时每 `KEEPALIVE_SECONDS` 发一行注释 `: keepalive` 并重新认证，认证失败或主人变了就结束流。并发提交造成的 seq 缺号最多等 `v1.events.stream_gap_grace_seconds` 再越过。开流与关流登记在线状态 |
+| `GET /v2/overview` | 今天的概览：`{"today": [...], "waiting": [...], "in_progress": [...], "notifications": [...], "unavailable": [...]}`。每项 `{id, kind, title, ref, due_at?}`；某块取不到时那块给空列表并把块名列进 `unavailable`（全都取到时没有这个键），其余块照常 |
+| `GET /v2/stage?after_seq=` | 舞台事件：`{"events": [...], "last_seq": n}`，`events` 按 seq 升序，每条 `{actor: {kind, id}, action, commission_id, at, event_ref, waiting_for_owner}`，`action` 是主人语言的一句话。不带 `after_seq` 给最近 `v1.events.stage_recent` 条；带了给它之后的全部。`last_seq` 是读取时的日志头，下次从它起读。`after_seq` 不是合法整数 400 |
+
+三条接口都要登录：没有登录（测试时没带 `X-Test-Owner`）401（`unauthenticated`）；`v1.enabled` 关着时 404。三条都只看调用者自己的事件。机制见[事件骨干与委托](events-and-commission.md)。

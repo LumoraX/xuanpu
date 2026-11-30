@@ -208,3 +208,21 @@
 - **C5** `server/contexts/steward/commission/api.py` 的值类型至少有：`CommissionStep(kind: Literal["dispatched", "progress", "accepted"], summary: str, ref: str | None = None, expect_by: datetime | None = None)`；`Blocker(reason: str, alternatives: tuple[str, ...], needs_from_owner: str)`；`Commission(id, brief, state: Literal["opened", "dispatched", "accepted", "blocked", "closed"], source_message_id, opened_at, updated_at, last_step: CommissionStep | None, blocker: Blocker | None, outcome: str | None)`。W0b 已有的字段照旧，缺的补上；另加 `CommissionApi.get(scope, commission_id) -> Commission | None`。
 - **C6** import-linter 合约把 `server.contexts.steward.commission.api` 与 `server.contexts.steward.commission.events` 也算作公开入口（委托在 `steward` 下一层，事件登记在 `commission/events.py`，类型前缀仍是 `steward.`）。
 - **C7** `spec/experience/v1/overview.schema.json` 加可选字段 `unavailable: string[]`（这次没取到的块名）。
+
+### 契约变更请求（第 1 波）
+
+无。本线需要的端口与字段都在本线内以加法满足（`NO_NEEDS` 与 `blocker_needs_owner` 加在 `commission/api.py`，冻结签名一个字没改）。
+
+### 本线定下的取舍
+
+1. 同一时刻的定时按 `owner_id`、`key` 字典序触发（先按到点时间）。
+2. 老处理器名新加事件类型时，按类型记位置、补送更早的该类型事件。
+3. 重试只由时钟驱动的 `retry_due` 做，提交提示与对账不越过退避。
+4. `PresenceContract` 的「关掉页面」= 断开且 60 秒宽限已过（契约子类推进时钟）。
+5. 概览通知块依赖 L11 在 `server/kernel/notify/events.py` 登记 `notify.NotificationPosted`、`notify.NotificationMerged`、`notify.NotificationRead`；没登记时不订阅，通知块进 `unavailable`。
+6. 委托转换表以 W0b 第 7.7 节（`api.py`）为准，不用本设计稿第 5.4 节的表（例如 accepted→dispatched 返工、opened→accepted 不允许）；`steward.reopen_commission` 是 closed 的唯一出口（30 天内）。
+7. 委托事件的 payload 都带 `at`，快照与重放用同一个时间。
+8. 舞台只出执行者为管家或匠人的事件：L8、L9 写事件时要用 `as_actor` 换成管家 / 匠人，用系统作用域写的事件不上舞台。
+9. `EventHandlerRegistry` 端口由组合根里的同步中继交出，分发器资源打开时转交（命令接线不推迟到运行时）。
+10. 修了 W0b 的 `tests/server/test_v1_wiring.py` 一处字段名笔误（`f.name` 改 `f.command`），此前没有线登记命令所以没暴露。
+11. 已知限制：单实例；全部定时装内存；对账每 30 秒遍历全部主人 × 处理器；处理器卡死占一个并发位；同一委托并发写时 expect 定时同步仍有窄竞态（L8 串行写同一委托）。

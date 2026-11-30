@@ -39,6 +39,8 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 - 组合根 `server/composition/`、`/v2` 路由与开关 `v1.enabled`（见上文与[第一版接口](http-api.md#第一版接口-v2)）；平台已有的五样存储（密钥库、控制面、身份、凭据、对象存储）作为平台端口由应用生命周期交给组合根；各线的迁移集合在组合模块里登记，`xuanpu migrate` 一并执行；`compose_all` 先导入全部 `events.py`，事件类型不靠碰巧的导入顺序登记；
 - 边界报告：`scripts/ci/boundaries.sh` 用 import-linter 报告跨上下文 import 与反向依赖，先只报告并记基线（见[边界报告](boundaries.md)）。
 
+事件骨干与委托（L3）见[事件骨干与委托](events-and-commission.md)：持久定时、事件分发、SSE 事件流、在线状态、委托聚合，以及概览与舞台两份投影。
+
 ## 现状
 
 第一版加上 P0 底座升级（[ADR 0035](../decisions/0035-gates-labels-and-records.md) 决策 1）与 P1 用户身份：业务包规范、平台服务（控制面 + 运行时 + HTTP 接口 + 评测运行器）、命令行、Python 客户端、控制台五个包可用。

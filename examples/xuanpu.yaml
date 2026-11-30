@@ -298,7 +298,16 @@ approvals:
 #     pool_acquire_timeout_seconds: 10
 #   owner: {}              # 主人与账号
 #   selfhost: {}           # 单人存储与部署
-#   events: {}             # 事件骨干与委托
+#   events:                # 事件骨干与委托（字段都有默认值，数值须大于 0）
+#     dispatcher_max_parallel: 16          # 分发器同时处理的（主人，处理器）对的上限
+#     dispatcher_reconcile_seconds: 30     # 分发器兜底对账的间隔（秒）
+#     dispatcher_page_size: 200            # 每次从日志读取的事件条数
+#     scheduler_tick_seconds: 1            # 定时器与分发器工作者循环的最长睡眠（秒）
+#     presence_grace_seconds: 60           # 页面断开后仍算在线的宽限（秒）
+#     stream_idle_poll_seconds: 5          # 事件流空闲时兜底重读的间隔（秒）
+#     stream_gap_grace_seconds: 10         # 事件流等 seq 空洞补上的宽限（秒）
+#     stage_recent: 200                    # 舞台不带游标时给的最近事件条数
+#     overview_notifications_limit: 20     # 概览通知块的条数
 #   agenda: {}             # 事务
 #   connections: {}        # 连接
 #   gate: {}               # 闸门与撤回
