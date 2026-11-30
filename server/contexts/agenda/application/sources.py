@@ -104,24 +104,38 @@ class SourceGateway:
                        call: Callable[[], Awaitable[T]]) -> T | WriteFailure:
         """限时写一次正本：写进去返回来源的结果，写不进去返回 ``WriteFailure``（并记 warning）。
 
-        ``call`` 在限时里才调用，所以里面取来源（``calendar``/``todos``）取不到也归成
-        ``not_connected``。``OutwardNotAllowed`` 与其他异常原样往外抛。
+        先看来源目录里还有没有这一家：取不到（已断开）归成 ``not_connected``。``call`` 自己抛的
+        ``NotFoundError``（来源那边没有这一条）不是「没连上」，与 ``OutwardNotAllowed`` 及其他异常
+        一样原样往外抛。
         """
         code: WriteFailureCode
         error: Exception
         try:
+            self._directory.get(source_id)
             with anyio.fail_after(self._write_timeout):
                 return await call()
         except SourceWriteFailed as exc:
             code, error = "source_write_failed", exc
         except ReauthRequired as exc:
             code, error = "reauth_required", exc
-        except (SourceNotConnected, NotFoundError) as exc:
+        except SourceNotConnected as exc:
+            code, error = "not_connected", exc
+        except NotFoundError as exc:
+            if self._has(source_id):
+                raise
             code, error = "not_connected", exc
         except TimeoutError as exc:
             code, error = "timeout", exc
         logger.warning("写正本 %s 没写进去（%s）：%s", source_id, code, error)
         return WriteFailure(code, source_id)
+
+    def _has(self, source_id: str) -> bool:
+        """来源目录里还取得到这一家。"""
+        try:
+            self._directory.get(source_id)
+        except NotFoundError:
+            return False
+        return True
 
     async def read_events(self, scope: Scope, start: datetime,
                           end: datetime) -> tuple[list[ExternalEvent], tuple[str, ...]]:

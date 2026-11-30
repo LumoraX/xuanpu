@@ -200,3 +200,14 @@ async def test_find_event_and_todo() -> None:
         await gateway.find_todo(A, "fake.todo", "nope")
     with pytest.raises(NotFoundError):
         await gateway.find_todo(A, "gone.todo", done.external_id)
+
+
+async def test_missing_external_item_is_not_found_not_disconnected() -> None:
+    """来源还连着、只是那一条没了：``NotFoundError`` 原样往外抛，不说成「没连上」。"""
+    directory = FakeSourceDirectory()
+    todos = FakeTodos()
+    directory.connect("own_a", "todo", todos, primary=True)
+    gateway = _gateway(directory)
+    with pytest.raises(NotFoundError):
+        await gateway.write("fake.todo",
+                            lambda: gateway.todos("fake.todo").complete_todo(A, "fake.todo-404"))

@@ -11,9 +11,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
-from zoneinfo import ZoneInfo
 
 from server.contexts.agenda.application.sources import gateway_for
 from server.contexts.agenda.application.store import AgendaStore, kind_of
@@ -34,6 +33,7 @@ from server.contexts.agenda.domain.records import (
     external_ref,
     parse_external_ref,
 )
+from server.contexts.agenda.domain.timing import local_day
 from server.kernel.errors import NotFoundError
 
 if TYPE_CHECKING:
@@ -129,11 +129,12 @@ class AgendaReader:
         # 存储只能按一个字段筛范围：先按开始早于 end 取，再在这里按结束晚于 start 过滤
         docs = await store.all(scope, "event", where={"start": {"$lt": _iso(end)}})
         views = [event_from_local(doc) for doc in docs]
-        views = [v for v in views if v.start < end and v.end > start]
         external, unavailable = await gateway_for(ports).read_events(scope, start, end)
         links = await self._links(store, scope, "event", [e.external_id for e in external])
         views += [event_from_external(e, links.get(external_ref(e.source_id, e.external_id)))
                   for e in external]
+        # 外部来源不一定守区间：本地与外部一律再按 [start, end) 过一遍
+        views = [v for v in views if v.start < end and v.end > start]
         views.sort(key=lambda v: (v.start, v.ref))
         return views, unavailable
 
@@ -178,10 +179,7 @@ class AgendaReader:
         """主人当地今天的概览：日程、提醒、到期与逾期的待办、到期承诺、撞车、没读到的来源。"""
         ports = self._ports()
         profile = await ports.profiles.profile(scope)
-        zone = ZoneInfo(profile.timezone)
-        day = ports.clock().astimezone(zone).date()
-        begin = datetime.combine(day, time(), tzinfo=zone)
-        finish = datetime.combine(day + _DAY, time(), tzinfo=zone)
+        day, begin, finish = local_day(ports.clock(), profile.timezone)
         events, events_unavailable = await self.list_events(scope, begin, finish)
         todos, todos_unavailable = await self.list_todos(scope, status="open",
                                                          due_before=finish)
