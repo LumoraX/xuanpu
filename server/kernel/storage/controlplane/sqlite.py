@@ -69,8 +69,12 @@ KERNEL_SUB_STORES: tuple[str, ...] = (
 )
 """内核自己的 4 个子存储（A 层的一部分）。"""
 
-_COUNTED_SYNC_METHODS = frozenset({"transaction"})
-"""同步但会交出一段数据访问（异步上下文管理器）的方法：也算 B 层调用。"""
+_UNCOUNTED_METHODS = frozenset({"holds_tenant", "erase_tenant"})
+"""不计数的公开方法：``holds_tenant`` 是探查，``erase_tenant`` 是注销时的清理（另见 ``_housekeeping``）；
+以 ``bind_`` 开头的装配方法也不计。"""
+
+_COUNTERS_MARK = "_xp_sqlite_plane_counted"
+"""装过计数包装的内存控制面带这个属性：同一个 ``legacy`` 不能给两个 SQLite 控制面用。"""
 
 _housekeeping: ContextVar[bool] = ContextVar("xp_sqlite_plane_housekeeping", default=False)
 """为真时 B 层调用不计数：注销租户时清理 B 层是收拾，不是使用。"""
@@ -109,20 +113,33 @@ def _counted(counter: Counter[str], key: str, method: Callable[..., Any]) -> Cal
     return call
 
 
-def install_call_counters(legacy: InMemoryControlPlane, counter: Counter[str]) -> None:
-    """给 B 层 17 个子存储实例的公开异步方法（加 ``transaction``）装上计数包装。
+def _is_counted(name: str, attribute: object) -> bool:
+    """子存储类上的这个属性要不要计数：公开的方法（同步或异步），去掉探查与装配方法。"""
+    if name.startswith("_") or name.startswith("bind_") or name in _UNCOUNTED_METHODS:
+        return False
+    return inspect.isroutine(attribute)
 
-    包装写在实例属性上（覆盖类上的方法），所以 ``isinstance`` 不变，``legacy`` 自己与身份存储经
-    同一个实例的调用也都计入。同步的探查与装配方法（``holds_tenant``、``bind_identity`` 等）不计。
+
+def install_call_counters(legacy: InMemoryControlPlane, counter: Counter[str]) -> None:
+    """给 B 层 17 个子存储实例的数据方法装上计数包装。
+
+    计数的是子存储类上**全部公开方法**，同步与异步都算（同步的如 ``transaction``、
+    ``proactive_reminder_settings``、``profile_source``、``disable_user`` 也读写 B 层数据）；不计的只有
+    ``bind_*``（装配）、``holds_tenant``（探查）与 ``erase_tenant``（注销清理）。异步方法包成异步的，
+    同步方法包成同步的。包装写在实例属性上（覆盖类上的方法），所以 ``isinstance`` 不变，``legacy``
+    自己与身份存储经同一个实例的调用也都计入。
+
+    Raises:
+        ValueError: 这个 ``legacy`` 已经装过（已给另一个 SQLite 控制面用过）：再装会重复计数。
     """
+    if getattr(legacy, _COUNTERS_MARK, False):
+        raise ValueError("这个内存控制面已经给另一个 SQLite 控制面用过：legacy 不能共用")
+    setattr(legacy, _COUNTERS_MARK, True)
     for store_name in LEGACY_SUB_STORES:
         store = getattr(legacy, store_name)
         cls = type(store)
         for name in dir(cls):
-            if name.startswith("_"):
-                continue
-            attribute = getattr(cls, name)
-            if inspect.iscoroutinefunction(attribute) or name in _COUNTED_SYNC_METHODS:
+            if _is_counted(name, getattr(cls, name)):
                 setattr(store, name, _counted(counter, f"{store_name}.{name}",
                                               getattr(store, name)))
 

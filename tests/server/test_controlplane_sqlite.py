@@ -35,7 +35,7 @@ from server.kernel.storage.controlplane.backends.sqlite import (
     LEGACY_FEATURES,
     open_sqlite_control_plane,
 )
-from server.kernel.storage.controlplane.memory import SUB_STORES
+from server.kernel.storage.controlplane.memory import SUB_STORES, InMemoryControlPlane
 from server.kernel.storage.controlplane.sqlite import (
     KERNEL_SUB_STORES,
     LEGACY_SUB_STORES,
@@ -138,7 +138,7 @@ def test_every_protocol_method_is_sqlite_backed() -> None:
     """协议的每个方法都在 ``SqliteControlPlane`` 自己身上定义；子存储分层与 21 个一一对应。"""
     methods = [name for name, value in vars(ControlPlaneStore).items()
                if not name.startswith("_") and inspect.isfunction(value)]
-    assert len(methods) >= 30
+    assert len(methods) == 32  # 设计稿写的 30 不含后加的 erase_tenant_data 与 erase_tenant
     assert [name for name in methods if name not in SqliteControlPlane.__dict__] == []
     assert len(LEGACY_SUB_STORES) == 17
     assert len(KERNEL_SUB_STORES) == 4
@@ -235,10 +235,28 @@ async def test_legacy_calls_counted_and_warned(tmp_path: Path,
         owner = TraceOwner(tenant_id="acme", user_id="usr_a")
         assert await board.find_by_trace(owner, "tr1") is None
         assert control.legacy_calls["task_board_store.find_by_trace"] == 1
-        assert board.holds_tenant("acme") is False  # 同步方法不计
+        assert board.holds_tenant("acme") is False  # 探查不计
         assert sum(control.legacy_calls.values()) == 1
+        # 同步的数据方法也计；装配方法（bind_*）不计
+        assert control.coordination_store.profile_source("acme") is None
+        assert control.legacy_calls["coordination_store.profile_source"] == 1
+        control.reminder_store.bind_identity(lambda tenant, user: True)
+        assert "reminder_store.bind_identity" not in control.legacy_calls
+        assert sum(control.legacy_calls.values()) == 2
     finally:
         await control.close()
+
+
+async def test_legacy_cannot_be_shared(tmp_path: Path) -> None:
+    """同一个 ``legacy`` 给第二个 SQLite 控制面用：抛 ``ValueError``（否则会重复计数）。"""
+    legacy = InMemoryControlPlane()
+    first = await SqliteControlPlane.open(tmp_path / "a.db", legacy=legacy)
+    try:
+        assert first.legacy is legacy
+        with pytest.raises(ValueError, match="legacy 不能共用"):
+            await SqliteControlPlane.open(tmp_path / "b.db", legacy=legacy)
+    finally:
+        await first.close()
 
 
 def _enabled(name: str) -> dict[str, Any]:
