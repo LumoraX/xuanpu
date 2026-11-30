@@ -1,7 +1,8 @@
 """模型供应商：价格预设、接口地址的出口检查、按档位路由的 taifeng 客户端。
 
 玄圃只认两类供应商：``openai`` 与 ``openai_compatible``。地址与密钥都是主人给的，
-所以连出去之前先过出口检查，拒绝链路本地、元数据地址与（云上的）私有地址。
+所以连出去之前先过出口检查：已知的云元数据地址一律拒（自托管也拒），链路本地、未指定、
+组播、保留与非公网地址一律拒，回环与私有地址只有自托管才放行。
 """
 
 from __future__ import annotations
@@ -190,6 +191,9 @@ def provider_config(
         raise InvalidRequestError("base_url 格式不对") from exc
     if userinfo:
         raise InvalidRequestError("base_url 不能带用户名或密码")
+    if "?" in url or "#" in url:
+        # 查询参数常被拿来夹带密钥（?api-key=…），会随配置存进文档、进导出包
+        raise InvalidRequestError("base_url 不能带查询参数或片段")
     return ProviderConfig(kind=kind, base_url=url, models=full)
 
 
@@ -201,6 +205,14 @@ class BaseUrlRefused(ModelError):  # noqa: N818 —— 名字由规范定
 
 
 Resolver = Callable[[str], Awaitable[list[str]]]
+
+_METADATA_ADDRESSES = frozenset(ipaddress.ip_address(addr) for addr in (
+    "169.254.169.254",  # AWS、GCP、Azure 等的 IPv4 元数据
+    "fd00:ec2::254",  # AWS IPv6 元数据：唯一本地地址，算「私有」，要单独拒
+    "100.100.100.200",  # 阿里云元数据
+    "169.254.170.2",  # AWS ECS 任务凭据
+))
+"""已知的云元数据地址：放行私有地址（自托管）时也一律拒绝。"""
 
 
 async def system_resolve(host: str) -> list[str]:
@@ -218,6 +230,10 @@ def _judge(addr: str, *, allow_private: bool) -> None:
         ip = ipaddress.ip_address(addr.split("%")[0])
     except ValueError as exc:
         raise BaseUrlRefused(f"无法识别的地址：{addr}") from exc
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped  # ::ffff:a.b.c.d 按其中的 IPv4 地址判
+    if ip in _METADATA_ADDRESSES:
+        raise BaseUrlRefused(f"地址 {addr} 是云元数据地址，一律不许")
     if ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
         raise BaseUrlRefused(f"地址 {addr} 不允许（链路本地、未指定、组播或保留）")
     if ip.is_loopback or ip.is_private:

@@ -138,3 +138,32 @@ async def test_fake_egress_streams_and_hangs_until_cancel() -> None:
     assert info.value.failure_class == "provider_auth"
     # 与 taifeng 真客户端一样：请求前先吐 created、server_model，非 200 时先吐 error 再抛
     assert seen == ["created", "server_model", "error"]
+
+
+@pytest.mark.parametrize("url", [
+    "https://[fd00:ec2::254]/v1", "https://ec2v6.internal/v1", "https://100.100.100.200/v1",
+    "http://169.254.170.2/v1", "https://[::ffff:169.254.169.254]/v1",
+])
+async def test_metadata_addresses_refused_even_selfhosted(url: str) -> None:
+    """已知的云元数据地址（含 AWS IPv6 的 fd00:ec2::254）自托管放行私有地址时也拒。"""
+    resolve = FakeEgress(hosts={"ec2v6.internal": ["fd00:ec2::254"]}).resolve
+    with pytest.raises(BaseUrlRefused):
+        await check_base_url(url, allow_private=True, resolve=resolve)
+
+
+async def test_other_unique_local_allowed_selfhosted() -> None:
+    """别的 IPv6 唯一本地地址只是私有地址：自托管放行，云上拒。"""
+    resolve = FakeEgress().resolve
+    await check_base_url("http://[fd00::1]:8000/v1", allow_private=True, resolve=resolve)
+    with pytest.raises(BaseUrlRefused):
+        await check_base_url("https://[fd00::1]/v1", allow_private=False, resolve=resolve)
+
+
+@pytest.mark.parametrize("url", [
+    "https://x.com/v1?api-key=abc", "https://x.com/v1#frag", "https://x.com/v1?",
+])
+def test_base_url_query_or_fragment_refused(url: str) -> None:
+    """接口地址不能带查询参数或片段（常被拿来夹带密钥），存与导出都不该有。"""
+    with pytest.raises(InvalidRequestError, match="查询参数"):
+        provider_config("openai_compatible", base_url=url, models={"balanced": "q"},
+                        presets=load_presets())
