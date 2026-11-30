@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+import argparse
 import functools
 import os
 import plistlib
 import stat
 import subprocess
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -29,7 +31,6 @@ from server.kernel.owner.tenancy import verify_root_key
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
     from fastapi import FastAPI
 
@@ -104,9 +105,34 @@ def test_cmd_up_check_prints_problems(tmp_path: Path, monkeypatch: pytest.Monkey
         _up_checks.run_checks, which=lambda _: None, bind=_refuse_bind))
     code = cli.main.main(["up", "--data-dir", str(tmp_path / "x"), "--check"])
     err = capsys.readouterr().err
-    assert code == 1
+    assert code == up.EXIT_CHECKS_FAILED == 3
     assert "8420" in err and ("bwrap" in err or "sandbox-exec" in err)
     assert not (tmp_path / "x").exists()
+
+
+def test_preflight_failure_before_serving(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                         capsys: pytest.CaptureFixture[str]) -> None:
+    """不带 ``--check`` 跑时检查没过：以独立退出码 3 退出，不初始化、不起服务。"""
+    async def no_serve(config: ServerConfig, **_: Any) -> int:
+        """不该被调到。"""
+        raise AssertionError("检查没过不起服务")
+
+    monkeypatch.setattr(up, "run_checks", functools.partial(
+        _up_checks.run_checks, which=lambda _: None, bind=_refuse_bind))
+    monkeypatch.setattr(up, "serve", no_serve)
+    assert cli.main.main(["up", "--data-dir", str(tmp_path / "x")]) == 3
+    assert "8420" in capsys.readouterr().err
+    assert not (tmp_path / "x").exists()
+
+
+def test_exit_code_documented() -> None:
+    """退出码 3 写在 ``up`` 的帮助与命令行说明里。"""
+    subparsers = argparse.ArgumentParser().add_subparsers()
+    up.register(subparsers)
+    help_text = subparsers.choices["up"].format_help()
+    assert "检查没过时以 3 退出" in help_text
+    readme = Path(cli.main.__file__).with_name("README.md").read_text(encoding="utf-8")
+    assert "检查没过时以 `3` 退出" in readme
 
 
 # ---- 首次初始化 ----
@@ -251,14 +277,17 @@ def test_service_units(tmp_path: Path) -> None:
     plist = render_launchd(ARGV, log_dir=tmp_path / "logs")
     assert "<key>RunAtLoad</key><true/>" in plist
     assert "<key>KeepAlive</key>" in plist
+    assert "<key>ThrottleInterval</key><integer>60</integer>" in plist
     parsed = plistlib.loads(plist.encode())
     assert parsed["Label"] == "ai.xuanpu.up"
+    assert parsed["KeepAlive"] == {"SuccessfulExit": False}
+    assert parsed["ThrottleInterval"] == 60
     assert parsed["ProgramArguments"] == ARGV
     assert parsed["StandardOutPath"].startswith(str(tmp_path / "logs"))
 
     unit = render_systemd(ARGV)
     assert "Restart=on-failure" in unit
-    assert "RestartPreventExitStatus=1\n" in unit
+    assert "RestartPreventExitStatus=3\n" in unit
     assert "WantedBy=default.target" in unit
 
     run = Recorder()
@@ -375,17 +404,13 @@ def test_cmd_up_service_rerun_with_busy_port(tmp_path: Path,
     assert len(installed) == 2 and installed[1][-1] == "9000"
     monkeypatch.setattr(up, "run_checks", functools.partial(
         _up_checks.run_checks, which=lambda _: None, bind=_refuse_bind))
-    assert cli.main.main(args) == 1
+    assert cli.main.main(args) == up.EXIT_CHECKS_FAILED
 
 
 def test_check_can_skip_port() -> None:
-    """``check_port=False`` 不碰端口。"""
-    def explode(host: str, port: int) -> None:
-        """不该被调到。"""
-        raise AssertionError("不该查端口")
-
+    """``check_port=False`` 不碰端口（``bind`` 被调到就会抛错）。"""
     assert run_checks(host="127.0.0.1", port=8420, platform="linux",
-                      which=lambda name: f"/usr/bin/{name}", bind=explode,
+                      which=lambda name: f"/usr/bin/{name}", bind=_refuse_bind,
                       check_port=False) == []
 
 

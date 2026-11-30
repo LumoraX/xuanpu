@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from cli.commands._up_checks import Problem, run_checks
+from cli.commands._up_checks import EXIT_CHECKS_FAILED, Problem, run_checks
 from cli.commands._up_init import CONFIG_FILE, ROOT_KEY_FILE, ensure_initialized, is_any_address
 from cli.commands._up_run import reset_link, serve
 from cli.commands._up_service import install_service
@@ -29,21 +29,23 @@ if TYPE_CHECKING:
     import argparse
     from collections.abc import Sequence
 
-__all__ = ["cmd_up", "register"]
+__all__ = ["EXIT_CHECKS_FAILED", "cmd_up", "register"]
 
 DEFAULT_HOST = "127.0.0.1"
 """缺省只听本机。"""
 
 DEFAULT_PORT = 8420
 """缺省端口。"""
-
 _LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 """只有本机能访问的主机名。"""
 
 
 def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     """登记 ``xuanpu up``。"""
-    parser = subparsers.add_parser("up", help="单人自托管：检查、初始化、迁移并起服务")
+    parser = subparsers.add_parser(
+        "up", help="单人自托管：检查、初始化、迁移并起服务",
+        epilog=f"退出码：0 正常；1 出错（配置不对、数据目录半截初始化、缺端口等）；"
+               f"检查没过时以 {EXIT_CHECKS_FAILED} 退出（缺什么、怎么装打到标准错误）")
     parser.add_argument("--data-dir", help="数据目录；缺省 ~/.xuanpu")
     parser.add_argument("--host", help=f"监听地址；首次缺省 {DEFAULT_HOST}")
     parser.add_argument("--port", type=int, help=f"端口；首次缺省 {DEFAULT_PORT}")
@@ -161,7 +163,7 @@ def cmd_up(args: argparse.Namespace) -> int:
     problems = run_checks(host=host, port=port, check_port=not args.service)
     if problems:
         _print_problems(problems)
-        return 1
+        return EXIT_CHECKS_FAILED
     if args.check:
         print(f"检查通过：本机能跑玄圃，{host}:{port} 空着")
         return 0

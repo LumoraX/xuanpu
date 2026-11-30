@@ -115,17 +115,19 @@ xuanpu up [--data-dir 路径] [--host 127.0.0.1] [--port 8420] [--public-url URL
 
 单人自托管一条命令起来，不需要 Postgres，也不用手写配置：
 
-1. **检查**：Python ≥ 3.12；`sqlite3` 带 FTS5 与 `trigram` 分词；Linux 上有 `bwrap`、macOS 上有 `sandbox-exec`（匠人的本机沙盒）；端口能绑。缺什么说什么、怎么装，打到标准错误，以 `1` 退出，不往下走。
+1. **检查**：Python ≥ 3.12；`sqlite3` 带 FTS5 与 `trigram` 分词；Linux 上有 `bwrap`、macOS 上有 `sandbox-exec`（匠人的本机沙盒）；端口能绑。缺什么说什么、怎么装，打到标准错误，不往下走。
 2. **首次初始化**：数据目录缺省 `~/.xuanpu`（权限 0700）。生成根凭据（明文写进 `root.key`，0600，配置里只存摘要）与主密钥，写 `config.yaml`（0600）：控制面与核心存储共用 `<数据目录>/xuanpu.db`，状态、沙盒、对象存储用本机实现，第一版开着。已经初始化过就什么都不写；只有 `config.yaml`、`root.key` 其中一个时报错，说清缺哪个、怎么办，不悄悄重新生成（换掉主密钥会让库里已加密的密钥全部读不出）。
 3. **迁移**：把核心存储与各线声明的迁移集合迁到最新；SQLite 控制面打开时自己迁。
 4. **起服务**：前台跑，打印地址；还没有主人时打印首位主人的设置链接；最后一句「装在自己电脑上时，电脑合上就停，再打开接着办」。
+
+退出码：`0` 正常；`1` 出错（配置不对、数据目录半截初始化、缺端口、崩溃等）；检查没过时以 `3` 退出（与崩溃分开：开机自启的 systemd 单元遇到 `3` 不重启，崩溃照常重启）。
 
 `--host`、`--port`、`--public-url` 只在首次初始化时写进配置；之后再给只覆盖这一次运行，不改文件。监听 `0.0.0.0` 又没给 `--public-url` 时照常起，链接用 `http://127.0.0.1:<端口>`，并提醒「对外访问请用 --public-url」。
 
 | 选项 | 做什么 |
 | --- | --- |
 | `--check` | 只做第 1 步，不写任何文件；都过了打印「检查通过」，以 `0` 退出 |
-| `--service` | 先确保初始化，再装成开机自启，不前台跑；可以重复跑（改地址、升级之后重装），这时不查端口（服务自己正占着）。macOS：先 `launchctl bootout` 卸下已加载的（没加载不算错），写 `~/Library/LaunchAgents/ai.xuanpu.up.plist`，再 `launchctl bootstrap`（日志在 `<数据目录>/logs/`）。Linux：写 `~/.config/systemd/user/xuanpu.service`，`systemctl --user daemon-reload`、`enable`、`restart`；以 `1` 退出（检查没过、配置不对等）时不重启，看 `journalctl --user -u xuanpu` |
+| `--service` | 先确保初始化，再装成开机自启，不前台跑；可以重复跑（改地址、升级之后重装），这时不查端口（服务自己正占着）。macOS：先 `launchctl bootout` 卸下已加载的（没加载不算错），写 `~/Library/LaunchAgents/ai.xuanpu.up.plist`，再 `launchctl bootstrap`（日志在 `<数据目录>/logs/`）。Linux：写 `~/.config/systemd/user/xuanpu.service`，`systemctl --user daemon-reload`、`enable`、`restart`；检查没过（退出码 `3`）时不重启，看 `journalctl --user -u xuanpu`，崩溃照常重启。launchd 排除不了某个退出码，检查没过时也会再拉起，但两次之间至少隔 60 秒（`ThrottleInterval`） |
 | `--reset-password 邮箱` | 本机找回口令：不起 HTTP，打出一条重置链接；数据目录要已初始化 |
 
 在命令行沙盒里（不让监听端口）跑 `--check` 的实际输出：

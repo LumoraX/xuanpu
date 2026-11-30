@@ -15,6 +15,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from cli.commands._up_checks import EXIT_CHECKS_FAILED
+
 __all__ = ["LAUNCHD_LABEL", "LAUNCHD_NOT_LOADED", "SYSTEMD_UNIT", "install_service",
            "render_launchd", "render_systemd"]
 
@@ -23,10 +25,16 @@ LAUNCHD_LABEL = "ai.xuanpu.up"
 
 SYSTEMD_UNIT = "xuanpu.service"
 """systemd 用户单元的名字。"""
+LAUNCHD_THROTTLE_SECONDS = 60
+"""launchd 两次拉起之间至少隔几秒。"""
 
 
 def render_launchd(argv: Sequence[str], *, log_dir: Path) -> str:
-    """launchd 用户代理的 plist：登录即起（``RunAtLoad``），异常退出就再拉起（``KeepAlive``）。"""
+    """launchd 用户代理的 plist：登录即起（``RunAtLoad``），异常退出就再拉起（``KeepAlive``）。
+
+    launchd 只能按「成功退出与否」决定拉不拉起，排除不了某个退出码；检查没过（退出码 3）时
+    也会再拉起，所以 ``ThrottleInterval`` 放到 60 秒，不至于每 10 秒（缺省）空转一次。
+    """
     args = "\n".join(f"    <string>{escape(item)}</string>" for item in argv)
     out = escape(str(log_dir / "xuanpu.out.log"))
     err = escape(str(log_dir / "xuanpu.err.log"))
@@ -44,6 +52,7 @@ def render_launchd(argv: Sequence[str], *, log_dir: Path) -> str:
   <dict>
     <key>SuccessfulExit</key><false/>
   </dict>
+  <key>ThrottleInterval</key><integer>{LAUNCHD_THROTTLE_SECONDS}</integer>
   <key>StandardOutPath</key><string>{out}</string>
   <key>StandardErrorPath</key><string>{err}</string>
 </dict>
@@ -70,9 +79,10 @@ def _systemd_word(arg: str) -> str:
 def render_systemd(argv: Sequence[str]) -> str:
     """systemd 用户单元：随用户会话起，被信号杀掉或意外退出就重启。
 
-    ``RestartPreventExitStatus=1``：``xuanpu up`` 以 1 退出表示它自己发现、自己修不了的问题
-    （检查没过、配置不合法、数据目录半截初始化、组合根缺端口、端口被占），重启只会原样再失败，所以不重启，
-    留给人看 ``journalctl --user -u xuanpu``；被 OOM 或 ``kill -9`` 杀掉的照样重启。
+    ``RestartPreventExitStatus=3``（``EXIT_CHECKS_FAILED``）：``xuanpu up`` 检查没过（缺工具、
+    端口被占）时以 3 退出，重启只会原样再失败，所以不重启，留给人看
+    ``journalctl --user -u xuanpu``；崩溃（Python 未捕获的异常退出码是 1）、被 OOM 或 ``kill -9``
+    杀掉的照样重启。
     """
     command = " ".join(_systemd_word(arg) for arg in argv)
     return f"""[Unit]
@@ -84,7 +94,7 @@ Type=simple
 ExecStart={command}
 Restart=on-failure
 RestartSec=5
-RestartPreventExitStatus=1
+RestartPreventExitStatus={EXIT_CHECKS_FAILED}
 
 [Install]
 WantedBy=default.target

@@ -14,7 +14,11 @@ import sys
 from collections.abc import Callable  # noqa: TC003 —— 默认参数的标注
 from dataclasses import dataclass
 
-__all__ = ["Problem", "run_checks"]
+__all__ = ["EXIT_CHECKS_FAILED", "Problem", "run_checks"]
+
+EXIT_CHECKS_FAILED = 3
+"""检查没过（缺工具、端口被占等）时 ``xuanpu up`` 的退出码：与崩溃（Python 未捕获的异常是 1）分开，
+开机自启的 systemd 单元据此不重启（``RestartPreventExitStatus``），崩溃照常重启。"""
 
 MIN_PYTHON = (3, 12)
 """最低的 Python 版本。"""
