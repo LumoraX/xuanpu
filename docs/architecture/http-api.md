@@ -1305,3 +1305,25 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 **`Idempotency-Key` 的语义**：它只原样进 `GateRequest.idempotency_key`，闸门只按判定表 R0 用它——同一个键上一次的结果不明（`unknown`）、还在等主人看时，这一次拒绝。接口与命令总线**不对已完成的命令去重**：同一个键再发一次、上一次已经办成，命令会再执行一次（第一版没有回放上一次响应的存储）。要「不重复执行」的命令，由处理函数自己按 `CommandContext.idempotency_key` 判断。
 
 入参不合法、被闸门拦下或停在闸门前时 `ok` 为 `false`，`reason` 是给主人看的一句话（不回显入参），过了闸门判定的带 `decision_id`。没办成时这次上传的文件一律删掉——包括停在闸门前等主人定的：第一版没有「批准后接着执行原请求」的路径，主人批准后要重新提交。权限、闸门、留痕都在命令总线的 `dispatch` 里做一次，接口只做翻译。
+
+## 第一版 /v2：主人与账号
+
+代码 `server/api/v2/owner.py`。所有请求体拒绝多余字段（`400`）。要写 cookie 的接口在没配 `public_url` 时回 `503`。错误体同[错误](#错误)一节。登录成功的响应体都是 `{"owner_id": "own_…"}`，带 `Cache-Control: no-store`，并写会话 cookie `xp_session`（HttpOnly、SameSite=Lax、Path=/，https 时 Secure，有效期同会话）。需要登录的接口认 `xp_session`（cookie 写请求要 `X-Requested-By: xuanpu`，否则 `403 csrf_rejected`），认不出 `401`。
+
+| 方法与路径 | 请求体 / 参数 | 响应 |
+| --- | --- | --- |
+| `POST /v2/auth/signup` | `{email, password, display_name?, locale?, timezone?, setup_token?}` | 带有效 `setup`/`invite` 令牌：`201` 建主人并登录，写 `xp_session`；否则 `202 {"status":"verification_sent"}`（含邮箱已被占用，不透露）。`403 signup_closed`、`400`（邮箱或口令不合格、令牌无效或不是给这个邮箱的）、`429`（同 IP 每小时超 10 次） |
+| `POST /v2/auth/verify-email` | `{token}` | `200` 建主人并登录，写 `xp_session`；链接无效或过期 `400` |
+| `POST /v2/auth/login` | `{email, password}` | `200` 写 `xp_session`；失败一律 `401`「邮箱或口令不正确」（连续 5 次错锁 15 分钟） |
+| `POST /v2/auth/logout` | 无 | `204`，删本会话并清 `xp_session`；没会话也 `204` |
+| `POST /v2/auth/password/forgot` | `{email}` | 总是 `202 {"status":"sent_if_registered"}` |
+| `POST /v2/auth/password/reset` | `{token, password}` | `200 {"ok":true}`，该主人全部会话失效；链接无效 `400` |
+| `GET /v2/auth/oauth/{provider}/start` | `provider` 是 `google` 或 `feishu`；查询 `intent=login\|link`（默认 `login`，`link` 要先登录）、`return_to`（仅站内路径）、`setup_token` | `302` 到授权页，写 `xp_oauth`（值即 `state`，HttpOnly，10 分钟）；该登录方式没配置 `4xx` |
+| `GET /v2/auth/oauth/{provider}/callback` | 查询 `state`、`code` | 成功 `302` 到 `return_to`，登录时写 `xp_session`；`state` 与 `xp_oauth` 不一致或被拒 `401`；无论成败清 `xp_oauth` |
+| `GET /v2/me` | 无 | `{owner_id, email, display_name, locale, timezone, model_configured, login_methods:[{kind,email,verified}], preferences:{skin,tianyan}}` |
+| `PUT /v2/me/preferences` | `{skin?, tianyan?}` | `{"preferences":{…}}`；命令没办成 `400` |
+| `POST /v2/me/export` | 无 | `202 {"export_id"}`；已有进行中的交回那一个的 id |
+| `GET /v2/me/export/{export_id}` | `?download=1` 下载 | 状态 JSON；`download=1` 时 `application/zip`（`Content-Disposition: attachment`，`no-store`）；别人的或不存在 `404` |
+| `POST /v2/me/delete` | `{email_confirmation}` | `202 {"status":"erasing"}` 并清 `xp_session`；须 10 分钟内登录过、邮箱要对，否则 `400` |
+
+设置里的其余操作（改资料、改口令、摘登录方式、退出其他会话）走 `POST /v2/commands/owner.*`，查询走 `GET /v2/queries/owner.*`。真登录接上后，上面「认证」里的 `X-Test-Owner` 只在 `v1.test_auth` 开着时作为第二顺位凭据，`xp_session` 优先。
