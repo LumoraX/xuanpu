@@ -1,13 +1,16 @@
-"""SQLite 实现配套的二进制对象存储：文件落在 ``blob_dir/<owner_id>/<key>``，元数据记在库里。
+"""SQLite 实现配套的二进制对象存储：文件落在 ``blob_dir/<owner_id>/<sha256(key)>``，原 key 记在库里。
 
-``key`` 来自调用方，必须当作不可信：含 ``..``、绝对路径、空段、NUL 一律拒绝，并且解析（含符号
-链接）后必须仍在该主人的目录里。文件先写临时文件再原子替换；磁盘 IO 放线程里做，不堵事件循环。
-注意对象不在 SQLite 事务里：同一个 ``key`` 不能既当文件又当目录（``a`` 与 ``a/b``）。
+文件名是 key 的 sha256 十六进制，所以不同的 key 一定是不同的文件：大小写不敏感的文件系统上
+``Report`` 与 ``report`` 不会互相覆盖，``a`` 与 ``a/b`` 也不会一个当文件一个当目录。
+``key`` 来自调用方，仍当作不可信：含 ``..``、绝对路径、空段、NUL 一律拒绝（纵深防御），并且解析
+后必须仍在该主人的目录里。文件先写临时文件再原子替换；磁盘 IO 放线程里做，不堵事件循环。
+元数据行在写入时若当前任务已开着事务，就跟着那个事务提交或回滚（文件本身不在事务里）。
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -23,7 +26,7 @@ if TYPE_CHECKING:
 
 
 def blob_path(blob_dir: Path, owner_id: str, key: str) -> Path:
-    """某主人某 key 的文件路径；key 不合规或解析后跑出主人目录就抛 ``ValueError``。"""
+    """某主人某 key 的文件路径（平铺的哈希文件名）；key 不合规或解析后跑出主人目录就抛 ``ValueError``。"""
     if "/" in owner_id or "\\" in owner_id or owner_id in {"", ".", ".."}:
         raise ValueError(f"主人 id {owner_id!r} 不能用作目录名")
     pure = PurePosixPath(key)
@@ -32,7 +35,7 @@ def blob_path(blob_dir: Path, owner_id: str, key: str) -> Path:
     if bad:
         raise ValueError(f"对象 key {key!r} 不合规：不能为空、绝对路径或含 .. 与空段")
     owner_dir = (blob_dir / owner_id).resolve()
-    target = (owner_dir / key).resolve()
+    target = (owner_dir / hashlib.sha256(key.encode("utf-8")).hexdigest()).resolve()
     if not target.is_relative_to(owner_dir):
         raise ValueError(f"对象 key {key!r} 指到了主人目录之外")
     return target

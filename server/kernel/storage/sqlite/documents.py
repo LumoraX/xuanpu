@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import datetime
@@ -225,12 +226,15 @@ class SqliteUnitOfWork:
         """取写锁、开事务；一个事务对象只能进一次。"""
         if self._phase != "new":
             raise RuntimeError("同一个事务对象不能重复进入")
+        if self._db.in_own_transaction():
+            raise RuntimeError("不支持嵌套事务：这个任务已经开着一个 unit_of_work")
         await self._db.lock.acquire()
         try:
             await self._db.begin()
         except BaseException:
             self._db.lock.release()
             raise
+        self._db.owner_task = asyncio.current_task()
         self._phase = "open"
         return self
 
@@ -239,13 +243,15 @@ class SqliteUnitOfWork:
         failed = exc[0] is not None if exc else False
         self._phase = "closed"
         max_seq: int | None = None
+        cancelled = False
+        self._db.owner_task = None
         try:
             if failed:
                 await self._db.rollback()
                 return
             try:
                 max_seq = await self._write_events()
-                await self.conn.execute("COMMIT")
+                cancelled = await self._db.commit()
             except BaseException:
                 await self._db.rollback()
                 raise
@@ -253,6 +259,8 @@ class SqliteUnitOfWork:
             self._db.lock.release()
         if max_seq is not None:
             self._notify(self.scope.owner_id, max_seq)
+        if cancelled:
+            raise asyncio.CancelledError
 
     async def _write_events(self) -> int | None:
         """给登记的事件按主人分配连续 seq 并落库，返回最大 seq；没有事件返回 None。"""

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import sqlite3
 from typing import TYPE_CHECKING
 
 import pytest
@@ -91,12 +94,74 @@ def test_blob_path_rejects_bad_keys(tmp_path: Path, key: str) -> None:
         blob_path(tmp_path, "own_a", key)
 
 
-def test_blob_path_rejects_symlink_escape(tmp_path: Path) -> None:
-    """主人目录里的符号链接指到目录外，解析后越界也要拒绝。"""
-    (tmp_path / "own_a").mkdir()
-    (tmp_path / "own_a" / "link").symlink_to(tmp_path.parent)
-    with pytest.raises(ValueError):
-        blob_path(tmp_path, "own_a", "link/secret")
+async def test_blob_files_are_flat_hashed_names(tmp_path: Path) -> None:
+    """对象文件平铺在主人目录下，文件名是 key 的 sha256，不随 key 建子目录。"""
+    storage = await SqliteStorage.open(tmp_path / "x.db", blob_dir=tmp_path / "blobs")
+    try:
+        await storage.blobs.put(A, "a/b/c.txt", b"x", content_type="text/plain",
+                                label=OWNER_LABEL)
+        [path] = [p for p in (tmp_path / "blobs" / "own_a").iterdir()]
+        assert path.name == hashlib.sha256(b"a/b/c.txt").hexdigest()
+    finally:
+        await storage.close()
+
+
+async def test_cancelled_begin_leaves_no_orphan_transaction(tmp_path: Path) -> None:
+    """外部连接占着写锁时，事务的 BEGIN 被取消：之后写连接仍然干净，连续三次写都成功。"""
+    path = tmp_path / "x.db"
+    storage = await SqliteStorage.open(path, blob_dir=tmp_path / "blobs")
+    external = sqlite3.connect(path, isolation_level=None)
+    try:
+        external.execute("BEGIN IMMEDIATE")
+
+        async def blocked() -> None:
+            """会卡在取写锁上的事务。"""
+            async with storage.unit_of_work(A):
+                pass
+
+        task = asyncio.create_task(blocked())
+        await asyncio.sleep(0.3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        external.execute("ROLLBACK")
+        for n in range(3):
+            await asyncio.wait_for(put(storage, A, "c", f"d{n}", {"n": n}), 5)
+        assert len((await storage.documents.query(A, "c")).items) == 3
+    finally:
+        external.close()
+        await storage.close()
+
+
+async def test_cancel_during_commit_is_consistent(tmp_path: Path) -> None:
+    """提交期间被取消：提交要么完成（回调触发、数据在），要么回滚；之后库仍可写。"""
+    storage = await SqliteStorage.open(tmp_path / "x.db", blob_dir=tmp_path / "blobs")
+    calls: list[int] = []
+    storage.on_commit(lambda owner, seq: calls.append(seq))
+    try:
+        seen = 0
+        for delay in (0, 0.0005, 0.002):
+            async def tx() -> None:
+                """写文档与事件的事务。"""
+                async with storage.unit_of_work(A) as uow:
+                    await uow.documents.put(A, "c", f"x{delay}", {}, label=OWNER_LABEL,
+                                            expected_version=None)
+                    uow.events.append("test.Happened", {}, label=OWNER_LABEL)
+
+            task = asyncio.create_task(tx())
+            await asyncio.sleep(delay)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            doc = await storage.documents.get(A, "c", f"x{delay}")
+            events = await storage.read_events(A)
+            assert (doc is not None) == (len(events) > seen)  # 文档与事件同进同退
+            seen = len(events)
+            await asyncio.wait_for(put(storage, A, "c", f"after{delay}", {}), 5)
+        events = await storage.read_events(A)
+        assert [e.seq for e in events] == list(range(1, len(events) + 1))
+        assert len(calls) == len(events)
+    finally:
+        await storage.close()
 
 
 async def test_blob_rejects_traversal_key_end_to_end(tmp_path: Path) -> None:

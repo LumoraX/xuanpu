@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 import pytest
@@ -32,15 +33,25 @@ async def test_commit_time_version_check_rejects_interleaved_write() -> None:
     storage = MemoryStorage()
     async with storage.unit_of_work(A) as uow:
         await uow.documents.put(A, "c", "x", {"v": 1}, label=OWNER_LABEL, expected_version=None)
-    slow = storage.unit_of_work(A)
-    await slow.__aenter__()
-    await slow.documents.put(A, "c", "x", {"v": "slow"}, label=OWNER_LABEL, expected_version=1)
-    slow.events.append("test.Happened", {}, label=OWNER_LABEL)
+    started, proceed = asyncio.Event(), asyncio.Event()
+
+    async def slow_tx() -> None:
+        """慢事务：改完先等，等快事务提交后再提交。"""
+        async with storage.unit_of_work(A) as slow:
+            await slow.documents.put(A, "c", "x", {"v": "slow"}, label=OWNER_LABEL,
+                                     expected_version=1)
+            slow.events.append("test.Happened", {}, label=OWNER_LABEL)
+            started.set()
+            await proceed.wait()
+
+    slow_task = asyncio.create_task(slow_tx())
+    await started.wait()
     async with storage.unit_of_work(A) as fast:
         await fast.documents.put(A, "c", "x", {"v": "fast"}, label=OWNER_LABEL,
                                  expected_version=1)
+    proceed.set()
     with pytest.raises(VersionConflict):
-        await slow.__aexit__(None, None, None)
+        await slow_task
     got = await storage.documents.get(A, "c", "x")
     assert got is not None
     assert (got.version, got.body) == (2, {"v": "fast"})

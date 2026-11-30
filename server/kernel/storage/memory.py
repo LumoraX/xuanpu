@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
@@ -319,6 +320,7 @@ class MemoryUnitOfWork:
         self.scope = scope
         self.state = storage.state
         self._phase: Literal["new", "open", "closed"] = "new"
+        self._task: asyncio.Task[Any] | None = None
         # 对外按端口类型暴露（Protocol 的可写属性是不变的）；提交时用私有的具体对象
         self._documents = _UnitOfWorkDocuments(self)
         self._events = _UnitOfWorkEvents(self)
@@ -340,6 +342,11 @@ class MemoryUnitOfWork:
         """开始事务；一个事务只能进一次。"""
         if self._phase != "new":
             raise RuntimeError("同一个事务对象不能重复进入")
+        task = asyncio.current_task()
+        if task in self._storage.open_tasks:
+            raise RuntimeError("不支持嵌套事务：这个任务已经开着一个 unit_of_work")
+        self._task = task
+        self._storage.open_tasks.add(task)
         self._phase = "open"
         return self
 
@@ -347,6 +354,7 @@ class MemoryUnitOfWork:
         """无异常提交，有异常回滚。"""
         failed = exc[0] is not None if exc else False
         self._phase = "closed"
+        self._storage.open_tasks.discard(self._task)
         if failed:
             return
         max_seq = self._storage.commit(self.scope, self._documents, self._events.pending)
@@ -437,6 +445,8 @@ class MemoryStorage:
         """可注入时钟（须返回带时区的时间）；不注入就用 UTC 当前时间。"""
         self._clock = clock or (lambda: datetime.now(UTC))
         self.state = _State()
+        self.open_tasks: set[asyncio.Task[Any] | None] = set()
+        """正开着事务的任务；同一个任务不能嵌套开事务（与 SQLite 实现一致）。"""
         self._listeners: list[Callable[[OwnerId, int], None]] = []
         self.documents: DocumentStore = _ReadOnlyDocuments(self.state)
         self.blobs: BlobStore = _MemoryBlobs()

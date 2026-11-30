@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from server.kernel.scope import OWNER_LABEL, OwnerId
-from server.kernel.storage.ports import NotFound, VersionConflict
+from server.kernel.storage.ports import BlobRef, NotFound, VersionConflict
 from tests.fakes.scope import scope_for
 
 if TYPE_CHECKING:
@@ -516,6 +516,58 @@ class StorageContract:
             await storage.blobs.get(A, ref)
         with pytest.raises(NotFound):
             await storage.blobs.delete(A, ref)
+
+    async def test_index_and_blob_writes_inside_unit_of_work(self) -> None:
+        """同一任务在事务里写索引与对象不挂起；提交后都在。"""
+
+        async def scenario() -> None:
+            """事务里存文档、建索引、存对象。"""
+            storage = await self.new_storage()
+            async with storage.unit_of_work(A) as uow:
+                await uow.documents.put(A, "c", "x", {}, label=OWNER_LABEL, expected_version=None)
+                await storage.index.upsert(A, "memory", "m1", "季度预算复盘", fields={})
+                await storage.blobs.put(A, "f/a.txt", b"hi", content_type="text/plain",
+                                        label=OWNER_LABEL)
+            assert [h.id for h in await storage.index.search(A, "memory", "预算")] == ["m1"]
+            ref = BlobRef("f/a.txt", 2, "text/plain")
+            assert await storage.blobs.get(A, ref) == b"hi"
+            async with storage.unit_of_work(A):
+                await storage.index.remove(A, "memory", "m1")
+                await storage.blobs.delete(A, ref)
+            assert await storage.index.search(A, "memory", "预算") == []
+            with pytest.raises(NotFound):
+                await storage.blobs.get(A, ref)
+
+        await asyncio.wait_for(scenario(), 5)
+
+    async def test_nested_unit_of_work_in_same_task_raises(self) -> None:
+        """同一任务在事务开着时再开事务：立刻抛 RuntimeError，不挂起；外层事务不受影响。"""
+
+        async def scenario() -> None:
+            """嵌套开事务。"""
+            storage = await self.new_storage()
+            async with storage.unit_of_work(A) as outer:
+                await outer.documents.put(A, "c", "x", {}, label=OWNER_LABEL,
+                                          expected_version=None)
+                with pytest.raises(RuntimeError, match="嵌套"):
+                    async with storage.unit_of_work(A):
+                        pass
+            assert await storage.documents.get(A, "c", "x") is not None
+            await put(storage, A, "c", "y", {})  # 事务结束后又能正常开
+
+        await asyncio.wait_for(scenario(), 5)
+
+    async def test_blob_keys_differing_in_case_or_prefix_are_distinct(self) -> None:
+        """``Report`` 与 ``report``、``a`` 与 ``a/b`` 是不同的 key，各存各的。"""
+        storage = await self.new_storage()
+        for key in ["Report", "report", "a", "a/b"]:
+            await storage.blobs.put(A, key, key.encode(), content_type="text/plain",
+                                    label=OWNER_LABEL)
+        for key in ["Report", "report", "a", "a/b"]:
+            ref = BlobRef(key, len(key), "text/plain")
+            assert await storage.blobs.get(A, ref) == key.encode()
+        await storage.blobs.delete(A, BlobRef("a", 1, "text/plain"))
+        assert await storage.blobs.get(A, BlobRef("a/b", 3, "text/plain")) == b"a/b"
 
     # ---- 内核用的入口 ----
 
