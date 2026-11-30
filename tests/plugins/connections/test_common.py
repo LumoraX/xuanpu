@@ -18,7 +18,7 @@ from plugins.connections._common.errors import (
 )
 from plugins.connections._common.grants import Grant
 from plugins.connections._common.http import AllowlistTransport, EgressBlocked, make_client
-from plugins.connections._common.oauth import pkce_pair
+from plugins.connections._common.oauth import OAuthApp, TokenSet, pkce_pair
 from plugins.connections._common.text import clip, join_summary
 from server.kernel.connectors.sources import ReauthRequired, SourceWriteFailed
 from server.kernel.errors import NotFoundError, PermissionDeniedError
@@ -45,6 +45,7 @@ async def test_allowlist_blocks_other_host_and_http() -> None:
     calls: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """记下请求并回 200。"""
         calls.append(request)
         return httpx.Response(200, json={"ok": True})
 
@@ -135,6 +136,7 @@ async def test_call_with_grant_refreshes_once_then_reauth() -> None:
     seen: list[str] = []
 
     async def send(grant: Grant) -> str:
+        """旧令牌被拒，新令牌成功。"""
         seen.append(grant.access_token)
         if grant.access_token == "old":
             raise TokenRejected
@@ -147,6 +149,7 @@ async def test_call_with_grant_refreshes_once_then_reauth() -> None:
     again = _Grants()
 
     async def always_rejected(grant: Grant) -> str:
+        """总是被拒。"""
         raise TokenRejected
 
     with pytest.raises(ReauthRequired) as info:
@@ -158,9 +161,11 @@ async def test_call_with_grant_refreshes_once_then_reauth() -> None:
 async def test_timeout_is_uncertain() -> None:
     """超时：写抛带 uncertain 的 ``SourceWriteFailed``；读抛带 uncertain 的 ``SourceUnavailable``；其它传输错误不带。"""
     async def timeout(grant: Grant) -> str:
+        """读超时。"""
         raise httpx.ReadTimeout("slow")
 
     async def broken(grant: Grant) -> str:
+        """连不上。"""
         raise httpx.ConnectError("down")
 
     with pytest.raises(SourceWriteFailed) as w:
@@ -200,3 +205,13 @@ def test_join_summary() -> None:
     """去空、用「 · 」连接。"""
     assert join_summary("标题", None, "", "  ", "来自 张三") == "标题 · 来自 张三"
     assert join_summary(None, "") == ""
+
+
+def test_secrets_not_in_repr() -> None:
+    """令牌与应用密钥不出现在 repr 里（日志、pytest 差异都不会带出）。"""
+    grant = Grant("con_1", "tok-secret-1", ("ou_1",), "me")
+    app = OAuthApp("cid", "app-secret-2", "https://x/cb")
+    tokens = TokenSet("tok-secret-3", "refresh-secret-4", 3600, ("a",))
+    text = repr(grant) + repr(app) + repr(tokens)
+    for secret in ("tok-secret-1", "app-secret-2", "tok-secret-3", "refresh-secret-4"):
+        assert secret not in text

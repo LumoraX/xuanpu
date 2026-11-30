@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
@@ -21,7 +21,7 @@ class Grant:
     """
 
     connection_id: str
-    access_token: str
+    access_token: str = field(repr=False)
     owner_ids: tuple[str, ...]
     account: str
 

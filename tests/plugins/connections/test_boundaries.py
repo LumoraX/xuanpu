@@ -16,7 +16,7 @@ ALLOWED_PREFIXES = (
     "server.kernel.errors",
     "server.kernel.models.ports",
 )
-FORBIDDEN_TEXT = ("subprocess", "os.getenv", "SecretVault")
+FORBIDDEN_TEXT = ("subprocess", "os.getenv", "os.environ", "environ[", "SecretVault")
 
 
 def _files() -> list[Path]:
@@ -33,6 +33,9 @@ def _imports(tree: ast.AST) -> list[tuple[str, int]]:
         elif isinstance(node, ast.ImportFrom):
             assert node.level == 0, f"不许相对导入：第 {node.lineno} 行"
             found.append((node.module or "", node.lineno))
+            if node.module == "os":
+                names = {a.name for a in node.names}
+                assert not names & {"getenv", "environ"}, f"不许读环境变量：第 {node.lineno} 行"
     return found
 
 

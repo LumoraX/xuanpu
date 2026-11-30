@@ -38,12 +38,17 @@ def is_uncertain(exc: BaseException) -> bool:
     return bool(getattr(exc, "uncertain", False))
 
 
+class UncertainWriteFailed(SourceWriteFailed):
+    """写失败且结果不明（超时、5xx）：写可能已生效，不得自动重发。"""
+
+    uncertain = True
+
+
 def _write_failed(retryable: bool, message: str, *, uncertain: bool) -> SourceWriteFailed:
-    """造写失败异常，按需标上结果不明。"""
-    exc = SourceWriteFailed(retryable, message)
+    """造写失败异常，按需用结果不明的子类。"""
     if uncertain:
-        exc.uncertain = True  # type: ignore[attr-defined]
-    return exc
+        return UncertainWriteFailed(retryable, message)
+    return SourceWriteFailed(retryable, message)
 
 
 def raise_for_status(resp: httpx.Response, *, write: bool) -> None:

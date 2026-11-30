@@ -265,4 +265,3 @@ class TestFakeSelfMessenger(SelfMessengerContract):
     async def make_messenger(self) -> SelfMessengerHarness:
         """造假实现 harness。"""
         return _FakeSelfMessengerHarness()
-
