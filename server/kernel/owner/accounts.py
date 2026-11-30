@@ -220,8 +220,29 @@ class OwnerAccounts:
         return await self._open_session(owner_id, "web", created=True)
 
     async def _redeem_signup_token(self, raw: str, email: str) -> OneTimeToken:
+        """按令牌原文兑现开通令牌。"""
+        return await self._redeem_signup_hash(login_token_hash(raw), email)
+
+    async def admit_signup(self, *, token_hash: str | None,
+                           email: str | None) -> OneTimeToken | None:
+        """OAuth 新身份注册前的准入：与口令注册同一套策略。
+
+        给了令牌摘要就兑现（规则同 ``signup``）并回令牌，调用方注册失败时可放回；没给令牌只有
+        ``signup=open`` 放行（回 None）。
+
+        Raises:
+            SignupClosed: 策略不收又没带令牌。
+            InvalidRequestError: 令牌兑现不了，或带邮箱的邀请与 ``email`` 不符。
+        """
+        if token_hash is not None:
+            return await self._redeem_signup_hash(token_hash, email)
+        if self._settings.signup != "open":
+            raise SignupClosed("现在不开放注册，需要邀请链接")
+        return None
+
+    async def _redeem_signup_hash(self, token_hash: str, email: str | None) -> OneTimeToken:
         """先按 ``setup``、再按 ``invite`` 兑现；带邮箱的邀请必须同邮箱（不同则放回去再拒）。"""
-        token_hash, now, d = login_token_hash(raw), self._clock(), self._dir()
+        now, d = self._clock(), self._dir()
         t = await d.take_token(token_hash, "setup", now) \
             or await d.take_token(token_hash, "invite", now)
         if t is None:
