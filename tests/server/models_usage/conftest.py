@@ -1,4 +1,4 @@
-"""用量账本测试的共用夹具：可控时钟、内存存储、固定时区的主人资料、账本与预算。"""
+"""本线测试的共用夹具：可控时钟、内存存储、固定时区的主人资料、账本、预算、保管库与供应商配置。"""
 
 from __future__ import annotations
 
@@ -8,10 +8,15 @@ import pytest
 
 import server.kernel.models.events  # noqa: F401 —— 导入即登记事件模型
 from server.kernel.models.budget_policy import MonthlyBudget
+from server.kernel.models.keys import ProviderSettings
+from server.kernel.models.providers import load_presets
 from server.kernel.models.usage import UsageLedger
 from server.kernel.storage.memory import MemoryStorage
 from tests.fakes.owner import FakeOwnerProfiles
 from tests.fakes.scheduler import FakeClock
+from tests.fakes.secrets import MemorySecretVault
+
+PRESETS = load_presets()
 
 
 @pytest.fixture
@@ -42,3 +47,16 @@ def ledger(storage: MemoryStorage, profiles: FakeOwnerProfiles, clock: FakeClock
 def budget(ledger: UsageLedger) -> MonthlyBudget:
     """按账本放行的月度预算。"""
     return MonthlyBudget(ledger)
+
+
+@pytest.fixture
+def vault() -> MemorySecretVault:
+    """内存保管库。"""
+    return MemorySecretVault()
+
+
+@pytest.fixture
+def settings(storage: MemoryStorage, vault: MemorySecretVault,
+             clock: FakeClock) -> ProviderSettings:
+    """供应商配置。"""
+    return ProviderSettings(storage, vault, PRESETS, clock=lambda: clock.now)

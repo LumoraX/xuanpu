@@ -105,12 +105,17 @@ def _empty_month(month: str) -> dict[str, Any]:
 
 
 def _book_call(body: dict[str, Any], record: CallRecord, day: str) -> None:
-    """把一次模型调用记进月度文档。"""
+    """把一次模型调用记进月度文档。
+
+    模型自带搜索的次数也计入 ``search.calls``；它的花费已含在这次调用的 ``cost_estimate`` 里
+    （``estimate_cost`` 一并算了），不再重复计入 ``search.cost``。
+    """
     cost = record.cost_estimate or Decimal(0)
     for bucket in (body["totals"], body["by_purpose"][record.purpose.value],
                    body["by_day"].setdefault(day, _bucket())):
         _add(bucket, tokens_in=record.input_tokens, tokens_out=record.output_tokens, calls=1,
              cost=cost)
+    body["search"]["calls"] += record.search_calls
     if record.cost_estimate is None:
         body["unpriced"] += 1
 

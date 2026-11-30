@@ -195,3 +195,15 @@ async def test_exhausted_conflicts_keep_event_and_warn(
     assert "own_a" in caplog.text and "2026-11" in caplog.text
     monkeypatch.undo()
     assert (await ledger.month(A))["totals"]["calls"] == 0
+
+
+async def test_model_search_calls_counted(ledger: UsageLedger) -> None:
+    """模型自带搜索的次数计入 ``search.calls``，花费留在调用里、不重复计入搜索花费。"""
+    record = CallRecord(purpose=UsagePurpose.OWNER_TASK, tier="fast", provider="openai",
+                        model="m", input_tokens=10, output_tokens=5, search_calls=2,
+                        cost_estimate=Decimal("0.02"), outcome="ok", estimated=False,
+                        commission_id=None)
+    await ledger.record_call(A, record)
+    data = await ledger.month(A)
+    assert data["search"] == {"calls": 2, "cost_estimate": "0"}
+    assert data["totals"]["calls"] == 1 and data["totals"]["cost_estimate"] == "0.02"

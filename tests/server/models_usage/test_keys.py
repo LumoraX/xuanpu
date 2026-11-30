@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
-from typing import TYPE_CHECKING
 
 import pytest
 
@@ -12,35 +11,16 @@ from server.kernel.errors import InvalidRequestError, SecretMissingError
 from server.kernel.models.keys import (
     KEY_NAME,
     PREV_KEY_NAME,
-    ProviderSettings,
     UsageExportable,
     key_hint,
 )
 from server.kernel.models.ports import ModelNotConfigured
 from server.kernel.models.providers import load_presets, provider_config
 from tests.fakes.scope import scope_for
-from tests.fakes.secrets import MemorySecretVault
-
-if TYPE_CHECKING:
-    from server.kernel.storage.memory import MemoryStorage
-    from tests.fakes.scheduler import FakeClock
 
 A = scope_for("own_a")
 B = scope_for("own_b")
 PRESETS = load_presets()
-
-
-@pytest.fixture
-def vault() -> MemorySecretVault:
-    """内存保管库。"""
-    return MemorySecretVault()
-
-
-@pytest.fixture
-def settings(storage: MemoryStorage, vault: MemorySecretVault,
-             clock: FakeClock) -> ProviderSettings:
-    """供应商配置。"""
-    return ProviderSettings(storage, vault, PRESETS, clock=lambda: clock.now)
 
 
 def _openai(**models: str):  # type: ignore[no-untyped-def]
