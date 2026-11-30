@@ -27,7 +27,7 @@ from server.kernel.scope import Actor
 from tests.fakes.gate import TableGate
 from tests.fakes.models import FakeBudget
 from tests.fakes.scope import scope_for
-from tests.server.models_usage.conftest import PRESETS
+from tests.server.models_usage.conftest import PRESETS, build_gateway
 from tests.server.models_usage.fake_provider import FakeEgress, FakeTurn
 
 if TYPE_CHECKING:
@@ -42,7 +42,6 @@ A = scope_for("own_a")
 B = scope_for("own_b")
 KEY_A = "sk-aaaa-secretkey-1111"
 KEY_B = "sk-bbbb-secretkey-2222"
-OPENAI_HOST = {"api.openai.com": ["104.18.6.192"]}
 ASK = ModelRequest(tier="fast", messages=[{"role": "user", "content": "你好"}])
 OPENAI = provider_config("openai", base_url=None, models=None, presets=PRESETS)
 
@@ -63,31 +62,7 @@ class DenyGate(TableGate):
         return type(decision)("deny", "测试闸门总是拒绝", decision.decision_id)
 
 
-@pytest.fixture
-def egress() -> FakeEgress:
-    """假出口：OpenAI 主机解析到公网地址。"""
-    return FakeEgress(hosts={**OPENAI_HOST, "llm.example": ["104.18.7.1"]})
-
-
-@pytest.fixture
-def gate(budget: UsageBudget) -> TableGate:
-    """按判定表判定的闸门。"""
-    return TableGate(budget)
-
-
-def _gateway(settings: ProviderSettings, ledger: UsageLedger, budget: UsageBudget,
-             gate: TableGate, egress: FakeEgress) -> OwnerModelGateway:
-    """造网关（云上配置、重试不等待）。"""
-    return OwnerModelGateway(settings=settings, ledger=ledger, budget=budget, gate=gate,
-                             egress=egress, presets=PRESETS, allow_private_base_url=False,
-                             retry_delay_seconds=0)
-
-
-@pytest.fixture
-def gateway(settings: ProviderSettings, ledger: UsageLedger, budget: UsageBudget,
-            gate: TableGate, egress: FakeEgress) -> OwnerModelGateway:
-    """真网关。"""
-    return _gateway(settings, ledger, budget, gate, egress)
+_gateway = build_gateway
 
 
 async def _calls(storage: MemoryStorage, scope: Scope = A) -> list[dict[str, object]]:
