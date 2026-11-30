@@ -254,11 +254,16 @@ jobs:
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
 
       - name: ruff F + S108 + I + TC 必须零错
-        run: uv run --frozen --all-extras ruff check --select F,S108,I,TC server web cli spec sdk finance tests
+        run: uv run --frozen --all-extras ruff check --select F,S108,I,TC server web cli spec sdk finance tests plugins evals
 
       - name: mypy strict 必须零错
-        run: uv run --frozen --all-extras mypy server web cli spec sdk finance
+        run: uv run --frozen --all-extras mypy server web cli spec sdk finance plugins evals
 
       - name: 全量测试分片覆盖核对
         # 各分片收集到的用例并集必须等于全量、两两不相交；只做收集不跑用例，几十秒内出结果
         run: uv run --frozen --all-extras pytest -q tests/server/test_ci_shards.py
+
+      - name: 边界报告（只报告，不阻断）
+        # import-linter 五份合约；越界数基线见 docs/architecture/boundaries.md，第 1 波每条线合并时不得比基线多
+        continue-on-error: true
+        run: uv run --frozen --all-extras bash scripts/ci/boundaries.sh

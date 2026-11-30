@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from server.kernel.config import ConfigError
-from server.kernel.owner.identity import InMemoryIdentityStore
+from server.kernel.models.ports import ModelNotConfigured
 from server.kernel.owner.identity.service import IdentitySettings
 from server.kernel.runtime import (
     DockerSandboxProvider,
@@ -22,7 +22,11 @@ from server.kernel.runtime import (
     StateBackends,
 )
 from server.kernel.secrets import EncryptedVault
-from server.kernel.storage.controlplane import InMemoryControlPlane
+from server.kernel.storage.controlplane.backends import (
+    opener_for,
+    register_control_plane_backend,
+)
+from server.kernel.storage.controlplane.backends.postgres import create_pool
 from server.kernel.storage.objectstore import LocalObjectStore, S3ObjectStore, S3Settings
 from server.kernel.telemetry.tracing.otel import OtelExport
 from server.platform import Platform
@@ -31,11 +35,14 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
     import asyncpg
+    import taifeng
 
     from server.kernel.config import PostgresConfig, ServerConfig
+    from server.kernel.models.routing import ModelClientFactory
     from server.kernel.owner.identity import IdentityStore
     from server.kernel.runtime import SandboxProvider, StateBackendFactory
     from server.kernel.runtime.instance_guard import InstanceGuard
+    from server.kernel.secrets import SecretVault
     from server.kernel.storage.controlplane.store import ControlPlaneStore
     from server.kernel.storage.objectstore import ObjectStore
 
@@ -111,16 +118,7 @@ class PostgresStateBackends:
 
 async def _open_pool(stack: AsyncExitStack, config: PostgresConfig) -> asyncpg.Pool:
     """建连接池，并登记到退出栈里。"""
-    import asyncpg
-
-    pool = await asyncpg.create_pool(
-        config.dsn,
-        min_size=config.pool_min,
-        max_size=config.pool_max,
-        # 新建连接与单条语句都有时限：库卡住时报错，而不是让请求和续期一直挂着
-        timeout=config.connect_timeout_seconds,
-        command_timeout=config.command_timeout_seconds,
-    )
+    pool = await create_pool(config)
     stack.push_async_callback(pool.close)
     return pool
 
@@ -128,32 +126,21 @@ async def _open_pool(stack: AsyncExitStack, config: PostgresConfig) -> asyncpg.P
 async def _stores(
     stack: AsyncExitStack, config: ServerConfig
 ) -> tuple[ControlPlaneStore, IdentityStore]:
-    """控制面存储与身份存储，两者同一后端。表结构落后时在这里就报错，而不是等到第一个请求。
+    """控制面存储与身份存储，两者同一后端，按 ``control_plane.backend`` 查后端登记表打开。
 
-    ``memory``：身份存储以内存控制面为准判断租户是否存在。``postgres``：身份存储与控制面共用
-    同一个连接池与命名空间，表由控制面的迁移建出（``0004_identity``）。
+    表结构落后时在这里就报错，而不是等到第一个请求；后端没登记时报出已登记的后端。打开函数
+    交回的 ``close`` 登记到退出栈，平台退出时释放连接池。
     """
-    if config.control_plane.backend == "memory":
-        control = InMemoryControlPlane()
-        return control, InMemoryIdentityStore(control)
-    from taifeng_stores import SqlNamespace
-
-    from server.kernel.owner.identity.postgres import PostgresIdentityStore
-    from server.kernel.storage.controlplane.postgres import PostgresControlPlane
-
-    assert config.control_plane.postgres is not None
-    pool = await _open_pool(stack, config.control_plane.postgres)
-    namespace = SqlNamespace(schema=config.control_plane.postgres.schema_name, prefix="xp_")
-    store = PostgresControlPlane(pool, namespace=namespace)
-    await store.check_schema()
-    return store, PostgresIdentityStore(pool, namespace=namespace)
-
+    stores = await opener_for(config.control_plane.backend)(config)
+    stack.push_async_callback(stores.close)
+    return stores.control, stores.identity
 
 
 def instance_guard(config: ServerConfig) -> InstanceGuard:
     """生产控制面使用不占业务池的专用咨询锁连接。"""
     from server.kernel.runtime.instance_guard import FileInstanceGuard, PostgresInstanceGuard
-    if config.control_plane.backend == "memory":
+    if config.control_plane.backend != "postgres":
+        # 内存与单机 SQLite：只约束同一数据目录
         return FileInstanceGuard(config.data_dir)
     settings = config.control_plane.postgres
     assert settings is not None
@@ -253,6 +240,34 @@ def object_store(config: ServerConfig) -> ObjectStore:
     )
 
 
+class _UnconfiguredModels:
+    """部署方没配 ``models`` 时旧路径用的模型工厂：一用就报「没配模型」，不悄悄换别的网关。
+
+    只在 ``v1.enabled`` 为真时出现：第一版的模型由主人自己填密钥（L10），旧路径调不了模型。
+    """
+
+    async def create(self, tenant_id: str, tier: str) -> taifeng.ModelClient:
+        """总是抛 ``ModelNotConfigured``。"""
+        raise ModelNotConfigured("部署没有配置 models 段；第一版的模型由主人在设置里填自己的密钥")
+
+
+def _models(config: ServerConfig, vault: SecretVault) -> ModelClientFactory:
+    """旧路径的模型工厂：配了 ``models`` 走网关，没配（只在第一版开着时允许）一用就报错。"""
+    if config.models is None:
+        return _UnconfiguredModels()
+    gateway = GatewayConfig(
+        base_url=config.models.base_url,
+        protocol=config.models.protocol,
+        api_key=config.models.api_key,
+        api_key_secret=config.models.api_key_secret,
+        profiles={
+            tier: ModelProfile(model=item.model, timeout_seconds=item.timeout_seconds)
+            for tier, item in config.models.tiers.items()
+        },
+    )
+    return GatewayModelClientFactory(gateway, vault)
+
+
 @asynccontextmanager
 async def open_platform(config: ServerConfig) -> AsyncIterator[Platform]:
     """按配置装配平台；退出时关闭平台并释放连接池。"""
@@ -264,23 +279,13 @@ async def open_platform(config: ServerConfig) -> AsyncIterator[Platform]:
         vault = EncryptedVault(
             store, keys=config.decoded_master_keys(), primary=config.primary_master_key
         )
-        gateway = GatewayConfig(
-            base_url=config.models.base_url,
-            protocol=config.models.protocol,
-            api_key=config.models.api_key,
-            api_key_secret=config.models.api_key_secret,
-            profiles={
-                tier: ModelProfile(model=item.model, timeout_seconds=item.timeout_seconds)
-                for tier, item in config.models.tiers.items()
-            },
-        )
         platform = Platform(
             store=store,
             instance_guard=instance_guard(config),
             identity_store=identity_store,
             identity_settings=IdentitySettings.from_config(config.public_url, config.identity),
             vault=vault,
-            models=GatewayModelClientFactory(gateway, vault),
+            models=_models(config, vault),
             sandboxes=sandboxes,
             states=await _states(stack, config),
             data_dir=config.data_dir,
@@ -321,4 +326,10 @@ async def open_platform(config: ServerConfig) -> AsyncIterator[Platform]:
         yield platform
 
 
-__all__ = ["PostgresStateBackends", "object_store", "open_platform", "tenant_table_prefix"]
+__all__ = [
+    "PostgresStateBackends",
+    "object_store",
+    "open_platform",
+    "register_control_plane_backend",
+    "tenant_table_prefix",
+]

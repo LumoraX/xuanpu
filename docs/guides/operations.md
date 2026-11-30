@@ -60,7 +60,7 @@ uv run xuanpu --help
 | `root_key_hash` | 是 | — | 根凭据的摘要，`xuanpu keygen root` 生成 |
 | `master_keys` | 是 | — | 加密租户密钥的主密钥，`标识: base64` 的映射，至少一把。`xuanpu keygen master` 生成 |
 | `primary_master_key` | 是 | — | 新写入的密钥用哪一把主密钥加密 |
-| `models` | 是 | — | 模型网关，见下 |
+| `models` | 是（`v1.enabled` 为真时可省略） | — | 模型网关，见下。第一版开着时可以不配：第一版的模型由主人在设置里填自己的密钥；这时旧接口里要调模型的地方报 `model_not_configured` |
 | `listen.host`、`listen.port` | 否 | `127.0.0.1`、`8420` | 监听地址。默认只监听本机；对外提供服务时放在反向代理后面 |
 | `control_plane` | 否 | `memory` | 控制面存储，见下 |
 | `state` | 否 | `local` | 状态面后端，见下 |
@@ -78,6 +78,7 @@ uv run xuanpu --help
 | `proactive_scan_seconds` | 否 | `60` | 主动规则与语义任务扫描频率（秒，1至300）；与模型评估间隔独立 |
 | `execution_mode` | 否 | `single_instance` | 首期唯一支持模式；控制面 PostgreSQL 用专用连接排他持有，memory 仅约束相同数据目录。多 worker 不支持 |
 | `instance_id` | 否 | 随机 | 本实例的标识，写进会话租约与 `/healthz`。建议显式设置稳定标识以便排查重启与旧租约 |
+| `v1` | 否 | 关 | 第一版（`product_v1`）的开关与各线配置，见[第一版配置](#第一版配置v1) |
 
 ### `models`
 
@@ -98,7 +99,8 @@ Responses 当前只支持 `state.backend: local`；`control_plane.backend: postg
 
 | 键 | 说明 |
 | --- | --- |
-| `backend` | `memory`：进程退出即丢失，只用于试用。`postgres`：正式部署 |
+| `backend` | `memory`：进程退出即丢失，只用于试用。`postgres`：正式部署。`sqlite`：单人自托管（第一版），打开函数由单人存储线登记；还没登记时启动报错并列出已登记的后端 |
+| `sqlite.path` | `backend: sqlite` 时库文件的绝对路径，默认 `<data_dir>/xuanpu.db` |
 | `postgres.dsn` | 连接串 |
 | `postgres.schema` | 表所在的 schema，默认 `public`。表名都带 `xp_` 前缀 |
 | `postgres.pool_min` / `pool_max` | 连接池大小，默认 1 / 10 |
@@ -227,6 +229,108 @@ identity:
 | `google_contacts.people_api_base` | `https://people.googleapis.com` | People API 的基地址，只写源。测试时指向模拟服务端才需要改 |
 | `google_contacts.scopes` | `openid`、`email`、`profile`、`https://www.googleapis.com/auth/contacts.readonly` | 申请的授权范围；只读通讯录，不申请写权限 |
 
+### 第一版配置（`v1`）
+
+第一版（`product_v1`）在 `/v2/` 下提供新的接口，由 `v1` 段控制。不写 `v1` 段时开关关着，平台的行为与以前完全一样。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v1.enabled` | `false` | 总开关。关着时 `/v2/` 下任何路径、任何方法都返回 404，第一版的组合根什么都不接、不启动工作者。开着时启动前检查各线声明要用的端口都有实现，缺了就拒绝启动并说出缺哪个；`models` 段可以省略 |
+| `v1.test_auth` | `false` | **只给测试用**：`/v2/` 认请求头 `X-Test-Owner` 里的主人 id，不验任何凭据。正式部署必须关着；只许在 `listen.host` 是本机地址（`127.0.0.1`、`::1`、`localhost`）时打开，否则配置校验拒绝启动；打开时启动日志里有一条 WARNING。关着时 `/v2/` 要登录的接口一律 401，直到主人与账号线接上真的登录 |
+
+`v1.core` 是 W0b 自己的核心存储；其余每条线一个配置段，W0b 时都还是空的（没有可配的键，写了别的键会报错）；各线加键时在自己那一小节里写明。
+
+#### `v1.core`
+
+核心存储（W0b）：各线的文档、事件日志、全文索引与对象都经 `Storage` 端口存在这里。第一版开着时由组合模块 `server/composition/core.py` 在启动时打开，作为 `Storage`、`EventReader`、`OwnerInventory` 三个端口交给各线。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `backend` | `memory` | `memory`：进程内，重启即丢，只给开发与测试。`sqlite`：单人自托管，一个库文件加一个对象目录，启动时自动把 `core` 与各线声明的迁移集合迁到最新。`postgres`：云服务，许多主人同一个库，按主人开行级安全；表由 `xuanpu migrate` 建，启动时不迁移 |
+| `sqlite_path` | `<data_dir>/core.db` | `backend: sqlite` 时库文件的绝对路径；对象放在库文件旁的 `<库名>-blobs/` 目录（缺省 `<data_dir>/core-blobs/`） |
+| `postgres_dsn` | 无 | `backend: postgres` 时必填：**运行时角色**的连接串 |
+| `postgres_migrate_dsn` | 同 `postgres_dsn` | **迁移角色**的连接串，只有 `xuanpu migrate` 用它 |
+| `postgres_schema` | `public` | 核心表所在的 schema，表名都带 `xp_` 前缀（`xp_documents`、`xp_events`、`xp_event_seq`、`xp_text_docs`、`xp_blobs`，台账 `xp_schema_migrations`） |
+| `pool_acquire_timeout_seconds` | `10` | 从运行时连接池（上限 10 条）取连接最多等几秒；等不到就报 `storage_pool_timeout`（503），不会一直挂着 |
+
+Postgres 的对象字节存在平台的对象存储里（`object_store` 段），库里只存元数据。
+
+**两个角色。** 主人隔离靠行级安全（表上开着并 `FORCE`），只有运行时角色既不是超级用户、也没有 `BYPASSRLS` 时它才真正起作用；而 `owners()` 用的安全定义函数 `owner_ids()` 以它的属主（迁移角色）身份执行，属主必须能绕过行级安全，否则它什么都查不到。`serve` 打开核心存储时两项都核对，不满足就以 `RoleSetupError` 拒绝启动、说清是哪个角色缺什么。两个角色同库不同权限：
+
+```sql
+-- 全文检索用的扩展：由有权限的角色先装一次（核心迁移里的 CREATE EXTENSION IF NOT EXISTS 就会跳过）
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+-- 迁移角色：建表、建函数；要能绕过行级安全（托管 Postgres 的主用户通常两者都不是，要单独授予）
+CREATE ROLE xuanpu_migrate LOGIN PASSWORD '…' BYPASSRLS;
+GRANT CREATE, USAGE ON SCHEMA public TO xuanpu_migrate;
+
+-- 运行时角色：不是超级用户、没有 BYPASSRLS
+CREATE ROLE xuanpu_app LOGIN PASSWORD '…' NOSUPERUSER NOBYPASSRLS;
+GRANT USAGE ON SCHEMA public TO xuanpu_app;
+
+-- 迁移角色以后建的表、序列与函数，运行时角色自动拿到读写与执行权限
+-- （各线以后的迁移集合在同一个 schema 里加表，不用再逐张授权）
+ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO xuanpu_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
+    GRANT USAGE, SELECT ON SEQUENCES TO xuanpu_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
+    GRANT EXECUTE ON FUNCTIONS TO xuanpu_app;
+```
+
+配置里 `postgres_migrate_dsn` 用 `xuanpu_migrate`，`postgres_dsn` 用 `xuanpu_app`。默认权限只对**之后**建的对象生效，所以先执行上面几句，再跑 `xuanpu migrate`；在这之前已经建好的核心表要补一次 `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO xuanpu_app` 与 `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO xuanpu_app`。
+
+**迁移集合。** `xuanpu migrate` 先迁控制面（集合 `controlplane`，控制面是 Postgres 时），再按 `v1.core.backend` 迁 `core` 与各线在组合模块里用 `composer.migration_set(...)` 声明的集合（按声明顺序）。Postgres 上这一整批在一个事务里，开头取咨询锁，任何一个脚本失败整批回滚；台账表 `schema_migrations` 按（集合，版本）记录。
+
+#### `v1.owner`
+
+主人与账号（L1）：注册、登录、邮箱验证与找回口令、导出与注销。
+
+#### `v1.selfhost`
+
+单人存储与部署（L2）：SQLite 后端、本机开通与找回链接。
+
+#### `v1.events`
+
+事件骨干与委托（L3）：事件分发、事件流（SSE）、概览与舞台。
+
+#### `v1.agenda`
+
+事务（L4）：待办、日程、提醒与撞车判定。
+
+#### `v1.connections`
+
+连接（L5）：飞书、Google 等外部来源，选正本。
+
+#### `v1.gate`
+
+闸门与撤回（L6）：判定、等我定、留痕、撤回。
+
+#### `v1.memory`
+
+记忆（L7）：记什么、怎么检索、怎么忘。
+
+#### `v1.steward`
+
+管家（L8）：对话、魂、委托与晨报。
+
+#### `v1.workshop`
+
+匠人（L9）：文件、成果、并行与接力。
+
+#### `v1.usage`
+
+模型与用量（L10）：主人自己的模型密钥、计量与上限。
+
+#### `v1.notify`
+
+通知（L11）：投递、静默时段与每日次数。
+
+#### `v1.baseline`
+
+底线修复（L14）：启动时的严格名单检查等。
+
 ## 初次部署
 
 ```bash
@@ -235,7 +339,8 @@ xuanpu keygen root
 xuanpu keygen master
 xuanpu keygen metrics      # 可选：要开指标端点时生成抓取令牌（见「指标」）
 
-# 2. 建控制面的表（状态面的表在每个租户第一次对话时自动建）
+# 2. 建控制面的表，第一版开着且核心存储是 Postgres 时连同核心与各线的表（见「第一版配置」）；
+#    状态面的表在每个租户第一次对话时自动建
 xuanpu migrate --config /srv/xuanpu/xuanpu.yaml
 
 # 3. 启动
@@ -266,6 +371,33 @@ curl -i localhost:8420/openapi.json
 # …
 # {"detail":"Not Found"}
 ```
+
+### 核心存储的数据库角色（Postgres，行级安全）
+
+核心存储（文档、事件、检索、对象元数据，迁移集合 `core`）是许多主人共用一个库，靠行级安全按主人隔离。它还没有接入 `xuanpu migrate` / `serve`，接入之后也照下面的要求配角色。要两个角色：
+
+- **迁移角色**：执行 `core` 迁移，也是迁移建出的函数 `owner_ids()` 的属主。它必须是超级用户，或者有 `BYPASSRLS`。否则这个函数受行级安全约束，查不到任何主人，内核启动时就不会重建定时器、不会对账。托管 Postgres（RDS、Cloud SQL）的主用户通常两者都不是，要另建一个有 `BYPASSRLS` 的角色来跑迁移。
+- **运行时角色**：服务的连接池用它登录。它必须是 `NOSUPERUSER NOBYPASSRLS`，因为超级用户和有 `BYPASSRLS` 的角色总是绕过行级安全。
+
+迁移之后，用迁移角色建运行时角色并授权（`<schema>` 换成实际的 schema）：
+
+```sql
+CREATE ROLE xuanpu_app LOGIN PASSWORD '…' NOSUPERUSER NOBYPASSRLS;
+GRANT USAGE ON SCHEMA "<schema>" TO xuanpu_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "<schema>" TO xuanpu_app;
+GRANT EXECUTE ON FUNCTION "<schema>"."xp_owner_ids"() TO xuanpu_app;
+```
+
+`PostgresStorage.open` 打开时会核对这两条，不满足就报 `RoleSetupError`，指明是哪个角色、缺了或多了什么，不会带着失效的隔离继续跑。例如连接池误用了 `postgres`：
+
+```
+运行时角色 'postgres' 有 SUPERUSER、BYPASSRLS，会绕过行级安全，主人隔离不由数据库强制。请让连接池用 NOSUPERUSER NOBYPASSRLS 的角色登录
+```
+
+另外两点：
+
+- 连接池的上限要大于同时开着的事务数：一个事务占一条连接，事务里读已提交的数据还要另取一条。
+- 迁移会执行 `CREATE EXTENSION IF NOT EXISTS pg_trgm`，迁移角色需要建扩展的权限（PG13 起 pg_trgm 是可信扩展，有库的 `CREATE` 权限即可）。
 
 ## 单实例运行与停机
 

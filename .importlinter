@@ -1,0 +1,73 @@
+# 边界合约（W0b 先只报告，不阻断；运行见 scripts/ci/boundaries.sh，说明见 docs/architecture/boundaries.md）
+[importlinter]
+root_packages =
+    server
+    plugins
+include_external_packages = True
+
+[importlinter:contract:layers]
+name = 分层：api → contexts → kernel
+type = layers
+layers =
+    server.api
+    server.contexts
+    server.kernel
+
+# 上下文之间只许经对方的 api 与 events（含 steward.commission 的公开入口）。
+# independence 没有白名单参数，所以把「指向公开入口的导入」整体忽略：
+# 忽略之后剩下的跨上下文导入（直接与经第三方的间接链）都是越界。
+[importlinter:contract:independence]
+name = 上下文之间独立，只许经 api 与 events
+type = independence
+unmatched_ignore_imports_alerting = none
+modules =
+    server.contexts.agenda
+    server.contexts.connections
+    server.contexts.evolution
+    server.contexts.experience
+    server.contexts.governance
+    server.contexts.memory
+    server.contexts.organization
+    server.contexts.steward
+    server.contexts.vault
+    server.contexts.workshop
+ignore_imports =
+    server.contexts.** -> server.contexts.*.api
+    server.contexts.** -> server.contexts.*.events
+    server.contexts.** -> server.contexts.steward.commission.api
+    server.contexts.** -> server.contexts.steward.commission.events
+
+[importlinter:contract:kernel_no_contexts]
+name = kernel 不依赖 contexts
+type = forbidden
+source_modules =
+    server.kernel
+forbidden_modules =
+    server.contexts
+
+# domain 只含纯业务规则，不得直接 import IO 库（只查直接导入，经别的模块的间接链不算）
+[importlinter:contract:domain_no_io]
+name = domain 不 import IO
+type = forbidden
+source_modules =
+    server.contexts.*.domain
+forbidden_modules =
+    asyncpg
+    aiosqlite
+    httpx
+    boto3
+    fastapi
+    starlette
+    sqlite3
+    socket
+    subprocess
+allow_indirect_imports = True
+
+[importlinter:contract:plugins_isolated]
+name = plugins 不依赖 contexts 与 platform
+type = forbidden
+source_modules =
+    plugins
+forbidden_modules =
+    server.contexts
+    server.platform

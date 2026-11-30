@@ -44,6 +44,7 @@ SKIPPED [1] tests/cli/test_travel_skills.py:91: [external_repo] 缺少仓外目�
 | `sandbox` | 要真能套上本机进程沙盒（macOS `sandbox-exec`、Linux `bwrap`） | 命令不存在，或套不上（沙盒里再套沙盒会被系统拒绝） | 用最宽松的策略真跑一次 `true` |
 | `external_repo` | 依赖仓外目录（如 `../lumorax-catalog`） | 目录不存在 | 用例自己的 `skipif`；能复制的最小样本已放进 `tests/fixtures/catalog/`（来源见该目录的 `SOURCE.md`），只有必须对真目录校验的才打这个标记 |
 | `finance` | 财务用例 | **默认不选**（不是跳过：被 addopts 的 `-m "not finance"` 反选掉） | 不探测，见下文 |
+| `real_model` | 调真实模型（如评测线的 `tests/evals/real/`），要私有密钥与配置 | 没给私有配置时由用例自己跳过并写明原因（不归 `tests/conftest.py` 探测，CI 外部服务任务也不选它） | 用例自己检查配置 |
 
 有两个标记是自动加的，用例里不用手写：
 
@@ -83,6 +84,8 @@ uv run pytest -m "sandbox and not finance" tests/server/butler
 - 本机有 Docker：什么都不用设，用例临时拉起 `pgvector/pgvector:pg16`。
 
 沙盒在 macOS 用系统自带的 `sandbox-exec`；Linux 装 `bubblewrap`，并允许非特权用户命名空间（Ubuntu 24.04：`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`）。
+
+在 git 工作树里跑、又共用主仓库的虚拟环境时：可编辑安装登记的是主仓库的路径，用例起的 Python 子进程（重启与 SIGKILL 故障注入的工作进程等）本会去导入主仓库的代码。`tests/conftest.py` 启动时把当前代码树的根目录放到 `PYTHONPATH` 最前面，子进程于是和 pytest 本身导入同一棵树（`tests/meta/test_markers.py` 核对这一点）；在仓库根目录跑时两者本来相同。
 
 ## CI 怎么跑
 

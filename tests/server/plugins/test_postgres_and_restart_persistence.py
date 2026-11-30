@@ -39,7 +39,7 @@ def test_migration_0040_passes_l0_expand_and_contract_linter() -> None:
     """迁移 0040_plugin_collections.sql 必须通过 L0 Expand-and-Contract 静态检查。"""
     mig = (
         Path(__file__).resolve().parents[3]
-        / "server/kernel/storage/controlplane/migrations/0040_plugin_collections.sql"
+        / "server/kernel/storage/migrations/controlplane/0040_plugin_collections.postgres.sql"
     )
     assert mig.is_file()
     assert lint_migration_sql(mig.name, mig.read_text(encoding="utf-8")) == []

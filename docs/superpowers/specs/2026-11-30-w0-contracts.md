@@ -53,6 +53,7 @@ class Scope:
     actor: Actor
 
     def as_actor(self, actor: Actor) -> Scope: ...   # 同一主人、同一隔间，换执行者
+        # 不能换成主人本人：actor.kind == "owner" 抛 ValueError
 
 
 Trust = Literal["owner", "verified", "external", "inferred"]
@@ -75,7 +76,7 @@ class ScopeIssuer(Protocol):
         # 主人不是 active 时两者都抛 OwnerInactive
 ```
 
-规则：`Scope` 不可变；业务代码只能经 `ScopeIssuer` 或 `require_scope` 拿到 Scope；测试用 `tests/fakes/scope.py` 里的 `scope_for(owner, actor=None)` 与 `system_scope(owner, actor_id)`。第一版只有 `Compartment.private()`，`realm` 留给第 4 波；L1 把旧数据迁进私人隔间，并记下来源租户，第 4 波再挪。
+规则：`Scope` 不可变；业务代码只能经 `ScopeIssuer` 或 `require_scope` 拿到 Scope；主人本人的作用域只能这样签发，`as_actor` 只用来把主人或系统的作用域换成管家、匠人、连接、系统，换成主人本人抛 `ValueError`（否则谁都能把自己抬成主人、绕过第 6 节的来源规则）；测试用 `tests/fakes/scope.py` 里的 `scope_for(owner, actor=None)` 与 `system_scope(owner, actor_id)`。第一版只有 `Compartment.private()`，`realm` 留给第 4 波；L1 把旧数据迁进私人隔间，并记下来源租户，第 4 波再挪。
 
 ## 3. 存储端口
 
@@ -141,9 +142,12 @@ class Storage(Protocol):
 
 - 所有读写按 `scope.owner_id` 隔离：查不到别的主人的文档，即使知道 `id`。契约测试必须覆盖「主人 A 写、主人 B 读不到、按 id 也读不到」。
 - 删除是真删；「某时删过一条」的痕迹由 L6 的留痕写，不由存储保留。
+- `OwnerInventory`（同在 `ports.py`）：列出一位主人有哪些集合、索引条目、对象，并能删掉该主人的事件；只给导出与注销（`DocumentExportable`）用，业务代码不用。三份存储都实现，以后新加的存储也必须实现。
+- 查询、版本、删除的细则（空值排序、游标、JSON 类型比较、对缺项的删除、对别人 id 的写一律 `NotFound` 等）以 `server/kernel/storage/ports.py` 模块文档串里的编号约定为准；三份实现与 `tests/contracts/storage_suite.py` 都照它。
 - `TextIndex` 要搜得到两个字的中文名字和中英混排：SQLite 用 FTS5 的 `trigram` 分词，查询不足三个字时退到 `LIKE`；Postgres 用 `pg_trgm`。契约测试里放这几种用例。
 - 实现：`server/kernel/storage/memory.py`；`server/kernel/storage/sqlite/{__init__,documents,blobs}.py`（`aiosqlite`）；`server/kernel/storage/postgres/documents.py`（`asyncpg`，按 `owner_id` 开行级安全并 `FORCE`）。这几个文件归本线；L2 在 `server/kernel/storage/sqlite/` 下只新建别的文件，不改它们。
-- 表在迁移集合 `core` 里：`xp_documents(owner_id, collection, id, version, body, label, updated_at)`、`xp_events(...)`（见第 4 节）、`xp_event_seq(owner_id, last_seq)`、`xp_text_index(...)`，两种方言各一份。
+- 表在迁移集合 `core` 里（`core/0001_documents_and_events.{postgres,sqlite}.sql`，两种方言各一份），表名前缀 `xp_`：`xp_documents(owner_id, collection, id, version, body, label, updated_at)`、`xp_events(...)`（见第 4 节）、`xp_event_seq(owner_id, last_seq)`、`xp_text_docs`（全文索引条目；SQLite 另有 FTS5 虚表 `xp_text_index`，由触发器同步）、`xp_blobs`（对象元数据，字节在 SQLite 的对象目录或平台的对象存储里）；Postgres 另有安全定义函数 `xp_owner_ids()`（只返回有数据的主人 id，给 `owners()` 用）。
+- Postgres 要两个角色：运行时角色（连接池登录用）不能是超级用户、不能有 `BYPASSRLS`，否则行级安全不起作用；`xp_owner_ids()` 的属主（跑迁移的角色）必须能绕过行级安全，否则 `owners()` 永远是空。`PostgresStorage.open` 与第一次 `owners()` 都核对，不满足抛 `RoleSetupError`（`server/kernel/storage/postgres/roles.py`），不悄悄放行。部署时的建法（含 `ALTER DEFAULT PRIVILEGES`，让以后各线迁移建的表自动授权给运行时角色）见运维手册「第一版配置」的 `v1.core`。从池里取连接带时限（`v1.core.pool_acquire_timeout_seconds`，缺省 10 秒），取不到抛 `PoolTimeout`（503），不挂住。
 
 ## 4. 事件
 
@@ -195,7 +199,7 @@ class PresenceTracker(Protocol):
     async def last_seen(self, scope: Scope) -> datetime | None: ...
 ```
 
-事件类型登记：每个上下文在自己的 `events.py` 里用 `@event_type("agenda.TodoCreated")` 装饰一个 pydantic 模型；`EventAppender.append` 校验 `payload` 合模型。委托的事件登记在 `server/contexts/steward/commission/events.py`，类型前缀仍是 `steward.`。W0b 只提供装饰器与校验，不定义任何业务事件。
+事件类型登记：每个上下文在自己的 `events.py` 里用 `@event_type("agenda.TodoCreated")` 装饰一个 pydantic 模型；`EventAppender.append` 校验 `payload` 合模型。载荷模型必须声明 `model_config = ConfigDict(extra="forbid")`，否则登记时报错；载荷按 `model_dump(mode="json", by_alias=True)` 存，读回时要能 `model_validate`（不要用与校验别名不同的序列化别名）。类型名形如 `<上下文>.<大写开头的事件名>`。委托的事件登记在 `server/contexts/steward/commission/events.py`，类型前缀仍是 `steward.`。W0b 只提供装饰器与校验，不定义任何业务事件。
 
 W0b 提供内存版 `EventSubscriber`、`EventHandlerRegistry`、`PresenceTracker`（进程内、测试用）；持久的分发器、SSE 接口、在线状态的真实现归 L3。
 
@@ -212,7 +216,7 @@ class Scheduler(Protocol):
     async def pending(self, scope: Scope, *, topic: str | None = None) -> list[Timer]: ...
 ```
 
-规则：跨重启不丢；错过的时点在重启后补发一次，`payload` 里带 `late_by_seconds`；每个时点只触发一次。内存版在 `tests/fakes/scheduler.py`，带可控时钟 `FakeClock.advance(seconds)`。真实现归 L3。
+规则：跨重启不丢；错过的时点在重启后补发一次；每个时点只触发一次。到点投出的 `workflow.TimerFired`（登记在 `server/kernel/workflow/events.py`）载荷是 `{key, topic, payload, late_by_seconds}`：`payload` 是 `schedule` 时给的原样，`late_by_seconds` 是实际触发比约定晚了多少秒（准点为 0）。触发时用 `ScopeIssuer.system(owner_id, actor_id=...)` 取主人的作用域，不把 `schedule` 调用者的作用域存下来；主人不是 active（签发抛 `OwnerInactive`）时跳过这位主人、其余主人照常触发，他的定时留着，恢复后补发。内存版在 `tests/fakes/scheduler.py`，带可控时钟 `FakeClock`：`await clock.advance(seconds)`（异步，推进后让挂在它上面的定时器触发到点的）。真实现归 L3。
 
 ## 6. 命令与表单
 
@@ -224,15 +228,28 @@ Protected = Literal["soul", "grant", "setting"]
 
 
 @dataclass(frozen=True)
+class CommandContext:
+    """一次命令调用的来历，dispatch 交给处理函数的第三个参数。"""
+    labels: tuple[Label, ...]          # 与交给闸门的 input_labels 相同；新记录据此打 trust
+    origin: Origin                     # 与交给闸门的相同
+    decision_id: str                   # 闸门的判定号
+    idempotency_key: str | None        # 调用方给的幂等键
+
+
+@dataclass(frozen=True)
 class CommandSpec:
     name: str                          # "<上下文>.<动词>"，如 "agenda.create_todo"
     input_model: type[BaseModel]
-    handler: Callable[[Scope, BaseModel], Awaitable[CommandResult]]
+    handler: Callable[[Scope, BaseModel, CommandContext], Awaitable[CommandResult]]
     form: FormSpec                     # 「更多」里的手动兜底；没有就登记失败
     effect: EffectClass                # 见第 7.1 节
     title: dict[str, str]              # {"zh": ..., "en": ...}
     change: Change = "modify"          # 原样带进 GateRequest
     touches: frozenset[Protected] = frozenset()
+    target: Literal["self"] | None = None   # 对谁：固定发给主人自己时写 "self"
+    target_field: str | None = None          # 或者：入参里哪个字段是对象（与 target 二选一）
+    purpose: UsagePurpose | None = None      # MODEL_CALL、SEARCH 必填
+    undoable: bool = True                    # False：有意不可撤回（如「忘掉」、撤回用的反向命令）
 
 
 @dataclass(frozen=True)
@@ -267,15 +284,49 @@ class CommandResult:
 
 - 执行者是主人本人时 `origin` 恒为 `OWNER_SAID`，`labels` 缺省为 `(OWNER_LABEL,)`；
 - 执行者不是主人本人时，`origin` 与 `labels` 必须如实传；没传 `labels` 的按含外部内容算（宁可多拒）；
-- `effect`、`change`、`touches` 取自 `CommandSpec`。
+- `effect`、`change`、`touches`、`purpose` 取自 `CommandSpec`；`target` 取 `CommandSpec.target`，或入参里 `target_field` 指的那个字段；都没声明时为 `None`；
+- 非主人调用时 `labels` 传空序列，与不传同样按含外部内容算；来源检查先于入参校验。
 
-表单控件：`text`、`textarea`、`number`、`bool`、`date`、`datetime`、`select`、`multiselect`、`file`、`secret`、`ref`。`secret` 输入时遮蔽，查询结果里永远不回显；含 `file` 字段的命令，`POST /v2/commands/{name}` 接受 `multipart/form-data`，文件先存进 `BlobStore`，以 `BlobRef` 交给处理函数。
+处理函数 `handler(scope, input, ctx)`：`input` 是校验过的入参模型实例，`ctx` 是 `CommandContext`。处理函数要按 `ctx.labels` 给新记录定标签（R3：含外部内容的新建标 `trust="external"`、待核实），例如 `AgendaApi.create_todo(..., label=...)`。查询（`QuerySpec.handler(scope, params)`）不变。
+
+登记时的检查（不合格的登记失败，`FormMissing` 或 `ValueError`）：没表单；没声明 `effect`；`title` 缺中文或英文；`change`、`touches` 不合法；`READ_EXTERNAL`、`MODEL_CALL`、`SEARCH` 只读不改，`change` 必须写 `"none"`；`target` 与 `target_field` 同时给、或 `target_field` 不在入参里；`MODEL_CALL`、`SEARCH` 没带 `purpose`；表单字段与入参模型对不上（多出字段、缺必填字段、可选值提交回来过不了入参校验）。
+
+放行之后 `dispatch` 调处理函数，并用 `Gate.record` 记结果：
+
+- 交回 `CommandResult`：`ok` 记 `done`，否则记 `failed`；
+- 处理函数抛异常记 `failed`，异常照常抛出；但 `OUTWARD`、`MONEY`、`APPROVAL`、`COMMITMENT` 抛错时可能已经发出去了，记 `unknown`；
+- 被取消、或交回的不是 `CommandResult`：做到哪一步不清楚，记 `unknown`（后者再抛 `TypeError`）；
+- 撤回强制：`OWNER_DOMAIN` 且 `change` 是 `create` / `modify` / `delete` 的命令成功（`ok`）却没交回 `undo` 句柄，记 `failed` 并抛 `UndoMissing`（程序员的错）；`undoable=False` 的命令豁免。
+
+表单控件：`text`、`textarea`、`number`、`bool`、`date`、`datetime`、`select`、`multiselect`、`file`、`secret`、`ref`。`secret` 输入时遮蔽，查询结果里永远不回显；含 `file` 字段的命令，`POST /v2/commands/{name}` 接受 `multipart/form-data`，文件先存进 `BlobStore`（主人名下 `uploads/` 下），以 `BlobRef` 交给处理函数；JSON 请求体里的文件字段只能引用 `uploads/` 下的 key，否则 400。
+
+表单由入参模型导出：`form_from_model(model, *, section, overrides={})`（`server/kernel/forms.py`）。类型到控件：`str` → `text`（`json_schema_extra` 里 `"multiline": True` 或 `max_length` 超过 200 → `textarea`）；`int`、`float`、`Decimal` → `number`；`bool` → `bool`；`date` → `date`；`datetime` → `datetime`；`Literal`、`Enum` → `select`；`list[Literal/Enum]` → `multiselect`；`SecretStr` → `secret`；`BlobRef` → `file`；`json_schema_extra={"ref": "<集合>"}` → `ref`；可空类型按里面的类型算；没有默认值即必填。每个字段的文案**必须**中英都给，写在 `Field(json_schema_extra={"label": {"zh": ..., "en": ...}})` 里（或由 `overrides` 整条给出），缺一种在导出时就报错，不拿字段名凑数。选项只能是字符串（表单交回来的都是字符串）。认不出的类型报错。
 
 规则：管家的工具与「更多」的表单调同一个 `dispatch`，权限、闸门、留痕只在 `dispatch` 里做一次。表单的 JSON 形状在 `spec/forms/v1.schema.json`，L12 只按它渲染，不认识任何具体命令。CI 检查：每个登记的命令都有表单、都声明了 `effect`。
 
 ## 7. 跨线端口
 
-每个端口：协议在下面写明的文件里，内存假实现在 `tests/fakes/<名字>.py`，契约测试在 `tests/contracts/test_<名字>.py`。各线做出真实现后登记进同一套契约测试。
+每个端口：协议在下面写明的文件里，内存假实现在 `tests/fakes/<名字>.py`，契约是 `tests/contracts/` 里一个可复用的 `XxxContract` 类（实现 `make_*` 等钩子即可），假实现在 `tests/contracts/test_*.py` 里跑它。各线做出真实现后，在自己的测试里继承同一个类再跑一遍——不另写一套：
+
+| 端口 | 契约类（文件） | 要过的线 |
+| --- | --- | --- |
+| `Storage`、`EventReader`、`OwnerInventory` | `StorageContract`（`storage_suite.py`，含 `storage_values_suite.py`） | W0b 三份；以后新加的存储 |
+| `Scheduler` | `SchedulerContract`（`scheduler_suite.py`） | L3 |
+| `EventSubscriber` + `EventHandlerRegistry` | `EventBusContract`（`events_suite.py`） | L3 |
+| `PresenceTracker` | `PresenceContract`（`events_suite.py`） | L3 |
+| `Gate` | `GateContract`（`gate_suite.py`） | L6 |
+| `UndoRegistry` | `UndoContract`（`undo_suite.py`） | L6 |
+| `GovernanceApi` | `GovernanceContract`（`governance_suite.py`） | L6 |
+| `UsageBudget` | `UsageBudgetContract`（`models_suite.py`） | L10 |
+| `ModelGateway` | `ModelGatewayContract`（`models_suite.py`） | L10 |
+| `Notifier` | `NotifierContract`（`notify_suite.py`） | L11 |
+| `AgendaApi` | `AgendaContract`（`agenda_suite.py`） | L4 |
+| `MemoryApi` | `MemoryContract`（`memory_suite.py`） | L7 |
+| `CommissionApi` | `CommissionContract`（`commission_suite.py`） | L8 |
+| `WorkshopApi` | `WorkshopContract`（`workshop_suite.py`） | L9 |
+| `VaultApi` | `VaultContract`（`vault_suite.py`） | L9 |
+
+来源（第 7.4 节）、主人（第 7.6 节）、事务邮件与用量计量的契约暂时只对假实现写在 `test_sources_port.py`、`test_owner_port.py`、`test_notify_port.py`、`test_models_port.py` 里；做真实现的线（L5、L1、L11、L10）开工时先把要过的用例抽成 `XxxContract`，再让假实现与真实现都跑它。
 
 ### 7.1 闸门与撤回（真实现：L6）
 
@@ -426,7 +477,9 @@ class MeteredModelClients(Protocol):
         # 给 taifeng 引擎用：每次 stream 先过预算与闸门，结束后记用量
 ```
 
-`ModelResponse` 带 `text`、`tool_calls`、`citations`（联网搜索的来源）、`usage{input_tokens, output_tokens, cost_estimate}`。错误共用基类 `ModelError`：`ModelNotConfigured`、`ModelKeyRejected`、`ModelProviderUnavailable`、`WebSearchUnsupported`、`BudgetExceeded(state)`。假实现 `tests/fakes/models.py`：`ScriptedModel`（按脚本回放）、`FakeBudget(state="normal")`、`FakeMeter`。
+`ModelResponse` 带 `text`、`tool_calls`、`citations`（联网搜索的来源）、`usage{input_tokens, output_tokens, cost_estimate}`。错误共用基类 `ModelError`：`ModelNotConfigured`、`ModelKeyRejected`、`ModelProviderUnavailable`、`WebSearchUnsupported`、`BudgetExceeded(state)`、`SecretInputRefused`。
+
+secret 不发给模型：`request.input_labels` 里只要有一个 `sensitivity="secret"`，`ModelGateway.complete`（与 `MeteredModelClients` 造的客户端）在问预算、过闸、调用之前就抛 `SecretInputRefused`，什么都不发、不记用量。各实现调 `server.kernel.models.ports.refuse_secret_inputs(request)` 做这一步。假实现 `tests/fakes/models.py`：`ScriptedModel`（按脚本回放）、`FakeBudget(state="normal")`、`FakeMeter`。
 
 ### 7.3 通知（真实现：L11）
 
@@ -476,6 +529,10 @@ class TransactionalMail(Protocol):
 - 晨报不占这三次，但它是没人交代的主动工作，快到月上限时由管家不发（L8 先问 `UsageBudget`）；
 - 主人自己设的提醒、交代过的事的回报、对主人承诺的跟进、等主人定的事，`proactive=False`，不计数，也不因月上限停；
 - `proactive` 与 `kind` 不符（如 `kind="reminder"` 却说自己 `proactive=False` 而实际不是主人设的）由 L11 按 `kind` 校验，不信调用方。
+
+「是否主动」的判定（L11 与假实现都照此，L4、L8 发通知时照此填）：只有 `result`（交代过的事的回报）、`decision`（等主人定的事）、`follow_up`（对主人承诺的跟进）、`reminder`（主人自己设的提醒）这四种，**并且带 `ref`**（指向那件委托、那条决定或那条提醒），才算主人交代过的、不算主动；缺了 `ref` 的一律按主动算；其余 kind（`brief`、`concern` 与不认识的）总算主动；调用方填了 `proactive=True` 就按主动算（只会更严）。
+
+静默时段：主动的落在静默时段里推迟（`deferred`，`reason="quiet_hours"`），不占当天名额；主人交代过的（上面四种、带 `ref`）照常送达——主人设在 23 点的提醒就该 23 点响；晨报（`kind="brief"`）的时刻是主人自己选的，到点照常送达，不受静默时段影响，但仍算主动工作（月上限由 L8 先问 `UsageBudget`），也仍不占每天的名额。先判静默时段，再判每日上限：名额用完后进了静默时段，推迟理由是 `quiet_hours`。「今天」与静默时段都按主人的时区（`OwnerProfiles`）算。
 
 ### 7.4 外部来源（真实现：L5）
 
@@ -611,7 +668,7 @@ class LegacyImportable(Protocol):
     async def erase_legacy(self, link: LegacyLink) -> None: ...
 ```
 
-导出包格式：`manifest.json` + `events.jsonl` + `<name>/*.jsonl` + `files/`。`DocumentStore` 与事件日志由 W0b 自己实现一个 `Exportable`，所以只存文档的线不用另写。旧控制面 `ControlPlaneStore` 加 `erase_tenant(tenant_id: str) -> None`（删一个租户在控制面全部表里的行，含 21 个子存储）：内存与 Postgres 版本线加，SQLite 版归 L2；注销时删影子租户用（L1 设计稿第 5 节）。
+导出包格式：`manifest.json` + `events.jsonl` + `<name>/*.jsonl` + `files/`。`DocumentStore` 与事件日志由 W0b 自己实现一个 `Exportable`，所以只存文档的线不用另写。旧数据的删除按存储各管各的：控制面 `ControlPlaneStore` 加 `erase_tenant_data(tenant_id)` 与 `erase_tenant(tenant_id)`，身份存储与凭据存储各加 `erase_tenant(tenant_id)`；内存与 Postgres 版本线加，SQLite 版归 L2。因为 Postgres 里外键成环，注销影子租户（L1 设计稿第 5 节）必须按这个顺序调：`control.erase_tenant_data` → `identity.erase_tenant`（先删凭据）→ `control.erase_tenant`；顺序错就抛 `ConflictError`，什么都不删。不删 taifeng 的按租户状态表，也不删对象存储里的文件。
 
 ### 7.6 主人
 
@@ -646,20 +703,25 @@ W0b 只写协议、值类型与假实现；真实现归各线。值类型一律�
 | 文件 | 协议 | 方法 |
 | --- | --- | --- |
 | `server/contexts/memory/api.py` | `MemoryApi` | `record(scope, AssertionDraft) -> Assertion`；`find(scope, *, subject=None, text=None, limit=20)`；`correct(scope, assertion_id, new_value) -> Assertion`；`forget(scope, assertion_id)`；`preferences(scope) -> list[Assertion]`；`entities(scope, *, kind=None, q=None, limit=20) -> list[Entity]`；`entity(scope, entity_id) -> Entity \| None` |
-| `server/contexts/agenda/api.py` | `AgendaApi` | `create_todo`、`update_todo`、`complete_todo`、`list_todos(scope, *, due_before=None, status=None)`；`create_event`、`update_event`、`list_events(scope, start, end)`；`set_reminder`；`conflicts(scope, start, end) -> list[Conflict]`；`today(scope) -> TodaySummary` |
+| `server/contexts/agenda/api.py` | `AgendaApi` | `create_todo(scope, title, *, due=None, matter_id=None, source="owner", label=OWNER_LABEL)`、`update_todo`、`complete_todo`、`list_todos(scope, *, due_before=None, status=None)`；`create_event(scope, title, start, end, *, attendees=(), source="owner", label=OWNER_LABEL)`、`update_event`、`list_events(scope, start, end)`；`set_reminder(scope, at, text, *, matter_id=None, label=OWNER_LABEL)`；`conflicts(scope, start, end) -> list[Conflict]`；`today(scope) -> TodaySummary` |
 | `server/contexts/workshop/api.py` | `WorkshopApi` | `dispatch(scope, JobSpec) -> JobId`；`status(scope, job_id) -> JobStatus`；`cancel(scope, job_id)`；`artisans(scope) -> list[ArtisanInfo]` |
 | `server/contexts/vault/api.py` | `VaultApi` | `store(scope, name, data, content_type, *, label, matter_id=None, file_id=None) -> FileRef`（给了 `file_id` 就加一个新版本）；`get(scope, file_id, *, version=None)`；`versions(scope, file_id)`；`list(scope, matter_id=None)` |
 | `server/contexts/steward/commission/api.py` | `CommissionApi` | `open(scope, brief, *, source_message_id) -> Commission`；`get(scope, commission_id) -> Commission \| None`；`advance(scope, commission_id, CommissionStep)`；`block(scope, commission_id, Blocker)`；`close(scope, commission_id, outcome)`；`open_commissions(scope)` |
-| `server/contexts/governance/api.py` | `GovernanceApi` | `pending_decisions(scope)`；`records(scope, *, after=None, limit=50)`；`undo(scope, undo_id)` |
+| `server/contexts/governance/api.py` | `GovernanceApi` | `pending_decisions(scope)`；`records(scope, *, after=None, limit=50)`；`undo(scope, undo_id) -> CommandResult`（与 `UndoRegistry.undo` 一样交回反向命令的结果） |
 
 值类型：
 
 - 记忆：`SubjectRef(kind: Literal["self","person","organization","matter"], name: str)`；`AssertionDraft(subject: str | SubjectRef, predicate: str, value: str, provenance: Literal["owner_said","verified","pending","inferred"], source_kind: str, source_ref: str | None, label: Label, confidence: float = 1.0, valid_from: datetime | None = None, valid_to: datetime | None = None, applies_to: EffectClass | None = None)`；`Assertion` = 草稿字段 + `id`、`recorded_at`、`state: Literal["active","corrected","retracted"]`、`revision_id`；`Entity(id, kind, name, aliases: tuple[str, ...], label)`。`provenance` 的四个值对应产品目标的「主人说的」「已证实」「待核实」「推演的」；含外部内容的只能以 `pending` 进来。
 - 事务：`Todo(id, title, due: datetime | None, status: Literal["open","done"], matter_id: str | None, source: str)`；`CalendarEvent(id, title, start, end, attendees: tuple[str, ...], source: str)`；`Conflict(kind: Literal["overlap","tight"], first_ref: str, second_ref: str, gap_minutes: int | None)`；`TodaySummary(date, timezone, events, reminders, todos_due, commitments_due, conflicts, unavailable_sources: tuple[str, ...])`。
+  - `Reminder(id, at, text, matter_id: str | None, status: Literal["scheduled","fired","cancelled"])`；`CommitmentDue(id, title, due_at, counterparty: str | None)`，`commitments_due` 是它的元组。时间一律带时区，不带的抛 `ValueError`。
+  - `conflicts(scope, start, end, *, tight_minutes=30)`：日程按（开始时间，id）排序后两两比较，不只比相邻的；后一个在前一个结束前开始算 `overlap`（`gap_minutes` 为 `None`）；否则间隔不足 `tight_minutes` 算 `tight`，首尾相接（间隔 0）也算；分钟向下取整；`first_ref` 是开始得早的那个。
+  - `update_todo`、`update_event` 的各字段默认是本模块的哨兵 `UNSET`（不改）；传 `None` 是清空可空字段。
+  - `today(scope)` 按这位主人的时区（`OwnerProfiles`）算「今天」。
+  - 新建待办、日程、提醒时的 `label` 跟着记录存下：命令处理函数按 `CommandContext.labels` 给（含外部内容的标 `trust="external"`），缺省是主人标签。
 - 工坊：`JobSpec(artisan_id: str, brief: str, inputs: tuple[str, ...] = (), relay_from: tuple[JobId, ...] = (), commission_id: str | None = None, matter_id: str | None = None, expected: tuple[str, ...] = (), required_sections: tuple[str, ...] = ())`；`JobStatus(job_id, state: Literal["queued","running","accepting","blocked","accepted","failed","cancelled"], attempt: int, artifact_ids: tuple[str, ...], blocker: str | None)`；`ArtisanInfo(id, name, specialty, accepts: tuple[str, ...], produces: tuple[str, ...], version)`。
-- 资料库：`FileRef(id, name, version: int, content_type, size)`。
-- 委托：`Commission(id, brief, state: Literal["opened","dispatched","accepted","blocked","closed"], source_message_id, opened_at, updated_at, last_step: CommissionStep | None, blocker: Blocker | None, outcome: str | None)`；`CommissionStep(kind: Literal["dispatched","progress","accepted"], summary: str, ref: str | None = None, expect_by: datetime | None = None)`；`Blocker(reason: str, alternatives: tuple[str, ...], needs_from_owner: str)`，三项都不能为空（产品目标：卡点、备选路径、需要主人补的最少信息）。
-- 治理：`PendingDecision(decision_id, summary, created_at, commission_id)`；`Record(id, at, actor: Actor, action, summary, undo_id: str | None)`。
+- 资料库：`FileRef(id, name, version: int, content_type, size)`；`get` 返回 `FileContent(ref: FileRef, data: bytes)`。
+- 委托：`Commission(id, brief, state: Literal["opened","dispatched","accepted","blocked","closed"], source_message_id, opened_at, updated_at, last_step: CommissionStep | None, blocker: Blocker | None, outcome: str | None)`；`CommissionStep(kind: Literal["dispatched","progress","accepted"], summary: str, ref: str | None = None, expect_by: datetime | None = None)`；`Blocker(reason: str, alternatives: tuple[str, ...], needs_from_owner: str)`，三项都不能为空（产品目标：卡点、备选路径、需要主人补的最少信息）。状态迁移（不合法的抛 `ConflictError`）：opened→dispatched（`dispatched` 步）；dispatched→accepted（`accepted` 步）；opened 或 dispatched→blocked（`block`）；blocked→dispatched（`dispatched` 或 `progress` 步，清掉 blocker）；任何未关闭的都能 `close`；closed 是终态，之后的任何操作都抛错。
+- 治理：`PendingDecision(decision_id, summary, created_at, commission_id)`；`Record(id, at, actor: Actor, action, summary, undo_id: str | None)`。`records` 新的在前（按 `at` 再按 `id` 倒序），`after` 是上一页最后一条的 `id`，不认识的 `after` 抛 `NotFoundError`。
 
 ## 8. 体验投影的形状
 
@@ -695,13 +757,18 @@ W0b 只写协议、值类型与假实现；真实现归各线。值类型一律�
 
 ## 10. 并行底座
 
-- **路由自动发现**：`server/api/app.py` 在现有路由之后调用 `server.api.v2.mount(app, composer)`；`mount` 用 `pkgutil` 找 `server/api/v2/*.py` 里的 `router(composer) -> APIRouter`。W0b 建好 `server/api/v2/__init__.py` 与 `forms.py`（命令总线接口）。
+- **路由自动发现**：`server/api/app.py` 在现有路由之后调用 `server.api.v2.mount(app, composer)`；`mount` 用 `pkgutil` 找 `server/api/v2/*.py` 里的 `router(composer) -> APIRouter`，挂在 `/v2` 下。以 `_` 开头的模块与 `deps.py` 是辅助模块，不当路由模块（各线的辅助代码照此命名）。W0b 建好 `server/api/v2/__init__.py`、`deps.py`（认主人）、`_body.py`（请求体）与 `forms.py`（命令总线接口）。
 - **命令行自动发现**：`cli/main.py` 自动发现 `cli/commands/*.py` 里的 `register(subparsers) -> None`；W0b 建好 `cli/commands/__init__.py`。
-- **组合根**：`server/composition/__init__.py` 定义 `Composer`，方法有 `provide(port_type, impl)`、`require(port_type)`、`register_command(spec)`、`register_query(spec)`、`register_exportable(e)`、`register_legacy_importable(e)`、`on_event(type, handler, name)`、`add_worker(name, coro_factory)`、`config_section(name)`、`ports()`。`compose_all(config)` 按文件名顺序调用 `server/composition/*.py` 的 `compose(composer)`，最后检查每个被 `require` 的端口都有实现；缺了就启动失败并说出缺哪个。W0b 为每条有后端的线建一个只含 `def compose(composer): pass` 的文件，并在 `server/composition/fakes.py` 里把全部端口先接上假实现（开关关着时不生效）。现有的 `SecretVault` 也作为端口登记进组合根，假实现 `tests/fakes/secrets.py` 供 L5、L10 共用。
-- **配置分段**：`server/kernel/config_sections/<线>.py` 各一个空的 pydantic 模型；`ServerConfig` 加 `v1: V1Config` 字段，`V1Config` 里每条线一个字段，带默认值。`v1.enabled` 为真时 `ServerConfig.models` 可以省略（模型由主人自己填密钥）。控制面配置 `backend` 加 `"sqlite"` 与 `sqlite: SqliteConfig(path: Path | None = None)`（默认 `<data_dir>/xuanpu.db`）。`docs/guides/operations.md` 加「第一版配置」一节，每条线一个小标题。
+- **组合根**：`server/composition/__init__.py` 定义 `Composer`，方法有 `provide(port_type, impl)`、`require(port_type)`、`register_command(spec)`、`register_query(spec)`、`register_exportable(e)`、`register_legacy_importable(e)`、`on_event(type, handler, name)`、`add_worker(name, coro_factory)`、`config_section(name)`、`ports()`。`compose_all(config)` 按文件名顺序调用 `server/composition/*.py` 的 `compose(composer)`，最后检查每个被 `require` 的端口都有实现；缺了就启动失败并说出缺哪个。另有 `add_resource(name, factory, *, provides=None)`（异步资源，如连接池：在应用的 lifespan 里、工作者启动之前按登记顺序进入，关停时反序退出；`provides` 是一个端口类型或一组端口类型，进入得到的值同时登记为其中每一个端口）、`require` 返回的 `Lazy[T]`（组合完成、资源进入之后 `.get()` 才能取到，之前取就报错——所以各线不必关心文件名顺序）、`on_ready(callback)`（资源进入后、工作者启动前回调）。W0b 为每条有后端的线建一个只含 `def compose(composer): pass` 的文件。`server/` 不得 import `tests/`：把全部端口接上假实现的组合模块在 `tests/fakes/composition.py`，测试与评测用 `compose_all(config, modules=[...])` 加载它；生产里开关关着时什么都不登记。
+- **平台端口**：平台已经打开的五样存储——`SecretVault`、`ControlPlaneStore`、`IdentityStore`、`CredentialStore`、`ObjectStore`（`server.composition.PLATFORM_PORTS`）——不由任何组合模块提供，而由应用的 lifespan 在 `run()` 之前用 `Composer.provide_platform(port_type, impl)` 交出（组合模块已经接上的不盖掉，测试里的假密钥库就是这样）。`compose_all` 收尾时把它们算作会有的，所以各线照常 `require`；`run()` 时被 `require` 的平台端口还没交出就抛 `MissingPort`。`Composer.promised_ports()` 列出「还没交出、但会有的」端口（资源会交出的与平台端口）。`SecretVault` 的假实现 `tests/fakes/secrets.py` 供 L5、L10 共用。
+- **核心存储**：W0b 的组合模块 `server/composition/core.py` 按配置段 `v1.core` 打开核心存储（`backend: memory | sqlite | postgres`；SQLite 缺省 `<data_dir>/core.db`；Postgres 分运行时角色 `postgres_dsn` 与迁移角色 `postgres_migrate_dsn`，`postgres_schema`，`pool_acquire_timeout_seconds`），作为 `Storage`、`EventReader`、`OwnerInventory` 三个端口交出，并登记文档与事件的 `Exportable`。`EventSubscriber`、`EventHandlerRegistry` 的真实现归 L3。
+- **迁移集合登记**：各线在 `compose` 里用 `composer.migration_set("<集合>")` 声明要用的迁移集合；`Composer.migration_sets()` 是 `core` 加各线按声明顺序的集合。`xuanpu migrate` 先迁控制面（`controlplane`），再按 `v1.core.backend` 迁这些集合（不收尾、不检查端口，见 `declared_migration_sets`）；SQLite 核心存储打开时也迁这些集合（`SqliteStorage.open(..., migration_sets=...)`）。
+- **事件模块发现**：`compose_all` 先导入 `server/contexts` 与 `server/kernel` 下全部的 `events.py`，事件类型不靠别的模块碰巧先导入才登记。
+- **各线命令的 CI 检查**：`tests/server/test_v1_wiring.py` 组合全部真组合模块，再用 `tests/fakes/composition_filler.py` 只给「没交出、也不会有」的端口补假实现，开关与 `test_auth` 开着，`compose_all` 必须成功——没有表单、没声明效应、`change` 与效应不配的命令在这里让 CI 红。
+- **配置分段**：`server/kernel/config_sections/<线>.py` 各一个空的 pydantic 模型；`ServerConfig` 加 `v1: V1Config` 字段，`V1Config` 里每条线一个字段，带默认值。`v1.enabled` 为真时 `ServerConfig.models` 可以省略（模型由主人自己填密钥）。控制面配置 `backend` 加 `"sqlite"` 与 `sqlite: SqliteConfig(path: Path | None = None)`（默认 `<data_dir>/xuanpu.db`）。`V1Config` 另有 W0b 自己的 `core: CoreSection`（见「核心存储」）。`docs/guides/operations.md` 加「第一版配置」一节，每条线一个小标题。
 - **控制面后端登记**：`server/bootstrap.py::_stores()` 改为查一张「后端名 → 打开函数」的登记表；W0b 登记 `memory` 与 `postgres`，L2 在自己的文件里登记 `sqlite`，不改 `bootstrap.py`。`tests/server/conftest.py` 的 `store` 夹具同样改为按登记表参数化，L2 登记 SQLite。
-- **迁移按集合**：`server/kernel/storage/migrations/<集合>/NNNN_<名字>.{postgres,sqlite}.sql`；每个集合内号码连续；台账表加 `migration_set` 列。一个集合可以只有一种方言（`controlplane` 只有 Postgres；L2 的 `selfhost` 只有 SQLite），按后端选择要跑的集合；两种方言都有的集合，两边的版本号必须一致。现有 0001–0040 原样挪进集合 `controlplane`，已执行过的库升级时按摘要认出来，不重跑。第一版的集合：`core`、`owner`、`events`、`agenda`、`connections`、`governance`、`memory`、`steward`、`workshop`、`usage`、`notify`、`selfhost`。
-- **开关**：`V1Config.enabled: bool = False`；`/v2/` 路由在关着时一律 404；`compose_all` 在关着时只接假实现，不启动工作者。
+- **迁移按集合**：`server/kernel/storage/migrations/<集合>/NNNN_<名字>.{postgres,sqlite}.sql`；每个集合内号码连续；台账表加 `migration_set` 列。一个集合可以只有一种方言（`controlplane` 只有 Postgres；L2 的 `selfhost` 只有 SQLite），按后端选择要跑的集合；两种方言都有的集合，两边的版本号必须一致。现有 0001–0040 原样挪进集合 `controlplane`，已执行过的库升级时按摘要认出来，不重跑。第一版的集合：`core`、`owner`、`events`、`agenda`、`connections`、`governance`、`memory`、`steward`、`workshop`、`usage`、`notify`、`selfhost`。台账的 `migration_set` 列保留缺省值 `'controlplane'`（蓝绿回滚到旧代码时它照样写得进台账）。Postgres 上一次迁移的整批（全部集合的全部待执行脚本）是一个事务，开头取咨询锁，任何一个失败整批回滚；SQLite 一个脚本一个事务。
+- **开关**：`V1Config.enabled: bool = False`；`/v2/` 路由在关着时一律 404；`compose_all` 在关着时不调任何组合模块、什么都不接，`run()` 不打开资源、不启动工作者。
 - **边界报告**：`.importlinter` 写五份合约：分层（`server.api` → `server.contexts` → `server.kernel`）；上下文之间独立，只许 import 对方的 `api` 与 `events`（`server.contexts.steward.commission.api`、`.events` 也算公开入口）；`kernel` 不 import `contexts`；`domain` 不 import IO；`plugins` 不 import `server.contexts` 与 `server.platform`。`scripts/ci/boundaries.sh` 只报告、不阻断，把现有越界数写进 `docs/architecture/boundaries.md` 作为基线。第 1 波每条线合并时，越界数不得比基线多。
 - **打包与门禁**：`pyproject.toml` 的包清单加 `plugins`、`evals`；`AGENTS.md` 与 `.github/workflows/ci.yml` 的门禁 ruff、mypy 路径加 `plugins evals`；pytest 标记统一在 `pyproject.toml` 登记，加 `real_model`。
 - **依赖**：`aiosqlite`、`import-linter`（开发依赖）、`python-ulid`、`openpyxl`、`python-docx`、`matplotlib`、`aiosmtplib`。L5 的飞书与 Google 只用 `httpx` 直连接口，不加官方 SDK。
@@ -744,6 +811,8 @@ W0b 只写协议、值类型与假实现；真实现归各线。值类型一律�
 | L3 C7：概览的 `unavailable` | 第 8 节 |
 | L1 5、L12 1–3、L8 4、L9 4、L11 N6：接口表新增的行与形状 | 第 9 节 |
 | L2 1–4、L5 1、L5 6、L13 1、2：SQLite 配置与后端登记、命令行发现、夹具登记、单方言集合、`SecretVault` 进组合根、`plugins` 与 `evals` 进打包与门禁 | 第 10 节 |
+
+W0b 终审（2026-11-30）补进冻结前的：`CommandContext` 与处理函数的第三个参数、`CommandSpec.undoable` 与撤回强制、只读效应的 `change="none"`、留痕结果规则（第 6 节）；`AgendaApi` 的 `label`、`GovernanceApi.undo` 交回 `CommandResult`（第 7.7 节）；`SecretInputRefused`（第 7.2 节）；`as_actor` 不能换成主人（第 2 节）；平台端口、核心存储、迁移集合登记、事件模块发现、各线命令的 CI 检查（第 10 节）；各端口的 `XxxContract`（第 7 节开头的表）。
 
 没有并进的：L6 1 原本提议的 `touches` 与我先前写的 `Literal["new","existing","protected"]` 冲突，取 L6 的形状（`change` 加 `touches` 集合）。L6 5 的 `BudgetGuard.over_cap` 与 L10 2 的 `UsageBudget.admit` 是同一件事，取后者，并按产品目标第 5 节改为「快到上限时」就停主动工作与查证（原先写的是「超上限时」）。
 

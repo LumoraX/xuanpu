@@ -70,6 +70,16 @@ class MemoryPluginCollectionBackend:
         self._lock = asyncio.Lock()
         self._rows: dict[tuple[str, str, str, str, str], PluginCollectionItem] = {}
 
+    def holds_tenant(self, tenant_id: str) -> bool:
+        """本存储里还有没有这个租户的数据（身份存储删员工前据此拒绝，对应 Postgres 的外键）。"""
+        return (any(k[0] == tenant_id for k in self._rows))
+
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
+        async with self._lock:
+            for key1 in [k for k in self._rows if k[0] == tenant_id]:
+                del self._rows[key1]
+
     async def list_items(
         self, tenant_id: str, plugin_id: str, user_id: str, collection: str, *, limit: int = 100,
     ) -> list[PluginCollectionItem]:

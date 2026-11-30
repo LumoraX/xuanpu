@@ -210,6 +210,27 @@ def test_every_route_is_documented() -> None:
     assert missing == []
 
 
+def test_every_v2_route_is_documented() -> None:
+    """第一版的 ``/v2`` 路由（``server/api/v2/*.py``，装饰器变量叫什么都算）都写进了接口文档。
+
+    路由模块里的路径相对 ``/v2``（``mount`` 加前缀）；文档里按 ``GET /v2/forms`` 的写法找。
+    """
+    routes: list[tuple[str, str]] = []
+    for path in sorted((SERVER_SRC / "api" / "v2").glob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        found = re.findall(r'@\w+\.(get|post|put|patch|delete)\(\s*"([^"]+)"', source)
+        routes += [(method, "/v2" + route) for method, route in found]
+    assert ("get", "/v2/forms") in routes
+    assert ("post", "/v2/commands/{name}") in routes
+    document = re.sub(r"\{[a-z_]+\}", "{}", _read("docs/architecture/http-api.md"))
+    missing = [
+        f"{method.upper()} {route}"
+        for method, route in routes
+        if f"{method.upper()} {re.sub(r'\{[a-z_]+\}', '{}', route)}" not in document
+    ]
+    assert missing == []
+
+
 def test_every_error_code_is_documented() -> None:
     """HTTP 接口文档覆盖全部错误码。"""
     codes = set(re.findall(r'^\s+code = "([a-z_]+)"', _read_source("kernel/errors.py"), re.MULTILINE))

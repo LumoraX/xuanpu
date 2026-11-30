@@ -133,15 +133,22 @@ def _load(args: argparse.Namespace) -> ServerConfig:
 
 
 async def _migrate(config: ServerConfig) -> int:
-    """迁移控制面的表结构。"""
+    """迁移控制面的表结构，再迁核心存储与各线声明的迁移集合（按 ``v1.core`` 的后端）。"""
+    await _migrate_control_plane(config)
+    await _migrate_core(config)
+    return EXIT_OK
+
+
+async def _migrate_control_plane(config: ServerConfig) -> None:
+    """控制面（集合 ``controlplane``）：只有 Postgres 后端有表要迁。"""
     import asyncpg
     from taifeng_stores import SqlNamespace
 
     from server.kernel.storage.controlplane.schema import apply_migrations
 
     if config.control_plane.postgres is None:
-        print("控制面用的是内存存储，没有需要迁移的表")
-        return EXIT_OK
+        print("控制面用的不是 Postgres，没有需要迁移的表")
+        return
     settings = config.control_plane.postgres
     pool = await asyncpg.create_pool(settings.dsn, min_size=1, max_size=1)
     try:
@@ -151,14 +158,30 @@ async def _migrate(config: ServerConfig) -> int:
     finally:
         await pool.close()
     if not executed:
-        print("表结构已是最新")
+        print("控制面表结构已是最新")
     for migration in executed:
         print(f"已执行 {migration.version:04d}_{migration.name}")
-    return EXIT_OK
+
+
+async def _migrate_core(config: ServerConfig) -> None:
+    """核心存储与各线声明的集合（``core`` 在前）；内存后端没有表。"""
+    from server.composition import declared_migration_sets
+    from server.kernel.storage.opening import migrate_core
+
+    section = config.v1.core
+    if section.backend == "memory":
+        print("核心存储用的是内存后端，没有需要迁移的表")
+        return
+    sets = declared_migration_sets(config)
+    executed = await migrate_core(section, data_dir=config.data_dir, migration_sets=sets)
+    if not executed:
+        print(f"核心存储（{section.backend}，集合 {'、'.join(sets)}）表结构已是最新")
+    for migration in executed:
+        print(f"已执行 {migration.migration_set}/{migration.version:04d}_{migration.name}")
 
 
 def cmd_migrate(args: argparse.Namespace) -> int:
-    """迁移控制面的表结构。"""
+    """迁移控制面、核心存储与各线的表结构。"""
     return asyncio.run(_migrate(_load(args)))
 
 
@@ -238,9 +261,12 @@ async def _serve(config: ServerConfig) -> int:
 
     from server.api import create_app
     from server.bootstrap import open_platform
+    from server.composition import compose_all
 
+    # 先接第一版的组合根：缺端口在连库之前就报出来；开关关着时什么都不接
+    composer = compose_all(config)
     async with open_platform(config) as platform:
-        app = create_app(platform, console_dir=_console_dir())
+        app = create_app(platform, console_dir=_console_dir(), composer=composer)
         server = uvicorn.Server(uvicorn_config(app, config))
         await server.serve()
     return EXIT_OK
@@ -316,7 +342,7 @@ def build_parser() -> argparse.ArgumentParser:
     keygen.add_argument("kind", choices=["root", "metrics", "master"])
     keygen.set_defaults(handler=cmd_keygen)
 
-    migrate = commands.add_parser("migrate", help="迁移控制面的表结构")
+    migrate = commands.add_parser("migrate", help="迁移控制面、核心存储与各线的表结构")
     migrate.add_argument("--config", required=True, help="配置文件")
     migrate.set_defaults(handler=cmd_migrate)
 
@@ -346,6 +372,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_collaboration_commands(commands)
     from cli.knowledge_commands import add_knowledge_commands
     add_knowledge_commands(commands)
+    # 第一版各线的子命令：cli/commands/*.py 里的 register(subparsers)，加文件即可，不改这里
+    from cli.commands import discover
+    discover(commands)
     return parser
 
 

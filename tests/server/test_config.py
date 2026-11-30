@@ -171,7 +171,10 @@ def test_undefined_variable_is_an_error() -> None:
         ({"models__tiers__huge": {"model": "x"}}, "tiers"),
         ({"listen": {"port": 0}}, "port"),
         ({"control_plane": {"backend": "postgres"}}, "postgres 段"),
-        ({"control_plane": {"backend": "sqlite"}}, "backend"),
+        ({"control_plane": {"backend": "mysql"}}, "backend"),
+        ({"control_plane": {"backend": "sqlite", "sqlite": {"path": "x.db"}}}, "绝对路径"),
+        ({"models": ...}, "v1.enabled"),
+        ({"v1": {"enabeld": True}}, "enabeld"),
         ({"state": {"backend": "postgres"}}, "postgres 段"),
         (
             {

@@ -54,11 +54,14 @@ from server.api.sse import frame, stream_turn
 from server.api.task_definitions import task_definitions_router
 from server.api.traces import traces_router
 from server.api.transcripts import transcripts_router
+from server.api.v2 import mount as mount_v2
 from server.api.wecom import wecom_router
 from server.api.work_tasks import work_tasks_router
 from server.api.workspace import workspace_router
+from server.composition import Composer, platform_port_impls
 from server.contexts.steward.assistant.workspace import prepare_business_message
 from server.kernel.audit import SENSITIVE_KINDS
+from server.kernel.config_sections import V1Config
 from server.kernel.errors import (
     ApprovalConflictError,
     AuthenticationError,
@@ -150,21 +153,37 @@ def _install_error_handlers(app: FastAPI) -> None:
         return _error(500, "internal_error", "服务内部错误")
 
 
+def _provide_platform_ports(composer: Composer, platform: Platform) -> None:
+    """把打开的平台里的存储作为平台端口交给第一版的组合根。
+
+    组合模块已经交出的（测试里接的假实现）不再交：平台不盖掉别人的实现，也不报错。
+    """
+    for port_type, impl in platform_port_impls(platform).items():
+        if port_type not in composer.ports():
+            composer.provide_platform(port_type, impl)
+
+
 def create_app(  # noqa: PLR0915, C901 —— 路由登记的平铺清单
-    platform: Platform, *, console_dir: Path | None = None
+    platform: Platform, *, console_dir: Path | None = None, composer: Composer | None = None
 ) -> FastAPI:
     """用一个装配好的平台创建 HTTP 应用。
 
     Args:
         platform: 装配好的平台。
         console_dir: 前端静态页面的目录；给了就挂在根路径（``/``、``/workspace/*``、``/admin/*``、``/assets/*``）。
+        composer: 第一版的组合根（``compose_all`` 的结果）；不给就是开关关着，``/v2`` 一律 404。
     """
+    v1 = composer if composer is not None else Composer(V1Config())
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await platform.start()
         try:
-            yield
+            if v1.enabled:
+                _provide_platform_ports(v1, platform)
+            # 第一版：打开资源 → 补接线 → on_ready → 工作者；开关关着时什么都不做
+            async with v1.run():
+                yield
         finally:
             await platform.close()
 
@@ -518,6 +537,8 @@ def create_app(  # noqa: PLR0915, C901 —— 路由登记的平铺清单
     if console_dir is not None:
         register_console_routes(app, console_dir)
 
+    # 第一版的 /v2 挂在现有路由之后；开关关着时 /v2 下一律 404
+    mount_v2(app, v1)
     return app
 
 

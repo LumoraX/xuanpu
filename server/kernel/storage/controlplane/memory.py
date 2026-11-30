@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from server.contexts.agenda.reminders.memory import InMemoryReminderStore
 from server.contexts.agenda.workspace.memory import InMemoryWorkspaceStore
@@ -20,9 +20,18 @@ from server.kernel.storage.controlplane.models import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from server.kernel.owner.tenancy import ApiKeyRecord, Tenant
+
+SUB_STORES = (
+    "coordination_store", "connection_store", "workspace_store", "reminder_store",
+    "operation_receipts", "trace_store", "memory_store", "context_store", "knowledge_store",
+    "people_store", "google_contacts_store", "binding_store", "dispatch_store", "wake_store",
+    "group_store", "group_message_store", "task_board_store", "transcript_store",
+    "trace_artifact_store", "release_store", "plugin_collection_store",
+)
+"""控制面协议里的 21 个子存储（``erase_tenant`` 逐个清理）。"""
 
 
 class InMemoryControlPlane:
@@ -109,6 +118,9 @@ class InMemoryControlPlane:
         self._usage: dict[tuple[str, str], UsageRecord] = {}
         self._audit: list[AuditRecord] = []
         self._audit_keys: set[tuple[str, str, int]] = set()
+        self._audit_seq = 0
+        """审计号计数器：删掉某租户的审计后，后来的审计号也不会与留下的重复。"""
+        self._tenant_holders: list[Callable[[str], bool]] = []
 
     # --- 租户与凭据 ---
 
@@ -133,6 +145,40 @@ class InMemoryControlPlane:
             if tenant.tenant_id not in self._tenants:
                 raise NotFoundError(f"租户 {tenant.tenant_id!r} 不存在")
             self._tenants[tenant.tenant_id] = tenant
+
+    def bind_tenant_holder(self, holds: Callable[[str], bool]) -> None:
+        """登记一个「还持有某租户数据」的查询（内存身份存储装配时登记），对应 Postgres 指向租户行的外键。"""
+        self._tenant_holders.append(holds)
+
+    def holds_user_data(self, tenant_id: str) -> bool:
+        """21 个子存储里还有没有这个租户的数据（都按员工存，对应 Postgres 里引用员工行的外键）。
+
+        内存身份存储删员工前问它：还有就拒绝，先调 ``erase_tenant_data``。
+        """
+        return any(getattr(self, name).holds_tenant(tenant_id) for name in SUB_STORES)
+
+    async def erase_tenant_data(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储与 21 个子存储里除租户行以外的全部数据。"""
+        for name in SUB_STORES:
+            await getattr(self, name).erase_tenant(tenant_id)
+        async with self._lock:
+            tables: tuple[dict[Any, Any], ...] = (self._packages, self._active, self._secrets,
+                                                  self._sessions, self._usage)
+            for table in tables:
+                for key in [k for k in table if k[0] == tenant_id]:
+                    del table[key]
+            for key_id in [k for k, r in self._keys.items() if r.tenant_id == tenant_id]:
+                del self._keys[key_id]
+            self._audit[:] = [r for r in self._audit if r.tenant_id != tenant_id]
+            self._audit_keys -= {k for k in self._audit_keys if k[0] == tenant_id}
+
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """``erase_tenant_data`` 之后删租户行；身份存储里还有这个租户的数据时抛 ``ConflictError``。"""
+        if any(holds(tenant_id) for holds in self._tenant_holders):
+            raise ConflictError(f"身份存储里还有租户 {tenant_id!r} 的数据：先删它们，再删租户")
+        await self.erase_tenant_data(tenant_id)
+        async with self._lock:
+            self._tenants.pop(tenant_id, None)
 
     async def create_api_key(self, record: ApiKeyRecord) -> None:
         """登记一把 API key。"""
@@ -386,13 +432,15 @@ class InMemoryControlPlane:
     def _append_workspace_audit(self, records: list[AuditRecord]) -> None:
         """批量同步提交工作台审计，无让出点和部分追加。"""
         added = [
-            replace(record, audit_id=len(self._audit) + i + 1) for i, record in enumerate(records)
+            replace(record, audit_id=self._audit_seq + i + 1) for i, record in enumerate(records)
         ]
+        self._audit_seq += len(added)
         self._audit.extend(added)
 
     def _append_reminder_audit(self, record: AuditRecord) -> None:
         """提醒无让出事务同步追加审计，失败先于领域状态提交。"""
-        self._audit.append(replace(record, audit_id=len(self._audit) + 1))
+        self._audit_seq += 1
+        self._audit.append(replace(record, audit_id=self._audit_seq))
 
     async def append_audit(self, records: Sequence[AuditRecord]) -> int:
         """追加审计记录。"""
@@ -404,7 +452,8 @@ class InMemoryControlPlane:
                     if key in self._audit_keys:
                         continue
                     self._audit_keys.add(key)
-                self._audit.append(replace(record, audit_id=len(self._audit) + 1))
+                self._audit_seq += 1
+                self._audit.append(replace(record, audit_id=self._audit_seq))
                 written += 1
         return written
 

@@ -66,6 +66,15 @@ class IdentityStore(Protocol):
         """自有账号的凭据与设置链接（同一后端）。"""
         ...
 
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在身份存储里的全部数据（含 ``credentials`` 里的凭据与设置链接）。
+
+        注销影子租户用；只删本存储自己的数据。Postgres 上控制面表引用着员工行，所以要先调
+        ``ControlPlaneStore.erase_tenant_data``，否则抛 ``ConflictError``；之后再调
+        ``ControlPlaneStore.erase_tenant`` 删租户行。租户不存在时什么都不做。
+        """
+        ...
+
     # --- 用户 ---
 
     async def create_user(

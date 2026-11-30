@@ -18,7 +18,7 @@ class InMemoryCredentialStore:
     """内存里的凭据与设置链接。
 
     写操作在一把锁里完成，锁内没有让出点，判断与写入天然原子。员工是否存在以身份存储为准
-    （与 Postgres 的外键一致）；员工只会停用、不会删除，所以进锁前查一次不会误判。
+    （与 Postgres 的外键一致）；员工平时只会停用；整个租户注销时（``erase_tenant``）才连同凭据一起删，所以进锁前查一次不会误判。
     """
 
     def __init__(self, user_exists: Callable[[str, str], Awaitable[bool]]) -> None:
@@ -140,6 +140,19 @@ class InMemoryCredentialStore:
                 return False
             del self._tokens[token.token_hash]
             return self._set_password(token.tenant_id, token.user_id, password_hash, at)
+
+    def holds_tenant(self, tenant_id: str) -> bool:
+        """还有没有这个租户的凭据或设置链接。"""
+        return (any(key[0] == tenant_id for key in self._credentials)
+                or any(t.tenant_id == tenant_id for t in self._tokens.values()))
+
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户的全部凭据与设置链接。"""
+        async with self._lock:
+            for key1 in [k for k in self._credentials if k[0] == tenant_id]:
+                del self._credentials[key1]
+            for token in [h for h, t in self._tokens.items() if t.tenant_id == tenant_id]:
+                del self._tokens[token]
 
     async def purge_expired_account_tokens(self, now: float) -> int:
         """删掉已过期的设置链接。"""

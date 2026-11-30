@@ -39,3 +39,4 @@ threads/
 
 # 并行开发的 git 工作树
 .worktrees/
+.import_linter_cache/

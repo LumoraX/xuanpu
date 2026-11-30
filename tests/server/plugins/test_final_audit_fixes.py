@@ -208,7 +208,7 @@ def test_l0_supervisor_cli_entrypoints_work_standalone(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[3]
 
     # 1. migration_linter 检查真实 0040_plugin_collections.sql -> exit 0
-    mig_0040 = repo_root / "server" / "kernel" / "storage" / "controlplane" / "migrations" / "0040_plugin_collections.sql"
+    mig_0040 = repo_root / "server" / "kernel" / "storage" / "migrations" / "controlplane" / "0040_plugin_collections.postgres.sql"
     ok_res = subprocess.run(
         [sys.executable, "-m", "warden.migration_linter", str(mig_0040)],
         cwd=str(repo_root),

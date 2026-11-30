@@ -23,6 +23,17 @@ class MemoryPeopleStore:
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._audit = audit
 
+    def holds_tenant(self, tenant_id: str) -> bool:
+        """本存储里还有没有这个租户的数据（身份存储删员工前据此拒绝，对应 Postgres 的外键）。"""
+        return (any(k[0] == tenant_id for k in self._states))
+
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
+        for key1 in [k for k in self._states if k[0] == tenant_id]:
+            del self._states[key1]
+        for key2 in [k for k in self._locks if k[0] == tenant_id]:
+            del self._locks[key2]
+
     def _lock(self, tenant: str, user: str) -> asyncio.Lock:
         """为每个 (tenant, user) 懒创建排他锁。"""
         key = (tenant, user)

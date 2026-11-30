@@ -2,7 +2,7 @@
 
 > 本目录只描述**现有代码怎么工作**。现有代码仍以租户为根、员工经企业进入，这与[产品目标](../product.md)相反，差距见[产品差距](../product-gap.md)；新功能按[目标架构](../target-architecture.md)与[现行决策](../decisions/README.md)写，不照着这里的旧形态扩展。
 >
-> 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md)
+> 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md) · [边界报告](boundaries.md)
 >
 > 怎么用平台（而不是它怎么设计的）见[使用手册](../guides/README.md)。
 
@@ -21,6 +21,23 @@ R4-D 当前源码提供[本人知识与工作记忆](knowledge-governance.md)：
 R6 当前源码让[管家](butler.md)常在线（[ADR 0036](../decisions/0036-butler-cognitive-loop.md)）：请求只等短窗口，没办完先回「进行中」、这一轮在平台里继续，员工可以接着交代下一件事；一轮的时限默认 5 分钟、管家可说明理由延长，每次请求的预算随任务提高（有上限、留痕）；进程中途退出后进行中的一轮由唤醒重跑一次。尚未生产部署。
 
 R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GET /v1/dashboard`（今天、等我处理、进行中、未读通知四块与确定性提示，不调模型）；按租户启用（`minimal_entry`）后员工默认进只有概览、对话、提示、输入的新页，卡片调用原模块接口（提醒、待办、日程、事项、文件、业务跟进、执行安排、企业连接、共享事项、交接与审批），「更多」保留功能页。已随 2026-11-15 生产发布部署，所有租户默认关闭（见[R5 生产发布记录](../guides/releases/2026-11-15-r5-production.md)）。
+
+第一版（`product_v1`，W0b 起）的并行底座：组合根 `server/composition/`（各线一个同步的 `compose(composer)`，`compose_all` 按文件名顺序调用，缺端口拒绝启动；`require` 交回延迟取的 `Lazy`，要异步打开的连接池等用 `add_resource` 登记，应用启动时依次打开资源、补接线、调 `on_ready`、启动工作者，停机倒序收回）、按线分段的配置 `server/kernel/config_sections/`（`ServerConfig.v1`）、`/v2` 路由自动发现（`server/api/v2/`，开关关着时一律 404，见[第一版接口](http-api.md#第一版接口-v2)）、命令行子命令自动发现（`cli/commands/`）、控制面后端登记表（`server/kernel/storage/controlplane/backends/`，现登记 `memory`、`postgres`；驱动在打开函数里导入，一个后端模块导入失败不影响别的）。开关 `v1.enabled` 默认关，关着时平台行为与以前一样。
+
+## 第一版底座
+
+第一版（`product_v1`）的契约与并行底座由 W0b 落地，设计见 [W0b 契约与并行底座](../superpowers/specs/2026-11-30-w0-contracts.md)，执行状态见[路线图](../roadmap.md)。已有的东西：
+
+- 作用域与数据标签：每次读写带 `Scope`（主人、隔间、执行者），数据按标签放行；
+- 存储端口 `Storage` 与三种实现（内存、SQLite、Postgres），文档、事件、对象与全文检索（`TextIndex`，SQLite 用 FTS5 的 trigram、Postgres 用 `pg_trgm`；没有向量检索）共用同一套端口；第一版开着时由组合模块 `server/composition/core.py` 按配置 `v1.core` 打开，作为 `Storage`、`EventReader`、`OwnerInventory` 交给各线（见[运维手册的 `v1.core`](../guides/operations.md#v1core)）；
+- 事件与事件总线：事件信封、读取器、订阅与处理器登记处，处理器按名字登记、至少一次投递；
+- 调度端口 `Scheduler`，以及可拨动的假时钟；
+- 命令总线与声明式表单：每个命令都带表单，手动与对话共用同一条路径与同样的闸门、留痕；处理函数收 `(scope, input, ctx)`，`ctx` 是这次调用的标签、来源、判定号与幂等键（`CommandContext`）；主人地盘里的新建、修改、删除成功后必须交回撤回句柄（`undoable=False` 豁免），否则总线记 `failed` 并报错；
+- 跨线端口与假实现：闸门、模型、通知、密钥库等端口及 `tests/fakes/` 里的假实现，各线只依赖端口；每个端口的契约是 `tests/contracts/` 里可复用的 `XxxContract` 类，假实现跑一遍，各线的真实现继承同一个类再跑一遍；
+- 各上下文的 `api.py` 协议：线之间只经协议往来；
+- 体验层的 JSON Schema：对话、卡片与表单的数据形状；
+- 组合根 `server/composition/`、`/v2` 路由与开关 `v1.enabled`（见上文与[第一版接口](http-api.md#第一版接口-v2)）；平台已有的五样存储（密钥库、控制面、身份、凭据、对象存储）作为平台端口由应用生命周期交给组合根；各线的迁移集合在组合模块里登记，`xuanpu migrate` 一并执行；`compose_all` 先导入全部 `events.py`，事件类型不靠碰巧的导入顺序登记；
+- 边界报告：`scripts/ci/boundaries.sh` 用 import-linter 报告跨上下文 import 与反向依赖，先只报告并记基线（见[边界报告](boundaries.md)）。
 
 ## 现状
 
