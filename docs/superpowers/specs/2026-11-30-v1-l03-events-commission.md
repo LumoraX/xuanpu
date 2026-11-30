@@ -226,3 +226,5 @@
 9. `EventHandlerRegistry` 端口由组合根里的同步中继交出，分发器资源打开时转交（命令接线不推迟到运行时）。
 10. 修了 W0b 的 `tests/server/test_v1_wiring.py` 一处字段名笔误（`f.name` 改 `f.command`），此前没有线登记命令所以没暴露。
 11. 已知限制：单实例；全部定时装内存；对账每 30 秒遍历全部主人 × 处理器；处理器卡死占一个并发位；同一委托并发写时 expect 定时同步仍有窄竞态（L8 串行写同一委托）。
+12. 事件流遇到 seq 缺号不无限停住：超过 `stream_gap_grace_seconds`（默认 10 秒）还没补上就记一条 WARNING 并越过，代价是那条迟到的事件这条流上收不到（重连从 `Last-Event-ID` 起读同样越过，舞台与概览不受影响）。`stream_idle_poll_seconds` 默认 5 秒（本设计稿原写 0.5 秒）：提交提示（`on_commit`）总是在，兜底重读只补丢失的提示，0.5 秒的空转对每条空闲流都是白读。
+13. 定时器与分发器的出错日志只带异常类名（经 `server/kernel/events/logsafe.py`），不带异常消息与 `exc_info`：消息里可能有 payload 内容。调用帧只记在 DEBUG。
