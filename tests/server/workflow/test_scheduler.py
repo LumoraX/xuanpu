@@ -168,3 +168,46 @@ async def test_closed_fire_due_returns_zero() -> None:
     await s.schedule(A, key="k", at=T0, topic="t", payload={})
     s.close()
     assert await s.fire_due() == 0
+
+
+class _FlakyIssuer(FakeScopeIssuer):
+    """前 ``failures`` 次签发抛一次普通错误，之后正常。"""
+
+    def __init__(self, failures: int) -> None:
+        """记下剩余失败次数。"""
+        super().__init__()
+        self.failures = failures
+
+    async def system(self, owner_id, *, actor_id):  # type: ignore[no-untyped-def]
+        """先失败几次再放行。"""
+        if self.failures > 0:
+            self.failures -= 1
+            raise RuntimeError("瞬时故障")
+        return await super().system(owner_id, actor_id=actor_id)
+
+
+async def test_transient_failure_while_firing_does_not_drop_timer() -> None:
+    """触发途中抛错：条目放回堆，下一轮照样触发。"""
+    storage, clock = MemoryStorage(), FakeClock(T0)
+    s = DurableScheduler(storage, issuer=FakeScopeIssuer(), now=lambda: clock.now)
+    await s.fire_due()  # 先把堆加载完
+    await s.schedule(A, key="k", at=T0 + timedelta(seconds=5), topic="t", payload={})
+    s._issuer = _FlakyIssuer(1)  # type: ignore[assignment]
+    await clock.advance(10)
+    with pytest.raises(RuntimeError):
+        await s.fire_due()
+    assert await s.fire_due() == 1
+    assert len(await _fired(storage)) == 1
+
+
+async def test_transient_failure_while_loading_is_retried() -> None:
+    """启动加载途中抛错：下一轮整体重新加载，定时不丢。"""
+    storage, clock = MemoryStorage(), FakeClock(T0)
+    s1 = DurableScheduler(storage, issuer=FakeScopeIssuer(), now=lambda: clock.now)
+    await s1.schedule(A, key="k", at=T0 + timedelta(seconds=5), topic="t", payload={})
+    s1.close()
+    s2 = DurableScheduler(storage, issuer=_FlakyIssuer(1), now=lambda: clock.now)
+    await clock.advance(10)
+    with pytest.raises(RuntimeError):
+        await s2.fire_due()
+    assert await s2.fire_due() == 1

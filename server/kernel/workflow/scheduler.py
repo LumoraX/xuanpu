@@ -95,6 +95,7 @@ class DurableScheduler:
         self._loaded = False
         self._unloaded: set[OwnerId] = set()
         """启动加载时因不是 active 而没读到定时的主人，之后每轮重试。"""
+        self._last_skipped: frozenset[str] = frozenset()
         self._closed = asyncio.Event()
         self._wake = asyncio.Event()
 
@@ -115,7 +116,7 @@ class DurableScheduler:
             try:
                 async with self._storage.unit_of_work(scope) as uow:
                     old = await uow.documents.get(scope, COLLECTION, key)
-                    generation = 1 if old is None else int(old.body.get("generation", 0)) + 1
+                    generation = 1 if old is None else int(old.body["generation"]) + 1
                     body = {"key": key, "topic": topic, "at": at_text, "payload": body_payload,
                             "generation": generation}
                     await uow.documents.put(scope, COLLECTION, key, body, label=OWNER_LABEL,
@@ -178,9 +179,10 @@ class DurableScheduler:
     async def _ensure_loaded(self, skipped: list[str]) -> None:
         """第一次遍历全部主人建堆；之后只重试当时没加载成的主人。"""
         if not self._loaded:
-            self._loaded = True
+            # 整轮成功才算加载完；中途失败下一轮整体重来（堆里的重复条目无害）
             async for owner in self._storage.owners():
                 await self._load_owner(owner, skipped)
+            self._loaded = True
             return
         for owner in sorted(self._unloaded):
             await self._load_owner(owner, skipped)
@@ -200,18 +202,31 @@ class DurableScheduler:
         scopes: dict[OwnerId, Scope | None] = {}
         held: list[_HeapItem] = []
         fired = 0
-        while self._heap and self._heap[0][0] <= now_text:
-            item = heapq.heappop(self._heap)
-            scope = await self._scope_for(OwnerId(item[1]), scopes, skipped)
-            if scope is None:
-                held.append(item)
-                continue
-            fired += await self._fire_item(scope, item[2], now)
-        for item in held:
-            heapq.heappush(self._heap, item)
-        if skipped:
-            logger.warning("这轮跳过了不是 active 的主人的定时：%s", "、".join(sorted(set(skipped))))
+        try:
+            while self._heap and self._heap[0][0] <= now_text:
+                item = heapq.heappop(self._heap)
+                try:
+                    scope = await self._scope_for(OwnerId(item[1]), scopes, skipped)
+                    if scope is None:
+                        held.append(item)
+                        continue
+                    fired += await self._fire_item(scope, item[2], now)
+                except BaseException:
+                    # 本轮出错：正在处理的条目放回堆，下一轮再来，不能丢
+                    heapq.heappush(self._heap, item)
+                    raise
+        finally:
+            for item in held:
+                heapq.heappush(self._heap, item)
+        self._log_skipped(skipped)
         return fired
+
+    def _log_skipped(self, skipped: list[str]) -> None:
+        """跳过的主人集合有变化时才记一条日志，免得每轮刷屏。"""
+        current = frozenset(skipped)
+        if current != self._last_skipped and current:
+            logger.warning("这轮跳过了不是 active 的主人的定时：%s", "、".join(sorted(current)))
+        self._last_skipped = current
 
     async def _scope_for(self, owner: OwnerId, cache: dict[OwnerId, Scope | None],
                          skipped: list[str]) -> Scope | None:
