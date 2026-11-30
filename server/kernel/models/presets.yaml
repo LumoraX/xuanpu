@@ -1,0 +1,21 @@
+# 模型供应商预设。价格是估算（美元，每百万 token / 每千次搜索），每次发版核一次 as_of。
+openai:
+  display_name: OpenAI
+  base_url: https://api.openai.com/v1
+  as_of: 2026-11-30
+  models:
+    fast: gpt-5.6-mini
+    balanced: gpt-5.6
+    deep: gpt-5.6-pro
+  prices:
+    gpt-5.6-mini: {input_per_million: "0.40", output_per_million: "1.60"}
+    gpt-5.6: {input_per_million: "2.00", output_per_million: "8.00"}
+    gpt-5.6-pro: {input_per_million: "15.00", output_per_million: "60.00"}
+  search_per_thousand: "10.00"
+openai_compatible:
+  display_name: OpenAI 兼容接口
+  base_url: null
+  as_of: 2026-11-30
+  models: {}
+  prices: {}
+  search_per_thousand: null
