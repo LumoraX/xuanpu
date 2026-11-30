@@ -77,6 +77,30 @@ def _sent(session: str | None) -> Any:
     return AuditQuery(session_id=session, kind="message_sent", limit=100)
 
 
+@pytest.mark.sandbox
+async def test_regression_sample_artisan_connector_needs_process_sandbox(
+    butler: dict[str, Any], step: Any, read_turn: Any,
+) -> None:
+    """回归：管家派出去的样例匠人（support-desk）要在本机进程沙盒里拉起 stdio 连接器 crm。
+
+    沙盒套沙盒时 ``sandbox-exec`` 被系统拒绝（退出码 71，``sandbox_apply: Operation not
+    permitted``），连接器起不来，派出去的活到不了「待处理」，``_until`` 在 20 秒后把取消
+    变成 ``TimeoutError``，看上去像管家的竞态。这条不经管家的对账循环，直接让样例匠人调一次
+    连接器，把「要能用进程沙盒」这个前提单独钉住。
+    """
+    world = butler["world"]
+    session = await world.platform.sessions.create(world.member, package="support-desk")
+    world.models.script(
+        step(calls=[("c1", "mcp__crm__search_customer", {"name": "张三"})]), step(text="查到了")
+    )
+    events = await read_turn(
+        await world.platform.sessions.send_message(world.member, session.session_id, "查")
+    )
+    completed = [e for e in events if e.msg.kind == "tool_call_completed"]
+    assert completed and completed[0].msg.data["is_error"] is False, [e.msg for e in events]
+
+
+@pytest.mark.sandbox
 async def test_model_disabled_keeps_overview_notifications_decisions_and_more(
     butler: dict[str, Any], step: Any, monkeypatch: Any,
 ) -> None:
