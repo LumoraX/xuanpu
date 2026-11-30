@@ -379,13 +379,13 @@ class ReleaseLedgerService:
         """回退写完账本、激活却失败时，把生效指针恢复到回退前的节点。
 
         账本只追加不删，所以恢复不是删掉新节点，而是：先把新节点置为 ``revoked``，再把它取代的
-        节点（``created.rollback_of``，回退前的生效节点；没有则跳过）置回 ``active``。先停后启，
+        节点（``created.supersedes``：写账本时真正被取代的那个生效节点；没有则跳过）置回 ``active``。先停后启，
         中间至多零个 active，任何时刻都不会有两个 active。回退时已对旧节点触发过的 Clean
         Unmounting 不撤回：恢复后由运行时按生效指针重新装载。
         """
         await self._store.set_state(tenant_id, created.release_id, "revoked")
-        if created.rollback_of is not None:
-            await self._store.set_state(tenant_id, created.rollback_of, "active")
+        if created.supersedes is not None:
+            await self._store.set_state(tenant_id, created.supersedes, "active")
 
     async def get(self, tenant_id: str, release_id: str) -> ReleaseNode:
         """按租户与发布标识读一个节点；跨租户与不存在一律 ``NotFoundError``。"""

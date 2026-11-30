@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import shutil
 import time
 from datetime import UTC, datetime
@@ -67,6 +68,8 @@ if TYPE_CHECKING:
     from server.kernel.owner.tenancy import Principal
     from server.platform import Platform
 
+
+logger = logging.getLogger(__name__)
 
 def verify_bidirectional_compatibility(package_dir: Path) -> bool:
     """L2 构造器双向契约回归检查：确认当前构造器能无损解析、校验并规范化回写存量业务包。"""
@@ -425,6 +428,7 @@ class ArtisanForgeService:
         tests_dir = draft_dir / "tests"
 
         def _has_tests() -> bool:
+            """草稿 ``tests/`` 下有没有 ``test_*.py``（只看文件名，不读也不执行）。"""
             return tests_dir.is_dir() and any(tests_dir.glob("test_*.py"))
 
         summary = (
@@ -557,8 +561,22 @@ class ArtisanForgeService:
         )
         try:
             await self._platform.packages.activate(who, package_name, node.version)
-        except Exception:
-            # 账本已写、激活没成：恢复生效指针，不留指向未激活版本的 active
-            await self._releases.restore_after_failed_rollback(tenant, node)
+        except BaseException:
+            # 账本已写、激活没成（含被取消）：恢复生效指针，不留指向未激活版本的 active
+            await self._restore_ledger(tenant, node)
             raise
         return node
+
+    async def _restore_ledger(self, tenant: str, node: ReleaseNode) -> None:
+        """回退激活失败后恢复账本；恢复放在 ``shield`` 里，取消不会打断它。
+
+        恢复本身失败时记一条带堆栈的错误日志再返回，由调用方原样抛出激活的原始异常——恢复的错误
+        不能盖掉真正的原因；账本此时需要运维按日志处理。
+        """
+        try:
+            await asyncio.shield(self._releases.restore_after_failed_rollback(tenant, node))
+        except Exception:
+            logger.exception(
+                "匠人回退激活失败后恢复发布账本也失败：租户 %s，新节点 %s 需要人工处理",
+                tenant, node.release_id,
+            )

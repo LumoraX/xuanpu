@@ -263,6 +263,19 @@ async def _forge_publish(platform: Platform, who: Principal, args: dict[str, Any
     return {"draft": draft.model_dump(mode="json"), "release": node.model_dump(mode="json")}
 
 
+
+def _release_mode(
+    args: dict[str, Any], *, default: Literal["retired", "revoked"],
+) -> Literal["retired", "revoked"]:
+    """读 ``mode``：没给取默认值；只认 ``retired`` 与 ``revoked``，别的值报错而不是悄悄当成默认。"""
+    raw = args.get("mode")
+    if raw is None or raw == "":
+        return default
+    if raw == "retired":
+        return "retired"
+    if raw == "revoked":
+        return "revoked"
+    raise InvalidRequestError(f"无效的发布节点模式：{raw}（只认 retired、revoked）")
 async def _forge_list_releases(platform: Platform, who: Principal, args: dict[str, Any]) -> dict[str, Any]:
     """查询某层某目标的发布历史。"""
     layer = _release_layer(args)
@@ -275,9 +288,7 @@ async def _forge_rollback(platform: Platform, who: Principal, args: dict[str, An
     """把匠人回退到历史发布节点。"""
     pkg = _require_str(args, "package_name")
     to_release_id = _require_str(args, "to_release_id")
-    mode: Literal["retired", "revoked"] = (
-        "revoked" if str(args.get("mode") or "retired") == "revoked" else "retired"
-    )
+    mode = _release_mode(args, default="retired")
     node = await platform.forge.rollback_artisan(who, pkg, to_release_id=to_release_id, mode=mode)
     return node.model_dump(mode="json")
 
@@ -286,7 +297,7 @@ async def _forge_disable(platform: Platform, who: Principal, args: dict[str, Any
     """禁用或熔断当前生效节点。"""
     layer = _release_layer(args)
     target = _require_str(args, "target_name")
-    revoke = str(args.get("mode") or "revoked") == "revoked"
+    revoke = _release_mode(args, default="revoked") == "revoked"
     disabled = await platform.releases.disable(
         who.require_tenant_admin(), layer=layer, target_name=target, revoke=revoke,
     )

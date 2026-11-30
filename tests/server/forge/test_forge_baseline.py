@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -234,3 +235,84 @@ async def test_rollback_restores_ledger_when_activation_fails(
     assert [n.generation for n in history] == [3, 2, 1]
     assert history[0].state == "revoked"
     assert [n.state for n in history].count("active") == 1
+
+
+async def test_rollback_without_prior_active_restores_nothing_active(
+    world: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """回退前没有生效节点（已被禁用）时激活失败：新节点吊销，账本里仍没有 active。"""
+    platform = world.platform
+    r1, _r2 = await _two_generations(world)
+    await platform.releases.disable("acme", layer="artisan", target_name="support-desk", revoke=False)
+
+    async def resolve_ok(*_args: Any, **_kwargs: Any) -> object:
+        return object()
+
+    async def activate_boom(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("激活失败")
+
+    monkeypatch.setattr(platform.packages, "resolve", resolve_ok)
+    monkeypatch.setattr(platform.packages, "activate", activate_boom)
+    with pytest.raises(RuntimeError, match="激活失败"):
+        await platform.forge.rollback_artisan(world.admin, "support-desk", to_release_id=r1.release_id)
+    assert await platform.releases.active("acme", "artisan", "support-desk") is None
+    history = await platform.releases.history("acme", "artisan", "support-desk")
+    assert history[0].state == "revoked"
+
+
+async def test_rollback_restores_ledger_when_activation_cancelled(
+    world: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """激活被取消也恢复账本，取消原样往外传。"""
+    platform = world.platform
+    r1, r2 = await _two_generations(world)
+
+    async def resolve_ok(*_args: Any, **_kwargs: Any) -> object:
+        return object()
+
+    async def activate_cancelled(*_args: Any, **_kwargs: Any) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(platform.packages, "resolve", resolve_ok)
+    monkeypatch.setattr(platform.packages, "activate", activate_cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        await platform.forge.rollback_artisan(world.admin, "support-desk", to_release_id=r1.release_id)
+    active = await platform.releases.active("acme", "artisan", "support-desk")
+    assert active is not None and active.release_id == r2.release_id
+
+
+async def test_failed_restore_keeps_original_activation_error(
+    world: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """恢复账本本身也失败时，调用方拿到的仍是激活的原始错误，恢复失败记进错误日志。"""
+    platform = world.platform
+    r1, _r2 = await _two_generations(world)
+
+    async def resolve_ok(*_args: Any, **_kwargs: Any) -> object:
+        return object()
+
+    async def activate_boom(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("激活失败")
+
+    async def restore_boom(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("账本写不进去")
+
+    monkeypatch.setattr(platform.packages, "resolve", resolve_ok)
+    monkeypatch.setattr(platform.packages, "activate", activate_boom)
+    monkeypatch.setattr(platform.releases, "restore_after_failed_rollback", restore_boom)
+    with pytest.raises(RuntimeError, match="激活失败"):
+        await platform.forge.rollback_artisan(world.admin, "support-desk", to_release_id=r1.release_id)
+    assert "恢复发布账本也失败" in caplog.text
+
+
+async def test_forge_tool_rejects_unknown_release_mode(world: Any) -> None:
+    """工具里写错的 ``mode`` 报错，而不是悄悄当成默认值去回退或熔断。"""
+    from server.kernel.config_sections.baseline import BaselineSection
+    from server.kernel.errors import InvalidRequestError
+
+    world.platform.baseline = BaselineSection(forge_enabled=True)
+    turn: Any = SimpleNamespace(who=world.admin)
+    for op, extra in (("rollback", {"package_name": "support-desk", "to_release_id": "rel_x"}),
+                      ("disable", {"target_name": "support-desk"})):
+        with pytest.raises(InvalidRequestError, match="无效的发布节点模式"):
+            await run_forge_artisan(world.platform, turn, {"op": op, "mode": "nuke", **extra})
