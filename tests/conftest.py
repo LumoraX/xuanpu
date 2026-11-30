@@ -2,10 +2,15 @@
 
 标记含义见 ``docs/guides/testing.md``。探测在收集阶段各只做一次（结果缓存），
 所以没有外部服务的机器上不会挂住，也不会在每个用例里重复探测。
+
+环境变量 ``XUANPU_TEST_REQUIRE``（逗号分隔的标记名，如 ``postgres,sandbox``）把「跳过」改成「失败」：
+列在里面的服务探测不到时，带该标记的用例直接失败。CI 在开好了服务的任务里设它，
+服务坏了不会悄悄变成一片跳过。
 """
 
 from __future__ import annotations
 
+import os
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,6 +27,15 @@ from tests.probes import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+# 列出「必须可用」的服务标记的环境变量；测试代码里读环境变量是允许的
+REQUIRE_ENV = "XUANPU_TEST_REQUIRE"
+
+# 本次会话要求必须可用的服务标记
+_REQUIRED_MARKERS = pytest.StashKey[frozenset[str]]()
+
+# 用例因必需服务不可用而要失败时，失败原因存在这里，到 setup 阶段再报
+_REQUIRED_FAILURE = pytest.StashKey[str]()
 
 # 财务测试目录（已冻结）
 FINANCE_DIR = Path(__file__).resolve().parent / "finance"
@@ -40,6 +54,21 @@ _PROBES: dict[str, Callable[[], str | None]] = {
 def _reason(marker: str) -> str | None:
     """某个标记对应的服务是否可用；缓存，整个会话只探一次。"""
     return _PROBES[marker]()
+
+
+def required_markers(raw: str) -> frozenset[str]:
+    """解析 ``XUANPU_TEST_REQUIRE`` 的取值：逗号分隔、忽略空白；不认识的标记名是用法错误。"""
+    names = frozenset(name.strip() for name in raw.split(",") if name.strip())
+    unknown = sorted(names - _PROBES.keys())
+    if unknown:
+        known = "、".join(sorted(_PROBES))
+        raise pytest.UsageError(f"{REQUIRE_ENV} 里有不认识的标记：{'、'.join(unknown)}（可用：{known}）")
+    return names
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """启动时读一次 ``XUANPU_TEST_REQUIRE``；写错标记名立即报用法错误，不等跑完才发现。"""
+    config.stash[_REQUIRED_MARKERS] = required_markers(os.environ.get(REQUIRE_ENV, ""))
 
 
 def _auto_mark_postgres(item: pytest.Item) -> None:
@@ -70,13 +99,29 @@ def _auto_mark_finance(item: pytest.Item) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """给带外部服务标记的用例加跳过标记，原因写明缺哪个服务。"""
+    """给带外部服务标记的用例加跳过标记，原因写明缺哪个服务；必需的服务不可用时改为记下失败原因。"""
+    required = config.stash[_REQUIRED_MARKERS]
     for item in items:
         _auto_mark_postgres(item)
         _auto_mark_finance(item)
-        for marker, _probe in _PROBES.items():
+        for marker in _PROBES:
             if item.get_closest_marker(marker) is None:
                 continue
             reason = _reason(marker)
-            if reason is not None:
+            if reason is None:
+                continue
+            if marker in required:
+                item.stash[_REQUIRED_FAILURE] = f"[{marker}] {REQUIRE_ENV} 要求此服务可用，但{reason}"
+            else:
                 item.add_marker(pytest.mark.skip(reason=f"[{marker}] {reason}"))
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """必需的服务不可用：在 setup 阶段直接判失败（pytest 记为 error），不跑用例本身。
+
+    放在 setup 而不是用例本体：要先于跳过标记和 ``postgres_dsn`` 等夹具自己的跳过生效，不被它们盖掉。
+    """
+    failure = item.stash.get(_REQUIRED_FAILURE, None)
+    if failure is not None:
+        pytest.fail(failure, pytrace=False)

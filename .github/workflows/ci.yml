@@ -20,7 +20,7 @@ jobs:
     name: 全量测试 (Python ${{ matrix.python-version }} · ${{ matrix.shard.name }})
     runs-on: ubuntu-latest
     # 2026-11-19 前全量在一个任务里串行：3.12 实测 52–65 分钟（曾在 60 分钟被取消、放宽到 90），3.13 约 50 分钟。
-    # 现按目录切成 4 个分片各开一个任务，每片独占自己的 runner 与两个 Postgres 服务，
+    # 现按目录切成 4 个分片各开一个任务，每片独占自己的 runner 与一个 Postgres 服务，
     # 进程、端口、临时目录、模块级全局状态都不跨片共享，用例本身不需要为并行做任何改动。
     # 单片按 3.12 实测折算最长约 20 分钟（r3_contract），45 分钟足够覆盖慢 runner。
     timeout-minutes: 45
@@ -92,6 +92,9 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Linux 沙盒预检
+        # 沙盒套不上时这些用例要失败而不是跳过（tests/conftest.py 读 XUANPU_TEST_REQUIRE），否则预检形同虚设
+        env:
+          XUANPU_TEST_REQUIRE: sandbox
         run: >-
           uv run --frozen --python ${{ matrix.python-version }} --all-extras pytest -q
           tests/server/test_docker_identity_config.py
@@ -103,6 +106,10 @@ jobs:
           tests/server/work_tasks/test_table_summary.py
 
       - name: 全量测试（本分片）
+        # 本任务开了 Postgres 服务、装了 bubblewrap：这两样坏了要红，不能悄悄变成一片跳过。
+        # Docker 与本机端口不是本任务配的，不要求，照常探测不到就跳过（由外部服务任务把关）
+        env:
+          XUANPU_TEST_REQUIRE: postgres,sandbox
         run: >-
           uv run --frozen --python ${{ matrix.python-version }} --all-extras pytest -q
           --durations=20 -o faulthandler_timeout=120
@@ -154,7 +161,10 @@ jobs:
         # bash 形式的 shell 带 -eo pipefail：pytest 失败（含 5 = 一项都没选中）时整步失败，不被 tee 吞掉。
         # 只拦「因缺服务而跳过」：tests/conftest.py 给这类跳过的原因加了 [标记] 前缀。
         # 用例自己写明原因的跳过（参数化里的 memory 分支「只对 PostgreSQL 执行」、真实模型验收要私有配置等）
-        # 不代表服务没配齐，不拦。
+        # 不代表服务没配齐，不拦。本任务配了 Postgres 与 bubblewrap，这两样另经 XUANPU_TEST_REQUIRE 直接判失败。
+        # 这个任务应在仓库分支保护里设为必需的状态检查（仓库设置，不在本文件里）。
+        env:
+          XUANPU_TEST_REQUIRE: postgres,sandbox
         shell: bash
         run: |
           uv run --frozen --all-extras pytest -q -rs -o faulthandler_timeout=300 \

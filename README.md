@@ -115,7 +115,7 @@ uv run xuanpu pack examples/support-desk -o support-desk.zip
 ```bash
 git submodule update --init --recursive    # 内核与适配包在 external/ 下
 uv sync --all-packages --all-extras
-uv run pytest                              # 默认不含财务；跑财务用 uv run pytest -m finance tests/finance
+uv run pytest                              # 默认不含财务；跑财务用 uv run pytest -m finance
 uv run ruff check --select F,S108,I,TC server web cli spec sdk finance tests
 uv run mypy server web cli spec sdk finance
 ```
