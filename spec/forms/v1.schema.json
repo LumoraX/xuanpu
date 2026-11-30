@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuanpu.dev/spec/forms/v1.schema.json",
+  "title": "xuanpu form v1",
+  "description": "「更多」里一条命令的手动表单（已按一种语言渲染）。Web 端只按这份形状渲染，不认识任何具体命令。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["command", "title", "section", "list_query", "fields"],
+  "properties": {
+    "command": {
+      "description": "命令名，<上下文>.<动词>。",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+    },
+    "title": {"type": "string", "minLength": 1},
+    "section": {
+      "description": "归「更多」的哪一栏。",
+      "enum": ["files", "matters", "todos", "calendar", "reminders",
+               "people", "connections", "grants", "records", "settings"]
+    },
+    "list_query": {
+      "description": "这一栏列表用的查询名；没有为 null。",
+      "type": ["string", "null"]
+    },
+    "fields": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/field"}
+    }
+  },
+  "$defs": {
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "label", "required", "options", "ref"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "kind": {
+          "description": "控件。secret 输入时遮蔽、查询结果里永远不回显；file 让命令接受 multipart/form-data。",
+          "enum": ["text", "textarea", "number", "bool", "date", "datetime",
+                   "select", "multiselect", "file", "secret", "ref"]
+        },
+        "label": {"type": "string", "minLength": 1},
+        "required": {"type": "boolean"},
+        "options": {
+          "description": "select / multiselect 的可选值；别的控件为空数组。",
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "ref": {
+          "description": "ref 控件引用的集合名；别的控件为 null。",
+          "type": ["string", "null"]
+        }
+      }
+    }
+  }
+}

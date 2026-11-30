@@ -1,0 +1,125 @@
+"""闸门与撤回的端口（规范第 7.1 节，真实现归 L6）。
+
+副作用必经闸门：命令总线把每次 ``dispatch`` 拼成一条 ``GateRequest`` 交给 ``Gate.decide``，
+放行才动手，做完用 ``Gate.record`` 留痕。现在只有命令总线要用的部分；
+``UndoRegistry``、假实现与闸门契约测试由 W0b 第 9 步补全。
+
+``Change``、``Protected`` 定义在 ``server.kernel.commands``（规范第 6 节），这里只在类型标注里引用，
+避免两边互相在运行时 import。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import TYPE_CHECKING, Literal, Protocol
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from server.kernel.commands import Change, Protected
+    from server.kernel.models.ports import UsagePurpose
+    from server.kernel.scope import Label, Scope
+
+
+class EffectClass(StrEnum):
+    """动作的效应类别：闸门按它分派判定规则。"""
+
+    OWNER_DOMAIN = "owner_domain"
+    """主人自己地盘里的改动：直接办，可撤回。"""
+    OUTWARD = "outward"
+    """对外发声、改到别人那边。"""
+    MONEY = "money"
+    """动钱。"""
+    APPROVAL = "approval"
+    """替主人审批。"""
+    COMMITMENT = "commitment"
+    """替主人承诺。"""
+    MODEL_CALL = "model_call"
+    """调模型。"""
+    SEARCH = "search"
+    """联网搜索。"""
+    READ_EXTERNAL = "read_external"
+    """经连接读主人在别处的东西。"""
+
+
+class Origin(StrEnum):
+    """这次动作是谁引出的。"""
+
+    OWNER_SAID = "owner_said"
+    """主人自己说清了发什么、发给谁。"""
+    BUTLER_DRAFTED = "butler_drafted"
+    """管家拟的。"""
+    EXTERNAL_DERIVED = "external_derived"
+    """只由外面读来的内容引出。"""
+
+
+@dataclass(frozen=True)
+class GateRequest:
+    """交给闸门判定的一次动作。
+
+    Attributes:
+        scope: 作用域。
+        effect: 效应类别。
+        action: 命令名或连接动作名。
+        target: 对谁；主人自己时为 ``"self"``。
+        input_labels: 这次动作用到的数据的标签。
+        origin: 谁引出的。
+        summary: 给主人看的一句话，不含外部原文。
+        change: 新建、修改、删除或不改东西。
+        touches: 碰到的受保护对象（魂、授权、设置）。
+        purpose: 用途；``MODEL_CALL``、``SEARCH`` 必填。
+        idempotency_key: 同一件事的再次判定用它认出来。
+    """
+
+    scope: Scope
+    effect: EffectClass
+    action: str
+    target: str | None
+    input_labels: tuple[Label, ...]
+    origin: Origin
+    summary: str
+    change: Change = "modify"
+    touches: frozenset[Protected] = frozenset()
+    purpose: UsagePurpose | None = None
+    idempotency_key: str | None = None
+
+
+@dataclass(frozen=True)
+class GateDecision:
+    """闸门的判定：放行、等主人定、拒绝，带一句理由与判定号。"""
+
+    verdict: Literal["allow", "confirm", "deny"]
+    reason: str
+    decision_id: str
+
+
+class Gate(Protocol):
+    """闸门：判定、留痕、主人拍板。"""
+
+    async def decide(self, request: GateRequest) -> GateDecision:
+        """按第一版判定表（R0–R9）给出判定。"""
+        ...
+
+    async def record(self, scope: Scope, decision_id: str, *,
+                     outcome: Literal["done", "failed", "unknown"],
+                     receipt_ref: str | None) -> None:
+        """记下放行之后动作的结果。"""
+        ...
+
+    async def resolve(self, scope: Scope, decision_id: str, *, approved: bool) -> None:
+        """主人对停在门前的事拍板。"""
+        ...
+
+
+@dataclass(frozen=True)
+class UndoHandle:
+    """撤回句柄：主人自己地盘里的改动都带一个。
+
+    Attributes:
+        undo_id: 撤回号。
+        expires_at: 过期时间；产品目标是 30 天。
+    """
+
+    undo_id: str
+    expires_at: datetime
