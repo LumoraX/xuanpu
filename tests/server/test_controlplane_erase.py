@@ -242,17 +242,25 @@ async def test_erase_tenant_memory_every_sub_store() -> None:
         await _fill_everything(store, identity, tenant, key)
     empty = [name for name in SUB_STORES if not _mentions(getattr(store, name), GONE[0], deep=False)]
     assert empty == [], f"这些子存储没写进数据：{empty}"
+    unaware = [name for name in SUB_STORES if not getattr(store, name).holds_tenant(GONE[0])]
+    assert unaware == [], f"这些子存储的 holds_tenant 没认出已有数据：{unaware}"
     keep_before = _shape(_mentions(store, KEEP[0]))
 
+    gone_before = (_shape(_mentions(store, GONE[0])), _shape(_mentions(identity, GONE[0])))
     with pytest.raises(ConflictError):
-        await store.erase_tenant(GONE[0])  # 身份存储还有数据：不删
-    assert await store.get_tenant(GONE[0]) is not None
+        await store.erase_tenant(GONE[0])  # 顺序错 A：身份存储还有数据
+    with pytest.raises(ConflictError):
+        await identity.erase_tenant(GONE[0])  # 顺序错 B：控制面还引用着员工
+    assert (_shape(_mentions(store, GONE[0])), _shape(_mentions(identity, GONE[0]))) \
+        == gone_before, "顺序错时什么都不能删"
     await store.erase_tenant_data(GONE[0])
     assert await store.get_tenant(GONE[0]) is not None
     await identity.erase_tenant(GONE[0])
     await store.erase_tenant(GONE[0])
 
     assert _mentions(store, GONE[0]) == []
+    assert [n for n in SUB_STORES if getattr(store, n).holds_tenant(GONE[0])] == []
+    assert all(getattr(store, n).holds_tenant(KEEP[0]) for n in SUB_STORES)
     assert _mentions(identity, GONE[0]) == []
     assert _shape(_mentions(store, KEEP[0])) == keep_before
     assert await identity.get_user(KEEP[0], USER) is not None
@@ -347,10 +355,11 @@ async def test_erase_tenant_postgres_order_and_every_table(postgres_dsn: str) ->
         keep = await _counts(pool, namespace, KEEP[0])
 
         with pytest.raises(ConflictError):
-            await identity.erase_tenant(GONE[0])  # 控制面还引用着员工
+            await identity.erase_tenant(GONE[0])  # 顺序错 B：控制面还引用着员工
+        assert await _counts(pool, namespace, GONE[0]) == before, "顺序错 B 时什么都不能删"
         with pytest.raises(ConflictError):
-            await store.erase_tenant(GONE[0])  # 身份表还引用着租户
-        assert (await _counts(pool, namespace, GONE[0]))["xp_workspace_item"] == 1
+            await store.erase_tenant(GONE[0])  # 顺序错 A：身份表还引用着租户
+        assert await _counts(pool, namespace, GONE[0]) == before, "顺序错 A 时什么都不能删"
 
         await store.erase_tenant_data(GONE[0])
         left = await _counts(pool, namespace, GONE[0])

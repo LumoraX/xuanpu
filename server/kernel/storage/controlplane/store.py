@@ -178,7 +178,8 @@ class ControlPlaneStore(Protocol):
         """删掉一个租户在控制面（本存储与 21 个子存储）里除租户行以外的全部数据。
 
         只删控制面自己的数据：身份存储与凭据存储的数据由它们各自的 ``erase_tenant`` 删。
-        注销影子租户的顺序（Postgres 上控制面的表引用员工行、身份表又引用租户行，所以要分两步）：
+        注销影子租户共三步：Postgres 上控制面的表引用员工行、身份表又引用租户行，所以控制面拆成
+        「删数据」与「删租户行」两次调用，身份存储夹在中间：
 
         1. ``ControlPlaneStore.erase_tenant_data``；
         2. ``IdentityStore.erase_tenant``（先删它自己的 ``credentials``）；

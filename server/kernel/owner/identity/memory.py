@@ -20,7 +20,7 @@ from server.kernel.owner.identity.models import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
 
     from server.contexts.organization.directory.user_profiles import ProfileUpdate
     from server.kernel.owner.identity.models import (
@@ -75,8 +75,10 @@ class InMemoryIdentityStore:
         self._reminders = reminders
         from server.kernel.storage.controlplane.memory import InMemoryControlPlane
 
+        self._control_holds_users: Callable[[str], bool] = lambda tenant_id: False
         if isinstance(control_plane, InMemoryControlPlane):
             control_plane.bind_tenant_holder(self._holds_tenant)
+            self._control_holds_users = control_plane.holds_user_data
         reminders.bind_identity(
             lambda tenant, user: (
                 (tenant, user) in self._users and self._users[(tenant, user)].status == "active"
@@ -92,7 +94,13 @@ class InMemoryIdentityStore:
                 or tenant_id in self._reconcile or self.credentials.holds_tenant(tenant_id))
 
     async def erase_tenant(self, tenant_id: str) -> None:
-        """先删凭据，再删本存储里这个租户的全部数据。"""
+        """先删凭据，再删本存储里这个租户的全部数据。
+
+        控制面的子存储里还有这个租户的数据（引用着员工）时抛 ``ConflictError``，什么都不删，
+        与 Postgres 的外键一致：先调控制面的 ``erase_tenant_data``。
+        """
+        if self._control_holds_users(tenant_id):
+            raise ConflictError(f"控制面里还有租户 {tenant_id!r} 引用员工的数据：先删控制面的租户数据")
         await self.credentials.erase_tenant(tenant_id)
         async with self._lock:
             keyed: tuple[dict[Any, Any], ...] = (self._users, self._identities, self._configs,

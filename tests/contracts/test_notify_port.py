@@ -71,7 +71,8 @@ async def test_quiet_hours_defer_by_owner_timezone(clock: FakeClock) -> None:
     await clock.advance(13 * HOUR)  # UTC 15:00：上海 23:00，纽约 10:00
     quiet = await notifier.notify(A, note("concern"))
     assert (quiet.status, quiet.reason) == ("deferred", "quiet_hours")
-    assert (await notifier.notify(A, note("brief"))).reason == "quiet_hours"
+    brief = await notifier.notify(A, note("brief"))  # 晨报时刻是主人选的：静默时段里照常送达
+    assert (brief.status, brief.reason) == ("delivered", "")
     assert await notifier.remaining_today(A) == 3
     assert (await notifier.notify(B, note("concern"))).status == "delivered"
 

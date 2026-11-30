@@ -1,8 +1,9 @@
 """通知端口的假实现（规范第 7.3 节）：记下每一条的 ``RecordingNotifier`` 与 ``FakeTransactionalMail``。
 
 ``RecordingNotifier`` 照 ``server.kernel.notify.ports`` 模块文档串里写定的规则做（L11 的真实现同样
-照它）：是否主动按 ``kind`` 与 ``ref`` 判定、不信调用方；静默时段只推迟主动的（含晨报），主人交代过
-的照常送达；每天的上限只数主动且不是晨报的。时钟必须注入（不用真实时间，测试结果不随钟点变）。
+照它）：是否主动按 ``kind`` 与 ``ref`` 判定、不信调用方；静默时段只推迟主动的，但晨报到点照常送达
+（时刻是主人选的），主人交代过的也照常送达；每天的上限只数主动且不是晨报的。时钟必须注入（不用
+真实时间，测试结果不随钟点变）。
 """
 
 from __future__ import annotations
@@ -67,7 +68,8 @@ class RecordingNotifier:
         key = (scope.owner_id, today)
         status: Literal["delivered", "deferred"] = "delivered"
         reason = ""
-        if self._settings.in_quiet_hours(now) and is_proactive(notification):
+        held_by_quiet = is_proactive(notification) and notification.kind != "brief"
+        if self._settings.in_quiet_hours(now) and held_by_quiet:
             status, reason = "deferred", "quiet_hours"
         elif counted and self._counted.get(key, 0) >= self._settings.daily_limit:
             status, reason = "deferred", "daily_limit"

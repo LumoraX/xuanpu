@@ -194,6 +194,11 @@ class MemoryTaskBoardStore:
         self._boards: dict[tuple[str, str], TaskBoardRecord] = {}
         self._by_trace: dict[tuple[str, str, str], str] = {}
 
+    def holds_tenant(self, tenant_id: str) -> bool:
+        """本存储里还有没有这个租户的数据（身份存储删员工前据此拒绝，对应 Postgres 的外键）。"""
+        return (any(k[0] == tenant_id for k in self._boards)
+                or any(k[0] == tenant_id for k in self._by_trace))
+
     async def erase_tenant(self, tenant_id: str) -> None:
         """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
         async with self._lock:

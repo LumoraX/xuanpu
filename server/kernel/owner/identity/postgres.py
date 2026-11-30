@@ -61,13 +61,14 @@ class PostgresIdentityStore(PostgresUserTables):
     """Postgres 里的身份存储。构造参数见 ``PostgresUserTables``。"""
 
     async def erase_tenant(self, tenant_id: str) -> None:
-        """先删凭据，再在一个事务里按外键顺序删身份表里这个租户的行。
+        """一个事务里先删凭据、再按外键顺序删身份表里这个租户的行。
 
-        控制面表里还有引用这些员工的行时抛 ``ConflictError``（先调控制面的 ``erase_tenant_data``）。
+        控制面表里还有引用这些员工的行时抛 ``ConflictError``，整个事务回滚、凭据也原样（先调控制面的
+        ``erase_tenant_data``）。
         """
-        await self.credentials.erase_tenant(tenant_id)
         try:
             async with self._pool.acquire() as conn, conn.transaction():
+                await self.credentials.delete_tenant_rows(conn, tenant_id)
                 for name in IDENTITY_ERASE_ORDER:
                     await conn.execute(f"DELETE FROM {self._t[name]} WHERE tenant_id = $1",  # noqa: S608
                                        tenant_id)

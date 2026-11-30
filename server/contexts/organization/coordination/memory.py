@@ -50,6 +50,10 @@ class InMemoryCoordinationStore:
         self._states: dict[str, CoordinationState] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
+    def holds_tenant(self, tenant_id: str) -> bool:
+        """本存储里还有没有这个租户的数据（身份存储删员工前据此拒绝，对应 Postgres 的外键）。"""
+        return (tenant_id in self._states)
+
     async def erase_tenant(self, tenant_id: str) -> None:
         """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
         self._states.pop(tenant_id, None)

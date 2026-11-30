@@ -150,6 +150,13 @@ class InMemoryControlPlane:
         """登记一个「还持有某租户数据」的查询（内存身份存储装配时登记），对应 Postgres 指向租户行的外键。"""
         self._tenant_holders.append(holds)
 
+    def holds_user_data(self, tenant_id: str) -> bool:
+        """21 个子存储里还有没有这个租户的数据（都按员工存，对应 Postgres 里引用员工行的外键）。
+
+        内存身份存储删员工前问它：还有就拒绝，先调 ``erase_tenant_data``。
+        """
+        return any(getattr(self, name).holds_tenant(tenant_id) for name in SUB_STORES)
+
     async def erase_tenant_data(self, tenant_id: str) -> None:
         """删掉一个租户在本存储与 21 个子存储里除租户行以外的全部数据。"""
         for name in SUB_STORES:

@@ -222,9 +222,13 @@ class PostgresCredentialStore:
     async def erase_tenant(self, tenant_id: str) -> None:
         """一个事务里删掉一个租户的全部凭据与设置链接。"""
         async with self._pool.acquire() as conn, conn.transaction():
-            await conn.execute(f"DELETE FROM {self._token} WHERE tenant_id = $1", tenant_id)  # noqa: S608
-            await conn.execute(f"DELETE FROM {self._credential} WHERE tenant_id = $1",  # noqa: S608
-                               tenant_id)
+            await self.delete_tenant_rows(conn, tenant_id)
+
+    async def delete_tenant_rows(self, conn: Connection, tenant_id: str) -> None:
+        """在调用方的事务里删一个租户的设置链接与凭据（身份存储删租户时与身份表同一个事务）。"""
+        await conn.execute(f"DELETE FROM {self._token} WHERE tenant_id = $1", tenant_id)  # noqa: S608
+        await conn.execute(f"DELETE FROM {self._credential} WHERE tenant_id = $1",  # noqa: S608
+                           tenant_id)
 
     async def purge_expired_account_tokens(self, now: float) -> int:
         """删掉已过期的设置链接（跨租户，见协议说明）。"""
