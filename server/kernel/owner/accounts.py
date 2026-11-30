@@ -56,6 +56,8 @@ from server.kernel.owner.ports import OwnerProfile
 from server.kernel.owner.profiles import (
     DEFAULT_LOCALE,
     DEFAULT_TIMEZONE,
+    PROFILE_COLLECTION,
+    PROFILE_ID,
     Preferences,
     ProfileStore,
     validate_locale,
@@ -324,6 +326,24 @@ class OwnerAccounts:
             await self._compensate(owner_id, drop_owner=True)
             raise
         return owner_id
+
+    async def discard_owner(self, owner_id: OwnerId) -> None:
+        """丢弃一位刚建成的主人（资料文档、目录行、影子租户），供迁移在后续步骤失败时收尾。
+
+        屏蔽取消；任何一步失败只记日志，不抛（调用方正在抛原来的错）。
+        """
+        with anyio.CancelScope(shield=True):
+            try:
+                scope = await _get(self._issuer).owner(owner_id)
+                storage = _get(self._storage)
+                doc = await storage.documents.get(scope, PROFILE_COLLECTION, PROFILE_ID)
+                if doc is not None:
+                    async with storage.unit_of_work(scope) as uow:
+                        await uow.documents.delete(scope, PROFILE_COLLECTION, PROFILE_ID,
+                                                   expected_version=doc.version)
+            except Exception:
+                _log.exception("丢弃主人时删资料文档失败：主人 %s", owner_id)
+            await self._compensate(owner_id, drop_owner=True)
 
     async def _compensate(self, owner_id: OwnerId, *, drop_owner: bool) -> None:
         """注册补偿：（按需删主人，）再按三步删影子租户。

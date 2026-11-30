@@ -278,7 +278,6 @@ def verify_metrics_token(presented: str, token_hash: str) -> bool:
 
 
 __all__ = [
-    "is_owner_id",
     "API_KEY_PREFIX",
     "METRICS_TOKEN_PREFIX",
     "ROOT_KEY_PREFIX",
@@ -293,6 +292,7 @@ __all__ = [
     "generate_metrics_token",
     "generate_root_key",
     "hash_secret",
+    "is_owner_id",
     "lower_role",
     "parse_api_key",
     "system_principal",

@@ -21,6 +21,7 @@ from server.kernel.owner.identity.cookies import login_cookie_name, login_token_
 from server.kernel.owner.identity.models import UserQuery, UserRecord
 from server.kernel.owner.profiles import DEFAULT_LOCALE, DEFAULT_TIMEZONE
 from server.kernel.owner.tenancy import is_owner_id
+from server.kernel.scope import OWNER_LABEL, OwnerInactive
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -31,9 +32,12 @@ if TYPE_CHECKING:
     from server.kernel.owner.identity.store import IdentityStore
     from server.kernel.scope import OwnerId, ScopeIssuer
     from server.kernel.storage.controlplane import ControlPlaneStore
+    from server.kernel.storage.ports import Storage
 
 _log = logging.getLogger(__name__)
 
+IMPORT_COLLECTION = "owner.legacy_import"
+"""主人名下记「某个导入器已完成」的集合，文档 id 是导入器名。"""
 PAGE_SIZE = 100
 """读员工的每页条数。"""
 
@@ -51,6 +55,7 @@ class BackfillReport:
         to_create: 还没有对应、需要（或试运行时将会）建主人的。
         created: 这次真建了的（试运行恒为 0）。
         imports: 各线导入器报的备注。
+        failed: 失败的导入，形如 ``租户/员工:导入器``；下次回填会重试。
     """
 
     mode: BackfillMode
@@ -59,6 +64,7 @@ class BackfillReport:
     to_create: int
     created: int
     imports: tuple[str, ...]
+    failed: tuple[str, ...] = ()
 
 
 def _get[T](dep: Lazy[T] | T) -> T:
@@ -69,18 +75,22 @@ def _get[T](dep: Lazy[T] | T) -> T:
 
 
 class LegacyBackfill:
-    """把旧的员工一人一位地迁成主人；幂等。"""
+    """把旧的员工一人一位地迁成主人；幂等，失败的导入下次重试。"""
 
     def __init__(self, *, identity: Lazy[IdentityStore] | IdentityStore,
                  control: Lazy[ControlPlaneStore] | ControlPlaneStore,
                  directory: Lazy[OwnerDirectory] | OwnerDirectory,
                  accounts: Lazy[OwnerAccounts] | OwnerAccounts,
+                 storage: Lazy[Storage] | Storage,
                  importables: Callable[[], Sequence[LegacyImportable]],
                  issuer: Lazy[ScopeIssuer] | ScopeIssuer,
                  clock: Callable[[], datetime]) -> None:
-        """依赖都可以是组合根的 ``Lazy`` 或现成对象；``importables`` 每次回填时现取。"""
+        """依赖都可以是组合根的 ``Lazy`` 或现成对象；``importables`` 每次回填时现取。
+
+        ``storage`` 用来在主人名下记「某个导入器已完成」。
+        """
         self._identity, self._control, self._directory = identity, control, directory
-        self._accounts, self._importables = accounts, importables
+        self._accounts, self._storage, self._importables = accounts, storage, importables
         self._issuer, self._clock = issuer, clock
 
     async def _users(self, tenant_id: str) -> list[UserRecord]:
@@ -100,43 +110,85 @@ class LegacyBackfill:
         tenants = await _get(self._control).list_tenants()
         return [t.tenant_id for t in tenants if not is_owner_id(t.tenant_id)]
 
-    async def _create(self, user: UserRecord) -> LegacyLink:
-        """为一名员工建主人并记对应。"""
-        owner_id = await _get(self._accounts).register(
+    async def _create(self, user: UserRecord) -> LegacyLink | None:
+        """为一名员工建主人并记对应；别处抢先记了对应则丢弃自己建的，返回 None。
+
+        记对应失败（含被取消）也丢弃，不留没有对应的孤儿主人，原错照抛。
+        """
+        accounts = _get(self._accounts)
+        owner_id = await accounts.register(
             login=None, display_name=user.display_name, email=None,
             locale=DEFAULT_LOCALE, timezone=DEFAULT_TIMEZONE, method=None)
         link = LegacyLink(owner_id=owner_id, tenant_id=user.tenant_id, user_id=user.user_id)
-        if not await _get(self._directory).link_legacy(link, self._clock()):
-            raise RuntimeError(f"旧员工 {user.tenant_id}/{user.user_id} 的对应已被别处占用")
-        return link
+        try:
+            linked = await _get(self._directory).link_legacy(link, self._clock())
+        except BaseException:
+            await accounts.discard_owner(owner_id)
+            raise
+        if linked:
+            return link
+        await accounts.discard_owner(owner_id)
+        return None
 
-    async def _import(self, link: LegacyLink) -> list[str]:
-        """请各线导入器以主人的私人隔间作用域搬数据，返回备注。"""
+    async def _import(self, link: LegacyLink) -> tuple[list[str], list[str]]:
+        """只跑还没记完成的导入器；返回 ``(备注, 失败项)``，一个失败不拦其他。"""
         notes: list[str] = []
-        scope = await _get(self._issuer).owner(link.owner_id)
+        failed: list[str] = []
+        try:
+            scope = await _get(self._issuer).owner(link.owner_id)
+        except OwnerInactive:
+            _log.info("主人 %s 不是 active，跳过旧数据导入", link.owner_id)
+            return notes, failed
+        documents = _get(self._storage).documents
         for importable in self._importables():
-            report = await importable.import_legacy(scope, link)
+            label = f"{link.tenant_id}/{link.user_id}:{importable.name}"
+            if await documents.get(scope, IMPORT_COLLECTION, importable.name) is not None:
+                continue
+            try:
+                report = await importable.import_legacy(scope, link)
+                async with _get(self._storage).unit_of_work(scope) as uow:
+                    await uow.documents.put(
+                        scope, IMPORT_COLLECTION, importable.name,
+                        {"imported": report.imported, "skipped": report.skipped,
+                         "notes": list(report.notes)},
+                        label=OWNER_LABEL, expected_version=None)
+            except Exception:
+                _log.exception("旧数据导入失败，下次回填重试：%s", label)
+                failed.append(label)
+                continue
             notes.extend(report.notes)
-        return notes
+        return notes, failed
 
     async def run(self, mode: BackfillMode) -> BackfillReport:
         """跑一遍回填；``dry_run`` 只计数。"""
-        users = linked = to_create = created = 0
+        counts = {"users": 0, "linked": 0, "to_create": 0, "created": 0}
         imports: list[str] = []
-        directory = _get(self._directory)
+        failed: list[str] = []
         for tenant_id in await self._legacy_tenants():
             _log.info("组织玄圃候选：旧租户 %s", tenant_id)
             for user in await self._users(tenant_id):
-                users += 1
-                if await directory.legacy_link(user.tenant_id, user.user_id) is not None:
-                    linked += 1
-                    continue
-                to_create += 1
-                if mode == "apply":
-                    imports.extend(await self._import(await self._create(user)))
-                    created += 1
-        return BackfillReport(mode=mode, users=users, already_linked=linked,
-                              to_create=to_create, created=created, imports=tuple(imports))
+                counts["users"] += 1
+                link = await _get(self._directory).legacy_link(user.tenant_id, user.user_id)
+                if link is None:
+                    if mode == "dry_run":
+                        counts["to_create"] += 1
+                        continue
+                    link = await self._create(user)
+                    if link is not None:
+                        counts["to_create"] += 1
+                        counts["created"] += 1
+                else:
+                    counts["linked"] += 1
+                if link is None:  # 别处抢先记了对应
+                    counts["linked"] += 1
+                    link = await _get(self._directory).legacy_link(user.tenant_id, user.user_id)
+                if mode == "apply" and link is not None:
+                    notes, bad = await self._import(link)
+                    imports.extend(notes)
+                    failed.extend(bad)
+        return BackfillReport(mode=mode, users=counts["users"], already_linked=counts["linked"],
+                              to_create=counts["to_create"], created=counts["created"],
+                              imports=tuple(imports), failed=tuple(failed))
 
 
 class LegacySessions:

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import time
+from datetime import timedelta
 from typing import TYPE_CHECKING
+
+import pytest
 
 from server.kernel.export import ImportReport, LegacyLink
 from server.kernel.owner.identity import LoginSession, UserRecord, new_user_id
@@ -15,15 +19,17 @@ from server.kernel.owner.identity.cookies import (
 from server.kernel.owner.legacy import LegacyBackfill, LegacySessions
 from server.kernel.owner.scope_issuer import DirectoryScopeIssuer
 from server.kernel.owner.tenancy import Tenant
-from server.kernel.scope import Compartment, Scope
+from server.kernel.scope import Compartment, OwnerId, Scope, new_owner_id
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from datetime import datetime
 
     from server.kernel.export import LegacyImportable
     from server.kernel.owner.directory_memory import MemoryOwnerDirectory
     from server.kernel.owner.identity import InMemoryIdentityStore
     from server.kernel.storage.controlplane import InMemoryControlPlane
+    from server.kernel.storage.memory import MemoryStorage
     from tests.server.owner.conftest import AccountsFactory, AdjustableClock
 
 
@@ -61,21 +67,21 @@ async def _seed(control: InMemoryControlPlane, identity: InMemoryIdentityStore,
 
 def _backfill(directory: MemoryOwnerDirectory, control: InMemoryControlPlane,
               identity: InMemoryIdentityStore, accounts: AccountsFactory,
-              clock: AdjustableClock,
+              clock: AdjustableClock, storage: MemoryStorage,
               importables: Sequence[LegacyImportable] = ()) -> LegacyBackfill:
     """按夹具造回填器。"""
     return LegacyBackfill(identity=identity, control=control, directory=directory,
-                          accounts=accounts(), importables=lambda: importables,
+                          accounts=accounts(), storage=storage, importables=lambda: importables,
                           issuer=DirectoryScopeIssuer(directory), clock=clock)
 
 
 async def test_backfill_dry_run_then_apply_twice(
         directory: MemoryOwnerDirectory, control: InMemoryControlPlane,
         identity: InMemoryIdentityStore, accounts: AccountsFactory,
-        clock: AdjustableClock) -> None:
+        clock: AdjustableClock, storage: MemoryStorage) -> None:
     """验收 10：试运行只计数，两遍回填幂等，影子租户不被当成旧租户。"""
     await _seed(control, identity, {"acme": 3, "beta": 2, "gamma": 2})
-    run = _backfill(directory, control, identity, accounts, clock)
+    run = _backfill(directory, control, identity, accounts, clock, storage)
 
     dry = await run.run("dry_run")
     assert (dry.mode, dry.users, dry.to_create, dry.created) == ("dry_run", 7, 7, 0)
@@ -93,21 +99,21 @@ async def test_backfill_dry_run_then_apply_twice(
 async def test_backfill_pages_through_many_users(
         directory: MemoryOwnerDirectory, control: InMemoryControlPlane,
         identity: InMemoryIdentityStore, accounts: AccountsFactory,
-        clock: AdjustableClock) -> None:
+        clock: AdjustableClock, storage: MemoryStorage) -> None:
     """一个租户的员工多于一页时也读全。"""
     await _seed(control, identity, {"big": 120})
-    report = await _backfill(directory, control, identity, accounts, clock).run("apply")
+    report = await _backfill(directory, control, identity, accounts, clock, storage).run("apply")
     assert report.users == 120 and report.created == 120
 
 
 async def test_backfill_calls_importables_with_private_scope(
         directory: MemoryOwnerDirectory, control: InMemoryControlPlane,
         identity: InMemoryIdentityStore, accounts: AccountsFactory,
-        clock: AdjustableClock) -> None:
+        clock: AdjustableClock, storage: MemoryStorage) -> None:
     """导入器拿到私人隔间作用域与对应的主人，备注并进报告。"""
     seeded = await _seed(control, identity, {"acme": 1})
     imp = _Importable()
-    report = await _backfill(directory, control, identity, accounts, clock, [imp]).run("apply")
+    report = await _backfill(directory, control, identity, accounts, clock, storage, [imp]).run("apply")
 
     assert len(imp.calls) == 1
     scope, link = imp.calls[0]
@@ -133,7 +139,7 @@ async def _login(identity: InMemoryIdentityStore, tenant_id: str, user_id: str,
 async def test_legacy_session_maps_to_owner(
         directory: MemoryOwnerDirectory, control: InMemoryControlPlane,
         identity: InMemoryIdentityStore, accounts: AccountsFactory,
-        clock: AdjustableClock) -> None:
+        clock: AdjustableClock, storage: MemoryStorage) -> None:
     """旧会话认出对应主人；没有对应、停用员工、过期都认不出，且不碰 last_seen。"""
     (tenant, user), (_, other) = await _seed(control, identity, {"acme": 2})
     token = await _login(identity, tenant, user, clock)
@@ -142,7 +148,7 @@ async def test_legacy_session_maps_to_owner(
     assert sessions.cookie_name() == login_cookie_name(True)
     assert await sessions.owner_for(token) is None  # 还没有对应
 
-    await _backfill(directory, control, identity, accounts, clock).run("apply")
+    await _backfill(directory, control, identity, accounts, clock, storage).run("apply")
     link = await directory.legacy_link(tenant, user)
     assert link is not None
     assert await sessions.owner_for(token) == link.owner_id
@@ -159,3 +165,136 @@ async def test_legacy_session_maps_to_owner(
     other_token = await _login(identity, tenant, other, clock)
     assert await sessions.owner_for(other_token) is not None
 
+
+
+class _Flaky(_Importable):
+    """头几次调用抛错的导入器。"""
+
+    def __init__(self, name: str, fail_times: int) -> None:
+        """``fail_times`` 次失败后恢复正常。"""
+        super().__init__()
+        self.name = name
+        self.left = fail_times
+
+    async def import_legacy(self, scope: Scope, link: LegacyLink) -> ImportReport:
+        """还没到次数就抛错。"""
+        if self.left > 0:
+            self.left -= 1
+            raise RuntimeError("boom")
+        return await super().import_legacy(scope, link)
+
+
+async def test_failed_import_retried_and_success_not_repeated(
+        directory: MemoryOwnerDirectory, control: InMemoryControlPlane,
+        identity: InMemoryIdentityStore, accounts: AccountsFactory,
+        clock: AdjustableClock, storage: MemoryStorage,
+        caplog: pytest.LogCaptureFixture) -> None:
+    """失败的导入记进 failed、不拦其他；下次只重跑没完成的。"""
+    (tenant, user), = await _seed(control, identity, {"acme": 1})
+    good, bad = _Importable(), _Flaky("flaky", 1)
+    run = _backfill(directory, control, identity, accounts, clock, storage, [good, bad])
+    with caplog.at_level(logging.ERROR):
+        first = await run.run("apply")
+    assert first.failed == (f"{tenant}/{user}:flaky",)
+    assert "旧数据导入失败" in caplog.text
+    assert len(good.calls) == 1 and bad.calls == []
+
+    second = await run.run("apply")
+    assert second.failed == () and second.created == 0
+    assert len(good.calls) == 1 and len(bad.calls) == 1
+    third = await run.run("apply")
+    assert third.failed == () and len(bad.calls) == 1
+
+
+class _LinkFails:
+    """包一层目录：``link_legacy`` 按需抛错或返回 False。"""
+
+    def __init__(self, inner: MemoryOwnerDirectory, *, raises: bool) -> None:
+        """``raises`` 为真抛错，否则返回 False；``armed`` 关掉后透传。"""
+        self._inner, self._raises, self.armed = inner, raises, True
+
+    def __getattr__(self, name: str) -> object:
+        """其余一律透传。"""
+        return getattr(self._inner, name)
+
+    async def link_legacy(self, link: LegacyLink, at: datetime) -> bool:
+        """装着时失败。"""
+        if not self.armed:
+            return await self._inner.link_legacy(link, at)
+        if self._raises:
+            raise RuntimeError("link down")
+        return False
+
+
+async def test_link_failure_leaves_no_orphan_owner(
+        directory: MemoryOwnerDirectory, control: InMemoryControlPlane,
+        identity: InMemoryIdentityStore, accounts: AccountsFactory,
+        clock: AdjustableClock, storage: MemoryStorage) -> None:
+    """记对应抛错：不留主人与影子租户；重跑恰好建一位。"""
+    await _seed(control, identity, {"acme": 1})
+    wrapper = _LinkFails(directory, raises=True)
+    run = LegacyBackfill(identity=identity, control=control, directory=wrapper,  # type: ignore[arg-type]
+                         accounts=accounts(), storage=storage, importables=lambda: (),
+                         issuer=DirectoryScopeIssuer(directory), clock=clock)
+    with pytest.raises(RuntimeError, match="link down"):
+        await run.run("apply")
+    assert await directory.owners_with_status("active") == []
+    assert [t.tenant_id for t in await control.list_tenants()] == ["acme"]
+
+    wrapper.armed = False
+    again = await run.run("apply")
+    assert again.created == 1
+    assert len(await directory.owners_with_status("active")) == 1
+
+
+async def test_link_lost_race_discards_our_owner(
+        directory: MemoryOwnerDirectory, control: InMemoryControlPlane,
+        identity: InMemoryIdentityStore, accounts: AccountsFactory,
+        clock: AdjustableClock, storage: MemoryStorage) -> None:
+    """别处抢先记了对应（link 返回 False）：丢弃自己建的，按已对应计。"""
+    (tenant, user), = await _seed(control, identity, {"acme": 1})
+    winner = await accounts().register(login=None, display_name="w", email=None,
+                                       locale="zh-CN", timezone="Asia/Shanghai", method=None)
+    wrapper = _LinkFails(directory, raises=False)
+    run = LegacyBackfill(identity=identity, control=control, directory=wrapper,  # type: ignore[arg-type]
+                         accounts=accounts(), storage=storage, importables=lambda: (),
+                         issuer=DirectoryScopeIssuer(directory), clock=clock)
+    report = await run.run("apply")
+    assert (report.created, report.already_linked, report.to_create) == (0, 1, 0)
+    assert await directory.owners_with_status("active") == [winner]
+    assert tenant and user
+
+
+async def test_backfill_skips_shadow_tenants(
+        directory: MemoryOwnerDirectory, control: InMemoryControlPlane,
+        identity: InMemoryIdentityStore, accounts: AccountsFactory,
+        clock: AdjustableClock, storage: MemoryStorage) -> None:
+    """控制面里的 ``own_…`` 影子租户不当旧租户。"""
+    await _seed(control, identity, {"acme": 1})
+    shadow = OwnerId(new_owner_id())
+    await control.create_tenant(Tenant(tenant_id=shadow, name="shadow"))
+    user = UserRecord(tenant_id=shadow, user_id=new_user_id(), display_name="x",
+                      created_at=time.time())
+    await identity.create_user(user)
+    report = await _backfill(directory, control, identity, accounts, clock, storage).run("apply")
+    assert report.users == 1 and report.created == 1
+
+
+async def test_legacy_session_rejects_expired_and_inactive_tenant(
+        directory: MemoryOwnerDirectory, control: InMemoryControlPlane,
+        identity: InMemoryIdentityStore, accounts: AccountsFactory,
+        clock: AdjustableClock, storage: MemoryStorage) -> None:
+    """旧会话过期、租户停用都认不出。"""
+    (tenant, user), = await _seed(control, identity, {"acme": 1})
+    await _backfill(directory, control, identity, accounts, clock, storage).run("apply")
+    token = await _login(identity, tenant, user, clock)
+    sessions = LegacySessions(identity=identity, control=control, directory=directory,
+                              cookie_secure=False, clock=clock)
+    assert await sessions.owner_for(token) is not None
+
+    await control.update_tenant(Tenant(tenant_id=tenant, name=tenant, status="suspended"))
+    assert await sessions.owner_for(token) is None
+    await control.update_tenant(Tenant(tenant_id=tenant, name=tenant))
+    assert await sessions.owner_for(token) is not None
+    clock.advance(timedelta(hours=2))
+    assert await sessions.owner_for(token) is None
