@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from itertools import count
 from typing import TYPE_CHECKING
 
-from server.contexts.vault.api import FileRef
+from server.contexts.vault.api import FileContent, FileRef
 from server.kernel.errors import NotFoundError
 from server.kernel.storage.memory import MemoryStorage
 from tests.fakes.docbox import DocBox
@@ -52,12 +52,12 @@ class FakeVault:
         return ref
 
     async def get(self, scope: Scope, file_id: str, *,
-                  version: int | None = None) -> tuple[FileRef, bytes]:
+                  version: int | None = None) -> FileContent:
         """取指定版本，默认最新。"""
         chain = await self._chain(scope, file_id)
         for item in chain:
             if item.ref.version == (version or len(chain)):
-                return item.ref, item.data
+                return FileContent(item.ref, item.data)
         raise NotFoundError(f"文件 {file_id} 没有版本 {version}")
 
     async def versions(self, scope: Scope, file_id: str) -> list[FileRef]:

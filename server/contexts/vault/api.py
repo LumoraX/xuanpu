@@ -20,6 +20,14 @@ class FileRef:
     size: int
 
 
+@dataclass(frozen=True)
+class FileContent:
+    """一个文件某一版的内容。"""
+
+    ref: FileRef
+    data: bytes
+
+
 class VaultApi(Protocol):
     """资料库的公开入口。"""
 
@@ -30,7 +38,7 @@ class VaultApi(Protocol):
         ...
 
     async def get(self, scope: Scope, file_id: str, *,
-                  version: int | None = None) -> tuple[FileRef, bytes]:
+                  version: int | None = None) -> FileContent:
         """取文件内容；不给版本就取最新。"""
         ...
 

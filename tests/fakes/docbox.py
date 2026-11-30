@@ -1,6 +1,8 @@
 """各上下文假实现共用的小盒子：把值对象存进 ``MemoryStorage`` 的文档里，隔离由存储保证。
 
-文档正文只放序列化后的对象（pickle 再 base64），读出来还原；这是测试辅助，不是数据格式。
+重要：文档正文是 pickle 再 base64 的对象，这只是**测试里图省事的做法，不是数据格式**。
+真实现必须存「模型导出的 JSON」，这样 ``query`` 的条件与 ``TextIndex`` 才能用得上；
+不要照着这里的存法写真实现，也不要依赖正文里的 ``blob`` 字段。
 """
 
 from __future__ import annotations
@@ -58,7 +60,7 @@ class DocBox:
 
 
 def _encode(value: Any) -> str:
-    """值对象 → 文本。"""
+    """值对象 → 文本（仅测试用，见模块说明：不是数据格式）。"""
     return base64.b64encode(pickle.dumps(value)).decode("ascii")
 
 

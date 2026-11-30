@@ -42,7 +42,7 @@ class GovernanceApi(Protocol):
 
     async def records(self, scope: Scope, *, after: str | None = None,
                       limit: int = 50) -> list[Record]:
-        """按时间顺序列留痕；``after`` 是上一页最后一条的 id。"""
+        """新的在前（按 ``at``、``id`` 倒序）列留痕；``after`` 是上一页最后一条的 id，不认识抛 NotFoundError。"""
         ...
 
     async def undo(self, scope: Scope, undo_id: str) -> None:

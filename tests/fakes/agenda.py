@@ -1,4 +1,7 @@
-"""事务的假实现：待办、日程、提醒按主人隔离。"""
+"""事务的假实现：待办、日程、提醒、到期承诺按主人隔离；时区取自 ``OwnerProfiles``。
+
+涉及时间的入参必须带时区，没带抛 ``ValueError``。
+"""
 
 from __future__ import annotations
 
@@ -8,34 +11,60 @@ from itertools import count
 from typing import TYPE_CHECKING, Any, Literal
 from zoneinfo import ZoneInfo
 
-from server.contexts.agenda.api import CalendarEvent, Conflict, Reminder, TodaySummary, Todo
+from server.contexts.agenda.api import (
+    UNSET,
+    CalendarEvent,
+    CommitmentDue,
+    Conflict,
+    Reminder,
+    TodaySummary,
+    Todo,
+    Unset,
+)
 from server.kernel.errors import NotFoundError
 from server.kernel.storage.memory import MemoryStorage
 from tests.fakes.docbox import DocBox
+from tests.fakes.owner import FakeOwnerProfiles
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from server.kernel.owner.ports import OwnerProfiles
     from server.kernel.scope import Scope
 
 
-class FakeAgenda:
-    """内存版 ``AgendaApi``；时区取构造参数。"""
+def _aware(*values: datetime | None) -> None:
+    """时间必须带时区，否则抛 ValueError。"""
+    for value in values:
+        if value is not None and value.utcoffset() is None:
+            raise ValueError("时间必须带时区")
 
-    def __init__(self, storage: MemoryStorage | None = None, *, timezone: str = "UTC",
+
+def _changes(**fields: Any) -> dict[str, Any]:
+    """挑出调用方给了的（不是 ``UNSET``）字段；``None`` 算给了，表示清空。"""
+    return {k: v for k, v in fields.items() if not isinstance(v, Unset)}
+
+
+class FakeAgenda:
+    """内存版 ``AgendaApi``。"""
+
+    def __init__(self, storage: MemoryStorage | None = None, *,
+                 profiles: OwnerProfiles | None = None,
                  clock: Callable[[], datetime] | None = None) -> None:
-        """可共用存储，注入时区与时钟。"""
+        """可共用存储；时区经 ``profiles`` 按主人取（默认全员 Asia/Shanghai）；可注入时钟。"""
         storage = storage or MemoryStorage()
         self._todos = DocBox(storage, "agenda_todos")
         self._events = DocBox(storage, "agenda_events")
         self._reminders = DocBox(storage, "agenda_reminders")
-        self._timezone = timezone
+        self._commitments = DocBox(storage, "agenda_commitments")
+        self._profiles: OwnerProfiles = profiles or FakeOwnerProfiles()
         self._clock = clock or (lambda: datetime.now(UTC))
         self._ids = count(1)
 
     async def create_todo(self, scope: Scope, title: str, *, due: datetime | None = None,
                           matter_id: str | None = None, source: str = "owner") -> Todo:
         """新建待办。"""
+        _aware(due)
         todo = Todo(f"todo_{next(self._ids)}", title, due, "open", matter_id, source)
         await self._todos.put(scope, todo.id, todo)
         return todo
@@ -47,13 +76,14 @@ class FakeAgenda:
             raise NotFoundError(f"没有待办 {todo_id}")
         return todo
 
-    async def update_todo(self, scope: Scope, todo_id: str, *, title: str | None = None,
-                          due: datetime | None = None, matter_id: str | None = None) -> Todo:
-        """改给了的字段。"""
-        todo = await self._todo(scope, todo_id)
-        pairs = (("title", title), ("due", due), ("matter_id", matter_id))
-        changes: dict[str, Any] = {k: v for k, v in pairs if v is not None}
-        todo = replace(todo, **changes)
+    async def update_todo(self, scope: Scope, todo_id: str, *, title: str | Unset = UNSET,
+                          due: datetime | None | Unset = UNSET,
+                          matter_id: str | None | Unset = UNSET) -> Todo:
+        """``UNSET`` 不动，``None`` 清空。"""
+        if not isinstance(due, Unset):
+            _aware(due)
+        todo = replace(await self._todo(scope, todo_id),
+                       **_changes(title=title, due=due, matter_id=matter_id))
         await self._todos.put(scope, todo.id, todo)
         return todo
 
@@ -66,6 +96,7 @@ class FakeAgenda:
     async def list_todos(self, scope: Scope, *, due_before: datetime | None = None,
                          status: Literal["open", "done"] | None = None) -> list[Todo]:
         """列待办；``due_before`` 只留有截止时间且早于它的。"""
+        _aware(due_before)
         return [t for t in await self._todos.all(scope)
                 if (status is None or t.status == status)
                 and (due_before is None or (t.due is not None and t.due < due_before))]
@@ -74,22 +105,23 @@ class FakeAgenda:
                            attendees: tuple[str, ...] = (), source: str = "owner"
                            ) -> CalendarEvent:
         """新建日程；结束不晚于开始则拒绝。"""
+        _aware(start, end)
         if end <= start:
             raise ValueError("日程结束必须晚于开始")
         event = CalendarEvent(f"evt_{next(self._ids)}", title, start, end, attendees, source)
         await self._events.put(scope, event.id, event)
         return event
 
-    async def update_event(self, scope: Scope, event_id: str, *, title: str | None = None,
-                           start: datetime | None = None, end: datetime | None = None,
-                           attendees: tuple[str, ...] | None = None) -> CalendarEvent:
-        """改给了的字段。"""
+    async def update_event(self, scope: Scope, event_id: str, *, title: str | Unset = UNSET,
+                           start: datetime | Unset = UNSET, end: datetime | Unset = UNSET,
+                           attendees: tuple[str, ...] | Unset = UNSET) -> CalendarEvent:
+        """``UNSET`` 不动。"""
         event: CalendarEvent | None = await self._events.get(scope, event_id)
         if event is None:
             raise NotFoundError(f"没有日程 {event_id}")
-        changes: dict[str, Any] = {k: v for k, v in (("title", title), ("start", start), ("end", end),
-                                     ("attendees", attendees)) if v is not None}
-        event = replace(event, **changes)
+        event = replace(event, **_changes(title=title, start=start, end=end,
+                                          attendees=attendees))
+        _aware(event.start, event.end)
         if event.end <= event.start:
             raise ValueError("日程结束必须晚于开始")
         await self._events.put(scope, event.id, event)
@@ -97,38 +129,54 @@ class FakeAgenda:
 
     async def list_events(self, scope: Scope, start: datetime,
                           end: datetime) -> list[CalendarEvent]:
-        """与 [start, end) 有交集的日程，按开始时间排。"""
+        """与 [start, end) 有交集的日程（跨区间的也算），按开始时间排。"""
+        _aware(start, end)
         hits = [e for e in await self._events.all(scope) if e.start < end and e.end > start]
-        return sorted(hits, key=lambda e: e.start)
+        return sorted(hits, key=lambda e: (e.start, e.id))
 
-    async def set_reminder(self, scope: Scope, at: datetime, text: str) -> Reminder:
-        """设提醒。"""
-        reminder = Reminder(f"rem_{next(self._ids)}", at, text)
+    async def set_reminder(self, scope: Scope, at: datetime, text: str, *,
+                           matter_id: str | None = None) -> Reminder:
+        """设提醒，状态 scheduled。"""
+        _aware(at)
+        reminder = Reminder(f"rem_{next(self._ids)}", at, text, matter_id, "scheduled")
         await self._reminders.put(scope, reminder.id, reminder)
         return reminder
 
+    async def add_commitment(self, scope: Scope, commitment: CommitmentDue) -> None:
+        """测试用：放进一件承诺（真实现里它来自委托与记忆）。"""
+        _aware(commitment.due_at)
+        await self._commitments.put(scope, commitment.id, commitment)
+
     async def conflicts(self, scope: Scope, start: datetime, end: datetime, *,
                         tight_minutes: int = 30) -> list[Conflict]:
-        """按开始时间排好后看相邻两条：重叠，或间隔小于阈值（分钟）。"""
+        """两两比较：后一条开始早于前一条结束为 overlap，否则间隔小于阈值为 tight。"""
         events = await self.list_events(scope, start, end)
         out: list[Conflict] = []
-        for first, second in zip(events, events[1:], strict=False):
-            gap = (second.start - first.end).total_seconds() / 60
-            if gap < 0:
-                out.append(Conflict("overlap", first.id, second.id, None))
-            elif gap < tight_minutes:
-                out.append(Conflict("tight", first.id, second.id, int(gap)))
+        for i, first in enumerate(events):
+            for second in events[i + 1:]:
+                if second.start < first.end:
+                    out.append(Conflict("overlap", first.id, second.id, None))
+                    continue
+                gap = second.start - first.end
+                if gap < timedelta(minutes=tight_minutes):
+                    out.append(Conflict("tight", first.id, second.id,
+                                        int(gap.total_seconds() // 60)))
         return out
 
     async def today(self, scope: Scope) -> TodaySummary:
-        """主人当地今天：日程、提醒、今天及以前到期未完成的待办、冲突。"""
-        tz = ZoneInfo(self._timezone)
+        """主人当地今天：日程、提醒、今天及以前到期未完成的待办、到期承诺、冲突。"""
+        timezone = (await self._profiles.profile(scope)).timezone
+        tz = ZoneInfo(timezone)
         day = self._clock().astimezone(tz).date()
         lo = datetime(day.year, day.month, day.day, tzinfo=tz)
         hi = lo + timedelta(days=1)
         events = await self.list_events(scope, lo, hi)
-        reminders = [r for r in await self._reminders.all(scope) if lo <= r.at < hi]
-        due = [t for t in await self.list_todos(scope, due_before=hi, status="open")]
-        return TodaySummary(day, self._timezone, tuple(events),
-                            tuple(sorted(reminders, key=lambda r: r.at)), tuple(due), (),
+        reminders = [r for r in await self._reminders.all(scope)
+                     if lo <= r.at < hi and r.status != "cancelled"]
+        commitments: list[CommitmentDue] = [c for c in await self._commitments.all(scope)
+                                            if lo <= c.due_at < hi]
+        due = await self.list_todos(scope, due_before=hi, status="open")
+        return TodaySummary(day, timezone, tuple(events),
+                            tuple(sorted(reminders, key=lambda r: r.at)), tuple(due),
+                            tuple(sorted(commitments, key=lambda c: c.due_at)),
                             tuple(await self.conflicts(scope, lo, hi)), ())

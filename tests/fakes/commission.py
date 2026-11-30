@@ -52,18 +52,26 @@ class FakeCommission:
 
     async def advance(self, scope: Scope, commission_id: str,
                       step: CommissionStep) -> Commission:
-        """dispatched、accepted 步改状态；progress 不改状态（卡住的会因此解开成 dispatched）。"""
+        """按 ``CommissionApi`` 文档里的转换表走一步；不合规则抛 ConflictError。"""
         item = await self._live(scope, commission_id)
-        state = item.state if step.kind == "progress" and item.state != "blocked" else (
-            "dispatched" if step.kind == "progress" else step.kind)
+        if step.kind == "progress":
+            state = "dispatched" if item.state == "blocked" else item.state
+        elif step.kind == "dispatched" and item.state in ("opened", "blocked"):
+            state = "dispatched"
+        elif step.kind == "accepted" and item.state == "dispatched":
+            state = "accepted"
+        else:
+            raise ConflictError(f"委托 {commission_id} 在 {item.state} 不能走 {step.kind}")
         item = replace(item, state=state, last_step=step, blocker=None, updated_at=self._clock())
         await self._items.put(scope, item.id, item)
         return item
 
     async def block(self, scope: Scope, commission_id: str, blocker: Blocker) -> Commission:
-        """标记卡住。"""
-        item = replace(await self._live(scope, commission_id), state="blocked", blocker=blocker,
-                       updated_at=self._clock())
+        """opened、dispatched 才能卡住。"""
+        item = await self._live(scope, commission_id)
+        if item.state not in ("opened", "dispatched"):
+            raise ConflictError(f"委托 {commission_id} 在 {item.state} 不能卡住")
+        item = replace(item, state="blocked", blocker=blocker, updated_at=self._clock())
         await self._items.put(scope, item.id, item)
         return item
 

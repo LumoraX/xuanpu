@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from itertools import count
 from typing import TYPE_CHECKING
 
 from server.kernel.errors import ConflictError, NotFoundError
@@ -23,15 +22,16 @@ class FakeGovernance:
         self._decisions = DocBox(storage, "governance_decisions")
         self._records = DocBox(storage, "governance_records")
         self._undone = DocBox(storage, "governance_undone")
-        self._seq = count(1)
 
     async def add_decision(self, scope: Scope, decision: PendingDecision) -> None:
         """测试用：放进一件等定的事。"""
         await self._decisions.put(scope, decision.decision_id, decision)
 
     async def add_record(self, scope: Scope, record: Record) -> None:
-        """测试用：放进一条留痕（id 前加序号保证按放入顺序排）。"""
-        await self._records.put(scope, f"{next(self._seq):08d}_{record.id}", record)
+        """测试用：放进一条留痕；id 重复抛 ConflictError。"""
+        if await self._records.get(scope, record.id) is not None:
+            raise ConflictError(f"留痕 {record.id} 已存在")
+        await self._records.put(scope, record.id, record)
 
     async def pending_decisions(self, scope: Scope) -> list[PendingDecision]:
         """等主人定的事，按创建时间排。"""
@@ -40,8 +40,9 @@ class FakeGovernance:
 
     async def records(self, scope: Scope, *, after: str | None = None,
                       limit: int = 50) -> list[Record]:
-        """按放入顺序列；``after`` 是上一页最后一条的 id。"""
+        """新的在前（``at``、``id`` 倒序）；``after`` 是上一页最后一条的 id。"""
         items: list[Record] = await self._records.all(scope)
+        items.sort(key=lambda r: (r.at, r.id), reverse=True)
         if after is not None:
             ids = [r.id for r in items]
             if after not in ids:

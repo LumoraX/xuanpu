@@ -6,17 +6,18 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from server.contexts.agenda.api import Conflict
+from server.contexts.agenda.api import CommitmentDue, Conflict
 from server.contexts.governance.api import PendingDecision, Record
 from server.contexts.memory.api import AssertionDraft, Entity, SubjectRef
 from server.contexts.steward.commission.api import Blocker, CommissionStep
 from server.contexts.workshop.api import ArtisanInfo, JobSpec
-from server.kernel.errors import NotFoundError
+from server.kernel.errors import ConflictError, NotFoundError
 from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL, Actor
 from tests.fakes.agenda import FakeAgenda
 from tests.fakes.commission import FakeCommission
 from tests.fakes.governance import FakeGovernance
 from tests.fakes.memory import FakeMemory
+from tests.fakes.owner import FakeOwnerProfiles
 from tests.fakes.scope import scope_for
 from tests.fakes.vault import FakeVault
 from tests.fakes.workshop import FakeWorkshop
@@ -104,17 +105,86 @@ async def test_fake_agenda_conflicts_reports_tight() -> None:
                               tight_minutes=5) == []
 
 
-async def test_fake_agenda_overlap_and_today() -> None:
-    """重叠报 overlap；today 取主人当地的日期。"""
-    ag = FakeAgenda(timezone="Asia/Shanghai", clock=lambda: T0)  # 北京时间 16:30
+async def test_fake_agenda_conflicts_sweeps_all_pairs() -> None:
+    """长日程与后面每一条都比：A 9-12、B 9:30-10、C 10:30-11 报 A/B、A/C 重叠，B/C 间隔 30 不算紧。"""
+    ag = FakeAgenda()
+    nine = datetime(2026, 12, 1, 9, tzinfo=UTC)
+    # 故意乱序创建
+    c = await ag.create_event(A, "C", nine + timedelta(minutes=90), nine + timedelta(hours=2))
+    a = await ag.create_event(A, "A", nine, nine + timedelta(hours=3))
+    b = await ag.create_event(A, "B", nine + timedelta(minutes=30), nine + timedelta(hours=1))
+    found = await ag.conflicts(A, nine - timedelta(hours=1), nine + timedelta(hours=5))
+    assert found == [Conflict("overlap", a.id, b.id, None), Conflict("overlap", a.id, c.id, None)]
+    wide = await ag.conflicts(A, nine - timedelta(hours=1), nine + timedelta(hours=5),
+                              tight_minutes=31)
+    assert Conflict("tight", b.id, c.id, 30) in wide
+
+
+async def test_fake_agenda_back_to_back_is_tight() -> None:
+    """背靠背（间隔 0）算 tight，gap_minutes 为 0。"""
+    ag = FakeAgenda()
+    one = await ag.create_event(A, "一", T0, T0 + timedelta(hours=1))
+    two = await ag.create_event(A, "二", T0 + timedelta(hours=1), T0 + timedelta(hours=2))
+    assert await ag.conflicts(A, T0, T0 + timedelta(hours=3)) == [
+        Conflict("tight", one.id, two.id, 0)]
+
+
+async def test_fake_agenda_event_crossing_midnight() -> None:
+    """跨午夜的日程在两天的区间里都出现，也能与次日早上的日程冲突。"""
+    ag = FakeAgenda()
+    late = datetime(2026, 12, 1, 23, 30, tzinfo=UTC)
+    night = await ag.create_event(A, "夜班", late, late + timedelta(hours=1))
+    early = await ag.create_event(A, "早会", late + timedelta(minutes=45),
+                                  late + timedelta(hours=2))
+    day2 = datetime(2026, 12, 2, tzinfo=UTC)
+    assert [e.id for e in await ag.list_events(A, day2, day2 + timedelta(days=1))] == [
+        night.id, early.id]
+    assert await ag.conflicts(A, day2, day2 + timedelta(days=1)) == [
+        Conflict("overlap", night.id, early.id, None)]
+
+
+async def test_fake_agenda_today_uses_owner_timezone() -> None:
+    """today 按各主人自己的时区：同一时刻，北京已是 12-01 16:30，纽约还是 12-01 03:30。"""
+    profiles = FakeOwnerProfiles(timezone="Asia/Shanghai")
+    profiles.set("own_b", timezone="America/New_York")
+    ag = FakeAgenda(profiles=profiles, clock=lambda: T0)
     one = await ag.create_event(A, "甲", T0, T0 + timedelta(hours=1))
     two = await ag.create_event(A, "乙", T0 + timedelta(minutes=30), T0 + timedelta(hours=2))
     todo = await ag.create_todo(A, "交报告", due=T0)
+    await ag.add_commitment(A, CommitmentDue("c1", "回电话", T0, "老王"))
+    rem = await ag.set_reminder(A, T0, "吃药", matter_id="m1")
     summary = await ag.today(A)
     assert summary.date.isoformat() == "2026-12-01" and summary.timezone == "Asia/Shanghai"
     assert summary.conflicts == (Conflict("overlap", one.id, two.id, None),)
     assert [t.id for t in summary.todos_due] == [todo.id]
+    assert [c.id for c in summary.commitments_due] == ["c1"]
+    assert summary.reminders == (rem,) and rem.status == "scheduled"
+    other = await ag.today(B)
+    assert other.timezone == "America/New_York" and other.date.isoformat() == "2026-12-01"
+    assert other.events == ()
     assert (await ag.complete_todo(A, todo.id)).status == "done"
+
+
+async def test_fake_agenda_update_unset_vs_none() -> None:
+    """update_todo：UNSET 不动，None 清空截止时间。"""
+    ag = FakeAgenda()
+    todo = await ag.create_todo(A, "写周报", due=T0, matter_id="m1")
+    same = await ag.update_todo(A, todo.id, title="写月报")
+    assert (same.title, same.due, same.matter_id) == ("写月报", T0, "m1")
+    cleared = await ag.update_todo(A, todo.id, due=None)
+    assert cleared.due is None and cleared.matter_id == "m1"
+
+
+async def test_fake_agenda_rejects_naive_datetimes() -> None:
+    """不带时区的时间一律拒绝。"""
+    ag = FakeAgenda()
+    naive = datetime(2026, 12, 1, 9)
+    with pytest.raises(ValueError, match="时区"):
+        await ag.create_todo(A, "x", due=naive)
+    with pytest.raises(ValueError, match="时区"):
+        await ag.create_event(A, "x", naive, naive + timedelta(hours=1))
+    with pytest.raises(ValueError, match="时区"):
+        await ag.set_reminder(A, naive, "x")
 
 
 async def test_fake_agenda_isolates_owners() -> None:
@@ -166,8 +236,8 @@ async def test_vault_store_with_file_id_adds_version() -> None:
     other = await vault.store(A, "b.txt", b"x", "text/plain", label=OWNER_LABEL)
     assert (v1.version, v2.version, v2.id, other.id != v1.id) == (1, 2, v1.id, True)
     assert [r.version for r in await vault.versions(A, v1.id)] == [1, 2]
-    assert (await vault.get(A, v1.id))[1] == b"three"
-    assert (await vault.get(A, v1.id, version=1))[1] == b"one"
+    assert (await vault.get(A, v1.id)).data == b"three"
+    assert (await vault.get(A, v1.id, version=1)).ref.version == 1
     assert [r.id for r in await vault.list(A, "m1")] == [v1.id]
 
 
@@ -201,6 +271,40 @@ async def test_commission_get_and_open_list() -> None:
     assert (await cm.get(A, one.id)) is not None
 
 
+async def test_commission_transition_table() -> None:
+    """转换表每一行：合法的走得通，不合法的抛 ConflictError，closed 是终态。"""
+    cm = FakeCommission()
+    disp, prog, acc = (CommissionStep(k, "步") for k in ("dispatched", "progress", "accepted"))
+    blocker = Blocker("缺证件", ("改天",), "护照号")
+
+    c1 = await cm.open(A, "x", source_message_id="m")
+    with pytest.raises(ConflictError):  # opened 不能直接 accepted
+        await cm.advance(A, c1.id, acc)
+    assert (await cm.advance(A, c1.id, prog)).state == "opened"  # progress 保持状态
+    assert (await cm.advance(A, c1.id, disp)).state == "dispatched"
+    with pytest.raises(ConflictError):  # dispatched 不能再 dispatched
+        await cm.advance(A, c1.id, disp)
+    assert (await cm.block(A, c1.id, blocker)).state == "blocked"
+    with pytest.raises(ConflictError):  # blocked 不能再 block，也不能 accepted
+        await cm.block(A, c1.id, blocker)
+    with pytest.raises(ConflictError):
+        await cm.advance(A, c1.id, acc)
+    unblocked = await cm.advance(A, c1.id, disp)  # blocked → dispatched，清卡点
+    assert unblocked.state == "dispatched" and unblocked.blocker is None
+    assert (await cm.advance(A, c1.id, acc)).state == "accepted"
+    with pytest.raises(ConflictError):  # accepted 不能卡住
+        await cm.block(A, c1.id, blocker)
+    assert (await cm.close(A, c1.id, "完成")).state == "closed"
+    for op in (cm.advance(A, c1.id, prog), cm.block(A, c1.id, blocker), cm.close(A, c1.id, "再")):
+        with pytest.raises(ConflictError):
+            await op
+
+    c2 = await cm.open(A, "y", source_message_id="m")  # opened 可直接 block 与 close
+    assert (await cm.block(A, c2.id, blocker)).state == "blocked"
+    assert (await cm.advance(A, c2.id, prog)).state == "dispatched"
+    assert (await cm.close(A, c2.id, "弃")).state == "closed"
+
+
 async def test_fake_commission_isolates_owners() -> None:
     """主人 B 取不到也推不动主人 A 的委托。"""
     cm = FakeCommission()
@@ -213,15 +317,19 @@ async def test_fake_commission_isolates_owners() -> None:
 # ---- 治理 ----
 
 
-async def test_fake_governance_records_paging_and_undo() -> None:
-    """留痕按顺序分页；undo 登记在案；不认识的 undo_id 拒绝。"""
+async def test_fake_governance_records_newest_first_paging_and_undo() -> None:
+    """留痕新的在前（时间相同按 id 倒序）；after 翻页；重复 id、未知 after 与未知 undo_id 拒绝。"""
     gov = FakeGovernance()
     actor = Actor("butler", "butler")
-    for i in range(3):
-        await gov.add_record(A, Record(f"r{i}", T0, actor, "act", "做了", f"u{i}"))
-    page = await gov.records(A, limit=2)
-    assert [r.id for r in page] == ["r0", "r1"]
-    assert [r.id for r in await gov.records(A, after="r1")] == ["r2"]
+    await gov.add_record(A, Record("r0", T0, actor, "act", "做了", "u0"))
+    await gov.add_record(A, Record("r1", T0 + timedelta(minutes=1), actor, "act", "做了", "u1"))
+    await gov.add_record(A, Record("r2", T0 + timedelta(minutes=1), actor, "act", "做了", "u2"))
+    assert [r.id for r in await gov.records(A, limit=2)] == ["r2", "r1"]
+    assert [r.id for r in await gov.records(A, after="r1")] == ["r0"]
+    with pytest.raises(ConflictError):
+        await gov.add_record(A, Record("r0", T0, actor, "act", "重复", None))
+    with pytest.raises(NotFoundError):
+        await gov.records(A, after="nope")
     await gov.undo(A, "u1")
     assert await gov.undone(A) == {"u1"}
     with pytest.raises(NotFoundError):

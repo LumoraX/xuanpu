@@ -53,7 +53,20 @@ class Commission:
 
 
 class CommissionApi(Protocol):
-    """委托的公开入口。"""
+    """委托的公开入口。
+
+    状态转换（不合规则的一律抛 ``ConflictError``；没有这件委托抛 ``NotFoundError``）：
+
+    | 动作 | 从 | 到 |
+    | --- | --- | --- |
+    | ``advance`` 步骤 ``dispatched`` | opened、blocked | dispatched |
+    | ``advance`` 步骤 ``accepted`` | dispatched | accepted |
+    | ``advance`` 步骤 ``progress`` | opened、dispatched、accepted 保持原状态；blocked | dispatched（并清掉卡点） |
+    | ``block`` | opened、dispatched | blocked |
+    | ``close`` | 任何未收口的状态 | closed |
+
+    closed 是终态：对它的任何操作都抛 ``ConflictError``。
+    """
 
     async def open(self, scope: Scope, brief: str, *, source_message_id: str) -> Commission:
         """接下一件委托。"""
