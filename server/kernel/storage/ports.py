@@ -215,3 +215,34 @@ class Storage(Protocol):
     def on_commit(self, listener: Callable[[OwnerId, int], None]) -> None:
         """登记提交回调：带事件的事务提交后在进程内回调（主人，本次最大 seq）；只是提示。"""
         ...
+
+
+@dataclass(frozen=True)
+class StoredBlob:
+    """清单里的一个对象：引用与标签。"""
+
+    ref: BlobRef
+    label: Label
+
+
+class OwnerInventory(Protocol):
+    """一位主人在存储里有什么：只给导出与注销（``server.kernel.export.DocumentExportable``）用。
+
+    三份存储都实现；业务代码不用它（按集合查文档走 ``DocumentStore``）。
+    """
+
+    async def collections(self, scope: Scope) -> list[str]:
+        """有文档的集合，按名字（码位序）升序。"""
+        ...
+
+    async def index_entries(self, scope: Scope) -> list[tuple[str, str]]:
+        """全部索引条目（命名空间，id），升序。"""
+        ...
+
+    async def stored_blobs(self, scope: Scope) -> list[StoredBlob]:
+        """全部对象，按 key 升序。"""
+        ...
+
+    async def erase_events(self, scope: Scope) -> None:
+        """删掉这位主人的全部事件与序号（注销用；之后再写从 1 起）。"""
+        ...

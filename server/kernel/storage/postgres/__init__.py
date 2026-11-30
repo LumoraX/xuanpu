@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from server.kernel.scope import OwnerId
+from server.kernel.storage.postgres import inventory
 from server.kernel.storage.postgres.blobs import PostgresBlobs
 from server.kernel.storage.postgres.connection import PgDb
 from server.kernel.storage.postgres.documents import (
@@ -43,7 +44,14 @@ if TYPE_CHECKING:
     from server.kernel.events.ports import EventReader
     from server.kernel.scope import Scope
     from server.kernel.storage.objectstore.base import ObjectStore
-    from server.kernel.storage.ports import BlobStore, DocumentStore, Storage, TextIndex
+    from server.kernel.storage.ports import (
+        BlobStore,
+        DocumentStore,
+        OwnerInventory,
+        Storage,
+        StoredBlob,
+        TextIndex,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +118,24 @@ class PostgresStorage:
             except Exception:
                 logger.exception("提交回调出错（主人 %s，seq %s）", owner_id, max_seq)
 
+    # ---- OwnerInventory：只给导出与注销用 ----
+
+    async def collections(self, scope: Scope) -> list[str]:
+        """这位主人有文档的集合，升序。"""
+        return await inventory.collections(self._db, scope)
+
+    async def index_entries(self, scope: Scope) -> list[tuple[str, str]]:
+        """这位主人的全部索引条目，升序。"""
+        return await inventory.index_entries(self._db, scope)
+
+    async def stored_blobs(self, scope: Scope) -> list[StoredBlob]:
+        """这位主人的全部对象，按 key 升序。"""
+        return await inventory.stored_blobs(self._db, scope)
+
+    async def erase_events(self, scope: Scope) -> None:
+        """删掉这位主人的全部事件与序号。"""
+        await inventory.erase_events(self._db, scope)
+
     async def read(self, scope: Scope, *, after_seq: int = 0, limit: int = 500,
                    types: Collection[str] | None = None) -> list[EventEnvelope]:
         """``EventReader``：读某主人 ``after_seq`` 之后的已提交事件，按 seq 升序。"""
@@ -126,6 +152,10 @@ if TYPE_CHECKING:
 
     def _conforms_reader(storage: PostgresStorage) -> EventReader:
         """静态检查：``PostgresStorage`` 满足 ``EventReader`` 端口。"""
+        return storage
+
+    def _conforms_inventory(storage: PostgresStorage) -> OwnerInventory:
+        """静态检查：``PostgresStorage`` 满足 ``OwnerInventory``。"""
         return storage
 
 

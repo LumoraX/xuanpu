@@ -19,7 +19,15 @@ from ulid import ULID
 from server.kernel.events.envelope import EventEnvelope
 from server.kernel.events.ports import check_types
 from server.kernel.events.registry import validate_payload
-from server.kernel.storage.ports import BlobRef, Document, Hit, NotFound, Page, VersionConflict
+from server.kernel.storage.ports import (
+    BlobRef,
+    Document,
+    Hit,
+    NotFound,
+    Page,
+    StoredBlob,
+    VersionConflict,
+)
 from server.kernel.storage.query import (
     Condition,
     Cursor,
@@ -39,7 +47,13 @@ if TYPE_CHECKING:
     from server.kernel.events.envelope import EventAppender
     from server.kernel.events.ports import EventReader
     from server.kernel.scope import Label, OwnerId, Scope
-    from server.kernel.storage.ports import BlobStore, DocumentStore, Storage, TextIndex
+    from server.kernel.storage.ports import (
+        BlobStore,
+        DocumentStore,
+        OwnerInventory,
+        Storage,
+        TextIndex,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -407,6 +421,11 @@ class _MemoryBlobs:
         else:
             self._blobs[(owner_id, key)] = blob
 
+    def stored_of(self, owner_id: OwnerId) -> list[StoredBlob]:
+        """某主人已提交的全部对象，按 key 升序。"""
+        return [StoredBlob(BlobRef(key, len(blob.data), blob.content_type), blob.label)
+                for (owner, key), blob in sorted(self._blobs.items()) if owner == owner_id]
+
     def apply(self, ops: dict[tuple[OwnerId, str], _Blob | None]) -> None:
         """事务提交时落下它攒的对象改动。"""
         for (owner_id, key), blob in ops.items():
@@ -482,6 +501,11 @@ class _MemoryIndex:
         hits.sort(key=lambda h: (-h.score, h.id))
         return hits[:limit]
 
+    def entries_of(self, owner_id: OwnerId) -> list[tuple[str, str]]:
+        """某主人已提交的全部索引条目（命名空间，id），升序。"""
+        return sorted((namespace, id) for (owner, namespace), entries in self._entries.items()
+                      if owner == owner_id for id in entries)
+
     async def remove(self, scope: Scope, namespace: str, id: str) -> None:
         """删一条索引；不存在是空操作（索引是派生数据，事件处理器要能重复执行）。"""
 
@@ -508,7 +532,8 @@ class MemoryStorage:
         self.documents: DocumentStore = _ReadOnlyDocuments(self.state)
         self._blob_impl = _MemoryBlobs(self.current_uow)
         self.blobs: BlobStore = self._blob_impl
-        self.index: TextIndex = _MemoryIndex(self.current_uow)
+        self._index_impl = _MemoryIndex(self.current_uow)
+        self.index: TextIndex = self._index_impl
 
     def current_uow(self) -> MemoryUnitOfWork | None:
         """当前上下文里仍开着的事务；没有或已结束返回 None。"""
@@ -585,6 +610,25 @@ class MemoryStorage:
             except Exception:
                 logger.exception("提交回调出错（主人 %s，seq %s）", owner_id, max_seq)
 
+    # ---- OwnerInventory：只给导出与注销用 ----
+
+    async def collections(self, scope: Scope) -> list[str]:
+        """这位主人有文档的集合，升序。"""
+        return sorted({collection for collection, _ in self.state.owner_docs(scope.owner_id)})
+
+    async def index_entries(self, scope: Scope) -> list[tuple[str, str]]:
+        """这位主人的全部索引条目，升序。"""
+        return self._index_impl.entries_of(scope.owner_id)
+
+    async def stored_blobs(self, scope: Scope) -> list[StoredBlob]:
+        """这位主人的全部对象，按 key 升序。"""
+        return self._blob_impl.stored_of(scope.owner_id)
+
+    async def erase_events(self, scope: Scope) -> None:
+        """删掉这位主人的全部事件与序号。"""
+        self.state.events.pop(scope.owner_id, None)
+        self.state.last_seq.pop(scope.owner_id, None)
+
     async def read(self, scope: Scope, *, after_seq: int = 0, limit: int = 500,
                    types: Collection[str] | None = None) -> list[EventEnvelope]:
         """``EventReader``：读某主人 ``after_seq`` 之后的事件，按 seq 升序。"""
@@ -606,4 +650,8 @@ if TYPE_CHECKING:
 
     def _conforms_reader(storage: MemoryStorage) -> EventReader:
         """静态检查：``MemoryStorage`` 满足 ``EventReader`` 端口。"""
+        return storage
+
+    def _conforms_inventory(storage: MemoryStorage) -> OwnerInventory:
+        """静态检查：``MemoryStorage`` 满足 ``OwnerInventory``。"""
         return storage
