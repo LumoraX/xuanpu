@@ -65,6 +65,12 @@ class Decision:
         return self.waiting != "none" and self.resolution is None
 
     @property
+    def allows_effect(self) -> bool:
+        """放行了：直接放行，或要确认且主人批准了；可以记动作的结果。"""
+        return self.verdict == "allow" or (
+            self.verdict == "confirm" and self.resolution == "approved")
+
+    @property
     def is_settled(self) -> bool:
         """已了结：拍过板，或不用等且（被拒或有了确定结果）。"""
         return self.resolution is not None or (
