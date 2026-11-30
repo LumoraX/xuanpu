@@ -4,22 +4,26 @@
 放行才动手，做完用 ``Gate.record`` 留痕。现在只有命令总线要用的部分；
 ``UndoRegistry``、假实现与闸门契约测试由 W0b 第 9 步补全。
 
-``Change``、``Protected`` 定义在 ``server.kernel.commands``（规范第 6 节），这里只在类型标注里引用，
-避免两边互相在运行时 import。
+``Change``、``Protected`` 定义在这里，由 ``server.kernel.commands`` 转出（规范第 6 节写在那边）：
+命令总线在运行时依赖本模块，反过来就成了循环。标注里用到的类型都在运行时导入，
+``typing.get_type_hints(GateRequest)`` 能解析。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime  # noqa: TC003 —— get_type_hints 运行时解析
 from enum import StrEnum
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import Literal, Protocol
 
-if TYPE_CHECKING:
-    from datetime import datetime
+from server.kernel.models.ports import UsagePurpose  # noqa: TC001 —— get_type_hints 运行时解析
+from server.kernel.scope import Label, Scope  # noqa: TC001 —— get_type_hints 运行时解析
 
-    from server.kernel.commands import Change, Protected
-    from server.kernel.models.ports import UsagePurpose
-    from server.kernel.scope import Label, Scope
+Change = Literal["create", "modify", "delete", "none"]
+"""这次动作对已有东西做什么。"""
+
+Protected = Literal["soul", "grant", "setting"]
+"""受保护的对象：魂、授权、设置。"""
 
 
 class EffectClass(StrEnum):

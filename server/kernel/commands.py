@@ -14,31 +14,51 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable  # noqa: TC003 —— get_type_hints 运行时解析
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol, get_args
 
 import anyio
-from pydantic import ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from server.kernel.errors import InvalidRequestError, NotFoundError, PlatformError
 from server.kernel.forms import LOCALES, FormSpec, render_form, resolve_locale
-from server.kernel.gate.ports import EffectClass, GateRequest, Origin
-from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL
+from server.kernel.gate.ports import (
+    Change,
+    EffectClass,
+    GateRequest,
+    Origin,
+    Protected,
+    UndoHandle,  # noqa: TC001 —— get_type_hints 运行时解析
+)
+from server.kernel.models.ports import UsagePurpose
+from server.kernel.scope import (
+    EXTERNAL_LABEL,
+    OWNER_LABEL,
+    Scope,  # noqa: TC001 —— get_type_hints 运行时解析
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping, Sequence
-
-    from pydantic import BaseModel
+    from collections.abc import Mapping, Sequence
 
     from server.kernel.forms import RenderedForm
-    from server.kernel.gate.ports import Gate, UndoHandle
-    from server.kernel.scope import Label, Scope
+    from server.kernel.gate.ports import Gate
+    from server.kernel.scope import Label
 
-Change = Literal["create", "modify", "delete", "none"]
-"""这条命令对已有东西做什么；原样带进 ``GateRequest``。"""
+__all__ = [
+    "Change",
+    "CommandBus",
+    "CommandNotFound",
+    "CommandResult",
+    "CommandSpec",
+    "FormMissing",
+    "InMemoryCommandBus",
+    "Protected",
+    "QuerySpec",
+]
 
-Protected = Literal["soul", "grant", "setting"]
-"""受保护的对象：魂、授权、设置。"""
+_NEEDS_PURPOSE = frozenset({EffectClass.MODEL_CALL, EffectClass.SEARCH})
+"""这两种效应要带用途，闸门据此问预算（R7）。"""
 
 _CHANGES: tuple[str, ...] = get_args(Change)
 _PROTECTED: frozenset[str] = frozenset(get_args(Protected))
@@ -90,6 +110,9 @@ class CommandSpec:
         title: ``{"zh": ..., "en": ...}``。
         change: 原样带进 ``GateRequest``。
         touches: 碰到的受保护对象，原样带进 ``GateRequest``。
+        target: 固定的目标；只有 ``"self"``（发给主人自己）。与 ``target_field`` 二选一。
+        target_field: 入参里哪个字段是目标（如收件人）；分发时取校验后的值转成字符串。
+        purpose: 用途；``effect`` 是 ``MODEL_CALL``、``SEARCH`` 时必填。
     """
 
     name: str
@@ -100,6 +123,9 @@ class CommandSpec:
     title: dict[str, str]
     change: Change = "modify"
     touches: frozenset[Protected] = field(default_factory=frozenset)
+    target: Literal["self"] | None = None
+    target_field: str | None = None
+    purpose: UsagePurpose | None = None
 
 
 @dataclass(frozen=True)
@@ -151,7 +177,7 @@ def _check_name(kind: str, name: str) -> None:
 
 
 def _check_spec(spec: CommandSpec) -> None:
-    """登记前的校验：表单、效应、标题、变更类别、表单与入参模型对得上。"""
+    """登记前的校验：表单、效应、标题、变更类别、目标、用途、表单与入参模型对得上。"""
     _check_name("命令", spec.name)
     if spec.form is None:
         raise FormMissing(f"命令 {spec.name} 没有表单，「更多」里做不完")
@@ -162,6 +188,26 @@ def _check_spec(spec: CommandSpec) -> None:
         raise ValueError(f"命令 {spec.name} 的 title 缺 {'、'.join(missing)}")
     if spec.change not in _CHANGES or not spec.touches <= _PROTECTED:
         raise ValueError(f"命令 {spec.name} 的 change 或 touches 不合法")
+    _check_target_and_purpose(spec)
+    _check_form_matches_model(spec)
+
+
+def _check_target_and_purpose(spec: CommandSpec) -> None:
+    """目标只能二选一、目标字段要在入参里；调模型与搜索要带用途。"""
+    if spec.target not in (None, "self"):
+        raise ValueError(f"命令 {spec.name} 的 target 只能是 'self'")
+    if spec.target is not None and spec.target_field is not None:
+        raise ValueError(f"命令 {spec.name} 的 target 与 target_field 只能给一个")
+    if spec.target_field is not None and spec.target_field not in spec.input_model.model_fields:
+        raise ValueError(f"命令 {spec.name} 的 target_field {spec.target_field!r} 不在入参里")
+    if spec.purpose is not None and not isinstance(spec.purpose, UsagePurpose):
+        raise ValueError(f"命令 {spec.name} 的 purpose 不是 UsagePurpose")
+    if spec.effect in _NEEDS_PURPOSE and spec.purpose is None:
+        raise ValueError(f"命令 {spec.name} 的 effect 是 {spec.effect}，必须带 purpose")
+
+
+def _check_form_matches_model(spec: CommandSpec) -> None:
+    """表单字段都在入参里、必填字段都在表单里、可选值都能被入参模型收下。"""
     model_fields = spec.input_model.model_fields
     form_names = {f.name for f in spec.form.fields}
     stray = form_names - set(model_fields)
@@ -169,6 +215,22 @@ def _check_spec(spec: CommandSpec) -> None:
     if stray or uncovered:
         raise ValueError(f"命令 {spec.name} 的表单与入参对不上：多出 {sorted(stray)}，"
                          f"缺必填 {sorted(uncovered)}")
+    for form_field in spec.form.fields:
+        if form_field.kind in ("select", "multiselect"):
+            adapter: TypeAdapter[Any] = TypeAdapter(model_fields[form_field.name].annotation)
+            _check_options(spec.name, form_field.name, form_field.kind, form_field.options, adapter)
+
+
+def _check_options(command: str, name: str, kind: str, options: tuple[str, ...],
+                   adapter: TypeAdapter[Any]) -> None:
+    """表单只会交回字符串：每个可选值原样提交都得被字段类型收下，不然表单交不上去。"""
+    for option in options:
+        value: Any = [option] if kind == "multiselect" else option
+        try:
+            adapter.validate_python(value)
+        except ValidationError as exc:
+            raise ValueError(f"命令 {command} 的字段 {name} 的可选值 {option!r} "
+                             "提交回来过不了入参校验") from exc
 
 
 def _describe(exc: ValidationError) -> str:
@@ -183,7 +245,7 @@ def _provenance(scope: Scope, labels: Sequence[Label] | None,
     """按第 6 节定来源与标签。
 
     主人本人：来源恒为 ``OWNER_SAID``（传了别的视为调用方写错），标签缺省 ``(OWNER_LABEL,)``。
-    别的执行者：来源必须如实传；没传标签的按含外部内容算（宁可多拒）。
+    别的执行者：来源必须如实传；没传标签或传了空的，都按含外部内容算（宁可多拒）。
     """
     actor = scope.actor
     if actor.kind == "owner" and actor.id == scope.owner_id:
@@ -192,7 +254,15 @@ def _provenance(scope: Scope, labels: Sequence[Label] | None,
         return Origin.OWNER_SAID, (OWNER_LABEL,) if labels is None else tuple(labels)
     if origin is None:
         raise ValueError(f"执行者 {actor.kind}:{actor.id} 不是主人本人，origin 必须如实传")
-    return origin, (EXTERNAL_LABEL,) if labels is None else tuple(labels)
+    return origin, tuple(labels) if labels else (EXTERNAL_LABEL,)
+
+
+def _target_of(spec: CommandSpec, model: BaseModel) -> str | None:
+    """目标：声明的常量，或入参里目标字段校验后的值（转成字符串）；都没声明就是 None。"""
+    if spec.target_field is None:
+        return spec.target
+    value = getattr(model, spec.target_field)
+    return None if value is None else str(value)
 
 
 class InMemoryCommandBus:
@@ -230,22 +300,23 @@ class InMemoryCommandBus:
         spec = self._commands.get(name)
         if spec is None:
             raise CommandNotFound(f"命令 {name} 没登记")
+        # 来源是调用方的事，先查：入参再坏，非主人没传 origin 也要报出来
+        resolved_origin, resolved_labels = _provenance(scope, labels, origin)
         try:
             model = spec.input_model.model_validate(dict(payload))
         except ValidationError as exc:
             return CommandResult(ok=False, data={}, reason=_describe(exc))
-        resolved_origin, resolved_labels = _provenance(scope, labels, origin)
         request = GateRequest(
             scope=scope,
             effect=spec.effect,
             action=spec.name,
-            # 主人自己地盘里的改动对象就是主人自己；别的效应第一版没有目标，闸门按「不是自己」从严判
-            target="self" if spec.effect is EffectClass.OWNER_DOMAIN else None,
+            target=_target_of(spec, model),
             input_labels=resolved_labels,
             origin=resolved_origin,
             summary=spec.title[self._summary_locale],
             change=spec.change,
             touches=spec.touches,
+            purpose=spec.purpose,
             idempotency_key=idempotency_key,
         )
         decision = await self._gate.decide(request)

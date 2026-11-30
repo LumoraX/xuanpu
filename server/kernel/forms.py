@@ -225,9 +225,17 @@ def _unwrap_optional(name: str, annotation: Any) -> Any:
 
 
 def _choices(annotation: Any) -> tuple[str, ...] | None:
-    """``Literal`` 或 ``Enum`` 的可选值；别的类型返回 None。"""
+    """``Literal`` 或 ``Enum`` 的可选值；别的类型返回 None。
+
+    表单只会交回字符串，所以 ``Literal`` 只认字符串值（``Literal[1]``、``Literal[True]`` 报错）；
+    ``Enum`` 的值转成字符串后能不能被收下，登记命令时逐个校验。
+    """
     if get_origin(annotation) is Literal:
-        return tuple(str(arg) for arg in get_args(annotation))
+        args = get_args(annotation)
+        non_str = [arg for arg in args if not isinstance(arg, str)]
+        if non_str:
+            raise ValueError(f"Literal 的可选值 {non_str!r} 不是字符串，表单交回来过不了校验")
+        return tuple(args)
     if isinstance(annotation, type) and issubclass(annotation, Enum):
         return tuple(str(member.value) for member in annotation)
     return None

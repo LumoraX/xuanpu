@@ -24,6 +24,7 @@ from server.kernel.commands import (
 )
 from server.kernel.forms import FormField, FormSpec, form_from_model
 from server.kernel.gate.ports import EffectClass, GateDecision, GateRequest, Origin
+from server.kernel.models.ports import UsagePurpose
 from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL, Actor, Scope
 from server.kernel.storage.ports import BlobRef  # noqa: TC001 —— Pydantic运行时解析字段类型
 from tests.fakes.scope import scope_for
@@ -221,7 +222,7 @@ def test_section_must_be_known() -> None:
 
 
 async def test_owner_dispatch_is_owner_said() -> None:
-    """主人本人调用：origin 恒为 OWNER_SAID，labels 缺省 (OWNER_LABEL,)，目标是自己。"""
+    """主人本人调用：origin 恒为 OWNER_SAID，labels 缺省 (OWNER_LABEL,)。"""
     gate, calls = RecordingGate(), []
     bus = InMemoryCommandBus(gate)
     bus.register(_spec(calls))
@@ -233,7 +234,7 @@ async def test_owner_dispatch_is_owner_said() -> None:
     assert request.input_labels == (OWNER_LABEL,)
     assert request.effect is EffectClass.OWNER_DOMAIN
     assert request.action == "agenda.create_todo"
-    assert request.target == "self"
+    assert request.target is None
     assert request.summary == "新建待办"
     assert request.idempotency_key == "k1"
     assert gate.records == [("dec_1", "done")]
@@ -414,3 +415,179 @@ def test_rendered_forms_match_schema() -> None:
     assert len(forms) == 3
     for form in forms:
         jsonschema.validate(form.as_json(), schema)
+
+
+class OutwardGate(RecordingGate):
+    """照判定表 R4、R5 回答对外动作的假闸门：发给自己放行，发给别人拒绝。"""
+
+    async def decide(self, request: GateRequest) -> GateDecision:
+        """记下请求，按 R4/R5 判定；别的一律 R9 拒绝。"""
+        self.requests.append(request)
+        decision_id = f"dec_{len(self.requests)}"
+        if request.effect is EffectClass.OUTWARD and request.target == "self":
+            return GateDecision("allow", "", decision_id)
+        return GateDecision("deny", "第一版不替主人对外发送", decision_id)
+
+
+class NoteInput(BaseModel):
+    """发一条消息的入参。"""
+
+    to: str = Field(json_schema_extra=_label("收件人", "To"))
+    body: str = Field(json_schema_extra=_label("内容", "Body"))
+
+
+def _outward(**changes: Any) -> CommandSpec:
+    """造一条对外发消息的命令。"""
+    fields: dict[str, Any] = {
+        "name": "messages.send", "input_model": NoteInput, "effect": EffectClass.OUTWARD,
+        "form": form_from_model(NoteInput, section="people"),
+        "title": {"zh": "发消息", "en": "Send message"}}
+    return _spec([], **{**fields, **changes})
+
+
+async def test_outward_to_self_reaches_gate_as_self() -> None:
+    """target="self" 的对外命令：GateRequest.target 是 self，按 R4 放行。"""
+    gate = OutwardGate()
+    bus = InMemoryCommandBus(gate)
+    bus.register(_outward(target="self"))
+    result = await bus.dispatch(scope_for("own_a"), "messages.send", {"to": "我", "body": "hi"})
+    assert gate.requests[0].target == "self"
+    assert result.ok
+
+
+async def test_target_field_passes_payload_value() -> None:
+    """target_field 指定的入参字段值成为 GateRequest.target，按 R5 拒绝。"""
+    gate = OutwardGate()
+    bus = InMemoryCommandBus(gate)
+    bus.register(_outward(target_field="to"))
+    result = await bus.dispatch(scope_for("own_a"), "messages.send",
+                                {"to": "zhang@example.com", "body": "hi"})
+    assert gate.requests[0].target == "zhang@example.com"
+    assert not result.ok
+
+
+async def test_owner_domain_has_no_target_unless_declared() -> None:
+    """没声明目标的命令，GateRequest.target 是 None。"""
+    gate = RecordingGate()
+    bus = InMemoryCommandBus(gate)
+    bus.register(_spec([]))
+    await bus.dispatch(scope_for("own_a"), "agenda.create_todo", {"title": "x"})
+    assert gate.requests[0].target is None
+
+
+@pytest.mark.parametrize(("changes", "match"), [
+    ({"target": "self", "target_field": "to"}, "target"),
+    ({"target_field": "nope"}, "nope"),
+    ({"effect": EffectClass.MODEL_CALL}, "purpose"),
+    ({"effect": EffectClass.SEARCH}, "purpose"),
+])
+def test_register_rejects_bad_target_or_purpose(changes: dict[str, Any], match: str) -> None:
+    """目标二选一、目标字段要在入参里、调模型与搜索要带用途。"""
+    bus = InMemoryCommandBus(RecordingGate())
+    with pytest.raises(ValueError, match=match):
+        bus.register(_outward(**changes))
+
+
+async def test_purpose_flows_into_gate() -> None:
+    """CommandSpec.purpose 原样进 GateRequest。"""
+    gate = RecordingGate()
+    bus = InMemoryCommandBus(gate)
+    bus.register(_spec([], effect=EffectClass.MODEL_CALL, purpose=UsagePurpose.OWNER_TASK))
+    await bus.dispatch(scope_for("own_a"), "agenda.create_todo", {"title": "x"})
+    assert gate.requests[0].purpose is UsagePurpose.OWNER_TASK
+
+
+def test_non_string_literal_options_fail() -> None:
+    """Literal[1, 2]、Literal[True] 交回来的是字符串，过不了校验：导出时报错。"""
+
+    class IntChoice(BaseModel):
+        """整数字面量。"""
+
+        level: Literal[1, 2] = Field(json_schema_extra=_label("级别", "Level"))
+
+    class BoolChoice(BaseModel):
+        """布尔字面量。"""
+
+        flag: Literal[True] = Field(json_schema_extra=_label("标记", "Flag"))
+
+    for model in (IntChoice, BoolChoice):
+        with pytest.raises(ValueError, match="不是字符串"):
+            form_from_model(model, section="todos")
+
+
+def test_enum_options_must_round_trip() -> None:
+    """IntEnum 的字符串值能被收下，照常登记；值不是字符串的普通 Enum 过不了，登记报错。"""
+    from enum import Enum, IntEnum
+
+    class Level(IntEnum):
+        """整数枚举：pydantic 宽松模式收 "1"。"""
+
+        LOW = 1
+
+    class Raw(Enum):
+        """普通枚举：只认原值 1，不认 "1"。"""
+
+        LOW = 1
+
+    class LevelInput(BaseModel):
+        """整数枚举字段。"""
+
+        level: Level = Field(json_schema_extra=_label("级别", "Level"))
+
+    class RawInput(BaseModel):
+        """普通枚举字段。"""
+
+        level: Raw = Field(json_schema_extra=_label("级别", "Level"))
+
+    bus = InMemoryCommandBus(RecordingGate())
+    bus.register(_spec([], name="agenda.level", input_model=LevelInput,
+                       form=form_from_model(LevelInput, section="todos")))
+    with pytest.raises(ValueError, match="可选值"):
+        bus.register(_spec([], name="agenda.raw", input_model=RawInput,
+                           form=form_from_model(RawInput, section="todos")))
+
+
+def test_hand_written_options_must_round_trip() -> None:
+    """手写覆盖的可选值不在入参的字面量里：登记报错。"""
+    bad = FormField("mood", "select", {"zh": "状态", "en": "Mood"}, required=True,
+                    options=("calm", "angry"))
+    form = form_from_model(RichInput, section="todos", overrides={"mood": bad})
+    bus = InMemoryCommandBus(RecordingGate())
+    with pytest.raises(ValueError, match="angry"):
+        bus.register(_spec([], name="agenda.rich", input_model=RichInput, form=form))
+
+
+async def test_butler_empty_labels_count_as_external() -> None:
+    """非主人传了空标签，和没传一样按含外部内容算。"""
+    gate = RecordingGate()
+    bus = InMemoryCommandBus(gate)
+    bus.register(_spec([]))
+    butler = scope_for("own_a", Actor("butler", "butler"))
+    await bus.dispatch(butler, "agenda.create_todo", {"title": "x"},
+                       labels=[], origin=Origin.BUTLER_DRAFTED)
+    assert EXTERNAL_LABEL in gate.requests[0].input_labels
+
+
+async def test_missing_origin_checked_before_input() -> None:
+    """非主人没传 origin：入参再坏也先报 origin。"""
+    bus = InMemoryCommandBus(RecordingGate())
+    bus.register(_spec([]))
+    butler = scope_for("own_a", Actor("butler", "butler"))
+    with pytest.raises(ValueError, match="origin"):
+        await bus.dispatch(butler, "agenda.create_todo", {"due": "bad"})
+
+
+def test_type_hints_resolve_at_runtime() -> None:
+    """GateRequest 与 CommandSpec 的标注在运行时都解析得出来。"""
+    from typing import get_type_hints
+
+    from server.kernel.commands import Change as CommandsChange
+    from server.kernel.gate.ports import Change
+
+    gate_hints = get_type_hints(GateRequest)
+    assert gate_hints["purpose"] == UsagePurpose | None
+    assert gate_hints["change"] == Change
+    assert CommandsChange is Change
+    spec_hints = get_type_hints(CommandSpec)
+    assert spec_hints["effect"] is EffectClass
+    assert spec_hints["purpose"] == UsagePurpose | None
