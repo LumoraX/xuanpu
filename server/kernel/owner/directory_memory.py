@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import copy
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from server.kernel.errors import ConflictError, NotFoundError
 from server.kernel.owner.directory import LoginTaken
 from server.kernel.owner.domain import (
     AuthSession,
@@ -38,6 +41,13 @@ class MemoryOwnerDirectory:
         self._legacy: dict[tuple[str, str], LegacyLink] = {}
         self._steps: dict[OwnerId, set[str]] = {}
 
+    def _require_owner(self, owner_id: OwnerId) -> Owner:
+        """取主人（调用方已持锁）；不存在抛 ``NotFoundError``。"""
+        o = self._owners.get(owner_id)
+        if o is None:
+            raise NotFoundError("主人不存在")
+        return o
+
     def _add_login(self, login: LoginMethod) -> None:
         """加登录方式（调用方已持锁）；撞了抛 ``LoginTaken``。"""
         key = (login.kind, login.subject)
@@ -48,6 +58,8 @@ class MemoryOwnerDirectory:
     async def create_owner(self, owner: Owner, login: LoginMethod | None) -> None:
         """建主人与首个登录方式，撞了则什么都不留。"""
         async with self._lock:
+            if owner.owner_id in self._owners:
+                raise ConflictError("主人已存在")
             if login is not None:
                 self._add_login(login)
             self._owners[owner.owner_id] = owner
@@ -58,9 +70,9 @@ class MemoryOwnerDirectory:
             return self._owners.get(owner_id)
 
     async def set_status(self, owner_id: OwnerId, status: OwnerStatus) -> None:
-        """改主人状态；主人不存在抛 ``KeyError``。"""
+        """改主人状态；主人不存在抛 ``NotFoundError``。"""
         async with self._lock:
-            o = self._owners[owner_id]
+            o = self._require_owner(owner_id)
             self._owners[owner_id] = Owner(
                 o.owner_id, status, o.created_at, o.erased_at, o.kind)
 
@@ -91,8 +103,9 @@ class MemoryOwnerDirectory:
             self._owners.pop(owner_id, None)
 
     async def tombstone(self, owner_id: OwnerId, erased_at: datetime) -> None:
-        """清空从表，主人行改成墓碑。"""
+        """清空从表，主人行改成墓碑；主人不存在抛 ``NotFoundError``。"""
         async with self._lock:
+            self._require_owner(owner_id)
             self._drop_rows(owner_id)
             self._owners[owner_id] = Owner(owner_id, "erased", None, erased_at)
 
@@ -110,15 +123,20 @@ class MemoryOwnerDirectory:
     async def add_login(self, login: LoginMethod) -> None:
         """加登录方式。"""
         async with self._lock:
+            self._require_owner(login.owner_id)
             self._add_login(login)
 
     async def update_login(self, login: LoginMethod) -> None:
-        """整行替换；不存在抛 ``KeyError``。"""
+        """替换可变字段；不存在或主人对不上抛 ``NotFoundError``。"""
         async with self._lock:
             key = (login.kind, login.subject)
-            if key not in self._logins:
-                raise KeyError(key)
-            self._logins[key] = login
+            cur = self._logins.get(key)
+            if cur is None or cur.owner_id != login.owner_id:
+                raise NotFoundError("登录方式不存在")
+            self._logins[key] = replace(
+                cur, verified_at=login.verified_at, password_hash=login.password_hash,
+                email=login.email, failed_count=login.failed_count,
+                locked_until=login.locked_until)
 
     async def remove_login(self, owner_id: OwnerId, kind: LoginKind, subject: str) -> bool:
         """删登录方式。"""
@@ -132,6 +150,7 @@ class MemoryOwnerDirectory:
     async def create_session(self, s: AuthSession) -> None:
         """建会话。"""
         async with self._lock:
+            self._require_owner(s.owner_id)
             self._sessions[s.token_hash] = s
 
     async def session(self, token_hash: str, now: datetime) -> tuple[AuthSession, Owner] | None:
@@ -143,13 +162,14 @@ class MemoryOwnerDirectory:
             owner = self._owners.get(s.owner_id)
             return None if owner is None else (s, owner)
 
-    async def touch_session(self, token_hash: str, at: datetime) -> None:
-        """更新最近使用时间；会话已不在则忽略（并发注销是正常情形）。"""
+    async def touch_session(self, token_hash: str, at: datetime) -> bool:
+        """更新最近使用时间；会话已不在返回 ``False``（并发注销是正常情形）。"""
         async with self._lock:
             s = self._sessions.get(token_hash)
-            if s is not None:
-                self._sessions[token_hash] = AuthSession(
-                    s.token_hash, s.owner_id, s.client, s.created_at, s.expires_at, at)
+            if s is None:
+                return False
+            self._sessions[token_hash] = replace(s, last_seen_at=at)
+            return True
 
     async def delete_session(self, token_hash: str) -> bool:
         """删一条会话。"""
@@ -175,7 +195,9 @@ class MemoryOwnerDirectory:
     async def put_token(self, t: OneTimeToken) -> None:
         """存令牌。"""
         async with self._lock:
-            self._tokens[t.token_hash] = t
+            if t.owner_id is not None:
+                self._require_owner(t.owner_id)
+            self._tokens[t.token_hash] = replace(t, payload=copy.deepcopy(dict(t.payload)))
 
     async def take_token(
         self, token_hash: str, purpose: TokenPurpose, now: datetime,
@@ -186,19 +208,21 @@ class MemoryOwnerDirectory:
             if t is None or t.purpose != purpose:
                 return None
             del self._tokens[token_hash]
-            return None if t.expires_at <= now else t
+            if t.expires_at <= now:
+                return None
+            return replace(t, payload=copy.deepcopy(dict(t.payload)))
 
     async def delete_tokens(
         self, *, owner_id: OwnerId | None = None, email: str | None = None,
         purpose: TokenPurpose,
     ) -> int:
-        """按主人或邮箱删某目的的令牌；两个条件都不给抛 ``ValueError``。"""
+        """按主人与邮箱（都给取 AND）删某目的的令牌；都不给抛 ``ValueError``。"""
         if owner_id is None and email is None:
             raise ValueError("delete_tokens 要给 owner_id 或 email")
         async with self._lock:
-            gone = [h for h, t in self._tokens.items() if t.purpose == purpose and (
-                (owner_id is not None and t.owner_id == owner_id)
-                or (email is not None and t.email == email))]
+            gone = [h for h, t in self._tokens.items() if t.purpose == purpose
+                    and (owner_id is None or t.owner_id == owner_id)
+                    and (email is None or t.email == email)]
             for h in gone:
                 del self._tokens[h]
             return len(gone)
@@ -217,6 +241,7 @@ class MemoryOwnerDirectory:
     async def link_legacy(self, link: LegacyLink, at: datetime) -> bool:
         """记旧对应；已有则不改。"""
         async with self._lock:
+            self._require_owner(link.owner_id)
             key = (link.tenant_id, link.user_id)
             if key in self._legacy:
                 return False

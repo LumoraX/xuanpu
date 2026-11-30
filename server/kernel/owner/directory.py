@@ -36,7 +36,10 @@ class OwnerDirectory(Protocol):
     """主人目录。"""
 
     async def create_owner(self, owner: Owner, login: LoginMethod | None) -> None:
-        """同一事务建主人与首个登录方式；撞了抛 ``LoginTaken``；``None`` 给旧数据迁来的主人。"""
+        """同一事务建主人与首个登录方式；``None`` 给旧数据迁来的主人。
+
+        登录方式撞了抛 ``LoginTaken``；``owner_id`` 已存在抛 ``ConflictError``；两种情形都不写任何行。
+        """
         ...
 
     async def get_owner(self, owner_id: OwnerId) -> Owner | None:
@@ -44,7 +47,7 @@ class OwnerDirectory(Protocol):
         ...
 
     async def set_status(self, owner_id: OwnerId, status: OwnerStatus) -> None:
-        """改主人状态。"""
+        """改主人状态；主人不存在抛 ``NotFoundError``。"""
         ...
 
     async def owners_with_status(self, status: OwnerStatus) -> list[OwnerId]:
@@ -60,7 +63,10 @@ class OwnerDirectory(Protocol):
         ...
 
     async def tombstone(self, owner_id: OwnerId, erased_at: datetime) -> None:
-        """删其余六张表的全部行；主人行只留 id、``erased`` 状态与注销时间。"""
+        """删其余六张表的全部行；主人行只留 id、``erased`` 状态与注销时间。
+
+        主人不存在抛 ``NotFoundError``，不凭空造行。
+        """
         ...
 
     async def find_login(self, kind: LoginKind, subject: str) -> LoginMethod | None:
@@ -72,11 +78,15 @@ class OwnerDirectory(Protocol):
         ...
 
     async def add_login(self, login: LoginMethod) -> None:
-        """加登录方式；撞了抛 ``LoginTaken``。"""
+        """加登录方式；撞了抛 ``LoginTaken``，主人不存在抛 ``NotFoundError``。"""
         ...
 
     async def update_login(self, login: LoginMethod) -> None:
-        """按 (种类, 标识) 整行替换可变字段。"""
+        """按 (种类, 标识) 替换可变字段：验证时间、口令摘要、邮箱、失败计数、锁定时间。
+
+        该登录方式不存在，或 ``login.owner_id`` 与库里那行的主人不同（不许把登录方式挪给别人），
+        抛 ``NotFoundError``。
+        """
         ...
 
     async def remove_login(self, owner_id: OwnerId, kind: LoginKind, subject: str) -> bool:
@@ -84,15 +94,15 @@ class OwnerDirectory(Protocol):
         ...
 
     async def create_session(self, s: AuthSession) -> None:
-        """建会话。"""
+        """建会话；主人不存在抛 ``NotFoundError``。"""
         ...
 
     async def session(self, token_hash: str, now: datetime) -> tuple[AuthSession, Owner] | None:
         """联查会话与主人；过期的不返回。"""
         ...
 
-    async def touch_session(self, token_hash: str, at: datetime) -> None:
-        """更新最近使用时间。"""
+    async def touch_session(self, token_hash: str, at: datetime) -> bool:
+        """更新最近使用时间；确有一条会话被更新返回 ``True``，没有这条会话返回 ``False``。"""
         ...
 
     async def delete_session(self, token_hash: str) -> bool:
@@ -108,7 +118,7 @@ class OwnerDirectory(Protocol):
         ...
 
     async def put_token(self, t: OneTimeToken) -> None:
-        """存一次性令牌。"""
+        """存一次性令牌；带 ``owner_id`` 而主人不存在抛 ``NotFoundError``。"""
         ...
 
     async def take_token(
@@ -121,7 +131,11 @@ class OwnerDirectory(Protocol):
         self, *, owner_id: OwnerId | None = None, email: str | None = None,
         purpose: TokenPurpose,
     ) -> int:
-        """按主人或邮箱批量删某目的的令牌，返回删了几张。"""
+        """按主人或邮箱批量删某目的的令牌，返回删了几张。
+
+        ``owner_id`` 与 ``email`` 至少给一个，都不给抛 ``ValueError``（程序错误）；都给时取交集（AND）。
+        ``email`` 由调用方先 ``normalize_email``。
+        """
         ...
 
     async def put_attempt(self, a: OAuthAttempt) -> None:
@@ -133,7 +147,7 @@ class OwnerDirectory(Protocol):
         ...
 
     async def link_legacy(self, link: LegacyLink, at: datetime) -> bool:
-        """记旧对应；新建返回 ``True``，已有返回 ``False`` 且不改。"""
+        """记旧对应；新建返回 ``True``，已有返回 ``False`` 且不改；主人不存在抛 ``NotFoundError``。"""
         ...
 
     async def legacy_link(self, tenant_id: str, user_id: str) -> LegacyLink | None:

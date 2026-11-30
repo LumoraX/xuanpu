@@ -9,15 +9,17 @@ from typing import TYPE_CHECKING
 import pytest
 import pytest_asyncio
 
-from server.kernel.errors import ConflictError
+from server.kernel.errors import ConflictError, NotFoundError
 from server.kernel.export import LegacyLink
 from server.kernel.owner.directory import LoginTaken, OwnerDirectory
 from server.kernel.owner.domain import (
     AuthSession,
+    LoginKind,
     LoginMethod,
     OAuthAttempt,
     OneTimeToken,
     Owner,
+    TokenPurpose,
 )
 from server.kernel.scope import OwnerId, new_owner_id
 
@@ -33,10 +35,10 @@ def mk_owner(owner_id: OwnerId | None = None) -> Owner:
     return Owner(owner_id or new_owner_id(), "active", T0)
 
 
-def mk_login(owner: Owner, subject: str = "me@example.com", kind: str = "password") -> LoginMethod:
+def mk_login(owner: Owner, subject: str = "me@example.com", kind: LoginKind = "password") -> LoginMethod:
     """造一条登录方式。"""
     return LoginMethod(
-        owner.owner_id, kind, subject, T0,  # type: ignore[arg-type]
+        owner.owner_id, kind, subject, T0,
         password_hash="h" if kind == "password" else None,
         email=subject, created_at=T0,
     )
@@ -48,9 +50,9 @@ def mk_session(owner: Owner, h: str, *, expires: datetime | None = None,
     return AuthSession(h, owner.owner_id, "web", created, expires or T0 + 30 * 24 * H, created)
 
 
-def mk_token(h: str, expires: datetime, purpose: str = "verify_email") -> OneTimeToken:
+def mk_token(h: str, expires: datetime, purpose: TokenPurpose = "verify_email") -> OneTimeToken:
     """造一张一次性令牌。"""
-    return OneTimeToken(h, purpose, expires, email="me@example.com",  # type: ignore[arg-type]
+    return OneTimeToken(h, purpose, expires, email="me@example.com",
                         payload={"name": "我"})
 
 
@@ -125,7 +127,8 @@ class DirectoryContract:
         got = await directory.session("h1", T0)
         assert got is not None and got[1].status == "erasing"
         assert await directory.has_owner()
-        await directory.touch_session("h1", T0 + H)
+        assert await directory.touch_session("h1", T0 + H) is True
+        assert await directory.touch_session("nope", T0 + H) is False
         got = await directory.session("h1", T0)
         assert got is not None and got[0].last_seen_at == T0 + H
         assert [x.token_hash for x in await directory.sessions(o.owner_id, T0)] == ["h1"]
@@ -269,6 +272,91 @@ class DirectoryContract:
         assert await directory.session("ha", T0) is None
         await directory.create_owner(b, mk_login(b))
         assert (await directory.find_login("password", "me@example.com")) is not None
+
+    async def test_missing_rows_raise_not_found(self, directory: OwnerDirectory) -> None:
+        """对不存在的主人或登录方式的写入抛 NotFoundError，且不凭空造行。"""
+        ghost = mk_owner()
+        with pytest.raises(NotFoundError):
+            await directory.set_status(ghost.owner_id, "erasing")
+        with pytest.raises(NotFoundError):
+            await directory.tombstone(ghost.owner_id, T0)
+        assert await directory.get_owner(ghost.owner_id) is None
+        with pytest.raises(NotFoundError):
+            await directory.update_login(mk_login(ghost))
+        with pytest.raises(NotFoundError):
+            await directory.add_login(mk_login(ghost))
+        with pytest.raises(NotFoundError):
+            await directory.create_session(mk_session(ghost, "h"))
+        with pytest.raises(NotFoundError):
+            await directory.put_token(
+                OneTimeToken("t", "reset_password", T0 + H, owner_id=ghost.owner_id))
+        with pytest.raises(NotFoundError):
+            await directory.link_legacy(LegacyLink(ghost.owner_id, "t1", "u1"), T0)
+        assert await directory.legacy_count() == 0
+        assert await directory.find_login("password", "me@example.com") is None
+
+    async def test_update_login_cannot_change_owner(self, directory: OwnerDirectory) -> None:
+        """update_login 不能把登录方式挪给别的主人。"""
+        a, b = mk_owner(), mk_owner()
+        await directory.create_owner(a, mk_login(a))
+        await directory.create_owner(b, None)
+        with pytest.raises(NotFoundError):
+            await directory.update_login(mk_login(b))
+        found = await directory.find_login("password", "me@example.com")
+        assert found is not None and found.owner_id == a.owner_id
+
+    async def test_create_owner_duplicate_id_conflicts(self, directory: OwnerDirectory) -> None:
+        """同一 owner_id 再建抛 ConflictError（不是 LoginTaken），什么都不写。"""
+        a = mk_owner()
+        await directory.create_owner(a, None)
+        with pytest.raises(ConflictError) as exc:
+            await directory.create_owner(a, mk_login(a))
+        assert not isinstance(exc.value, LoginTaken)
+        assert await directory.find_login("password", "me@example.com") is None
+
+    async def test_delete_tokens_and_semantics(self, directory: OwnerDirectory) -> None:
+        """owner_id 与 email 同给时取交集；都不给是程序错误。"""
+        a, b = mk_owner(), mk_owner()
+        await directory.create_owner(a, None)
+        await directory.create_owner(b, None)
+        for h, o in (("t1", a), ("t2", b)):
+            await directory.put_token(OneTimeToken(
+                h, "reset_password", T0 + H, email="me@example.com", owner_id=o.owner_id))
+        with pytest.raises(ValueError):
+            await directory.delete_tokens(purpose="reset_password")
+        assert await directory.delete_tokens(
+            owner_id=a.owner_id, email="other@example.com", purpose="reset_password") == 0
+        assert await directory.delete_tokens(
+            owner_id=a.owner_id, email="me@example.com", purpose="reset_password") == 1
+        assert await directory.take_token("t2", "reset_password", T0) is not None
+
+    async def test_token_payload_is_copied(self, directory: OwnerDirectory) -> None:
+        """改调用方手里的 payload 不影响库里存的，取出后改也一样。"""
+        payload: dict[str, object] = {"name": {"n": "我"}}
+        await directory.put_token(
+            OneTimeToken("t1", "verify_email", T0 + H, payload=payload))
+        payload["name"] = "被改了"
+        got = await directory.take_token("t1", "verify_email", T0)
+        assert got is not None and got.payload == {"name": {"n": "我"}}
+
+    async def test_status_queries(self, directory: OwnerDirectory) -> None:
+        """只剩已注销的主人时 has_owner 为假；owners_with_status 按 id 升序。"""
+        owners = sorted((mk_owner() for _ in range(3)), key=lambda o: o.owner_id)
+        for o in reversed(owners):
+            await directory.create_owner(o, None)
+        assert await directory.owners_with_status("active") == [o.owner_id for o in owners]
+        for o in owners:
+            await directory.tombstone(o.owner_id, T0)
+        assert not await directory.has_owner()
+        assert await directory.owners_with_status("erased") == [o.owner_id for o in owners]
+
+    async def test_remove_login_wrong_owner(self, directory: OwnerDirectory) -> None:
+        """别的主人不能删这条登录方式。"""
+        a, b = mk_owner(), mk_owner()
+        await directory.create_owner(a, mk_login(a))
+        await directory.create_owner(b, None)
+        assert await directory.remove_login(b.owner_id, "password", "me@example.com") is False
+        assert await directory.find_login("password", "me@example.com") is not None
 
 
 __all__ = ["DirectoryContract"]
