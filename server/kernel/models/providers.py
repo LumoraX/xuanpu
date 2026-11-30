@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import ipaddress
+import socket
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -164,9 +165,15 @@ def provider_config(
             raise InvalidRequestError("兼容接口至少要给 balanced 档的模型")
         full = {tier: given.get(tier, given["balanced"]) for tier in TIERS}
     else:
-        assert url is not None
+        if not url:
+            raise InvalidRequestError("预设缺少默认 base_url")
         full = {tier: given.get(tier, preset.models[tier]) for tier in TIERS}
-    if urlsplit(url).username is not None or urlsplit(url).password is not None:
+    try:
+        parts = urlsplit(url)
+        userinfo = parts.username is not None or parts.password is not None
+    except ValueError as exc:
+        raise InvalidRequestError("base_url 格式不对") from exc
+    if userinfo:
         raise InvalidRequestError("base_url 不能带用户名或密码")
     return ProviderConfig(kind=kind, base_url=url, models=full)
 
@@ -183,7 +190,10 @@ Resolver = Callable[[str], Awaitable[list[str]]]
 
 async def system_resolve(host: str) -> list[str]:
     """用系统解析器取主机的全部地址。"""
-    infos = await anyio.getaddrinfo(host, None, type=1)
+    try:
+        infos = await anyio.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError as exc:  # socket.gaierror 是 OSError 的子类
+        raise BaseUrlRefused("无法解析主机") from exc
     return sorted({str(info[4][0]) for info in infos})
 
 
@@ -195,26 +205,39 @@ def _judge(addr: str, *, allow_private: bool) -> None:
         raise BaseUrlRefused(f"无法识别的地址：{addr}") from exc
     if ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
         raise BaseUrlRefused(f"地址 {addr} 不允许（链路本地、未指定、组播或保留）")
-    if (ip.is_loopback or ip.is_private) and not allow_private:
-        raise BaseUrlRefused(f"地址 {addr} 是回环或私有地址，只有自托管才放行")
+    if ip.is_loopback or ip.is_private:
+        if not allow_private:
+            raise BaseUrlRefused(f"地址 {addr} 是回环或私有地址，只有自托管才放行")
+    elif not ip.is_global:
+        # 共享地址段（100.64.0.0/10，含部分云元数据地址）等非全局地址一律拒
+        raise BaseUrlRefused(f"地址 {addr} 不是公网地址")
 
 
 async def check_base_url(base_url: str, *, allow_private: bool, resolve: Resolver) -> None:
     """连出去之前检查接口地址；不许就抛 ``BaseUrlRefused``。"""
-    parts = urlsplit(base_url)
+    try:
+        parts = urlsplit(base_url)
+        host = parts.hostname
+    except ValueError as exc:
+        raise BaseUrlRefused("base_url 格式不对") from exc
     allowed = ("https", "http") if allow_private else ("https",)
     if parts.scheme not in allowed:
         raise BaseUrlRefused(f"不允许的协议：{parts.scheme!r}")
-    host = parts.hostname
     if not host:
         raise BaseUrlRefused("base_url 缺主机名")
     try:
         ipaddress.ip_address(host)
+        is_literal = True
     except ValueError:
-        for addr in await resolve(host):
-            _judge(addr, allow_private=allow_private)
-    else:
+        is_literal = False
+    if is_literal:
         _judge(host, allow_private=allow_private)
+        return
+    addrs = await resolve(host)
+    if not addrs:
+        raise BaseUrlRefused("无法解析主机")
+    for addr in addrs:
+        _judge(addr, allow_private=allow_private)
 
 
 class ProviderEgress(Protocol):

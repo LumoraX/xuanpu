@@ -67,12 +67,15 @@ _HOSTS = {
     "metadata.internal": ["169.254.169.254"],
     "api.example.com": ["93.184.216.34"],
     "mixed.example.com": ["93.184.216.34", "10.0.0.5"],
+    "empty.example.com": [],
 }
 
 
 @pytest.mark.parametrize("url", [
     "https://169.254.169.254/v1", "https://10.0.0.1/v1", "https://127.0.0.1/v1",
-    "https://metadata.internal/v1", "http://api.example.com/v1", "https://mixed.example.com/v1",
+    "https://100.100.100.200/v1", "https://empty.example.com/v1",
+    "https://metadata.internal/v1", "http://api.example.com/v1",
+    "https://mixed.example.com/v1",
 ])
 async def test_base_url_refused_in_cloud(url: str) -> None:
     """云上拒绝元数据、私有、回环、明文与任一私有解析。"""
@@ -123,8 +126,9 @@ async def test_fake_egress_streams_and_hangs_until_cancel() -> None:
 
     async with anyio.create_task_group() as tg:
         tg.start_soon(consume)
-        await anyio.sleep(0.05)
-        assert fake.reads == 3
+        with anyio.fail_after(2):
+            while fake.reads < 3:  # noqa: ASYNC110 —— 轮询带 2 秒期限
+                await anyio.sleep(0.01)
         cancel.cancel()
     with pytest.raises(taifeng.LLMError) as info:
         async with client.session(cancel=taifeng.CancellationToken()) as s:
