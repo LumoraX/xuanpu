@@ -2,7 +2,9 @@
 
 脚本放在 ``server/kernel/storage/migrations/<集合>/NNNN_<名字>.{postgres,sqlite}.sql``。
 每个集合、每种方言内部号码从 1 连续；同一集合两种方言都有脚本时版本号必须一致。
-已执行的脚本核对摘要，台账表 ``schema_migrations`` 的主键是 ``(migration_set, version)``。
+已执行的脚本核对摘要，台账表的主键是 ``(migration_set, version)``。台账表名由调用方定（``apply_postgres``
+的 ``ledger`` 参数，缺省 ``schema_migrations``）：核心存储用自己的 ``core_schema_migrations``，控制面与
+核心的两个迁移角色因此互不碰对方的台账。
 
 事务的粒度两种方言不同：
 

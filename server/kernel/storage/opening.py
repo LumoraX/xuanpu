@@ -30,7 +30,8 @@ if TYPE_CHECKING:
     from server.kernel.storage.ports import Storage
 
 POOL_MAX_SIZE = 10
-"""运行时连接池上限的缺省值（``v1.core.pool_max_size``）；取不到连接时按 ``pool_acquire_timeout_seconds`` 报 ``PoolTimeout``。"""
+"""运行时连接池上限的缺省值（``v1.core.pool_max_size``）；
+取不到连接时按 ``pool_acquire_timeout_seconds`` 报 ``PoolTimeout``。"""
 
 CORE_LEDGER = "core_schema_migrations"
 """核心存储自己的迁移台账（表 ``<schema>.xp_core_schema_migrations``）。控制面的台账是
