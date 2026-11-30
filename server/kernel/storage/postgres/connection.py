@@ -19,7 +19,8 @@
 
 事务里任何一条语句在库里失败，Postgres 都会把事务标为中止，之后 ``COMMIT`` 只会悄悄回滚：
 ``PgTx`` 记下 ``failed``，提交时直接回滚并抛错，而不是假装提交成功；``COMMIT`` 返回的状态不是
-``COMMIT`` 也当失败。
+``COMMIT`` 也当失败。失败原因是串行化失败（40001）或死锁（40P01）时，语句与提交都报
+``VersionConflict``（约定 12：冲突时整个事务回滚、抛版本冲突），其余报 ``RuntimeError``。
 
 事务带「提交后」「回滚后」两组善后动作（``on_commit`` / ``on_rollback``），对象文件的清理挂在上面。
 """
@@ -32,6 +33,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
+from server.kernel.storage.ports import VersionConflict
 from server.kernel.storage.postgres.sql import check_params
 
 if TYPE_CHECKING:
@@ -48,6 +50,16 @@ Method = Literal["fetch", "fetchrow", "fetchval", "execute", "executemany"]
 TX_ENDED = "事务已结束：不能再经它读写（在事务里派生的任务不能活得比事务还长）"
 TX_FAILED = "事务里有语句在库里执行失败，Postgres 已把事务标为中止，只能回滚"
 SET_OWNER = "SELECT set_config('xp.owner_id', $1, true)"
+CONFLICT_SQLSTATES = frozenset({"40001", "40P01"})
+"""串行化失败与死锁：并发事务互相冲突，按约定 12 报 ``VersionConflict``（整个事务回滚）。"""
+
+
+def as_conflict(exc: BaseException) -> BaseException:
+    """库报的串行化失败或死锁换成 ``VersionConflict``（原错误挂在 ``__cause__``）；其余原样返回。"""
+    sqlstate = getattr(exc, "sqlstate", None)
+    if sqlstate in CONFLICT_SQLSTATES:
+        return VersionConflict(f"并发事务冲突（SQLSTATE {sqlstate}），事务已回滚")
+    return exc
 
 
 async def settle[R](task: asyncio.Task[R]) -> R:
@@ -85,6 +97,8 @@ class PgTx:
         self.ended = False
         """已经（或正在）提交或回滚；在语句锁下置位。"""
         self.failed = False
+        self.conflict = False
+        """``failed`` 的原因是并发冲突（串行化失败或死锁）：提交时报 ``VersionConflict``。"""
         self.lock = asyncio.Lock()
         self.on_commit: list[Callable[[], Awaitable[None]]] = []
         self.on_rollback: list[Callable[[], Awaitable[None]]] = []
@@ -106,12 +120,22 @@ class PgTx:
             if self.ended:
                 raise RuntimeError(TX_ENDED)
             if self.failed:
-                raise RuntimeError(TX_FAILED)
+                raise self.failure()
             try:
                 return await getattr(self.conn, method)(sql, *args)
-            except BaseException:
+            except BaseException as exc:
                 self.failed = True  # 语句在库里失败（或被打断），事务已中止
-                raise
+                mapped = as_conflict(exc)
+                self.conflict = mapped is not exc
+                if mapped is exc:
+                    raise
+                raise mapped from exc
+
+    def failure(self) -> Exception:
+        """事务已中止时该抛的错：并发冲突报 ``VersionConflict``，其余报 ``RuntimeError``。"""
+        if self.conflict:
+            return VersionConflict("事务里有语句因并发冲突失败，事务已中止，只能回滚")
+        return RuntimeError(TX_FAILED)
 
     async def fetch(self, sql: str, *args: Any) -> list[Any]:
         """在事务里查多行。"""
@@ -163,14 +187,17 @@ class PgTx:
                 return None
             try:
                 if self.failed:
-                    raise RuntimeError(TX_FAILED)
+                    raise self.failure()
                 result = await before_commit(self.conn) if before_commit is not None else None
                 status = await self.conn.execute("COMMIT")
                 if status != "COMMIT":  # 中止的事务上 COMMIT 返回 ROLLBACK，不报错
                     raise RuntimeError(f"提交没有生效（库返回 {status}）")
-            except BaseException:
+            except BaseException as exc:
                 await self._rollback_after_failure()
-                raise
+                mapped = as_conflict(exc)  # 写事件、分配 seq 或提交时的死锁同样是冲突
+                if mapped is exc:
+                    raise
+                raise mapped from exc
             return result
 
     async def _rollback_after_failure(self) -> None:

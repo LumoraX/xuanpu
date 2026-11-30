@@ -253,6 +253,33 @@ curl -i localhost:8420/openapi.json
 # {"detail":"Not Found"}
 ```
 
+### 核心存储的数据库角色（Postgres，行级安全）
+
+核心存储（文档、事件、检索、对象元数据，迁移集合 `core`）是许多主人共用一个库，靠行级安全按主人隔离。它还没有接入 `xuanpu migrate` / `serve`，接入之后也照下面的要求配角色。要两个角色：
+
+- **迁移角色**：执行 `core` 迁移，也是迁移建出的函数 `owner_ids()` 的属主。它必须是超级用户，或者有 `BYPASSRLS`。否则这个函数受行级安全约束，查不到任何主人，内核启动时就不会重建定时器、不会对账。托管 Postgres（RDS、Cloud SQL）的主用户通常两者都不是，要另建一个有 `BYPASSRLS` 的角色来跑迁移。
+- **运行时角色**：服务的连接池用它登录。它必须是 `NOSUPERUSER NOBYPASSRLS`，因为超级用户和有 `BYPASSRLS` 的角色总是绕过行级安全。
+
+迁移之后，用迁移角色建运行时角色并授权（`<schema>` 换成实际的 schema）：
+
+```sql
+CREATE ROLE xuanpu_app LOGIN PASSWORD '…' NOSUPERUSER NOBYPASSRLS;
+GRANT USAGE ON SCHEMA "<schema>" TO xuanpu_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "<schema>" TO xuanpu_app;
+GRANT EXECUTE ON FUNCTION "<schema>"."xp_owner_ids"() TO xuanpu_app;
+```
+
+`PostgresStorage.open` 打开时会核对这两条，不满足就报 `RoleSetupError`，指明是哪个角色、缺了或多了什么，不会带着失效的隔离继续跑。例如连接池误用了 `postgres`：
+
+```
+运行时角色 'postgres' 有 SUPERUSER、BYPASSRLS，会绕过行级安全，主人隔离不由数据库强制。请让连接池用 NOSUPERUSER NOBYPASSRLS 的角色登录
+```
+
+另外两点：
+
+- 连接池的上限要大于同时开着的事务数：一个事务占一条连接，事务里读已提交的数据还要另取一条。
+- 迁移会执行 `CREATE EXTENSION IF NOT EXISTS pg_trgm`，迁移角色需要建扩展的权限（PG13 起 pg_trgm 是可信扩展，有库的 `CREATE` 权限即可）。
+
 ## 单实例运行与停机
 
 R0 只支持 `execution_mode: single_instance`。每套控制面只运行一个服务进程，包含会话、

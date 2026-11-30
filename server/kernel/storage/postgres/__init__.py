@@ -1,9 +1,11 @@
 """存储端口的 Postgres 实现：云服务用，许多主人同一个库，按主人开行级安全隔离。
 
 表由迁移集合 ``core`` 建（``migrations/core/0001_documents_and_events.postgres.sql``）；本类不跑迁移，
-部署时先用迁移角色执行 ``apply_postgres(conn, namespace, ["core"])``。
+部署时先用迁移角色执行 ``apply_postgres(conn, namespace, ["core"])``，再用
+``await PostgresStorage.open(...)`` 打开（打开时核对角色设置）。
 
-角色要求（行级安全才真正起作用）：
+角色要求（行级安全才真正起作用；``open`` 与第一次 ``owners()`` 都会核对，不满足抛
+``RoleSetupError``，见 ``roles.py``）：
 
 - 运行时连接池用的角色不能是超级用户，也不能有 ``BYPASSRLS``（这两种角色总是绕过行级安全，
   即使表上 ``FORCE``）；它要有核心表的增删改查权限与 ``owner_ids()`` 函数的执行权限。
@@ -29,6 +31,7 @@ from server.kernel.storage.postgres.documents import (
     read_events,
 )
 from server.kernel.storage.postgres.index import PostgresTextIndex
+from server.kernel.storage.postgres.roles import RoleSetupError, check_roles
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Collection
@@ -55,18 +58,39 @@ class PostgresStorage:
                  clock: Callable[[], datetime] | None = None) -> None:
         """组装各端口；``clock`` 须返回带时区的时间。"""
         self._db = PgDb(pool, namespace)
+        self._namespace = namespace
+        self._roles_checked = False
         self._clock = clock or (lambda: datetime.now(UTC))
         self._listeners: list[Callable[[OwnerId, int], None]] = []
         self.documents: DocumentStore = PostgresReadOnlyDocuments(self._db)
         self.blobs: BlobStore = PostgresBlobs(self._db, blobs)
         self.index: TextIndex = PostgresTextIndex(self._db)
 
+    @classmethod
+    async def open(cls, pool: asyncpg.Pool, namespace: SqlNamespace, *, blobs: ObjectStore,
+                   clock: Callable[[], datetime] | None = None) -> PostgresStorage:
+        """组装并核对角色设置；角色不满足行级安全的要求抛 ``RoleSetupError``。"""
+        storage = cls(pool, namespace, blobs=blobs, clock=clock)
+        await storage.check_roles()
+        return storage
+
+    async def check_roles(self) -> None:
+        """核对运行时角色不绕过行级安全、``owner_ids()`` 的属主能绕过；不满足抛 ``RoleSetupError``。"""
+        async with self._db.pool.acquire() as conn:
+            await check_roles(conn, self._namespace)
+        self._roles_checked = True
+
     def unit_of_work(self, scope: Scope) -> PostgresUnitOfWork:
         """开一个事务；同一上下文里不能嵌套。"""
         return PostgresUnitOfWork(self._db, scope, self._clock, self._notify)
 
     async def owners(self) -> AsyncIterator[OwnerId]:
-        """有文档或事件的主人，按 id（码位序）排序；经安全定义函数，只拿得到主人 id。"""
+        """有文档或事件的主人，按 id（码位序）排序；经安全定义函数，只拿得到主人 id。
+
+        第一次调用前先核对角色设置：函数属主受行级安全约束时这里会悄悄返回空，所以宁可报错。
+        """
+        if not self._roles_checked:
+            await self.check_roles()
         async with self._db.pool.acquire() as conn:
             rows = await conn.fetch(
                 f'SELECT o FROM {self._db.tables.owner_ids}() AS o ORDER BY o COLLATE "C"')
@@ -100,4 +124,4 @@ if TYPE_CHECKING:
         return storage
 
 
-__all__ = ["PostgresStorage"]
+__all__ = ["PostgresStorage", "RoleSetupError"]

@@ -20,7 +20,7 @@ from server.kernel.scope import OWNER_LABEL
 from server.kernel.storage.migrations.runner import apply_postgres
 from server.kernel.storage.objectstore import LocalObjectStore
 from server.kernel.storage.ports import BlobRef, NotFound
-from server.kernel.storage.postgres import PostgresStorage
+from server.kernel.storage.postgres import PostgresStorage, RoleSetupError
 from tests.contracts.storage_suite import A, B, StorageContract, put
 
 if TYPE_CHECKING:
@@ -73,7 +73,8 @@ async def pg_storage(dsn: str, blob_dir: Path) -> AsyncIterator[tuple[PostgresSt
     """一个用完即删的 Postgres 存储。"""
     env = await open_env(dsn)
     try:
-        yield PostgresStorage(env.app, env.namespace, blobs=LocalObjectStore(blob_dir)), env
+        yield await PostgresStorage.open(env.app, env.namespace,
+                                         blobs=LocalObjectStore(blob_dir)), env
     finally:
         await close_env(env)
 
@@ -91,8 +92,8 @@ class TestPostgres(StorageContract):
     async def make_storage(self) -> Storage:
         """开一个新存储。"""
         env = await open_env(self.dsn)
-        storage = PostgresStorage(env.app, env.namespace,
-                                  blobs=LocalObjectStore(self.tmp / f"blobs-{len(self.envs)}"))
+        storage = await PostgresStorage.open(
+            env.app, env.namespace, blobs=LocalObjectStore(self.tmp / f"blobs-{len(self.envs)}"))
         self.envs[id(storage)] = env
         return storage
 
@@ -232,3 +233,58 @@ async def test_rolled_back_blob_ops_leave_no_stray_files(postgres_dsn: str,
                 raise RuntimeError("boom")
         assert sorted(p.name for p in owner_dir.iterdir()) == before
         assert await storage.blobs.get(A, BlobRef("k", 4, "text/plain")) == b"orig"
+
+
+async def test_correct_role_setup_passes_the_check(postgres_dsn: str, tmp_path: Path) -> None:
+    """迁移角色（超级用户）是函数属主、运行时角色不绕过行级安全：核对通过，owners() 看得到全部主人。"""
+    async with pg_storage(postgres_dsn, tmp_path) as (storage, _):
+        await storage.check_roles()
+        await put(storage, A, "c", "x", {})
+        await put(storage, B, "c", "x", {})
+        assert [o async for o in storage.owners()] == [A.owner_id, B.owner_id]
+
+
+async def test_function_owner_that_cannot_bypass_rls_is_rejected(postgres_dsn: str,
+                                                                 tmp_path: Path) -> None:
+    """owner_ids() 的属主受行级安全约束时函数悄悄返回空：open 与 owners() 都报 RoleSetupError。"""
+    env = await open_env(postgres_dsn)
+    migrator = "xp_mig_" + secrets.token_hex(6)
+    function = env.namespace.table("owner_ids")
+    try:
+        async with env.admin.acquire() as conn:
+            await conn.execute(f'CREATE ROLE "{migrator}" NOLOGIN NOSUPERUSER NOBYPASSRLS')
+            schema = env.namespace.schema  # 像用普通角色跑了迁移：能读表，但受行级安全约束
+            await conn.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO "{migrator}"')
+            await conn.execute(f'GRANT SELECT ON ALL TABLES IN SCHEMA "{schema}" TO "{migrator}"')
+            await conn.execute(f'ALTER FUNCTION {function}() OWNER TO "{migrator}"')
+        storage = PostgresStorage(env.app, env.namespace, blobs=LocalObjectStore(tmp_path))
+        await put(storage, A, "c", "x", {})
+        async with env.app.acquire() as conn:  # 这正是要防的：有数据，函数却返回空、不报错
+            assert await conn.fetch(f"SELECT * FROM {function}()") == []  # noqa: S608
+        with pytest.raises(RoleSetupError, match=f"{migrator}.*BYPASSRLS"):
+            [o async for o in storage.owners()]
+        with pytest.raises(RoleSetupError, match=migrator):
+            await PostgresStorage.open(env.app, env.namespace, blobs=LocalObjectStore(tmp_path))
+    finally:
+        await close_env(env)
+        admin = await asyncpg.connect(postgres_dsn)
+        try:
+            await admin.execute(f'DROP ROLE IF EXISTS "{migrator}"')
+        finally:
+            await admin.close()
+
+
+async def test_runtime_role_that_bypasses_rls_is_rejected(postgres_dsn: str,
+                                                          tmp_path: Path) -> None:
+    """连接池用超级用户或有 BYPASSRLS 的角色登录：行级安全形同虚设，open 报 RoleSetupError。"""
+    env = await open_env(postgres_dsn)
+    try:
+        with pytest.raises(RoleSetupError, match="SUPERUSER"):
+            await PostgresStorage.open(env.admin, env.namespace,
+                                       blobs=LocalObjectStore(tmp_path))
+        async with env.admin.acquire() as conn:
+            await conn.execute(f'ALTER ROLE "{env.role}" BYPASSRLS')
+        with pytest.raises(RoleSetupError, match=f"{env.role}.*BYPASSRLS"):
+            await PostgresStorage.open(env.app, env.namespace, blobs=LocalObjectStore(tmp_path))
+    finally:
+        await close_env(env)

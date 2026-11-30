@@ -18,6 +18,7 @@ from server.kernel.storage.ports import BlobRef, NotFound, VersionConflict
 from server.kernel.storage.postgres import PostgresStorage
 from server.kernel.storage.postgres.blobs import enqueue_with_cleanup, object_key
 from server.kernel.storage.postgres.connection import SET_OWNER, PgDb
+from server.kernel.storage.postgres.roles import RoleSetupError, check_role_row
 from tests.contracts.storage_suite import A, B
 
 if TYPE_CHECKING:
@@ -29,6 +30,18 @@ BEGIN = "BEGIN ISOLATION LEVEL READ COMMITTED"
 
 class FakePgError(Exception):
     """假连接上语句失败。"""
+
+
+class FakeDeadlock(FakePgError):
+    """假连接上的死锁（SQLSTATE 40P01）。"""
+
+    sqlstate = "40P01"
+
+
+class FakeSerialization(FakePgError):
+    """假连接上的串行化失败（SQLSTATE 40001）。"""
+
+    sqlstate = "40001"
 
 
 class FakeConn:
@@ -43,6 +56,7 @@ class FakeConn:
         self.in_tx = False
         self.busy = False
         self.fail_prefix: str | None = None
+        self.fail_error: type[Exception] = FakePgError
         self.commit_status = "COMMIT"
         self.gate_prefix: str | None = None
         self.gate = asyncio.Event()
@@ -60,7 +74,7 @@ class FakeConn:
                 await self.gate.wait()
             await asyncio.sleep(0)
             if self.fail_prefix is not None and sql.startswith(self.fail_prefix):
-                raise FakePgError(sql)
+                raise self.fail_error(sql)
         finally:
             self.busy = False
 
@@ -386,3 +400,60 @@ async def test_blob_delete_missing_is_not_found_and_other_owner_rejected(tmp_pat
         with pytest.raises(ValueError):
             await storage.index.upsert(B, "memory", "m1", "预算", fields={})
     assert not (tmp_path / "objects" / "own_b").exists()
+
+
+async def test_deadlock_and_serialization_failure_become_version_conflict() -> None:
+    """语句上的死锁（40P01）报 VersionConflict，之后的语句与提交也报它并回滚；提交时的串行化失败
+    （40001）同样报 VersionConflict。"""
+    db, conn, pool = _db()
+    conn.fail_prefix, conn.fail_error = "UPDATE", FakeDeadlock
+    tx = await db.open_tx("own_a")
+    with pytest.raises(VersionConflict) as info:
+        await tx.fetchval("UPDATE x")
+    assert isinstance(info.value.__cause__, FakeDeadlock)
+    with pytest.raises(VersionConflict):
+        await tx.fetchval("AFTER")
+    with pytest.raises(VersionConflict):
+        await db.close_tx(tx, True)
+    assert conn.body() == ["UPDATE x", "ROLLBACK"]
+    assert pool.released == 1
+    db, conn, _ = _db()
+    conn.fail_prefix, conn.fail_error = "COMMIT", FakeSerialization
+    tx = await db.open_tx("own_a")
+    with pytest.raises(VersionConflict):
+        await db.close_tx(tx, True)
+    assert conn.body() == ["COMMIT", "ROLLBACK"]
+
+
+async def test_other_database_errors_are_not_conflicts() -> None:
+    """别的库错误照原样抛出，提交报「中止」的 RuntimeError，不冒充版本冲突。"""
+    db, conn, _ = _db()
+    conn.fail_prefix = "BAD"
+    tx = await db.open_tx("own_a")
+    with pytest.raises(FakePgError):
+        await tx.fetchval("BAD")
+    with pytest.raises(RuntimeError, match="中止"):
+        await db.close_tx(tx, True)
+
+
+def _role_row(*, owner_bypasses: bool = True, runtime_super: bool = False,
+              runtime_bypassrls: bool = False) -> dict[str, Any]:
+    """``ROLE_QUERY`` 的一行。"""
+    return {"owner_name": "migrator", "owner_bypasses": owner_bypasses,
+            "runtime_name": "app", "runtime_super": runtime_super,
+            "runtime_bypassrls": runtime_bypassrls}
+
+
+def test_role_row_check() -> None:
+    """属主能绕过、运行时角色不能绕过才通过；否则报错说清是哪个角色、缺什么或多了什么。"""
+    check_role_row(_role_row(), "f")
+    with pytest.raises(RoleSetupError, match="还没执行"):
+        check_role_row(None, "f")
+    with pytest.raises(RoleSetupError, match="'migrator'.*BYPASSRLS"):
+        check_role_row(_role_row(owner_bypasses=False), "f")
+    with pytest.raises(RoleSetupError, match="'app' 有 SUPERUSER"):
+        check_role_row(_role_row(runtime_super=True), "f")
+    with pytest.raises(RoleSetupError, match="'app' 有 SUPERUSER、BYPASSRLS"):
+        check_role_row(_role_row(runtime_super=True, runtime_bypassrls=True), "f")
+    with pytest.raises(RoleSetupError, match="'app' 有 BYPASSRLS"):
+        check_role_row(_role_row(runtime_bypassrls=True), "f")
