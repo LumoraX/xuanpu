@@ -2515,7 +2515,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.6" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10" },
     { name = "pypdf", specifier = ">=6" },
-    { name = "python-multipart", specifier = ">=0.0.9" },
+    { name = "python-multipart", specifier = ">=0.0.18" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "taifeng", editable = "external/taifeng" },
     { name = "taifeng", extras = ["telemetry-otel"], marker = "extra == 'otel'", editable = "external/taifeng" },

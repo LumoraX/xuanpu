@@ -22,7 +22,7 @@ R6 当前源码让[管家](butler.md)常在线（[ADR 0036](../decisions/0036-bu
 
 R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GET /v1/dashboard`（今天、等我处理、进行中、未读通知四块与确定性提示，不调模型）；按租户启用（`minimal_entry`）后员工默认进只有概览、对话、提示、输入的新页，卡片调用原模块接口（提醒、待办、日程、事项、文件、业务跟进、执行安排、企业连接、共享事项、交接与审批），「更多」保留功能页。已随 2026-11-15 生产发布部署，所有租户默认关闭（见[R5 生产发布记录](../guides/releases/2026-11-15-r5-production.md)）。
 
-第一版（`product_v1`，W0b 起）的并行底座：组合根 `server/composition/`（各线一个 `compose(composer)`，`compose_all` 按文件名顺序调用，缺端口拒绝启动）、按线分段的配置 `server/kernel/config_sections/`（`ServerConfig.v1`）、`/v2` 路由自动发现（`server/api/v2/`，开关关着时一律 404，见[第一版接口](http-api.md#第一版接口-v2)）、命令行子命令自动发现（`cli/commands/`）、控制面后端登记表（`server/kernel/storage/controlplane/backends/`，现登记 `memory`、`postgres`）。开关 `v1.enabled` 默认关，关着时平台行为与以前一样。
+第一版（`product_v1`，W0b 起）的并行底座：组合根 `server/composition/`（各线一个同步的 `compose(composer)`，`compose_all` 按文件名顺序调用，缺端口拒绝启动；`require` 交回延迟取的 `Lazy`，要异步打开的连接池等用 `add_resource` 登记，应用启动时依次打开资源、补接线、调 `on_ready`、启动工作者，停机倒序收回）、按线分段的配置 `server/kernel/config_sections/`（`ServerConfig.v1`）、`/v2` 路由自动发现（`server/api/v2/`，开关关着时一律 404，见[第一版接口](http-api.md#第一版接口-v2)）、命令行子命令自动发现（`cli/commands/`）、控制面后端登记表（`server/kernel/storage/controlplane/backends/`，现登记 `memory`、`postgres`；驱动在打开函数里导入，一个后端模块导入失败不影响别的）。开关 `v1.enabled` 默认关，关着时平台行为与以前一样。
 
 ## 现状
 

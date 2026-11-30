@@ -30,7 +30,7 @@ dependencies = [
     "pydantic>=2.6",
     "PyJWT[crypto]>=2.10",
     "pypdf>=6",
-    "python-multipart>=0.0.9",  # 命令接口收 multipart/form-data（规范第 6 节）
+    "python-multipart>=0.0.18",  # 命令接口收 multipart/form-data（规范第 6 节）
     "pyyaml>=6.0",
     "uvicorn>=0.29",
 ]

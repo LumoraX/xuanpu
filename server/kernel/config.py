@@ -45,6 +45,8 @@ if TYPE_CHECKING:
 
 _VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _SHA256_HEX = r"^[0-9a-f]{64}$"
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+"""只监听本机的地址；``v1.test_auth`` 只许在这些地址上打开。"""
 
 
 class _Section(BaseModel):
@@ -414,6 +416,7 @@ class ServerConfig(_Section):
             raise ValueError("primary_master_key 不在 master_keys 里")
         self.decoded_master_keys()
         self._check_models()
+        self._check_test_auth()
         if self.butler.enabled:
             # 管家的派工预算与执行树依赖执行追踪：名单内租户必须同时开启追踪
             missing = [t for t in self.butler.tenants if not self.execution_trace.allows(t)]
@@ -435,6 +438,14 @@ class ServerConfig(_Section):
             return
         if self.state.backend == "postgres" and self.models.protocol != "chat":
             raise ValueError("state.backend=postgres 的外部会话主存仅支持 models.protocol=chat")
+
+    def _check_test_auth(self) -> None:
+        """``v1.test_auth`` 不验任何凭据，只许在只监听本机时打开。"""
+        if self.v1.test_auth and self.listen.host not in LOOPBACK_HOSTS:
+            raise ValueError(
+                "v1.test_auth 只给测试用（认请求头 X-Test-Owner，不验凭据），只能在 listen.host "
+                f"为本机地址（{', '.join(sorted(LOOPBACK_HOSTS))}）时打开；"
+                f"现在是 {self.listen.host}")
 
     def decoded_master_keys(self) -> dict[str, bytes]:
         """主密钥的原始字节。配置里写的是 base64。"""

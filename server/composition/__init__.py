@@ -1,33 +1,41 @@
 """组合根：第一版各线把自己的实现接到端口上（规范第 10 节）。
 
-每条有后端的线在 ``server/composition/<线>.py`` 里写一个 ``compose(composer)``：用 ``provide``
-交出自己实现的端口，用 ``require`` 声明要用的端口，用 ``register_command`` 等登记命令、查询、事件
-处理器与工作者。``compose_all`` 按文件名顺序调用它们，最后一次性检查：被 ``require`` 的端口
-都有实现，缺了就抛 ``MissingPort`` 并说出缺的每一个——启动失败，不带着窟窿跑。
+每条有后端的线在 ``server/composition/<线>.py`` 里写一个同步的 ``compose(composer)``：用 ``provide``
+交出自己实现的端口，要异步打开的（连接池、库文件）用 ``add_resource`` 登记、打开后作为端口交出；
+用 ``require`` 声明要用的端口（交回 ``Lazy``，在处理函数、``on_ready``、工作者里 ``get()``，所以
+不必在意文件名顺序）；用 ``register_command`` 等登记命令、查询、事件处理器与工作者。
+``compose_all`` 按文件名顺序调用它们，最后一次性检查：被 ``require`` 的端口都有实现（同步交出的或
+资源会交出的），缺了就抛 ``MissingPort`` 并说出缺的每一个——启动失败，不带着窟窿跑。
+``compose_all`` 自己是同步的，从不 await。
 
-收尾时 ``compose_all`` 还做三件事：
+收尾时接上：
 
-- 命令总线：已有人 ``provide`` 了 ``CommandBus`` 就用它，否则要 ``Gate`` 并用它造一条
-  ``InMemoryCommandBus``；把登记的命令与查询交给总线，并把总线作为 ``CommandBus`` 端口交出。
+- 命令总线：已有人交出 ``CommandBus`` 就用它，否则要 ``Gate`` 并用它造一条 ``InMemoryCommandBus``；
+  把登记的命令与查询交给总线，并把总线作为 ``CommandBus`` 端口交出。
 - 事件处理器：有人 ``on_event`` 时要 ``EventHandlerRegistry``，把处理器交给它。
 - 第一版开着时 ``/v2`` 要用的端口：``ScopeIssuer``（认主人）与 ``Storage``（存上传的文件）。
 
-开关（``v1.enabled``）关着时 ``compose_all`` 不调任何线的模块，什么都不接、不启动工作者，
-``/v2`` 下一律 404。测试用 ``modules=`` 指定要调的模块（如 ``tests.fakes.composition`` 把全部端口
-接上假实现）；``server`` 下的代码不 import ``tests``，所以假实现的接线不放在本包里。
+这些接线要的端口若由资源提供，就推迟到资源打开之后。应用的生命周期里 ``run()`` 依次：按登记顺序
+打开资源 → 补上推迟的接线 → 调 ``on_ready`` → 启动工作者；停机时倒序收回。
+
+开关（``v1.enabled``）关着时 ``compose_all`` 不调任何线的模块，什么都不接；``run()`` 什么都不打开、
+不启动，``/v2`` 下一律 404。测试用 ``modules=`` 指定要调的模块（如 ``tests.fakes.composition`` 把全部
+端口接上假实现）；``server`` 下的代码不 import ``tests``，所以假实现的接线不放在本包里。
 """
 
 from __future__ import annotations
 
 import importlib
+import inspect
 import pkgutil
 from collections.abc import Awaitable, Callable  # noqa: TC003 —— dataclass 字段标注
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 import anyio
 
+from server.composition._parts import Lazy, MissingPort, PortNotReady, Resource, _Resolver
 from server.kernel.commands import CommandBus, CommandSpec, InMemoryCommandBus, QuerySpec
 from server.kernel.events.ports import EventHandlerRegistry
 from server.kernel.gate.ports import Gate
@@ -36,27 +44,22 @@ from server.kernel.storage.ports import Storage
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Coroutine, Mapping, Sequence
+    from contextlib import AbstractAsyncContextManager
 
     from server.kernel.config import ServerConfig
     from server.kernel.config_sections import LaneSection, V1Config
     from server.kernel.events.envelope import EventEnvelope
     from server.kernel.export import Exportable, LegacyImportable
 
-__all__ = ["Composer", "EventBinding", "MissingPort", "compose_all", "lane_modules"]
-
-
-class MissingPort(RuntimeError):  # noqa: N818 —— 名字由规范定
-    """有端口被 ``require`` 了却没人 ``provide``：启动失败。
-
-    Attributes:
-        missing: 缺的端口类型，按名字排序。
-    """
-
-    def __init__(self, missing: Sequence[type[Any]]) -> None:
-        """记下缺的端口，错误信息里逐个说出名字。"""
-        self.missing = tuple(sorted(missing, key=lambda t: t.__name__))
-        names = "、".join(t.__name__ for t in self.missing)
-        super().__init__(f"组合根缺少端口的实现：{names}")
+__all__ = [
+    "Composer",
+    "EventBinding",
+    "Lazy",
+    "MissingPort",
+    "PortNotReady",
+    "compose_all",
+    "lane_modules",
+]
 
 
 @dataclass(frozen=True)
@@ -68,11 +71,15 @@ class EventBinding:
     name: str
 
 
-class Composer:
-    """组合根：收集各线交出的端口实现、声明的需要、命令、查询、事件处理器与工作者。
+ReadyCallback = Callable[["Composer"], Awaitable[None] | None]
+"""``on_ready`` 的回调：资源都打开之后、工作者启动之前调一次。"""
 
-    端口以类型为键（通常是 ``Protocol``）；同一端口只能 ``provide`` 一次。``config_section``
-    取 ``v1`` 里这条线的配置段。
+
+class Composer(_Resolver):
+    """组合根：收集各线交出的端口实现、资源、声明的需要、命令、查询、事件处理器与工作者。
+
+    端口以类型为键（通常是 ``Protocol``）；同一端口只能交出一次（``provide`` 或资源的
+    ``provides``）。``config_section`` 取 ``v1`` 里这条线的配置段。
     """
 
     def __init__(self, v1: V1Config, *, server: ServerConfig | None = None) -> None:
@@ -87,6 +94,11 @@ class Composer:
         self._legacy: list[LegacyImportable] = []
         self._events: list[EventBinding] = []
         self._workers: dict[str, Callable[[], Coroutine[Any, Any, None]]] = {}
+        self._resources: list[Resource] = []
+        self._ready: list[ReadyCallback] = []
+        self._finished = False
+        self._wired = False
+        self._running = False
 
     @property
     def enabled(self) -> bool:
@@ -103,14 +115,49 @@ class Composer:
     # ---- 端口 ----
 
     def provide(self, port_type: type[Any], impl: object) -> None:
-        """交出一个端口的实现；同一端口交两次抛 ``ValueError``。"""
-        if port_type in self._ports:
-            raise ValueError(f"端口 {port_type.__name__} 已经有实现了，不能再接一次")
+        """交出一个端口的实现；同一端口交两次（含资源会交出的）抛 ``ValueError``。"""
+        self._check_unclaimed(port_type)
         self._ports[port_type] = impl
 
-    def require(self, port_type: type[Any]) -> None:
-        """声明要用一个端口；``compose_all`` 收尾时检查有没有人交出实现。"""
+    def require(self, port_type: type[Any]) -> Lazy[Any]:
+        """声明要用一个端口，交回延迟取的 ``Lazy``；``compose_all`` 收尾时检查有没有人交出实现。"""
         self._required[port_type] = None
+        return Lazy(self, port_type)
+
+    def add_resource(self, name: str,
+                     factory: Callable[[ServerConfig], AbstractAsyncContextManager[Any]], *,
+                     provides: type[Any] | None = None) -> None:
+        """登记一项异步资源：应用启动时按登记顺序打开、停机时倒序关掉。
+
+        ``provides`` 给了就把打开时交出的值作为这个端口的实现。重名、或端口已有实现抛 ``ValueError``。
+        驱动（asyncpg、aiosqlite 等）在 ``factory`` 里导入，``compose`` 里不连任何东西。
+        """
+        if any(r.name == name for r in self._resources):
+            raise ValueError(f"资源 {name} 已经登记过")
+        if provides is not None:
+            self._check_unclaimed(provides)
+        self._resources.append(Resource(name, factory, provides))
+
+    def on_ready(self, callback: ReadyCallback) -> None:
+        """登记就绪回调：资源都打开、接线补齐之后，工作者启动之前，按登记顺序调用。"""
+        self._ready.append(callback)
+
+    def _check_unclaimed(self, port_type: type[Any]) -> None:
+        """端口还没人交出；有了就抛 ``ValueError``。"""
+        claimed = port_type in self._ports or any(
+            r.provides is port_type for r in self._resources)
+        if claimed:
+            raise ValueError(f"端口 {port_type.__name__} 已经有实现了，不能再接一次")
+
+    def resolve(self, port_type: type[Any]) -> object:
+        """给 ``Lazy`` 用：收尾之后取已就绪的实现；没就绪抛 ``PortNotReady``。"""
+        if not self._finished:
+            raise PortNotReady(f"端口 {port_type.__name__} 现在还取不到：compose_all 还没收尾，"
+                               "请在处理函数、on_ready 或工作者里再取")
+        if port_type not in self._ports:
+            raise PortNotReady(f"端口 {port_type.__name__} 还没就绪：它由异步资源提供，"
+                               "资源在应用启动时才打开、停机时关掉")
+        return self._ports[port_type]
 
     def ports(self) -> Mapping[type[Any], object]:
         """已接上的端口（只读视图）。"""
@@ -180,12 +227,41 @@ class Composer:
         return dict(self._workers)
 
     @asynccontextmanager
-    async def run_workers(self) -> AsyncIterator[None]:
-        """在这个上下文里跑全部工作者，退出时取消；开关关着时什么都不启动。
+    async def run(self) -> AsyncIterator[None]:
+        """应用生命周期：打开资源 → 补上接线 → ``on_ready`` → 工作者；退出时倒序收回。
 
-        工作者抛异常会取消其余工作者并从这里抛出：出错要响，不悄悄停掉。
+        开关关着时什么都不做。只能跑一次。工作者抛异常会取消其余工作者并从这里抛出：出错要响。
         """
-        if not self.enabled or not self._workers:
+        if not self.enabled:
+            yield
+            return
+        if self._running:
+            raise RuntimeError("组合根已经在运行，不能再跑一次")
+        self._running = True
+        async with AsyncExitStack() as stack:
+            for resource in self._resources:
+                await self._enter(stack, resource)
+            if not self._wired:
+                self._wire()
+            for callback in self._ready:
+                outcome = callback(self)
+                if inspect.isawaitable(outcome):
+                    await outcome
+            async with self._run_workers():
+                yield
+
+    async def _enter(self, stack: AsyncExitStack, resource: Resource) -> None:
+        """打开一项资源；交出端口的，关掉之前先把端口收回。"""
+        value = await stack.enter_async_context(resource.factory(self.server))
+        if resource.provides is not None:
+            port_type = resource.provides
+            self._ports[port_type] = value
+            stack.callback(self._ports.pop, port_type, None)
+
+    @asynccontextmanager
+    async def _run_workers(self) -> AsyncIterator[None]:
+        """在这个上下文里跑全部工作者，退出时取消。"""
+        if not self._workers:
             yield
             return
         async with anyio.create_task_group() as group:
@@ -215,11 +291,27 @@ class Composer:
             self.require(Storage)
 
     def finish(self) -> None:
-        """检查需要都满足了，再把命令、查询与事件处理器接上；缺端口抛 ``MissingPort``。"""
+        """检查需要都满足了（同步交出的或资源会交出的），能接的线当场接上；缺端口抛 ``MissingPort``。
+
+        命令总线与事件处理器要的端口若由资源提供，接线推迟到 ``run()`` 里资源打开之后。
+        """
         self._needs()
-        missing = [t for t in self._required if t not in self._ports]
+        promised = {r.provides for r in self._resources if r.provides is not None}
+        missing = [t for t in self._required if t not in self._ports and t not in promised]
         if missing:
             raise MissingPort(missing)
+        self._finished = True
+        wiring: set[type[Any]] = set()
+        if self._commands or self._queries or self.enabled:
+            wiring.add(CommandBus if CommandBus in self._ports or CommandBus in promised else Gate)
+        if self._events:
+            wiring.add(EventHandlerRegistry)
+        if wiring <= set(self._ports):
+            self._wire()
+
+    def _wire(self) -> None:
+        """把命令、查询交给命令总线，把事件处理器交给登记处；只做一次。"""
+        self._wired = True
         if Gate in self._ports or CommandBus in self._ports:
             bus = self._ports.get(CommandBus)
             if bus is None:

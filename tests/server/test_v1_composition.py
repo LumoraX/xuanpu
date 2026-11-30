@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import pkgutil
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
@@ -12,8 +13,10 @@ import httpx
 import pytest
 
 import server.api.v2
+import server.api.v2._body as body_module
 import server.composition
 from server.api import create_app
+from server.api.v2._body import MAX_JSON_BYTES, MAX_MULTIPART_BYTES
 from server.bootstrap import _stores, register_control_plane_backend
 from server.composition import Composer, MissingPort, compose_all
 from server.kernel.config import ConfigError, ServerConfig, parse_config
@@ -65,13 +68,29 @@ async def client_enabled(world: Any) -> AsyncIterator[httpx.AsyncClient]:
 # ---- 开关 ----
 
 
+METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "PROPFIND", "BREW")
+"""含 WebDAV 与自定义方法：/v2 兜底不按方法过滤。"""
+
+
 async def test_v2_returns_404_when_disabled(client_disabled: httpx.AsyncClient) -> None:
     """开关关着时 /v2 下任何路径、任何方法都是 404；旧接口照常。"""
-    for path in ("/v2", "/v2/forms", "/v2/does-not-exist", "/v2/commands/agenda.create_todo"):
-        assert (await client_disabled.get(path)).status_code == 404
-        assert (await client_disabled.post(path)).status_code == 404
-        assert (await client_disabled.delete(path)).status_code == 404
+    for path in ("/v2", "/v2/", "/v2/forms", "/v2/does-not-exist", "/v2/commands/agenda.create_todo"):
+        for method in METHODS:
+            response = await client_disabled.request(method, path)
+            assert response.status_code == 404, (method, path)
+    body = (await client_disabled.request("TRACE", "/v2/forms")).json()
+    assert body["error"]["code"] == "not_found"
     assert (await client_disabled.get("/healthz")).status_code == 200
+
+
+async def test_unknown_method_and_path_404_when_enabled(
+        client_enabled: httpx.AsyncClient) -> None:
+    """开着时没有的路径、已有路径上没有的方法（含 TRACE 与自定义方法）都是 404。"""
+    for method in ("TRACE", "PROPFIND", "BREW", "DELETE"):
+        assert (await client_enabled.request(method, "/v2/forms",
+                                             headers=OWNER)).status_code == 404
+        assert (await client_enabled.request(method, "/v2/nope",
+                                             headers=OWNER)).status_code == 404
 
 
 async def test_disabled_compose_all_wires_nothing() -> None:
@@ -84,7 +103,7 @@ async def test_disabled_compose_all_wires_nothing() -> None:
         started.append("w")
 
     composer.add_worker("probe.worker", worker)
-    async with composer.run_workers():
+    async with composer.run():
         await anyio.sleep(0)
     assert started == []
 
@@ -104,7 +123,7 @@ async def test_workers_run_when_enabled() -> None:
             raise
 
     composer.add_worker("probe.worker", worker)
-    async with composer.run_workers():
+    async with composer.run():
         with anyio.fail_after(2):
             await started.wait()
     assert cancelled == [True]
@@ -309,6 +328,86 @@ async def test_query_endpoint(client_enabled: httpx.AsyncClient) -> None:
                                         headers=OWNER)
     assert response.status_code == 200
     assert response.json() == {"data": {"owner": "own_a", "prefix": "买"}}
+
+
+async def test_content_length_over_cap_is_413(client_enabled: httpx.AsyncClient) -> None:
+    """Content-Length 超过上限：不读请求体，413，标准错误信封。"""
+    too_big = str(MAX_MULTIPART_BYTES + 1)
+    response = await client_enabled.post(
+        "/v2/commands/probe.attach_file", content=b"x",
+        headers={**OWNER, "Content-Type": "multipart/form-data; boundary=b", "Content-Length": too_big})
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "payload_too_large"
+    json_too_big = await client_enabled.post(
+        "/v2/commands/probe.create_note", content=b"{}",
+        headers={**OWNER, "Content-Type": "application/json",
+                 "Content-Length": str(MAX_JSON_BYTES + 1)})
+    assert json_too_big.status_code == 413
+
+
+async def _chunks(data: bytes) -> AsyncIterator[bytes]:
+    """分块送出，不带 Content-Length（分块传输）。"""
+    for start in range(0, len(data), 64):
+        yield data[start:start + 64]
+
+
+async def test_streaming_cap_without_content_length(
+        client_enabled: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """没写 Content-Length 时按实际收到的字节计数，超了就 413，上传的文件不留下。"""
+    monkeypatch.setattr(body_module, "MAX_MULTIPART_BYTES", 300)
+    monkeypatch.setattr(body_module, "MAX_JSON_BYTES", 50)
+    multipart = (b"--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nx\r\n"
+                 b"--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n"
+                 b"Content-Type: text/plain\r\n\r\n" + b"y" * 1000 + b"\r\n--b--\r\n")
+    response = await client_enabled.post(
+        "/v2/commands/probe.attach_file", content=_chunks(multipart),
+        headers={**OWNER, "Content-Type": "multipart/form-data; boundary=b"})
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "payload_too_large"
+    storage = client_enabled.composer.port(Storage)  # type: ignore[attr-defined]
+    assert await storage.stored_blobs(scope_for("own_a")) == []
+    json_body = await client_enabled.post(
+        "/v2/commands/probe.create_note", content=_chunks(b'{"text": "' + b"z" * 200 + b'"}'),
+        headers={**OWNER, "Content-Type": "application/json"})
+    assert json_body.status_code == 413
+
+
+async def test_bad_multipart_is_400_envelope(client_enabled: httpx.AsyncClient) -> None:
+    """multipart 坏了、文件超过 8 个：400，标准错误信封。"""
+    garbage = await client_enabled.post(
+        "/v2/commands/probe.attach_file", content=b"--b\r\nnot a header line\r\n\r\n",
+        headers={**OWNER, "Content-Type": "multipart/form-data; boundary=b"})
+    assert garbage.status_code == 400
+    assert garbage.json()["error"]["code"] == "invalid_request"
+    files = [("file", (f"{i}.txt", b"x", "text/plain")) for i in range(9)]
+    too_many = await client_enabled.post("/v2/commands/probe.attach_file", headers=OWNER,
+                                         data={"title": "x"}, files=files)
+    assert too_many.status_code == 400
+    assert too_many.json()["error"]["code"] == "invalid_request"
+
+
+def test_test_auth_only_on_loopback() -> None:
+    """test_auth 只许在只监听本机时打开。"""
+    for host in ("127.0.0.1", "::1", "localhost"):
+        ServerConfig.model_validate(
+            config_data(enabled=True, test_auth=True) | {"listen": {"host": host}})
+    with pytest.raises(ValueError, match="test_auth"):
+        ServerConfig.model_validate(
+            config_data(enabled=True, test_auth=True) | {"listen": {"host": "0.0.0.0"}})  # noqa: S104
+    ServerConfig.model_validate(config_data(enabled=True) | {"listen": {"host": "0.0.0.0"}})  # noqa: S104
+
+
+async def test_test_auth_logs_warning(world: Any, caplog: pytest.LogCaptureFixture) -> None:
+    """test_auth 开着时挂 /v2 记一条 WARNING；关着时不记。"""
+    with caplog.at_level(logging.WARNING, logger="server.api.v2"):
+        create_app(world.platform, composer=compose_all(enabled_config(), modules=FAKES))
+    assert any("test_auth" in r.getMessage() and r.levelno == logging.WARNING
+               for r in caplog.records)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="server.api.v2"):
+        create_app(world.platform, composer=compose_all(enabled_config(test_auth=False),
+                                                        modules=FAKES))
+    assert not [r for r in caplog.records if "test_auth" in r.getMessage()]
 
 
 def _ref(data: dict[str, Any]) -> Any:

@@ -169,8 +169,8 @@ def create_app(  # noqa: PLR0915, C901 —— 路由登记的平铺清单
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await platform.start()
         try:
-            # 第一版的工作者只在开关开着时启动
-            async with v1.run_workers():
+            # 第一版：打开资源 → 补接线 → on_ready → 工作者；开关关着时什么都不做
+            async with v1.run():
                 yield
         finally:
             await platform.close()
