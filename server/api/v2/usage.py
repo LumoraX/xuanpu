@@ -31,7 +31,7 @@ __all__ = ["router"]
 
 ScopeDep = Annotated[Scope, Depends(require_scope)]
 
-_UNPROCESSABLE = frozenset({"key_invalid", "base_url_refused", "key_required", "invalid_config"})
+_UNPROCESSABLE = frozenset({"base_url_refused", "key_required", "invalid_config"})
 """``models.set_key`` 里算「这次提交的内容不行」的错误码，回 422。"""
 
 
@@ -124,9 +124,11 @@ def router(composer: Composer) -> APIRouter:
     async def put_cap(request: Request, scope: ScopeDep) -> dict[str, Any]:
         """设、改或去掉月上限；没办成 409。"""
         body = await _parse(request, CapBody)
+        if "amount" not in body.model_fields_set:
+            # 漏写金额不能当成「去掉上限」：去掉要明确写 null
+            raise InvalidRequestError("amount 必填；要去掉上限请明确给 null")
         payload = body.model_dump(exclude_none=True)
-        if body.amount is None:
-            payload["amount"] = None
+        payload["amount"] = body.amount
         result = await bus().dispatch(scope, "usage.set_cap", payload)
         if not result.ok:
             raise _RefusedError(409, "cap_refused", result.reason or "没办成")

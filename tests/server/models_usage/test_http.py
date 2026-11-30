@@ -103,6 +103,28 @@ async def test_usage_shape_and_cap(client: httpx.AsyncClient) -> None:
     assert (await client.get("/v2/usage", headers=OWNER)).json()["cap"] is None
 
 
+async def test_missing_amount_is_400_and_keeps_cap(client: httpx.AsyncClient) -> None:
+    """漏写 amount：400，已有上限不被悄悄去掉；明确 null 才去掉。"""
+    await client.put("/v2/usage/cap", headers=OWNER, json={"amount": 10, "unit": "usd"})
+    for body in ({}, {"unit": "usd"}):
+        response = await client.put("/v2/usage/cap", headers=OWNER, json=body)
+        assert response.status_code == 400 and response.json()["error"]["code"] == "invalid_request"
+    assert (await client.get("/v2/usage", headers=OWNER)).json()["cap"] is not None
+
+
+async def test_base_url_refused_and_key_required_are_422(client: httpx.AsyncClient) -> None:
+    """地址不过出口检查、云上兼容接口没给密钥：都是 422，带各自的错误码。"""
+    refused = await client.put("/v2/models/key", headers=OWNER, json={
+        "provider": "openai_compatible", "api_key": SECRET, "base_url": "http://llm.example/v1",
+        "models": {"balanced": "m"}})
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "base_url_refused"
+    assert SECRET not in refused.text
+    needed = await client.put("/v2/models/key", headers=OWNER, json={
+        "provider": "openai_compatible", "base_url": "https://llm.example/v1",
+        "models": {"balanced": "m"}})
+    assert needed.status_code == 422 and needed.json()["error"]["code"] == "key_required"
+
+
 async def test_invalid_cap_is_409(client: httpx.AsyncClient) -> None:
     """金额不合法：409 cap_refused。"""
     response = await client.put("/v2/usage/cap", headers=OWNER, json={"amount": -5})
