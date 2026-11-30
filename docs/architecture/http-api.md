@@ -1305,3 +1305,14 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 **`Idempotency-Key` 的语义**：它只原样进 `GateRequest.idempotency_key`，闸门只按判定表 R0 用它——同一个键上一次的结果不明（`unknown`）、还在等主人看时，这一次拒绝。接口与命令总线**不对已完成的命令去重**：同一个键再发一次、上一次已经办成，命令会再执行一次（第一版没有回放上一次响应的存储）。要「不重复执行」的命令，由处理函数自己按 `CommandContext.idempotency_key` 判断。
 
 入参不合法、被闸门拦下或停在闸门前时 `ok` 为 `false`，`reason` 是给主人看的一句话（不回显入参），过了闸门判定的带 `decision_id`。没办成时这次上传的文件一律删掉——包括停在闸门前等主人定的：第一版没有「批准后接着执行原请求」的路径，主人批准后要重新提交。权限、闸门、留痕都在命令总线的 `dispatch` 里做一次，接口只做翻译。
+
+### 用量与模型密钥（L10）
+
+实现在 `server/api/v2/usage.py`。写都经命令总线（权限、闸门、留痕在 `dispatch` 里）；请求体按严格模型解析，多余字段 400（`invalid_request`）。密钥只进请求，响应与日志里只有 `key_hint`（末 4 位提示）。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/usage?month=YYYY-MM` | 一个月的用量（查询 `usage.month`，`month` 缺省为当月）：`month`、`timezone`、`state`（`normal`/`near_cap`/`over_cap`）、`cap`、`totals`、`by_purpose`（`owner_task`、`proactive`、`verification`、`artisan`、`onboarding` 五个键）、`search`、`by_day`、`priced`。月份不合法 400 |
+| `PUT /v2/usage/cap` | 设、改或去掉月上限。请求体 `{"amount": number\|null, "unit": "usd"\|"tokens", "near_ratio"?: number}`，`amount` 为 `null` 表示去掉。成功 200 `{"cap": {amount, unit, near_ratio}, "undo": {undo_id, expires_at}}`（金额与比例是字符串）；命令没办成（金额不合法、模型没价格却按美元设等）409 `{"error": {"code": "cap_refused", "message": 原因}}` |
+| `PUT /v2/models/key` | 设置模型密钥，先用这把密钥向服务商试调一次再保存。请求体 `{"provider": "openai"\|"openai_compatible", "api_key"?, "base_url"?, "models"?: {"fast"?, "balanced"?, "deep"?}}`。成功 200：`GET /v2/models/provider` 的字段加 `undo`。没办成：`key_invalid`（消息「密钥无效」）、`base_url_refused`、`key_required`、`invalid_config` 都是 422；`provider_unavailable` 是 503；其他拒绝（如闸门）409 `command_refused` |
+| `GET /v2/models/provider` | 当前模型配置摘要：`configured`、`provider`、`display_name`、`models`（档位到模型名）、`supports_web_search`、`key_hint`、`base_url_host`；没配时 `configured` 为 `false`，其余为空 |
