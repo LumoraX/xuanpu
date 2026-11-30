@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 
@@ -18,6 +19,7 @@ from server.contexts.governance.application.handlers import ForgottenTrail, Swee
 from server.contexts.governance.application.undo_service import GovernedUndo
 from server.contexts.governance.forms import command_specs, query_specs
 from server.kernel.commands import CommandBus
+from server.kernel.events.registry import UnknownEventType, registered
 from server.kernel.gate.ports import Gate, UndoRegistry
 from server.kernel.models.ports import UsageBudget
 from server.kernel.owner.ports import OwnerProfiles
@@ -28,6 +30,25 @@ from server.kernel.workflow.ports import Scheduler
 if TYPE_CHECKING:
     from server.composition import Composer
     from server.kernel.config_sections.gate import GateSection
+
+
+logger = logging.getLogger(__name__)
+
+FORGOTTEN_EVENT = "memory.AssertionForgotten"
+
+
+def _forgotten_event_known() -> bool:
+    """记忆线的「忘掉了」事件类型登记了没有。
+
+    这个事件归记忆线（L7）定义；它并进来之前没有任何「忘掉」会发生，也就没有痕迹要留，所以
+    先不订阅，并明说跳过了——不是悄悄吞掉。
+    """
+    try:
+        registered(FORGOTTEN_EVENT)
+    except UnknownEventType:
+        logger.warning("记忆线的 %s 事件还没登记，跳过「忘掉了」留痕的订阅", FORGOTTEN_EVENT)
+        return False
+    return True
 
 
 def _now() -> datetime:
@@ -55,8 +76,9 @@ def compose(composer: Composer) -> None:
         composer.register_query(query)
     sweeper = Sweeper(storage=storage, issuer=issuer, scheduler=scheduler, profiles=profiles,
                       clock=_now, hour=section.sweep_hour)
-    composer.on_event("memory.AssertionForgotten",
-                      ForgottenTrail(storage=storage, issuer=issuer), "governance.forgotten")
+    if _forgotten_event_known():
+        composer.on_event(FORGOTTEN_EVENT, ForgottenTrail(storage=storage, issuer=issuer),
+                          "governance.forgotten")
     composer.on_event("workflow.TimerFired", sweeper.on_timer, "governance.sweep")
     composer.on_event("governance.GateDecided", sweeper.on_decided, "governance.sweep_plan")
     composer.on_event("governance.UndoRegistered", sweeper.on_decided,
