@@ -17,7 +17,7 @@
 | 3 | **发布节点接口授权不全**：任何用户都能吊销本租户三层的生效节点；匠人回退先写账本、后查管理员，非管理员调用会留下不一致 | `server/api/forge.py`（`disable_release`）；`server/contexts/evolution/forge/service.py::rollback_artisan` | 越权；状态不一致 |
 | 4 | **插件卸载影响所有租户**：卸的是进程级插件，只要求租户管理员；没有重新挂载接口，只能重启 | `server/api/plugins.py`；`server/kernel/plugins/host.py`；`server/platform.py` | [0030](decisions/0030-owner-compartments-and-accounts.md) 第 1 条 |
 | 5 | **管理员能读任一成员的完整执行现场**（模型交互、工具入参与输出），入口有三个：trace 的 Transcript 列表与切片、`GET /v1/diagnostics/failed-transcripts`、管家工具 `diagnose_trace` | `server/api/transcripts.py`；`server/contexts/steward/butler/ops_tools.py` | [0030](decisions/0030-owner-compartments-and-accounts.md) 第 3 条 |
-| 6 | **留痕存外部内容原文**，只截到 8000 字符；企业微信只读已在一家试点灰度，是实际的隐私风险 | `server/kernel/audit.py`（`_MAX_STRING`） | [0035](decisions/0035-gates-labels-and-records.md) 第 5 条 |
+| 6 | **已修（L6）**：~~留痕存外部内容原文~~，现由 `for_record` 在落库前换成摘要；绕过 `AuditLog._append` 的写者留给各线（见[架构审计一节](architecture/README.md#审计)）。原问题：只截到 8000 字符；企业微信只读已在一家试点灰度，是实际的隐私风险 | `server/kernel/audit.py`（`_MAX_STRING`） | [0035](decisions/0035-gates-labels-and-records.md) 第 5 条 |
 | 7 | **内核进化没有人工审批**：L0 门禁一过就切流 | `warden/worktree_evolve.py`、`supervisor.py` | [0038](decisions/0038-self-evolution.md) 第 1、3 条 |
 | 8 | **多项能力不能逐个开放**：平台无条件挂载 7 个插件（含在进程内 import playwright 的浏览器插件、IM 外推）；人物、造匠、能力市场没有开关；持久执行等三个开关在名单为空时对全部租户开放 | `server/platform.py`；`server/kernel/config.py`；`server/contexts/workshop/work_tasks/config.py`（`allows`） | [0034](decisions/0034-unified-plugins.md) 第 2、4 条 |
 | 9 | **IM 拍板卡不接真正的确认**：一键批准只改插件内状态；回调签名密钥存在数据目录文件里，不进 `SecretVault`；默认发送器是空转 | `server/kernel/plugins/builtin/channel_plugins.py` | [0035](decisions/0035-gates-labels-and-records.md) 第 4、6 条 |
