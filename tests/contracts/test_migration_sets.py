@@ -145,10 +145,40 @@ async def test_apply_sqlite_checksum_mismatch_raises(sqlite_sets: None, tmp_path
             await apply_sqlite(conn, ["beta"])
 
 
+async def test_apply_sqlite_runs_two_statements_on_one_line(
+    sqlite_sets: None, tmp_path: Path
+) -> None:
+    """同一行里的多条语句各自执行。"""
+    (tmp_path / "beta" / "0002_oneline.sqlite.sql").write_text(
+        "CREATE TABLE one_a (id INTEGER); CREATE TABLE one_b (id INTEGER);", encoding="utf-8"
+    )
+    async with aiosqlite.connect(tmp_path / "t.db") as conn:
+        await apply_sqlite(conn, ["beta"])
+        cursor = await conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'one_%'")
+        assert sorted(r[0] for r in await cursor.fetchall()) == ["one_a", "one_b"]
+
+
+async def test_apply_sqlite_keeps_semicolons_inside_strings_and_triggers(
+    sqlite_sets: None, tmp_path: Path
+) -> None:
+    """字符串与触发器体里的分号不会把语句切坏。"""
+    (tmp_path / "beta" / "0002_trigger.sqlite.sql").write_text(
+        "CREATE TABLE log_t (msg TEXT);\n"
+        "CREATE TRIGGER trg AFTER INSERT ON beta_other BEGIN "
+        "INSERT INTO log_t VALUES ('a;b'); INSERT INTO log_t VALUES ('c'); END;\n",
+        encoding="utf-8",
+    )
+    async with aiosqlite.connect(tmp_path / "t.db") as conn:
+        await apply_sqlite(conn, ["beta"])
+        await conn.execute("INSERT INTO beta_other (id) VALUES (1)")
+        cursor = await conn.execute("SELECT msg FROM log_t ORDER BY rowid")
+        assert [r[0] for r in await cursor.fetchall()] == ["a;b", "c"]
+
+
 async def test_apply_sqlite_failure_rolls_back(sqlite_sets: None, tmp_path: Path) -> None:
-    """脚本执行失败：该迁移整体回滚，台账不记。"""
+    """第一条语句已成功、第二条失败：整个迁移回滚，第一条建的表不存在，台账不记。"""
     (tmp_path / "beta" / "0002_bad.sqlite.sql").write_text(
-        "CREATE TABLE beta_ok (id INTEGER); INSERT INTO no_such_table VALUES (1);",
+        "CREATE TABLE beta_ok (id INTEGER);\nINSERT INTO no_such_table VALUES (1);\n",
         encoding="utf-8",
     )
     async with aiosqlite.connect(tmp_path / "t.db") as conn:

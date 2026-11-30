@@ -199,12 +199,16 @@ async def _run_postgres(conn: Connection, namespace: SqlNamespace, migration: Mi
 
 
 def _split_statements(script: str) -> list[str]:
-    """把脚本切成逐条语句（按 SQLite 自己对「语句完整」的判断，触发器体也能正确处理）。"""
+    """把脚本切成逐条语句。
+
+    每读到一个分号就问 SQLite「这是不是一条完整语句」，所以同一行里的多条语句也能切开，
+    字符串、注释与触发器体里的分号不会误切。
+    """
     statements: list[str] = []
     buffer = ""
-    for line in script.splitlines(keepends=True):
-        buffer += line
-        if sqlite3.complete_statement(buffer):
+    for char in script:
+        buffer += char
+        if char == ";" and sqlite3.complete_statement(buffer):
             statements.append(buffer)
             buffer = ""
     if buffer.strip():
