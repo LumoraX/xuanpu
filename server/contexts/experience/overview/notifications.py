@@ -1,20 +1,25 @@
-"""通知投影：把 ``notify.*`` 事件折成每位主人名下的通知文档，供概览取最近若干条。"""
+"""通知投影：把 ``notify.*`` 事件折成每位主人名下的通知文档，供概览取最近若干条。
+
+通知文档沿用 Posted 事件的数据标签（标题可能来自外来内容，不能洗成 owner）；文档里的 ``at`` 存成
+定宽 UTC 字符串（``server.kernel.events.clock``），按字符串排序即按时间排序。概览项的 ``due_at``
+就是通知的发出（或最近一次合并）时间。
+"""
 
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from server.contexts.experience.overview.service import short
-from server.kernel.scope import OWNER_LABEL
+from server.kernel.events.clock import format_utc
 from server.kernel.storage.ports import VersionConflict
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from server.kernel.events.envelope import EventEnvelope
-    from server.kernel.scope import Scope, ScopeIssuer
+    from server.kernel.scope import Label, Scope, ScopeIssuer
     from server.kernel.storage.ports import Storage
 
 logger = logging.getLogger(__name__)
@@ -31,9 +36,9 @@ _PAGE = 100
 
 
 def _iso(value: Any) -> str:
-    """把 payload 里的时间（datetime 或 ISO 字符串）统一成 UTC 的 ISO 字符串。"""
+    """把 payload 里的时间（datetime 或 ISO 字符串）统一成定宽 UTC 字符串。"""
     at = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
-    return at.astimezone(UTC).isoformat()
+    return format_utc(at)
 
 
 class NotificationProjection:
@@ -50,21 +55,21 @@ class NotificationProjection:
         scope = await self._issuer().system(envelope.owner_id, actor_id=NOTIFICATIONS_HANDLER)
         payload = envelope.payload
         if envelope.type == "notify.NotificationPosted":
-            await self._posted(scope, payload)
+            await self._posted(scope, payload, envelope.label)
         elif envelope.type == "notify.NotificationMerged":
             await self._merged(scope, payload)
         elif envelope.type == "notify.NotificationRead":
             await self._read(scope, payload)
 
-    async def _posted(self, scope: Scope, payload: dict[str, Any]) -> None:
-        """新通知：已存在就不动（重送幂等）。"""
+    async def _posted(self, scope: Scope, payload: dict[str, Any], label: Label) -> None:
+        """新通知：沿用事件的数据标签；已存在就不动（重送幂等）。"""
         body = {"notification_id": payload["notification_id"], "kind": payload["kind"],
                 "title": payload["title"], "ref": payload["ref"], "at": _iso(payload["at"]),
                 "read": False, "merged_count": 0}
         try:
             async with self._storage().unit_of_work(scope) as uow:
                 await uow.documents.put(scope, COLLECTION, body["notification_id"], body,
-                                        label=OWNER_LABEL, expected_version=None)
+                                        label=label, expected_version=None)
         except VersionConflict:
             logger.debug("通知已存在，重送忽略")
 

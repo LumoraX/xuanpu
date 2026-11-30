@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from fastapi.encoders import jsonable_encoder
 
 from server.api.v2.deps import require_scope
@@ -34,11 +34,15 @@ def router(composer: Composer) -> APIRouter:
         return jsonable_encoder(await bus().query(scope, "experience.overview", {}))
 
     @api.get("/stage")
-    async def stage(request: Request, scope: ScopeDep, after_seq: str | None = None) -> Any:
-        """舞台事件：``{"events": [...], "last_seq": n}``；游标不合法 400。"""
-        cursor = cursor_param(after_seq, "after_seq")
-        del request
-        return jsonable_encoder(
-            await bus().query(scope, "experience.stage", {"after_seq": cursor}))
+    async def stage(scope: ScopeDep, after_seq: str | None = None) -> Any:
+        """舞台事件：``{"events": [...], "last_seq": n}``；游标不合法 400。
+
+        不带 ``after_seq``（或给空串）时查询参数里也不带，舞台给最近 ``stage_recent`` 条；
+        带了就校验后原样传下去，给其后的全部。
+        """
+        params: dict[str, int] = {}
+        if after_seq is not None and after_seq != "":
+            params["after_seq"] = cursor_param(after_seq, "after_seq")
+        return jsonable_encoder(await bus().query(scope, "experience.stage", params))
 
     return api

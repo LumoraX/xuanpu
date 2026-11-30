@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import random
 from datetime import UTC, datetime
 from pathlib import Path
@@ -74,7 +75,7 @@ def _blocked(needs_owner: bool) -> dict[str, Any]:
             "needs_from_owner": "x", "needs_owner": needs_owner, "at": T0}
 
 
-async def test_stage_never_fabricates() -> None:
+async def test_stage_never_fabricates(monkeypatch: pytest.MonkeyPatch) -> None:
     """随机混合事件：映射出的都是真实事件、表内类型、管家或匠人，且过 schema。"""
     rng = random.Random(3)
     storage = MemoryStorage(clock=lambda: T0)
@@ -88,7 +89,7 @@ async def test_stage_never_fabricates() -> None:
             else _blocked(rng.random() < 0.5) if type == "steward.CommissionBlocked"
             else {"job_id": "j"} if type == "workshop.JobStarted" else {})
         if type.startswith("test."):
-            registry._REGISTRY.setdefault(type, _Loose)
+            monkeypatch.setitem(registry._REGISTRY, type, _Loose)  # 用例结束自动撤掉
         await _append(storage, rng.choice(scopes), type, payload)
     log = {e.event_id: e for e in await storage.read(A, limit=1000)}
     result = await _service(storage).stage(A, after_seq=0)
@@ -168,3 +169,39 @@ async def test_stage_event_none_for_unmapped() -> None:
     await _append(storage, A, "steward.CommissionOpened", _opened())
     env = (await storage.read(A))[0]
     assert stage_event(env, locale="en") is None
+
+
+def test_test_types_do_not_leak_into_registry() -> None:
+    """上面用例临时登记的 test.* 类型不留在全局登记表里。"""
+    for name in ("test.Other", "test.Noise"):
+        with pytest.raises(registry.UnknownEventType):
+            registry.registered(name)
+
+
+class _Malformed(BaseModel):
+    """坏 payload 的替身模型：步骤 kind 不在表里、卡住没有 needs_owner。"""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: str = "暗号-不在表里"
+    note: str = "机密-内容"
+
+
+async def test_malformed_payload_maps_to_none(monkeypatch: pytest.MonkeyPatch,
+                                              caplog: pytest.LogCaptureFixture) -> None:
+    """映射时 payload 形状不对：这条不上舞台（None），只记事件类型与异常类名，查询照常。"""
+    caplog.set_level(logging.DEBUG, logger="server.contexts.experience.stage.mapping")
+    for name in ("steward.CommissionStepRecorded", "steward.CommissionBlocked"):
+        monkeypatch.setitem(registry._REGISTRY, name, _Malformed)
+    storage = MemoryStorage(clock=lambda: T0)
+    await _append(storage, BUTLER, "steward.CommissionStepRecorded", {})
+    await _append(storage, BUTLER, "steward.CommissionBlocked", {})
+    await _append(storage, BUTLER, "steward.CommissionOpened", _opened())
+    envs = await storage.read(A, limit=10)
+    assert stage_event(envs[0], locale="zh") is None
+    assert stage_event(envs[1], locale="zh") is None
+    result = await _service(storage).stage(A, after_seq=0)
+    assert [e["event_ref"] for e in result["events"]] == [envs[2].event_id]
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert warnings and all("KeyError" in m for m in warnings)
+    assert any("steward.CommissionStepRecorded" in m for m in warnings)
+    assert "机密" not in caplog.text and "暗号" not in caplog.text

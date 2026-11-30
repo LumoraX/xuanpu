@@ -33,11 +33,12 @@ MODULES = ["tests.server.events.l3_fakes", "server.composition.events"]
 BUTLER = Actor("butler", "butler")
 
 
-def _config(*, enabled: bool = True) -> ServerConfig:
-    """第一版与测试认证的配置。"""
+def _config(*, enabled: bool = True, events: dict[str, Any] | None = None) -> ServerConfig:
+    """第一版与测试认证的配置；``events`` 是 ``v1.events`` 段的覆盖。"""
     return ServerConfig.model_validate({
         "data_dir": "/var/lib/xuanpu", "root_key_hash": "a" * 64, "master_keys": {"k1": KEY},
-        "primary_master_key": "k1", "v1": {"enabled": enabled, "test_auth": True},
+        "primary_master_key": "k1",
+        "v1": {"enabled": enabled, "test_auth": True, "events": events or {}},
         **({} if enabled else {"models": {"base_url": "http://gw/v1", "api_key": "k",
                                           "tiers": {t: {"model": t} for t in ("fast", "balanced", "deep")}}})})
 
@@ -47,9 +48,10 @@ def env(world: Any) -> Any:
     """返回异步上下文工厂：在测试自己的任务里打开资源（fixture 与测试不同任务，不能跨任务退出）。"""
 
     @contextlib.asynccontextmanager
-    async def opened() -> AsyncIterator[tuple[Any, Composer]]:
-        """打开资源的应用与组合根。"""
-        composer = compose_all(_config(), modules=MODULES)
+    async def opened(events: dict[str, Any] | None = None
+                     ) -> AsyncIterator[tuple[Any, Composer]]:
+        """打开资源的应用与组合根；``events`` 覆盖 ``v1.events`` 段。"""
+        composer = compose_all(_config(events=events), modules=MODULES)
         app = create_app(world.platform, composer=composer)
         async with composer.run():
             yield app, composer
@@ -123,6 +125,19 @@ async def test_stream_isolation(env: Any) -> None:
             assert overview.status_code == 200 and overview.json()["in_progress"] == []
             stage = await http.get("/v2/stage", headers=B)
             assert stage.json() == {"events": [], "last_seq": 0}
+
+
+async def test_stage_without_cursor_gives_latest_recent(env: Any) -> None:
+    """不带 after_seq：只给最近 ``stage_recent`` 条，``last_seq`` 是日志头；带了才给其后全部。"""
+    async with env({"stage_recent": 3}) as (app, composer):
+        await _open_many(composer, "own_a", 5)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://xuanpu") as http:
+            latest = (await http.get("/v2/stage", headers=A)).json()
+            full = (await http.get("/v2/stage?after_seq=0", headers=A)).json()
+        assert len(full["events"]) == 5 and full["last_seq"] == 5
+        assert latest["events"] == full["events"][-3:]
+        assert latest["last_seq"] == 5
 
 
 @pytest.mark.parametrize(("query", "headers"), [
@@ -247,3 +262,61 @@ async def test_generator_cancel_disconnects_presence(env: Any) -> None:
         assert _streams(presence, "own_a") == 1
         await frames.aclose()
         assert _streams(presence, "own_a") == 0
+
+
+async def test_busy_stream_reauths_between_events(
+        env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """事件不断地来（从不空闲）：登录被撤销后流照样在下一次重认证时结束，不再推事件。"""
+    async with env() as (_, composer):
+        from server.api.v2 import stream as stream_mod
+        from server.kernel.errors import AuthenticationError
+        sub = cast("EventSubscriber", composer.port(EventSubscriber))
+        presence = cast("PresenceTracker", composer.port(PresenceTracker))
+        revoked = asyncio.Event()
+
+        async def fake_require(_request: Any) -> Any:
+            """撤销之前认得出主人 A，之后认证失败。"""
+            if revoked.is_set():
+                raise AuthenticationError("已撤销")
+            return scope_for("own_a")
+
+        async def produce() -> None:
+            """每 10 毫秒提交一条，比保活间隔密得多。"""
+            for i in range(1000):
+                await _open_many(composer, "own_a", 1, start=i)
+                await asyncio.sleep(0.01)
+
+        monkeypatch.setattr(stream_mod, "require_scope", fake_require)
+        producer = asyncio.create_task(produce())
+        frames = event_frames(cast("Any", _Req([])), scope_for("own_a"), subscriber=sub,
+                              presence=presence, after_seq=0, locale="zh", keepalive=0.05)
+        got: list[bytes] = []
+        try:
+            async with asyncio.timeout(3):
+                async for chunk in frames:
+                    got.append(chunk)
+                    if len(got) == 5:
+                        revoked.set()
+                        revoked_at = len(got)
+        finally:
+            producer.cancel()
+            await asyncio.gather(producer, return_exceptions=True)
+        # 撤销后最多再推出一个重认证间隔里已经在路上的那一帧
+        assert len(got) <= revoked_at + 1
+        assert _streams(presence, "own_a") == 0
+
+
+async def test_presence_uses_injected_clock(env: Any) -> None:
+    """在线登记的时间来自注入的时钟，不是墙上时钟。"""
+    from datetime import UTC, datetime
+    fixed = datetime(2030, 1, 2, 3, 4, 5, tzinfo=UTC)
+    async with env() as (_, composer):
+        sub = cast("EventSubscriber", composer.port(EventSubscriber))
+        presence = cast("PresenceTracker", composer.port(PresenceTracker))
+        frames = event_frames(cast("Any", _Req([])), scope_for("own_a"), subscriber=sub,
+                              presence=presence, after_seq=0, locale="zh", keepalive=0.05,
+                              now=lambda: fixed)
+        await asyncio.wait_for(anext(frames), 1)
+        assert await presence.last_seen(scope_for("own_a")) == fixed
+        await frames.aclose()
+        assert await presence.last_seen(scope_for("own_a")) == fixed

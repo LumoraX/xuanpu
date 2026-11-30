@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -244,3 +245,43 @@ async def test_reopen_rearms_timer(env: _Env) -> None:
     await env.cm.reopen(A, c.id)
     pending = await env.sched.pending(A, topic=EXPECT_TOPIC)
     assert [t.at for t in pending] == [by]
+
+
+_HIDDEN = "机密-定时故障内容"
+"""异常消息里不该进日志的内容。"""
+
+
+async def test_timer_sync_failure_after_commit_still_returns(
+        env: _Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """提交后同步定时失败：不往外抛（调用方不会去重试一个已提交的写），返回已提交的委托，
+    只记异常类名；提交前排的定时加上 revision 检查保证不会误发超期。"""
+    caplog.set_level(logging.DEBUG, logger="server.contexts.steward.commission")
+    c = await env.cm.open(A, "x", source_message_id="m")
+    real_schedule = env.sched.schedule
+    calls = {"schedule": 0}
+
+    async def schedule(scope, **kw):  # type: ignore[no-untyped-def]
+        """第一次（提交前）照常排，之后（提交后的同步）一律失败。"""
+        calls["schedule"] += 1
+        if calls["schedule"] > 1:
+            raise RuntimeError(_HIDDEN)
+        await real_schedule(scope, **kw)
+
+    async def cancel(scope, *, key):  # type: ignore[no-untyped-def]
+        """撤定时一律失败。"""
+        raise RuntimeError(_HIDDEN)
+
+    monkeypatch.setattr(env.sched, "schedule", schedule)
+    monkeypatch.setattr(env.sched, "cancel", cancel)
+    advanced = await env.cm.advance(A, c.id, _step("dispatched", T0 + timedelta(seconds=60)))
+    assert advanced.state == "dispatched"
+    closed = await env.cm.close(A, c.id, "完成")
+    assert closed.state == "closed"
+    got = await env.cm.get(A, c.id)
+    assert got is not None and got.state == "closed"
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 2 and all("RuntimeError" in m for m in warnings)
+    assert _HIDDEN not in caplog.text
+    # 没撤掉的陈旧定时到点：委托已收口，不发超期
+    await env.advance(61)
+    assert await _count(env, "steward.CommissionOverdue") == 0

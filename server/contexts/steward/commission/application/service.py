@@ -5,6 +5,10 @@
 撤销不会删掉别人刚排的有效定时。``advance`` 带 ``expect_by`` 时仍在提交前先排一次，防止提交后、
 同步前崩溃丢跟进；陈旧定时到点经 ``revision`` 检查不发任何事。
 
+提交成功后的定时同步失败不往外抛：写已经落库，抛出去调用方可能重试一个不幂等的推进。只记一条
+WARNING（委托 id 与异常类名，不含异常消息），返回已提交的记录；漏排靠提交前已排的定时兜住，漏撤
+的定时到点经 ``revision`` 与状态检查不发超期。
+
 已知限制：同一件委托上两个写者的「重读快照」与「排或撤」交错时仍可能竞争；L8 对同一件委托
 串行写，所以不处理。
 """
@@ -31,6 +35,7 @@ from server.contexts.steward.commission.domain.model import (
     to_body,
 )
 from server.kernel.errors import NotFoundError
+from server.kernel.events.logsafe import log_error
 from server.kernel.scope import OWNER_LABEL
 from server.kernel.storage.ports import VersionConflict
 
@@ -163,7 +168,7 @@ class CommissionService:
 
         record = await self._mutate(scope, commission_id,
                                     lambda r: decide_advance(r, step, now), prepare)
-        await self._sync_expect_timer(scope, commission_id)
+        await self._sync_after_commit(scope, commission_id)
         return record.commission
 
     async def block(self, scope: Scope, commission_id: str, blocker: Blocker) -> Commission:
@@ -171,7 +176,7 @@ class CommissionService:
         now = self._now()
         record = await self._mutate(scope, commission_id,
                                     lambda r: decide_block(r, blocker, now))
-        await self._sync_expect_timer(scope, commission_id)
+        await self._sync_after_commit(scope, commission_id)
         return record.commission
 
     async def close(self, scope: Scope, commission_id: str, outcome: str) -> Commission:
@@ -179,15 +184,24 @@ class CommissionService:
         now = self._now()
         record = await self._mutate(scope, commission_id,
                                     lambda r: decide_close(r, outcome, now))
-        await self._sync_expect_timer(scope, commission_id)
+        await self._sync_after_commit(scope, commission_id)
         return record.commission
 
     async def reopen(self, scope: Scope, commission_id: str) -> Commission:
         """收口 30 天内重开。"""
         now = self._now()
         record = await self._mutate(scope, commission_id, lambda r: decide_reopen(r, now))
-        await self._sync_expect_timer(scope, commission_id)
+        await self._sync_after_commit(scope, commission_id)
         return record.commission
+
+    async def _sync_after_commit(self, scope: Scope, commission_id: str) -> None:
+        """提交之后同步定时；失败只记日志（不含内容），不往外抛（写已经落库）。"""
+        try:
+            await self._sync_expect_timer(scope, commission_id)
+        except Exception as exc:
+            log_error(logger, logging.WARNING,
+                      "委托 %s 已提交，但同步预期完成的定时失败；提交前已排的定时与 revision "
+                      "检查兜底", commission_id, exc=exc)
 
     async def _sync_expect_timer(self, scope: Scope, commission_id: str) -> None:
         """让预期完成的定时与当前快照一致：该有就排（版本取当前），否则撤。"""

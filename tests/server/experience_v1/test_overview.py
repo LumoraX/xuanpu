@@ -21,7 +21,7 @@ from server.contexts.governance.api import PendingDecision
 from server.contexts.steward.commission.api import Blocker, CommissionStep
 from server.contexts.steward.commission.application.service import CommissionService
 from server.kernel.events.dispatcher import DurableDispatcher
-from server.kernel.scope import OWNER_LABEL
+from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL
 from server.kernel.storage.memory import MemoryStorage
 from tests.fakes.agenda import FakeAgenda
 from tests.fakes.governance import FakeGovernance
@@ -170,7 +170,7 @@ async def test_merged_and_read_update_projection(env: _Env) -> None:
                    {"notification_id": "n1", "merged_count": 3, "at": later})
     items = await env.projection.latest(A)
     assert _ids(items) == ["notification:n1", "notification:n2"]
-    assert items[0]["due_at"] == later.isoformat()
+    assert items[0]["due_at"] == later.strftime("%Y-%m-%dT%H:%M:%S.%fZ")  # 定宽 UTC
     doc = await env.storage.documents.get(A, "experience.notification", "n1")
     assert doc is not None and doc.body["merged_count"] == 3
     await env.emit(A, "notify.NotificationRead", {"notification_ids": ["n1", "ghost"]})
@@ -210,3 +210,16 @@ async def test_overview_owner_scoped(env: _Env) -> None:
     await env.commissions.open(A, "事", source_message_id="m")
     out = await env.service.overview(B)
     assert out == {"today": [], "waiting": [], "in_progress": [], "notifications": []}
+
+
+async def test_projection_keeps_event_label(env: _Env) -> None:
+    """外来内容的 Posted（标签 external）投影出的通知文档也是 external，不洗成 owner。"""
+    async with env.storage.unit_of_work(A) as uow:
+        uow.events.append("notify.NotificationPosted", {
+            "notification_id": "n1", "kind": "info", "urgency": "normal", "title": "外来标题",
+            "ref": None, "proactive": False, "outcome": "delivered", "at": T0},
+            label=EXTERNAL_LABEL)
+    await env.dispatcher.idle()
+    doc = await env.storage.documents.get(A, "experience.notification", "n1")
+    assert doc is not None and doc.label.trust == "external"
+    assert doc.body["at"] == T0.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
