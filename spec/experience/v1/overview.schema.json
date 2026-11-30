@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuanpu.dev/spec/experience/v1/overview.schema.json",
+  "title": "xuanpu overview v1",
+  "description": "概览板：今天、等我定、进行中、通知四块；某块这次没取到时列在 unavailable，不当作空。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["today", "waiting", "in_progress", "notifications"],
+  "properties": {
+    "today": {"$ref": "#/$defs/items"},
+    "waiting": {"$ref": "#/$defs/items"},
+    "in_progress": {"$ref": "#/$defs/items"},
+    "notifications": {"$ref": "#/$defs/items"},
+    "unavailable": {
+      "description": "这次没取到的块。",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"enum": ["today", "waiting", "in_progress", "notifications"]}
+    }
+  },
+  "$defs": {
+    "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "title", "ref"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "kind": {"type": "string", "minLength": 1},
+        "title": {"type": "string"},
+        "due_at": {"type": "string", "format": "date-time"},
+        "ref": {"description": "指向的对象；没有时为 null。", "type": ["string", "null"]}
+      }
+    }
+  }
+}

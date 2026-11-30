@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuanpu.dev/spec/experience/v1/stage-event.schema.json",
+  "title": "xuanpu stage event v1",
+  "description": "舞台上的一条事件。舞台不编造：event_ref 必填，指向一条真实事件。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["actor", "action", "commission_id", "at", "event_ref", "waiting_for_owner"],
+  "properties": {
+    "actor": {
+      "description": "谁做的。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": {"enum": ["owner", "butler", "artisan", "connection", "system"]},
+        "id": {"type": "string"}
+      }
+    },
+    "action": {"description": "做了什么（已按主人的语言写好）。", "type": "string", "minLength": 1},
+    "commission_id": {"description": "所属委托；与委托无关时为 null。", "type": ["string", "null"]},
+    "at": {"type": "string", "format": "date-time"},
+    "event_ref": {"description": "指向的真实事件。", "type": "string", "minLength": 1},
+    "waiting_for_owner": {"description": "是否停在门前等主人定。", "type": "boolean"}
+  }
+}
