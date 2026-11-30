@@ -17,7 +17,7 @@ from server.kernel.storage.objectstore import LocalObjectStore
 from server.kernel.storage.ports import BlobRef, NotFound, VersionConflict
 from server.kernel.storage.postgres import PostgresStorage
 from server.kernel.storage.postgres.blobs import enqueue_with_cleanup, object_key
-from server.kernel.storage.postgres.connection import SET_OWNER, PgDb
+from server.kernel.storage.postgres.connection import SET_OWNER, PgDb, PoolTimeout
 from server.kernel.storage.postgres.roles import RoleSetupError, check_role_row
 from tests.contracts.storage_suite import A, B
 
@@ -123,9 +123,11 @@ class FakePool:
         """记下连接。"""
         self.conn = conn
         self.released = 0
+        self.timeouts: list[float | None] = []
 
-    async def acquire(self) -> FakeConn:
-        """取连接。"""
+    async def acquire(self, *, timeout: float | None = None) -> FakeConn:
+        """取连接；记下时限。"""
+        self.timeouts.append(timeout)
         return self.conn
 
     async def release(self, conn: FakeConn) -> None:
@@ -457,3 +459,25 @@ def test_role_row_check() -> None:
         check_role_row(_role_row(runtime_super=True, runtime_bypassrls=True), "f")
     with pytest.raises(RoleSetupError, match="'app' 有 BYPASSRLS"):
         check_role_row(_role_row(runtime_bypassrls=True), "f")
+
+
+async def test_acquire_passes_timeout_and_reports_pool_timeout() -> None:
+    """取连接带时限；池在时限内给不出连接时报 PoolTimeout，不挂着。"""
+    db, _, pool = _db()
+    async with db.write(A.owner_id):
+        pass
+    assert pool.timeouts == [10.0]
+
+    class StuckPool(FakePool):
+        """永远给不出连接的池。"""
+
+        async def acquire(self, *, timeout: float | None = None) -> FakeConn:
+            """时限一到就像 asyncpg 那样抛 TimeoutError。"""
+            raise TimeoutError
+
+    stuck = PgDb(StuckPool(FakeConn()), NS, acquire_timeout=0.5)  # type: ignore[arg-type]
+    with pytest.raises(PoolTimeout, match="0.5 秒"):
+        async with stuck.write(A.owner_id):
+            pass
+    with pytest.raises(ValueError, match="正数"):
+        PgDb(pool, NS, acquire_timeout=0)  # type: ignore[arg-type]

@@ -285,10 +285,17 @@ approvals:
 #   scopes: [openid, email, profile, "https://www.googleapis.com/auth/contacts.readonly"]
 
 # 第一版（product_v1）：/v2/ 下的新接口。默认关：/v2/ 一律 404，行为与以前一样。
-# 开着时可以不配 models（模型由主人自己填密钥）。各线的段落现在都是空的，见运维手册「第一版配置」。
+# 开着时可以不配 models（模型由主人自己填密钥）。除 core 外各线的段落现在都是空的，见运维手册「第一版配置」。
 # v1:
 #   enabled: false
 #   test_auth: false       # 只给测试用：认请求头 X-Test-Owner，不验凭据；正式部署必须关着
+#   core:                  # 核心存储：文档、事件、全文索引与对象
+#     backend: memory      # memory | sqlite | postgres
+#     sqlite_path: /srv/xuanpu/data/core.db          # sqlite：默认 <data_dir>/core.db
+#     postgres_dsn: ${XUANPU_CORE_APP_DSN}           # postgres：运行时角色（NOSUPERUSER NOBYPASSRLS）
+#     postgres_migrate_dsn: ${XUANPU_CORE_MIGRATE_DSN}  # 迁移角色（能绕过行级安全）；默认同上
+#     postgres_schema: public
+#     pool_acquire_timeout_seconds: 10
 #   owner: {}              # 主人与账号
 #   selfhost: {}           # 单人存储与部署
 #   events: {}             # 事件骨干与委托

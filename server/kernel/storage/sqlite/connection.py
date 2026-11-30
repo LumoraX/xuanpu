@@ -107,14 +107,17 @@ class SqliteDb:
         """当前上下文（含它派生的子任务）里的写事务。"""
 
     @classmethod
-    async def open(cls, path: Path) -> SqliteDb:
-        """打开（必要时新建）库文件并迁到最新；所有连接都是手动事务（autocommit 模式）。"""
+    async def open(cls, path: Path, *, migration_sets: Sequence[str] = ("core",)) -> SqliteDb:
+        """打开（必要时新建）库文件，把 ``migration_sets`` 里的集合按顺序迁到最新；
+        所有连接都是手动事务（autocommit 模式）。``core`` 必须在里面（核心表在它里面）。"""
+        if "core" not in migration_sets:
+            raise ValueError("SQLite 核心存储的迁移集合里必须有 core")
         writer = await aiosqlite.connect(path, isolation_level=None)
         try:
             await writer.execute("PRAGMA journal_mode=WAL")
             await writer.execute("PRAGMA busy_timeout=10000")
             await writer.execute("PRAGMA synchronous=NORMAL")
-            await apply_sqlite(writer, ["core"])
+            await apply_sqlite(writer, migration_sets)
             await writer.execute("PRAGMA busy_timeout=0")  # 之后取写事务改用自己的重试
             reader = await aiosqlite.connect(path, isolation_level=None)
         except BaseException:

@@ -58,7 +58,7 @@ from server.api.v2 import mount as mount_v2
 from server.api.wecom import wecom_router
 from server.api.work_tasks import work_tasks_router
 from server.api.workspace import workspace_router
-from server.composition import Composer
+from server.composition import Composer, platform_port_impls
 from server.contexts.steward.assistant.workspace import prepare_business_message
 from server.kernel.audit import SENSITIVE_KINDS
 from server.kernel.config_sections import V1Config
@@ -153,6 +153,16 @@ def _install_error_handlers(app: FastAPI) -> None:
         return _error(500, "internal_error", "服务内部错误")
 
 
+def _provide_platform_ports(composer: Composer, platform: Platform) -> None:
+    """把打开的平台里的存储作为平台端口交给第一版的组合根。
+
+    组合模块已经交出的（测试里接的假实现）不再交：平台不盖掉别人的实现，也不报错。
+    """
+    for port_type, impl in platform_port_impls(platform).items():
+        if port_type not in composer.ports():
+            composer.provide_platform(port_type, impl)
+
+
 def create_app(  # noqa: PLR0915, C901 —— 路由登记的平铺清单
     platform: Platform, *, console_dir: Path | None = None, composer: Composer | None = None
 ) -> FastAPI:
@@ -169,6 +179,8 @@ def create_app(  # noqa: PLR0915, C901 —— 路由登记的平铺清单
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await platform.start()
         try:
+            if v1.enabled:
+                _provide_platform_ports(v1, platform)
             # 第一版：打开资源 → 补接线 → on_ready → 工作者；开关关着时什么都不做
             async with v1.run():
                 yield

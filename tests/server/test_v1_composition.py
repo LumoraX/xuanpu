@@ -166,7 +166,7 @@ def test_config_section_per_lane() -> None:
 def test_every_lane_has_composition_and_config_section() -> None:
     """每条有后端的线都有组合模块与配置段，且组合模块都有 compose。"""
     lanes = set(LANES)
-    assert len(lanes) == 12
+    assert len(lanes) == 13 and "core" in lanes
     modules = {m.name for m in pkgutil.iter_modules(server.composition.__path__)}
     assert modules >= lanes
     assert set(V1Config.model_fields) >= lanes | {"enabled", "test_auth"}

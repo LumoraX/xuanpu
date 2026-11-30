@@ -11,6 +11,7 @@ from server.kernel.config_sections._base import LaneSection
 from server.kernel.config_sections.agenda import AgendaSection
 from server.kernel.config_sections.baseline import BaselineSection
 from server.kernel.config_sections.connections import ConnectionsSection
+from server.kernel.config_sections.core import CoreSection
 from server.kernel.config_sections.events import EventsSection
 from server.kernel.config_sections.gate import GateSection
 from server.kernel.config_sections.memory import MemorySection
@@ -21,9 +22,10 @@ from server.kernel.config_sections.steward import StewardSection
 from server.kernel.config_sections.usage import UsageSection
 from server.kernel.config_sections.workshop import WorkshopSection
 
-LANES: tuple[str, ...] = ("owner", "selfhost", "events", "agenda", "connections", "gate",
+LANES: tuple[str, ...] = ("core", "owner", "selfhost", "events", "agenda", "connections", "gate",
                           "memory", "steward", "workshop", "usage", "notify", "baseline")
-"""有后端的线：每条一个配置段、一个组合模块（``server/composition/<线>.py``）。"""
+"""有后端的线：每条一个配置段、一个组合模块（``server/composition/<线>.py``）。``core`` 是 W0b 自己的
+核心存储（文档、事件、索引、对象），其余是第 1 波的各线。"""
 
 
 class V1Config(LaneSection):
@@ -38,6 +40,7 @@ class V1Config(LaneSection):
 
     enabled: bool = False
     test_auth: bool = False
+    core: CoreSection = CoreSection()
     owner: OwnerSection = OwnerSection()
     selfhost: SelfhostSection = SelfhostSection()
     events: EventsSection = EventsSection()
@@ -59,4 +62,4 @@ class V1Config(LaneSection):
         return section
 
 
-__all__ = ["LANES", "LaneSection", "V1Config"]
+__all__ = ["LANES", "CoreSection", "LaneSection", "V1Config"]

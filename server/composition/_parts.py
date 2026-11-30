@@ -43,12 +43,12 @@ class Resource:
     Attributes:
         name: 资源名，组合根内唯一。
         factory: 拿完整配置造一个异步上下文管理器，进入时交出资源。
-        provides: 给了就把进入时交出的值作为这个端口的实现。
+        provides: 把进入时交出的值作为这些端口的实现（可以为空）。
     """
 
     name: str
     factory: Callable[[ServerConfig], AbstractAsyncContextManager[Any]]
-    provides: type[Any] | None
+    provides: tuple[type[Any], ...]
 
 
 class _Resolver:

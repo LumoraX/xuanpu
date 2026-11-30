@@ -23,6 +23,9 @@
 ``VersionConflict``（约定 12：冲突时整个事务回滚、抛版本冲突），其余报 ``RuntimeError``。
 
 事务带「提交后」「回滚后」两组善后动作（``on_commit`` / ``on_rollback``），对象文件的清理挂在上面。
+
+从池里取连接一律带超时（``acquire_timeout``）：池满了、连接都被占着时，等满时限就抛
+``PoolTimeout``，说清是连接池不够用，而不是一直挂着。
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
+from server.kernel.errors import PlatformError
 from server.kernel.storage.ports import VersionConflict
 from server.kernel.storage.postgres.sql import check_params
 
@@ -52,6 +56,16 @@ TX_FAILED = "事务里有语句在库里执行失败，Postgres 已把事务标�
 SET_OWNER = "SELECT set_config('xp.owner_id', $1, true)"
 CONFLICT_SQLSTATES = frozenset({"40001", "40P01"})
 """串行化失败与死锁：并发事务互相冲突，按约定 12 报 ``VersionConflict``（整个事务回滚）。"""
+
+DEFAULT_ACQUIRE_TIMEOUT = 10.0
+"""从池里取连接最多等几秒（配置 ``v1.core.pool_acquire_timeout_seconds`` 的缺省）。"""
+
+
+class PoolTimeout(PlatformError):  # noqa: N818 —— 与存储端口的 NotFound 同一种命名
+    """连接池在时限内没有空闲连接：池太小，或有事务占着连接不放。"""
+
+    code = "storage_pool_timeout"
+    status = 503
 
 
 def as_conflict(exc: BaseException) -> BaseException:
@@ -233,9 +247,13 @@ class PgTx:
 class PgDb:
     """一个连接池、核心表名与当前上下文里的事务。"""
 
-    def __init__(self, pool: asyncpg.Pool, namespace: SqlNamespace) -> None:
-        """记下连接池与命名空间。"""
+    def __init__(self, pool: asyncpg.Pool, namespace: SqlNamespace, *,
+                 acquire_timeout: float = DEFAULT_ACQUIRE_TIMEOUT) -> None:
+        """记下连接池、命名空间与取连接的时限（秒，必须为正）。"""
+        if acquire_timeout <= 0:
+            raise ValueError("取连接的时限必须是正数")
         self.pool = pool
+        self.acquire_timeout = acquire_timeout
         self.tables = Tables(namespace)
         self.active: ContextVar[PgTx | None] = ContextVar("xp_pg_tx", default=None)
         """当前上下文（含它派生的子任务）里的事务。"""
@@ -254,9 +272,27 @@ class PgDb:
         if tx is not None and tx.owner_id != owner_id:
             raise ValueError("作用域与事务的主人不符：事务开给谁，就只能写谁的数据")
 
+    async def acquire(self) -> Any:
+        """从池里取一条连接；时限内取不到抛 ``PoolTimeout``。用完由调用方 ``pool.release``。"""
+        try:
+            return await self.pool.acquire(timeout=self.acquire_timeout)
+        except TimeoutError as exc:
+            raise PoolTimeout(f"连接池在 {self.acquire_timeout:g} 秒内没有空闲连接：池的上限要大于"
+                              "同时开着的事务数（事务里另取连接读还要多一条），或有事务占着连接不放"
+                              ) from exc
+
+    @asynccontextmanager
+    async def connection(self) -> AsyncIterator[Any]:
+        """取一条连接（带时限），退出时还回池里。"""
+        conn = await self.acquire()
+        try:
+            yield conn
+        finally:
+            await self.pool.release(conn)
+
     async def open_tx(self, owner_id: str) -> PgTx:
         """从池里取一条连接、开事务、声明主人；任何一步失败或被取消都把连接还回池里。"""
-        conn = await self.pool.acquire()
+        conn = await self.acquire()
         tx = PgTx(conn, owner_id)
         try:
             await settle(asyncio.create_task(tx.begin()))
@@ -326,7 +362,7 @@ class PgDb:
     @asynccontextmanager
     async def read(self, owner_id: str) -> AsyncIterator[Any]:
         """事务外的只读：取一条连接，开 REPEATABLE READ 只读事务（几条语句同一个快照）并声明主人。"""
-        async with self.pool.acquire() as conn, conn.transaction(isolation="repeatable_read",
-                                                                 readonly=True):
+        async with self.connection() as conn, conn.transaction(isolation="repeatable_read",
+                                                               readonly=True):
             await conn.execute(SET_OWNER, owner_id)
             yield conn

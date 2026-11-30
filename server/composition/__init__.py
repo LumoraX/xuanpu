@@ -15,8 +15,15 @@
 - 事件处理器：有人 ``on_event`` 时要 ``EventHandlerRegistry``，把处理器交给它。
 - 第一版开着时 ``/v2`` 要用的端口：``ScopeIssuer``（认主人）与 ``Storage``（存上传的文件）。
 
-这些接线要的端口若由资源提供，就推迟到资源打开之后。应用的生命周期里 ``run()`` 依次：按登记顺序
-打开资源 → 补上推迟的接线 → 调 ``on_ready`` → 启动工作者；停机时倒序收回。
+这些接线要的端口若由资源提供，就推迟到资源打开之后。应用的生命周期里 ``run()`` 依次：核对平台端口
+都交了 → 按登记顺序打开资源 → 补上推迟的接线 → 调 ``on_ready`` → 启动工作者；停机时倒序收回。
+
+平台端口（``PLATFORM_PORTS``：密钥库、控制面、身份、凭据、对象存储）由应用的生命周期在 ``run()``
+之前用 ``provide_platform`` 交出，``finish`` 把它们算作会有的。各线的迁移集合用 ``migration_set``
+声明，``xuanpu migrate`` 与核心存储打开时一起执行（见 ``declared_migration_sets``）。
+
+``compose_all`` 先导入 ``server/contexts`` 与 ``server/kernel`` 下全部的 ``events.py``：事件类型在
+那里用 ``@event_type`` 登记，不靠别的模块碰巧先导入。
 
 开关（``v1.enabled``）关着时 ``compose_all`` 不调任何线的模块，什么都不接；``run()`` 什么都不打开、
 不启动，``/v2`` 下一律 404。测试用 ``modules=`` 指定要调的模块（如 ``tests.fakes.composition`` 把全部
@@ -31,15 +38,18 @@ import pkgutil
 from collections.abc import Awaitable, Callable  # noqa: TC003 —— dataclass 字段标注
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import anyio
 
 from server.composition._parts import Lazy, MissingPort, PortNotReady, Resource, _Resolver
+from server.composition._platform import PLATFORM_PORTS, platform_port_impls
 from server.kernel.commands import CommandBus, CommandSpec, InMemoryCommandBus, QuerySpec
 from server.kernel.events.ports import EventHandlerRegistry
 from server.kernel.gate.ports import Gate
 from server.kernel.scope import ScopeIssuer
+from server.kernel.storage.migrations.runner import all_sets
 from server.kernel.storage.ports import Storage
 
 if TYPE_CHECKING:
@@ -52,14 +62,22 @@ if TYPE_CHECKING:
     from server.kernel.export import Exportable, LegacyImportable
 
 __all__ = [
+    "CORE_MIGRATION_SET",
+    "PLATFORM_PORTS",
     "Composer",
     "EventBinding",
     "Lazy",
     "MissingPort",
     "PortNotReady",
     "compose_all",
+    "declared_migration_sets",
+    "import_event_modules",
     "lane_modules",
+    "platform_port_impls",
 ]
+
+CORE_MIGRATION_SET = "core"
+"""核心存储（文档、事件、索引、对象）的迁移集合，总是第一个执行。"""
 
 
 @dataclass(frozen=True)
@@ -96,6 +114,7 @@ class Composer(_Resolver):
         self._workers: dict[str, Callable[[], Coroutine[Any, Any, None]]] = {}
         self._resources: list[Resource] = []
         self._ready: list[ReadyCallback] = []
+        self._migration_sets: list[str] = []
         self._finished = False
         self._wired = False
         self._running = False
@@ -126,17 +145,53 @@ class Composer(_Resolver):
 
     def add_resource(self, name: str,
                      factory: Callable[[ServerConfig], AbstractAsyncContextManager[Any]], *,
-                     provides: type[Any] | None = None) -> None:
+                     provides: type[Any] | tuple[type[Any], ...] | None = None) -> None:
         """登记一项异步资源：应用启动时按登记顺序打开、停机时倒序关掉。
 
-        ``provides`` 给了就把打开时交出的值作为这个端口的实现。重名、或端口已有实现抛 ``ValueError``。
-        驱动（asyncpg、aiosqlite 等）在 ``factory`` 里导入，``compose`` 里不连任何东西。
+        ``provides`` 是一个端口类型或一组端口类型：打开时交出的值同时作为它们每一个的实现。
+        重名、或其中任一端口已有实现抛 ``ValueError``。驱动（asyncpg、aiosqlite 等）在 ``factory``
+        里导入，``compose`` 里不连任何东西。
         """
         if any(r.name == name for r in self._resources):
             raise ValueError(f"资源 {name} 已经登记过")
-        if provides is not None:
-            self._check_unclaimed(provides)
-        self._resources.append(Resource(name, factory, provides))
+        ports = () if provides is None else provides if isinstance(provides, tuple) else (provides,)
+        if len(set(ports)) != len(ports):
+            raise ValueError(f"资源 {name} 的 provides 里有重复的端口")
+        for port_type in ports:
+            self._check_unclaimed(port_type)
+        self._resources.append(Resource(name, factory, ports))
+
+    def provide_platform(self, port_type: type[Any], impl: object) -> None:
+        """交出一个平台端口的实现（应用的生命周期在 ``run()`` 之前调用；收尾前后都可以）。
+
+        只收 ``PLATFORM_PORTS`` 里的端口，别的抛 ``ValueError``；已有实现（组合模块已交出，测试里
+        的假实现就是这样）同样抛 ``ValueError``——平台不悄悄盖掉别人的实现。
+        """
+        if port_type not in PLATFORM_PORTS:
+            raise ValueError(f"{port_type.__name__} 不是平台端口；平台端口只有 "
+                             f"{'、'.join(t.__name__ for t in PLATFORM_PORTS)}")
+        self._check_unclaimed(port_type)
+        self._ports[port_type] = impl
+
+    def promised_ports(self) -> frozenset[type[Any]]:
+        """还没交出、但会有的端口：资源打开时交出的，与还没交的平台端口。"""
+        from_resources = {t for r in self._resources for t in r.provides}
+        return frozenset((from_resources | set(PLATFORM_PORTS)) - set(self._ports))
+
+    def migration_set(self, name: str) -> None:
+        """声明这条线要用的迁移集合（``server/kernel/storage/migrations/<name>/``）。
+
+        ``xuanpu migrate`` 与核心存储打开时按声明顺序执行（``core`` 总在最前）；声明两次只算一次。
+        没有这个集合抛 ``ValueError``。
+        """
+        if name not in all_sets():
+            raise ValueError(f"没有迁移集合 {name!r}：先建 server/kernel/storage/migrations/{name}/")
+        if name != CORE_MIGRATION_SET and name not in self._migration_sets:
+            self._migration_sets.append(name)
+
+    def migration_sets(self) -> tuple[str, ...]:
+        """要执行的迁移集合：``core`` 在前，然后是各线按声明顺序的。"""
+        return (CORE_MIGRATION_SET, *self._migration_sets)
 
     def on_ready(self, callback: ReadyCallback) -> None:
         """登记就绪回调：资源都打开、接线补齐之后，工作者启动之前，按登记顺序调用。"""
@@ -145,7 +200,7 @@ class Composer(_Resolver):
     def _check_unclaimed(self, port_type: type[Any]) -> None:
         """端口还没人交出；有了就抛 ``ValueError``。"""
         claimed = port_type in self._ports or any(
-            r.provides is port_type for r in self._resources)
+            port_type in r.provides for r in self._resources)
         if claimed:
             raise ValueError(f"端口 {port_type.__name__} 已经有实现了，不能再接一次")
 
@@ -228,15 +283,19 @@ class Composer(_Resolver):
 
     @asynccontextmanager
     async def run(self) -> AsyncIterator[None]:
-        """应用生命周期：打开资源 → 补上接线 → ``on_ready`` → 工作者；退出时倒序收回。
+        """应用生命周期：核对平台端口 → 打开资源 → 补上接线 → ``on_ready`` → 工作者；退出时倒序收回。
 
-        开关关着时什么都不做。只能跑一次。工作者抛异常会取消其余工作者并从这里抛出：出错要响。
+        开关关着时什么都不做。只能跑一次。被 ``require`` 的平台端口还没交出就抛 ``MissingPort``。
+        工作者抛异常会取消其余工作者并从这里抛出：出错要响。
         """
         if not self.enabled:
             yield
             return
         if self._running:
             raise RuntimeError("组合根已经在运行，不能再跑一次")
+        absent = [t for t in self._required if t in PLATFORM_PORTS and t not in self._ports]
+        if absent:
+            raise MissingPort(absent)
         self._running = True
         async with AsyncExitStack() as stack:
             for resource in self._resources:
@@ -253,8 +312,7 @@ class Composer(_Resolver):
     async def _enter(self, stack: AsyncExitStack, resource: Resource) -> None:
         """打开一项资源；交出端口的，关掉之前先把端口收回。"""
         value = await stack.enter_async_context(resource.factory(self.server))
-        if resource.provides is not None:
-            port_type = resource.provides
+        for port_type in resource.provides:
             self._ports[port_type] = value
             stack.callback(self._ports.pop, port_type, None)
 
@@ -282,7 +340,7 @@ class Composer(_Resolver):
 
     def _needs(self) -> None:
         """按已登记的内容补上收尾要用的端口。"""
-        promised = {r.provides for r in self._resources if r.provides is not None}
+        promised = self.promised_ports()
         has_bus = CommandBus in self._ports or CommandBus in promised
         if (self._commands or self._queries or self.enabled) and not has_bus:
             self.require(Gate)
@@ -293,12 +351,13 @@ class Composer(_Resolver):
             self.require(Storage)
 
     def finish(self) -> None:
-        """检查需要都满足了（同步交出的或资源会交出的），能接的线当场接上；缺端口抛 ``MissingPort``。
+        """检查需要都满足了（同步交出的、资源会交出的、或平台端口），能接的线当场接上；
+        缺端口抛 ``MissingPort``。
 
         命令总线与事件处理器要的端口若由资源提供，接线推迟到 ``run()`` 里资源打开之后。
         """
         self._needs()
-        promised = {r.provides for r in self._resources if r.provides is not None}
+        promised = self.promised_ports()
         missing = [t for t in self._required if t not in self._ports and t not in promised]
         if missing:
             raise MissingPort(missing)
@@ -336,6 +395,44 @@ def lane_modules() -> list[str]:
             if not m.name.startswith("_")]
 
 
+def import_event_modules() -> list[str]:
+    """导入 ``server/contexts`` 与 ``server/kernel`` 下全部的 ``events.py``，返回导入的模块名。
+
+    事件类型在各自的 ``events.py`` 里用 ``@event_type`` 登记；按文件系统找，而不是靠哪个模块碰巧
+    先导入了它。按模块名排序，结果稳定。
+    """
+    root = Path(__file__).resolve().parent.parent
+    names = sorted(
+        ".".join(path.relative_to(root.parent).with_suffix("").parts)
+        for base in ("contexts", "kernel")
+        for path in (root / base).rglob("events.py")
+        if "__pycache__" not in path.parts)
+    for name in names:
+        importlib.import_module(name)
+    return names
+
+
+def _call_compose(composer: Composer, modules: Sequence[str]) -> None:
+    """按给的顺序调各模块的 ``compose(composer)``；没有 ``compose`` 抛 ``TypeError``。"""
+    for path in modules:
+        module = importlib.import_module(path)
+        compose = getattr(module, "compose", None)
+        if compose is None:
+            raise TypeError(f"组合模块 {path} 没有 compose(composer) 函数")
+        compose(composer)
+
+
+def declared_migration_sets(config: ServerConfig) -> tuple[str, ...]:
+    """各线声明的迁移集合（``core`` 在前）：调一遍全部组合模块，但不收尾、不检查端口。
+
+    ``xuanpu migrate`` 用它：迁移时各线的端口未必都接得齐（比如闸门那条线还没做），但表要先建好。
+    组合模块的 ``compose`` 是同步的、不连任何东西，所以这里调一遍没有副作用。
+    """
+    composer = Composer(config.v1, server=config)
+    _call_compose(composer, lane_modules())
+    return composer.migration_sets()
+
+
 def compose_all(config: ServerConfig, *, modules: Sequence[str] | None = None) -> Composer:
     """按文件名顺序调各线的 ``compose(composer)``，收尾检查端口并接上命令与事件。
 
@@ -350,11 +447,8 @@ def compose_all(config: ServerConfig, *, modules: Sequence[str] | None = None) -
     composer = Composer(config.v1, server=config)
     if modules is None:
         modules = lane_modules() if config.v1.enabled else []
-    for path in modules:
-        module = importlib.import_module(path)
-        compose = getattr(module, "compose", None)
-        if compose is None:
-            raise TypeError(f"组合模块 {path} 没有 compose(composer) 函数")
-        compose(composer)
+    if modules:
+        import_event_modules()
+    _call_compose(composer, modules)
     composer.finish()
     return composer

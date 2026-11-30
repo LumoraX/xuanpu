@@ -13,7 +13,8 @@
   行级安全（超级用户或 ``BYPASSRLS``），否则这个函数什么都查不到。函数只返回主人 id。
 
 ``unit_of_work`` 占用池里的一条连接直到事务结束；事务里经 ``storage.documents``、``storage.index``
-读（读已提交的数据）还要另取一条，所以池的上限要大于同时开着的事务数。
+读（读已提交的数据）还要另取一条，所以池的上限要大于同时开着的事务数。取连接带时限
+（``acquire_timeout``，缺省 10 秒），等不到抛 ``PoolTimeout``，不会一直挂住。
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from typing import TYPE_CHECKING
 from server.kernel.scope import OwnerId
 from server.kernel.storage.postgres import inventory
 from server.kernel.storage.postgres.blobs import PostgresBlobs
-from server.kernel.storage.postgres.connection import PgDb
+from server.kernel.storage.postgres.connection import DEFAULT_ACQUIRE_TIMEOUT, PgDb, PoolTimeout
 from server.kernel.storage.postgres.documents import (
     PostgresReadOnlyDocuments,
     PostgresUnitOfWork,
@@ -64,9 +65,10 @@ class PostgresStorage:
     """
 
     def __init__(self, pool: asyncpg.Pool, namespace: SqlNamespace, *, blobs: ObjectStore,
-                 clock: Callable[[], datetime] | None = None) -> None:
-        """组装各端口；``clock`` 须返回带时区的时间。"""
-        self._db = PgDb(pool, namespace)
+                 clock: Callable[[], datetime] | None = None,
+                 acquire_timeout: float = DEFAULT_ACQUIRE_TIMEOUT) -> None:
+        """组装各端口；``clock`` 须返回带时区的时间；``acquire_timeout`` 是取连接的时限（秒）。"""
+        self._db = PgDb(pool, namespace, acquire_timeout=acquire_timeout)
         self._namespace = namespace
         self._roles_checked = False
         self._clock = clock or (lambda: datetime.now(UTC))
@@ -77,15 +79,16 @@ class PostgresStorage:
 
     @classmethod
     async def open(cls, pool: asyncpg.Pool, namespace: SqlNamespace, *, blobs: ObjectStore,
-                   clock: Callable[[], datetime] | None = None) -> PostgresStorage:
+                   clock: Callable[[], datetime] | None = None,
+                   acquire_timeout: float = DEFAULT_ACQUIRE_TIMEOUT) -> PostgresStorage:
         """组装并核对角色设置；角色不满足行级安全的要求抛 ``RoleSetupError``。"""
-        storage = cls(pool, namespace, blobs=blobs, clock=clock)
+        storage = cls(pool, namespace, blobs=blobs, clock=clock, acquire_timeout=acquire_timeout)
         await storage.check_roles()
         return storage
 
     async def check_roles(self) -> None:
         """核对运行时角色不绕过行级安全、``owner_ids()`` 的属主能绕过；不满足抛 ``RoleSetupError``。"""
-        async with self._db.pool.acquire() as conn:
+        async with self._db.connection() as conn:
             await check_roles(conn, self._namespace)
         self._roles_checked = True
 
@@ -100,7 +103,7 @@ class PostgresStorage:
         """
         if not self._roles_checked:
             await self.check_roles()
-        async with self._db.pool.acquire() as conn:
+        async with self._db.connection() as conn:
             rows = await conn.fetch(
                 f'SELECT o FROM {self._db.tables.owner_ids}() AS o ORDER BY o COLLATE "C"')
         for row in rows:
@@ -159,4 +162,4 @@ if TYPE_CHECKING:
         return storage
 
 
-__all__ = ["PostgresStorage", "RoleSetupError"]
+__all__ = ["PoolTimeout", "PostgresStorage", "RoleSetupError"]

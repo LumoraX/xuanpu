@@ -17,7 +17,7 @@ from server.kernel.storage.sqlite.documents import (
 from server.kernel.storage.sqlite.index import SqliteTextIndex
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable, Collection
+    from collections.abc import AsyncIterator, Callable, Collection, Sequence
     from pathlib import Path
 
     from server.kernel.events.envelope import EventEnvelope
@@ -50,10 +50,15 @@ class SqliteStorage:
 
     @classmethod
     async def open(cls, path: Path, *, blob_dir: Path,
-                   clock: Callable[[], datetime] | None = None) -> SqliteStorage:
-        """打开（必要时新建并迁移）库文件；``clock`` 须返回带时区的时间。"""
+                   clock: Callable[[], datetime] | None = None,
+                   migration_sets: Sequence[str] = ("core",)) -> SqliteStorage:
+        """打开（必要时新建并按 ``migration_sets`` 迁移）库文件；``clock`` 须返回带时区的时间。
+
+        ``migration_sets`` 是 ``core`` 加各线声明的集合（``Composer.migration_sets()``）；
+        没有 SQLite 脚本的集合什么都不执行。
+        """
         blob_dir.mkdir(parents=True, exist_ok=True)
-        return cls(await SqliteDb.open(path), blob_dir, clock)
+        return cls(await SqliteDb.open(path, migration_sets=migration_sets), blob_dir, clock)
 
     async def close(self) -> None:
         """关闭库连接。"""
