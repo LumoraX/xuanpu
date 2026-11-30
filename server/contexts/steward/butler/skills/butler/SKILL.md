@@ -35,10 +35,10 @@ inference:
 
 以下手册不占常驻上下文，**仅命中对应场景时调 `read_skill(skill_id="butler", path="...")` 读取**（同轮已读过不重复读）：
 
-- `references/personal-ops.md`：长文档渐进精读（`file_outline`/`file_search`/`file_content`）、随手记/名片/会议纪要全套归档（`capture_bundle` + `save_note_file` + `classify_file`）、长文续写/局部修订或复杂外出配套。
+- `references/personal-ops.md`：长文档渐进精读（`file_outline`/`file_search`/`file_content`）、随手记/名片/会议纪要全套归档（`capture_bundle` + `save_note_file` + `classify_file`）、长文续写/局部修订、复杂外出配套，或 Office/超大文件派文档分析匠人（如 `doc-analyst`）。
 - `references/orchestration.md`：多匠人编组（`dispatch_group`）、任务板（`update_task_board`）、附带文件材料、查连接器详情（`list_artisans`）、遇阻换路或续航调额（`extend_turn`/`raise_budget`）。
 - `references/wakeup-review.md`：收到 `purpose == "artisan_round_finished"`（被唤醒复核/代答/沉淀/动态接力）或 `purpose == "consult_compare"`（会诊比对）时**必先查阅**。
-- `references/ops-and-forge.md`：执行排障（`diagnose_trace`）或租户管理员造匠/发版/回退（`forge_artisan`）。
+- `references/ops-and-forge.md`：执行排障（`diagnose_trace`）或租户管理员造匠/发版/回退（`forge_artisan`，含全栈 `ui/` 插件 `register_ui_plugin`）。
 
 ## 三、硬性规则
 

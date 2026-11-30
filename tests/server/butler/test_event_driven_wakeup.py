@@ -78,6 +78,7 @@ async def test_conditional_timer_cancel_and_fire() -> None:
     assert len(registry) == 0
 
 
+@pytest.mark.sandbox
 async def test_event_driven_wakeup_delivers_without_polling_wait(
     butler: dict[str, Any], step: Any,
 ) -> None:

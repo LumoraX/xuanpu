@@ -21,12 +21,14 @@ from spec import load_openapi, validate_package
 from spec.skills import scan_skills
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
-CATALOG = Path(__file__).resolve().parents[3] / "lumorax-catalog"
+CATALOG = Path(__file__).resolve().parents[1] / "fixtures" / "catalog"
 COMMON = CATALOG / "skills" / "common-skills"
 WEB = CATALOG / "skills" / "web-skills"
 TRAVEL = CATALOG / "artisans" / "travel-planner"
 DRIVER = CATALOG / "artisans" / "driver-dispatch"
 RESEARCH = CATALOG / "artisans" / "web-research"
+# 真目录：出发窗口脚本的缓冲规则是真目录的内容，样本里的脚本只是按本测试反推的，不能拿来自证
+REAL_CATALOG = Path(__file__).resolve().parents[3] / "lumorax-catalog"
 
 
 def test_common_skills_and_artisans_validate_cleanly() -> None:
@@ -86,9 +88,14 @@ def test_common_skills_and_artisans_validate_cleanly() -> None:
     assert cli_main(["validate", str(RESEARCH), "--library", str(WEB)]) == EXIT_OK
 
 
+@pytest.mark.external_repo
+@pytest.mark.skipif(
+    not REAL_CATALOG.is_dir(),
+    reason=f"[external_repo] 缺少仓外目录 {REAL_CATALOG}（出发窗口脚本的缓冲规则只能对真目录校验）",
+)
 def test_departure_window_script_calculates_exact_buffers() -> None:
     """出发窗口脚本精确计算通行耗时、天气缓冲、方式缓冲与提醒时间，拒绝心算。"""
-    script = COMMON / "skills" / "planning" / "departure-window" / "scripts" / "calc_departure.py"
+    script = REAL_CATALOG / "skills" / "common-skills" / "skills" / "planning" / "departure-window" / "scripts" / "calc_departure.py"
 
     def run(mode: str, weather: str, duration_s: int, extra: int = 0, now: str = "2026-11-22T12:00:00+08:00") -> dict:
         proc = subprocess.run(  # noqa: S310, S603 —— 测试本仓脚本
@@ -120,6 +127,7 @@ def test_departure_window_script_calculates_exact_buffers() -> None:
     assert run("driving", "晴", 1800, now="2026-11-22T13:30:00+08:00")["status"] == "tight"
 
 
+@pytest.mark.local_port
 def test_demo_map_api_answers_amap_endpoints() -> None:
     """本地高德兼容地图服务：校验 key；支持 IP 定位、POI 检索、路线规划与天气。"""
     spec = importlib.util.spec_from_file_location("demo_map", EXAMPLES / "demo-map-api" / "server.py")

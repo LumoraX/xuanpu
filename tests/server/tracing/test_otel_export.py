@@ -60,6 +60,7 @@ def test_config_rules() -> None:
         OtelExport(OtelConfig())
 
 
+@pytest.mark.sandbox
 async def test_disabled_builds_no_sink(world: Any, step: Any, read_turn: Any,
                                        monkeypatch: pytest.MonkeyPatch) -> None:
     """关闭：装配返回 None，跑一轮对话也不构造任何内核 sink（因而零连接）。"""
@@ -78,6 +79,7 @@ async def test_disabled_builds_no_sink(world: Any, step: Any, read_turn: Any,
     assert built == []
 
 
+@pytest.mark.sandbox
 async def test_enabled_exports_tree_with_tenant_and_no_body(
     world: Any, step: Any, read_turn: Any,
 ) -> None:
@@ -108,6 +110,7 @@ async def test_enabled_exports_tree_with_tenant_and_no_body(
     assert "机密客户" not in dumped and "查到了" not in dumped
 
 
+@pytest.mark.sandbox
 async def test_tenant_outside_trace_list_is_not_exported(
     world: Any, step: Any, read_turn: Any,
 ) -> None:

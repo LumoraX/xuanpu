@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
 import taifeng
 
 from server.contexts.steward.butler.multimodal import (
@@ -261,6 +262,7 @@ async def test_doc_analyst_package_validates_packs_loads_and_runs_csv_script(
     assert pdf_res["total_pages"] == 1 and pdf_res["metadata"]["title"] == "Q4 审计简报"
 
 
+@pytest.mark.sandbox
 async def test_bounded_dynamic_relay_from_wake_turn_enforces_max_hops(
     butler: dict[str, Any], step: Any,
 ) -> None:

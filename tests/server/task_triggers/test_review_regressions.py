@@ -3,11 +3,14 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
+
 from server.kernel.owner.tenancy import ApiKeyRecord, generate_api_key
 
 from .conftest import request_for
 
 
+@pytest.mark.docker
 async def test_time_acceptance_preserves_original_delegating_key(trigger_world):
     """扫描器不是原发起人，受理仍须沿原grant身份进入R2-A。"""
     w=trigger_world
@@ -25,6 +28,7 @@ async def test_time_acceptance_preserves_original_delegating_key(trigger_world):
     assert len(tasks)==1 and tasks[0].actor==original.actor
 
 
+@pytest.mark.docker
 async def test_pause_of_quota_blocked_time_keeps_stable_occurrence_recoverable(trigger_world):
     """暂停不把可恢复的资格阻塞写成取消墓碑。"""
     w=trigger_world
@@ -44,6 +48,7 @@ async def test_pause_of_quota_blocked_time_keeps_stable_occurrence_recoverable(t
     assert accepted.status=='accepted' and accepted.occurrence_id==blocked.occurrence_id
 
 
+@pytest.mark.docker
 async def test_update_replay_survives_past_due_and_feature_off(trigger_world):
     """响应丢失后的原请求重试应回放提交结果，不重新验证未来时刻。"""
     w=trigger_world
@@ -60,6 +65,7 @@ async def test_update_replay_survives_past_due_and_feature_off(trigger_world):
     assert again==changed
 
 
+@pytest.mark.docker
 async def test_definition_cancel_includes_old_version_inflight_grant(trigger_world):
     """新版本确认不抹掉旧版在途责任，取消整个定义必须覆盖全部版本。"""
     from server.contexts.workshop.work_tasks.execution_store import ExecutionStore
@@ -81,6 +87,7 @@ async def test_definition_cancel_includes_old_version_inflight_grant(trigger_wor
     assert (await execution.grant(w.who,first.grant_id)).revoked
 
 
+@pytest.mark.docker
 async def test_pause_preserves_lease_but_blocks_new_attempt(trigger_world):
     """当前attempt可收尾，释放后不能靠重试绕过暂停状态。"""
     from server.contexts.workshop.work_tasks.execution_store import ExecutionStore
@@ -101,6 +108,7 @@ async def test_pause_preserves_lease_but_blocks_new_attempt(trigger_world):
     assert await execution.claim(w.who,occurrence.task_id,owner='retry',now=w.now) is None
 
 
+@pytest.mark.docker
 async def test_duplicate_claim_after_pause_preserves_active_owner(trigger_world):
     """重复扫描不得把有效租约改成blocked，默认暂停允许原owner继续。"""
     from server.contexts.workshop.work_tasks.execution_store import ExecutionStore
@@ -119,6 +127,7 @@ async def test_duplicate_claim_after_pause_preserves_active_owner(trigger_world)
     assert renewed.owner=='original' and renewed.epoch==lease.epoch
 
 
+@pytest.mark.docker
 async def test_resume_replay_is_available_with_feature_off(trigger_world):
     """已提交的恢复回执不因后来关闭开关丢失。"""
     w=trigger_world
@@ -133,6 +142,7 @@ async def test_resume_replay_is_available_with_feature_off(trigger_world):
     assert await service.act(w.who,first.definition_id,'resume',body)==resumed
 
 
+@pytest.mark.docker
 async def test_event_flag_race_keeps_delivery_retryable(trigger_world,monkeypatch):
     """锁外读取时关闭开关，提交只能暂存，不能把未改变定义的事件吞掉。"""
     from server.contexts.agenda.task_triggers import event_service
@@ -158,6 +168,7 @@ async def test_event_flag_race_keeps_delivery_retryable(trigger_world,monkeypatc
     assert len(await service.tasks.store.list(w.who))==1
 
 
+@pytest.mark.docker
 async def test_disabled_employee_revokes_all_versions_even_when_paused(trigger_world):
     """停用回调覆盖暂停状态和旧版本，不留下可重新启用的独立grant。"""
     w=trigger_world
@@ -175,6 +186,7 @@ async def test_disabled_employee_revokes_all_versions_even_when_paused(trigger_w
         assert state.task_definitions[first.definition_id]['pause_reason']=='grant_revoked'
 
 
+@pytest.mark.docker
 async def test_resume_and_update_cannot_exceed_enabled_definition_cap(trigger_world):
     """暂停腾出的名额被占用后，恢复和重新确认都须复核相同100项上限。"""
     import pytest

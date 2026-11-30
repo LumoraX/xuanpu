@@ -23,6 +23,7 @@ async def docker(*args):
 
 @pytest.mark.parametrize('identity_stores', ['postgres'], indirect=True)
 @pytest.mark.parametrize('mode',['running','waiting_user','waiting_cancel'])
+@pytest.mark.docker
 async def test_sigkill_recovery_stops_known_container_without_replaying(office_world, postgres_dsn, tmp_path, mode):
     """实际强杀拥有执行的宿主，再启同数据目录；只能中断，不能自动续跑。"""
     world = office_world

@@ -680,6 +680,7 @@ async def test_review_catches_turn_timeout_and_preserves_executed_actions(
     assert decision.executed_actions[0]["action_id"] == "act_partial_1"
 
 
+@pytest.mark.sandbox
 async def test_wake_blocks_group_writes_and_bundle_updates_and_counts_only_relay_hops(
     butler: dict[str, Any],
 ) -> None:

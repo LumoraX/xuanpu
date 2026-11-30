@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+import pytest
 
 from server.contexts.connections.providers.wecom import WeComClient
 from server.kernel.owner.tenancy import Principal
@@ -27,6 +28,7 @@ class LocalWire(httpx.AsyncBaseTransport):
         await self.http.aclose()
 
 
+@pytest.mark.local_port
 async def test_managed_tool_uses_current_actor_and_never_exposes_token(r3_world,r3_http,r3_connected,step,read_turn):
     """没有连接器静态密钥，内核仍经当前员工broker读取；模型拿不到token。"""
     calls=[]

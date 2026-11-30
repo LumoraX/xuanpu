@@ -37,6 +37,7 @@ async def audit_kinds(world: Any, **query: Any) -> list[str]:
     return [record.kind for record in records]
 
 
+@pytest.mark.sandbox
 async def test_plain_conversation(world: Any, step: Any, read_turn: Any) -> None:
     """最简单的一轮对话：事件流完整，用量入账，审计有头有尾。"""
     await world.publish()
@@ -69,6 +70,7 @@ async def test_plain_conversation(world: Any, step: Any, read_turn: Any) -> None
     assert "assistant_text" not in recorded
 
 
+@pytest.mark.sandbox
 async def test_conversation_keeps_context_across_turns(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -86,6 +88,7 @@ async def test_conversation_keeps_context_across_turns(
     assert "查订单" in world.models.last_prompt()
 
 
+@pytest.mark.sandbox
 async def test_read_connector_runs_without_approval(world: Any, step: Any, read_turn: Any) -> None:
     """标准审批强度下，只读的连接器工具直接放行；凭据注入进连接器进程，宿主环境不泄漏。"""
     await world.publish()
@@ -107,6 +110,7 @@ async def test_read_connector_runs_without_approval(world: Any, step: Any, read_
     assert output["inherited"] == []
 
 
+@pytest.mark.sandbox
 async def test_gate_audit_has_digest_not_arguments_or_secrets(
     world: Any, step: Any, read_turn: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -138,6 +142,7 @@ async def test_gate_audit_has_digest_not_arguments_or_secrets(
     assert "host-leak-value" not in everything
 
 
+@pytest.mark.sandbox
 async def test_write_connector_suspends_until_approved(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -175,6 +180,7 @@ async def test_write_connector_suspends_until_approved(
     assert "connector_call" in recorded
 
 
+@pytest.mark.sandbox
 async def test_rejected_approval_never_reaches_the_connector(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -201,6 +207,7 @@ async def test_rejected_approval_never_reaches_the_connector(
     assert "未经客户确认" in world.models.last_prompt()
 
 
+@pytest.mark.sandbox
 async def test_strict_level_asks_even_for_reads(world: Any, step: Any, read_turn: Any) -> None:
     """严格审批强度下只读工具也要审批。"""
     await world.publish(approval="strict")
@@ -213,6 +220,7 @@ async def test_strict_level_asks_even_for_reads(world: Any, step: Any, read_turn
     assert world.calls() == []
 
 
+@pytest.mark.sandbox
 async def test_tool_outside_allowlist_is_not_exposed(world: Any, step: Any, read_turn: Any) -> None:
     """连接器提供了、但清单白名单里没有的工具，模型调不到。"""
     await world.publish()
@@ -228,6 +236,7 @@ async def test_tool_outside_allowlist_is_not_exposed(world: Any, step: Any, read
     assert "mcp__crm__hidden_tool" not in offered
 
 
+@pytest.mark.sandbox
 async def test_script_runs_inside_sandbox(world: Any, step: Any, read_turn: Any) -> None:
     """skill 脚本在沙盒里运行：只能写工作区。"""
     await world.publish()

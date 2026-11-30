@@ -43,6 +43,7 @@ async def test_expired_intent_owner_cannot_confirm_or_dispatch(task_env):
     assert (await tasks.get(task_env.who, task.task_id)).unverified_write
 
 
+@pytest.mark.local_port
 async def test_real_http_success_lost_reply_keeps_unknown_barrier(task_env):
     """独立HTTP接收端已应用，断开响应后平台仍保留未知意图且不补发。"""
     tasks, execution, task = await prepared(task_env)

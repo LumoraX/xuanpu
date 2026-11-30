@@ -38,6 +38,7 @@ async def test_set_quota_with_sdk(root_client: XuanpuClient) -> None:
     assert (caught.value.status, caught.value.code) == (404, "not_found")
 
 
+@pytest.mark.sandbox
 async def test_full_flow_with_sdk(world: Any, step: Any, root_client: XuanpuClient) -> None:
     """开通租户 → 签发凭据 → 配密钥 → 发布 → 会话 → 审批 → 审计与用量。"""
     await root_client.admin.create_tenant("globex", "Globex", max_active_sessions=5)

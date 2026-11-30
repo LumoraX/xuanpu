@@ -1,0 +1,25 @@
+# 测试样本：共享联网检索技能库（按测试需要构造，见 ../../SOURCE.md）。
+apiVersion: xuanpu/v1
+kind: Package
+metadata:
+  name: web-skills
+  version: 1.0.0
+  description: 通用联网搜索与网页抓取技能库（DeepSeek Search & Fetch 兼容接口）
+spec:
+  skills:
+    exports: [web-search, web-fetch]
+  policy:
+    approval: standard
+    sandbox:
+      network: false
+      shell: false
+  connectors:
+    - name: web
+      transport: http
+      openapi: apis/deepseek_web.yaml
+      baseUrl: https://api.deepseek.com
+      auth: {type: bearer, secret: deepseek-api-key}
+      timeoutSeconds: 30
+      tools:
+        - {name: searchWeb, effect: read}
+        - {name: fetchWebpage, effect: read}

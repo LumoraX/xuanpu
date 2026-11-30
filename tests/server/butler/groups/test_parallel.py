@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from server.kernel.errors import NotFoundError
 
 from ..conftest import enable
 from .helpers import ALICE, WAKE, group, member, member_dispatches, plan, submit, summaries, until
 
 
+@pytest.mark.sandbox
 async def test_parallel_members_then_one_summary(butler: dict[str, Any], step: Any) -> None:
     """两位成员同时启动、互不等待；都完成后只汇总一次，成员不单独交付；树形正确。"""
     world = butler["world"]
@@ -46,6 +49,7 @@ async def test_parallel_members_then_one_summary(butler: dict[str, Any], step: A
     assert not view.trace.incomplete
 
 
+@pytest.mark.sandbox
 async def test_revoked_member_is_refused_others_continue(
     butler: dict[str, Any], step: Any, monkeypatch: Any,
 ) -> None:

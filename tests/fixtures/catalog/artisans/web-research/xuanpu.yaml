@@ -1,0 +1,29 @@
+# 测试样本：联网调研匠人（按测试需要构造，见 ../../SOURCE.md）。
+apiVersion: xuanpu/v1
+kind: Package
+metadata:
+  name: web-research
+  version: 1.0.0
+  description: 联网调研：先搜后抓，给出带来源的公开资料结论
+spec:
+  skills:
+    entries: [deep-research]
+    uses:
+      - package: web-skills
+  model:
+    tier: balanced
+  policy:
+    approval: standard
+    sandbox:
+      network: false
+      shell: false
+    budget:
+      maxSessionTokens: 200000
+      maxIterations: 30
+  evals:
+    - name: describe
+      entry: deep-research
+      input: 你能帮我做什么？
+      expect:
+        contains: ["调研"]
+        maxTokens: 4000

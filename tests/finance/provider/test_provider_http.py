@@ -260,6 +260,7 @@ async def test_disabled_provider_still_queries_but_cannot_submit(tmp_path: Any) 
             await providers.submit(body)
 
 
+@pytest.mark.local_port
 async def test_real_loopback_http_request_and_query(tmp_path: Any) -> None:
     """实际TCP服务验证提交和同号GET，不依赖MockTransport。"""
     import asyncio

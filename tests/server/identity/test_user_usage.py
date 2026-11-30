@@ -86,6 +86,7 @@ async def stop_mid_sample(ident: Any, step: Any, who: Principal) -> str:
     return session.session_id
 
 
+@pytest.mark.sandbox
 async def test_user_usage_adds_up_to_the_tenant_total(
     ident: Any, step: Any, read_turn: Any
 ) -> None:
@@ -135,6 +136,7 @@ async def chat(ident: Any, headers: dict[str, str]) -> None:
     assert sent.status_code == 200
 
 
+@pytest.mark.sandbox
 async def test_usage_by_user_over_http(ident: Any, step: Any) -> None:
     """``GET /v1/usage/users``：按天、按员工，``user_id`` 只看某人的；租户管理员（API key、浏览器
     登录）可查，成员与代成员调用的不行；两个日期都必填。"""
@@ -190,6 +192,7 @@ def usage_write_failures(ident: Any) -> float:
     )
 
 
+@pytest.mark.sandbox
 async def test_user_usage_write_failure_is_logged_and_counted(
     ident: Any, step: Any, read_turn: Any, monkeypatch: Any, caplog: Any
 ) -> None:
@@ -214,6 +217,7 @@ async def test_user_usage_write_failure_is_logged_and_counted(
     assert "按员工的用量入账失败" in caplog.text
 
 
+@pytest.mark.sandbox
 async def test_tenant_usage_failure_skips_the_user_usage(
     ident: Any, step: Any, read_turn: Any, monkeypatch: Any, caplog: Any
 ) -> None:

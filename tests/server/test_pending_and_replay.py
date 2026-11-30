@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+import pytest
 
 from sdk import XuanpuClient
 from server.api import create_app
@@ -12,6 +13,7 @@ from server.kernel.runtime.session_history import pending_suspension
 from server.kernel.storage.controlplane import AuditQuery, AuditRecord, InMemoryControlPlane
 
 
+@pytest.mark.sandbox
 async def test_pending_follows_suspend_and_resume(world: Any, step: Any, read_turn: Any) -> None:
     """挂起后能查到待办；批准后待办清空；下一次挂起又出现。"""
     await world.publish()
@@ -45,6 +47,7 @@ async def test_pending_follows_suspend_and_resume(world: Any, step: Any, read_tu
     assert [item["detail"]["args"] for item in pending] == [{"id": "T-2"}]
 
 
+@pytest.mark.sandbox
 async def test_rejected_resume_ends_its_stream(world: Any, step: Any, read_turn: Any) -> None:
     """没有挂起时送回审批：内核以 suspension_resolve_rejected 拒绝，事件流就此收尾、不算在途。"""
     await world.publish()
@@ -70,6 +73,7 @@ async def test_rejected_resume_ends_its_stream(world: Any, step: Any, read_turn:
     assert sum(record.turns for record in usage) == 1
 
 
+@pytest.mark.sandbox
 async def test_partial_resume_ends_its_stream(world: Any, step: Any, read_turn: Any) -> None:
     """一次挂起两个待办、只送回一个：这次送回以 suspension_partially_resolved 收尾，另一个还等着。"""
     await world.publish()
@@ -108,6 +112,7 @@ async def test_partial_resume_ends_its_stream(world: Any, step: Any, read_turn: 
     assert await world.platform.sessions.pending(world.member, session.session_id) == []
 
 
+@pytest.mark.sandbox
 async def test_replay_returns_audited_events_with_full_text(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -138,6 +143,7 @@ async def test_replay_returns_audited_events_with_full_text(
     assert await world.platform.sessions.replay(world.member, session.session_id, "sub_nope") == []
 
 
+@pytest.mark.sandbox
 async def test_audit_query_by_submission(world: Any, step: Any, read_turn: Any) -> None:
     """审计可以按一轮对话过滤，两个实现口径一致（Postgres 由契约测试另行覆盖）。"""
     await world.publish()
@@ -154,6 +160,7 @@ async def test_audit_query_by_submission(world: Any, step: Any, read_turn: Any) 
     assert all(record.data["submission_id"] == first.submission_id for record in records)
 
 
+@pytest.mark.sandbox
 async def test_pending_and_replay_over_http(world: Any, step: Any) -> None:
     """经 HTTP 与 SDK。"""
     await world.publish()

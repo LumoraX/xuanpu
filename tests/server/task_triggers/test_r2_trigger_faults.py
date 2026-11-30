@@ -9,6 +9,7 @@ from .conftest import request_for
 
 
 @pytest.mark.parametrize('gate',['trigger','durable','tenant_scope'])
+@pytest.mark.docker
 async def test_forward_rollback_keeps_reader_pause_cancel_and_no_new_occurrence(trigger_world,gate):
     """先真实确认再关闭受理，不删除账本，不把旧R1 reader当作回退。"""
     w=trigger_world

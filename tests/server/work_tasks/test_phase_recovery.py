@@ -16,6 +16,7 @@ TABLE_STEPS = [
 @pytest.mark.parametrize('identity_stores', ['postgres'], indirect=True)
 @pytest.mark.parametrize('phase', ['executing', 'artifact_uploaded:2'])
 @pytest.mark.parametrize('stop_mode',['sigkill','sigterm'])
+@pytest.mark.docker
 async def test_process_stop_recovers_actual_phase_without_duplicate_artifacts(recovery_world, step, phase,stop_mode):
     """执行前重算用新session；已冻结补传不再调用模型。"""
     harness = recovery_world
@@ -52,6 +53,7 @@ async def test_process_stop_recovers_actual_phase_without_duplicate_artifacts(re
 
 
 @pytest.mark.parametrize('identity_stores', ['postgres'], indirect=True)
+@pytest.mark.docker
 async def test_origin_key_revoked_after_pinned_inputs_prevents_recovery(recovery_world):
     """真实key吊销与SIGKILL组合，下一owner零模型调用且已知资源退出。"""
     h = recovery_world

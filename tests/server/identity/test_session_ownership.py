@@ -250,6 +250,7 @@ async def disable(ident: Any, user: UserRecord) -> None:
     )
 
 
+@pytest.mark.sandbox
 async def test_disabled_owner_blocks_messages_and_resume(ident: Any, step: Any) -> None:
     """主人停用之后，任何调用者（包括管理员与系统 key）都不能再发消息、送审批结果：
     ``403 session_owner_disabled``，什么也不提交；停止生成、关闭会话放行，只读的照常。"""
@@ -285,6 +286,7 @@ async def test_disabled_owner_blocks_messages_and_resume(ident: Any, step: Any) 
     assert (closed.status_code, closed.json()["status"]) == (200, "closed")
 
 
+@pytest.mark.sandbox
 async def test_owner_status_is_read_on_every_request(ident: Any, step: Any) -> None:
     """主人状态每次请求都查身份存储，不缓存：停用立即拦住，重新启用立即放行。"""
     alice = await ident.user(name="爱丽丝")

@@ -14,6 +14,7 @@ from .test_event_occurrences import event_definition
 
 
 @pytest.mark.parametrize('identity_stores',['postgres'],indirect=True)
+@pytest.mark.docker
 async def test_lower_sequence_late_commit_is_not_lost(trigger_world,monkeypatch):
     """不同员工锁、不同PG连接产生真实乱序，不能在同事务伪造序号。"""
     w=trigger_world
@@ -59,6 +60,7 @@ async def test_lower_sequence_late_commit_is_not_lost(trigger_world,monkeypatch)
     assert len(await service.tasks.store.list(other))==1
 
 
+@pytest.mark.docker
 async def test_expired_delivery_cannot_commit_after_new_owner(trigger_world,monkeypatch):
     """原事件处理者的迟到结果不能绕过新epoch再次受理。"""
     from server.contexts.agenda.task_triggers import event_service

@@ -64,6 +64,7 @@ async def test_decode_and_key_length_have_stable_codes(
 @pytest.mark.parametrize('action', ['session', 'backup', 'restore'])
 @pytest.mark.parametrize('field', ['dsn', 'key'])
 @pytest.mark.parametrize('kind', ['fifo', 'socket'])
+@pytest.mark.local_port
 async def test_special_files_are_bounded_in_killable_process(
     tmp_path: Path, action: str, field: str, kind: str, request: pytest.FixtureRequest,
 ) -> None:

@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from server.contexts.steward.assistant.service import RouteBody
 
 from .conftest import request_for
 
 
+@pytest.mark.docker
 async def test_server_preview_has_no_task_grant_or_notification(trigger_world):
     """预览核对实际发布能力和材料，返回固定范围但不产生任何执行。"""
     w=trigger_world
@@ -23,6 +26,7 @@ async def test_server_preview_has_no_task_grant_or_notification(trigger_world):
         assert not state.task_definitions and not state.task_grants and not state.work_tasks
 
 
+@pytest.mark.docker
 async def test_assistant_schedule_proposal_never_becomes_immediate_office_task(trigger_world,step):
     """同一已确认对话请求回放草稿；没有点击确认无定义/任务/运行会话。"""
     w=trigger_world
@@ -44,6 +48,7 @@ async def test_assistant_schedule_proposal_never_becomes_immediate_office_task(t
     assert not await service.list(w.who) and not await service.tasks.store.list(w.who)
 
 
+@pytest.mark.docker
 async def test_tenant_canary_cannot_preview_outside_allowlist(trigger_world):
     """部署配置的白名单不能被员工或模型草稿扩大。"""
     import pytest
