@@ -141,6 +141,7 @@ class Storage(Protocol):
 
 - 所有读写按 `scope.owner_id` 隔离：查不到别的主人的文档，即使知道 `id`。契约测试必须覆盖「主人 A 写、主人 B 读不到、按 id 也读不到」。
 - 删除是真删；「某时删过一条」的痕迹由 L6 的留痕写，不由存储保留。
+- `OwnerInventory`（同在 `ports.py`）：列出一位主人有哪些集合、索引条目、对象，并能删掉该主人的事件；只给导出与注销（`DocumentExportable`）用，业务代码不用。三份存储都实现，以后新加的存储也必须实现。
 - 查询、版本、删除的细则（空值排序、游标、JSON 类型比较、对缺项的删除、对别人 id 的写一律 `NotFound` 等）以 `server/kernel/storage/ports.py` 模块文档串里的编号约定为准；三份实现与 `tests/contracts/storage_suite.py` 都照它。
 - `TextIndex` 要搜得到两个字的中文名字和中英混排：SQLite 用 FTS5 的 `trigram` 分词，查询不足三个字时退到 `LIKE`；Postgres 用 `pg_trgm`。契约测试里放这几种用例。
 - 实现：`server/kernel/storage/memory.py`；`server/kernel/storage/sqlite/{__init__,documents,blobs}.py`（`aiosqlite`）；`server/kernel/storage/postgres/documents.py`（`asyncpg`，按 `owner_id` 开行级安全并 `FORCE`）。这几个文件归本线；L2 在 `server/kernel/storage/sqlite/` 下只新建别的文件，不改它们。
@@ -616,7 +617,7 @@ class LegacyImportable(Protocol):
     async def erase_legacy(self, link: LegacyLink) -> None: ...
 ```
 
-导出包格式：`manifest.json` + `events.jsonl` + `<name>/*.jsonl` + `files/`。`DocumentStore` 与事件日志由 W0b 自己实现一个 `Exportable`，所以只存文档的线不用另写。旧控制面 `ControlPlaneStore` 加 `erase_tenant(tenant_id: str) -> None`（删一个租户在控制面全部表里的行，含 21 个子存储）：内存与 Postgres 版本线加，SQLite 版归 L2；注销时删影子租户用（L1 设计稿第 5 节）。
+导出包格式：`manifest.json` + `events.jsonl` + `<name>/*.jsonl` + `files/`。`DocumentStore` 与事件日志由 W0b 自己实现一个 `Exportable`，所以只存文档的线不用另写。旧数据的删除按存储各管各的：控制面 `ControlPlaneStore` 加 `erase_tenant_data(tenant_id)` 与 `erase_tenant(tenant_id)`，身份存储与凭据存储各加 `erase_tenant(tenant_id)`；内存与 Postgres 版本线加，SQLite 版归 L2。因为 Postgres 里外键成环，注销影子租户（L1 设计稿第 5 节）必须按这个顺序调：`control.erase_tenant_data` → `identity.erase_tenant`（先删凭据）→ `control.erase_tenant`；顺序错就抛 `ConflictError`，什么都不删。不删 taifeng 的按租户状态表，也不删对象存储里的文件。
 
 ### 7.6 主人
 
