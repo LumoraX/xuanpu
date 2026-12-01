@@ -99,7 +99,7 @@ Responses 当前只支持 `state.backend: local`；`control_plane.backend: postg
 
 | 键 | 说明 |
 | --- | --- |
-| `backend` | `memory`：进程退出即丢失，只用于试用。`postgres`：正式部署。`sqlite`：单人自托管（第一版），打开函数由单人存储线登记；还没登记时启动报错并列出已登记的后端 |
+| `backend` | `memory`：进程退出即丢失，只用于试用。`postgres`：正式部署。`sqlite`：单人自托管（第一版），旧功能开关打开时启动失败，见 `v1.selfhost` |
 | `sqlite.path` | `backend: sqlite` 时库文件的绝对路径，默认 `<data_dir>/xuanpu.db` |
 | `postgres.dsn` | 连接串 |
 | `postgres.schema` | 表所在的 schema，默认 `public`。表名都带 `xp_` 前缀 |
@@ -293,6 +293,19 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 #### `v1.selfhost`
 
 单人存储与部署（L2）：SQLite 后端、本机开通与找回链接。
+
+**没有 `v1.selfhost` 配置段，没有字段。** 自托管只是换后端，开关在别处：
+
+- 控制面用 SQLite：`control_plane.backend: sqlite`；库文件 `control_plane.sqlite.path`，不给就是 `<data_dir>/xuanpu.db`。
+- 核心存储用 SQLite：`v1.core.backend: sqlite`；`v1.core.sqlite_path` 要写成**同一个**绝对路径，两者共用一个库文件（不给则核心存储另用 `<data_dir>/core.db`）；对象字节在库文件旁的 `<库名>-blobs/`。
+- `xuanpu up` 首次运行时按以上写好 `config.yaml`，手册见[自托管](selfhost.md)。手工配时，`state`、`sandbox`、`object_store` 同样选 `local`。
+
+SQLite 模式的几个边界：
+
+- 旧 `/v1` 功能的 17 个子存储（B 层）是内存实现，**不跨重启**；打开时日志里有一行警告。
+- 旧功能开关 `butler`、`knowledge`、`connections`、`organization`、`shared_matters`、`handoffs`、`approvals`、`capability_delivery`、`durable_execution`、`task_triggers`、`task_activity`、`google_contacts` 任何一项 `enabled: true`，启动即失败，错误里列出打开的项；改成 `false`，或改用 `control_plane.backend: postgres`。
+- 身份存储是内存实现，这个模式下没有旧的 `/v1` 登录（账号、口令与登录由主人线提供）。
+- 迁移用 `selfhost` 集合（只有 SQLite 方言），不碰 `controlplane` 集合。
 
 #### `v1.events`
 

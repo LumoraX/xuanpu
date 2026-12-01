@@ -173,6 +173,8 @@ Google（与测试服务器同一个 Cloud 项目）：
 | 8 | 三个 taifeng 包不在 PyPI，一条命令要从 GitHub Release 取轮子 | 每次发版在 Release 上附全部轮子与 `install.sh`；国内网络取不到 GitHub 的问题以后再说 |
 | 9 | 附加条款让许可证不再是 OSI 认可的开源许可 | 对外说「源码开放」，与产品目标的用词一致 |
 
+需要有云凭据或 Docker 的人来做的验收项（本线在没有这些的机器上做不了）：第 1 项（真实的 Linux 虚拟机与 macOS，集成之后）、第 6 项（真实的镜像构建）、第 8 项（真实的 GCP 开通与恢复演练）、第 10 项（Google 同意屏幕上线与 8 天后刷新令牌仍有效）。
+
 ### 第 0 波留下的事（2026-11-30，协调者转来）
 
 - **必须在任何 Postgres 上跑第一版之前修**：核心存储（`v1.core`）与控制面默认共用 `public.xp_schema_migrations` 台账；运维手册写的双角色做法里，控制面由另一个角色迁移时，`xuanpu migrate` 以迁移角色改台账会报 `must be owner of table xp_schema_migrations`。改法二选一：核心存储用独立的台账（单独的 schema 或前缀），或写明控制面与核心存储用同一个迁移角色；加一条「台账属于另一个角色」的用例。
@@ -190,3 +192,11 @@ Google（与测试服务器同一个 Cloud 项目）：
 4. **命令行自动发现**：`cli/main.py` 自动发现 `cli/commands/*.py` 里的 `register(subparsers) -> None`；本线只在 `cli/commands/up.py` 里登记 `up`。`cli/main.py` 不归任何一条线。
 5. **`pyproject.toml`**：`license` 改为 `LicenseRef-Xuanpu` 并加 `license-files = ["LICENSE", "NOTICE"]`；`ServerConfig.models` 在 `v1.enabled=true` 时可以省略（模型由主人自己填密钥，L10），否则 `xuanpu up` 只能写一个假的模型段。
 6. **目录归属说明**：总设计稿第 5 节把 `server/kernel/storage/sqlite/**` 划给本线，而 W0b 设计稿第 3 节把 SQLite 文档存储放在同一目录的 `documents.py`。建议写明：`documents.py` 及其冻结行为归 W0b，本线在同目录只新建 `connection.py` 等，不改 `documents.py`。
+
+### 契约变更请求（第 1 波）
+
+1. 平台的旧后台循环（`reminder_store.due`、`reminder_store.claim_deliveries`、`workspace_store.owners`、`workspace_store.task_owners`、`workspace_store.configure_activity`）在 SQLite 模式下照样轮询 B 层；请 L14/I1 在 `platform.py` 里按控制面后端（或旧功能全关）不起这些循环，然后把验收 3 的断言收紧为 0。在那之前验收 3 按「/v2 流程 0 次、后台只有这 5 个方法」验（清单在 `tests/server/test_selfhost_legacy_untouched.py` 的 `BACKGROUND_LEGACY_CALLS`）。
+2. L1 的 `v1.owner.signup` 字段合入后，`xuanpu up` 首次初始化会自动写 `signup: closed`（代码按字段在 `OwnerSection.model_fields` 里存在与否判断）；请 L1 保留这个字段名。
+3. `scripts/acceptance/selfhost_up.py` 用的接口形状：`POST /v2/auth/signup` 的 `setup_token`、设置链接里的 `token` 查询参数、`agenda.create_todo` 命令名、`PUT /v2/models/key` 的 `{base_url, api_key}`，要在 I1 集成时按 L1、L4、L10 的实现核对。
+4. `server/contexts/agenda/workspace/task_usage.py::bind_memory_usage` 直接读写内存控制面的私有字典 `_usage`；SQLite 模式下只在 `durable_execution` 路径可达（该功能在 SQLite 模式启动即拒绝），请 L4 在拆旧代码时去掉对私有字段的依赖。
+5. 根目录 `README.md` 第 120 行的 `uv run mypy packages/*/src` 已过时，转协调者。
