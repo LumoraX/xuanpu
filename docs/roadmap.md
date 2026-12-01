@@ -58,14 +58,14 @@
 - 第一版各线（实施计划在各线开工时写，写好后链接在这里）：
   - [L1 主人与账号](superpowers/specs/2026-11-30-v1-l01-owner.md)
   - [L2 单人存储与部署](superpowers/specs/2026-11-30-v1-l02-selfhost-deploy.md)
-  - [L3 事件骨干与委托](superpowers/specs/2026-11-30-v1-l03-events-commission.md)
+  - [L3 事件骨干与委托](superpowers/specs/2026-11-30-v1-l03-events-commission.md)（[计划](superpowers/plans/2026-11-30-v1-l03-events-commission.md)）
   - [L4 事务](superpowers/specs/2026-11-30-v1-l04-agenda.md)
   - [L5 连接](superpowers/specs/2026-11-30-v1-l05-connections.md)
   - [L6 闸门与撤回](superpowers/specs/2026-11-30-v1-l06-gate-undo.md)（[计划](superpowers/plans/2026-11-30-v1-l06-gate-undo.md)）
   - [L7 记忆](superpowers/specs/2026-11-30-v1-l07-memory.md)
   - [L8 管家](superpowers/specs/2026-11-30-v1-l08-steward.md)
   - [L9 匠人](superpowers/specs/2026-11-30-v1-l09-artisans.md)
-  - [L10 模型与用量](superpowers/specs/2026-11-30-v1-l10-models-usage.md)
+  - [L10 模型与用量](superpowers/specs/2026-11-30-v1-l10-models-usage.md)（[计划](superpowers/plans/2026-11-30-v1-l10-models-usage.md)）
   - [L11 通知](superpowers/specs/2026-11-30-v1-l11-notify.md)
   - [L12 界面](superpowers/specs/2026-11-30-v1-l12-web.md)
   - [L13 度量与评测](superpowers/specs/2026-11-30-v1-l13-evals.md)（[计划](superpowers/plans/2026-11-30-v1-l13-evals.md)）

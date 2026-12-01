@@ -295,6 +295,22 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 
 事件骨干与委托（L3）：事件分发、事件流（SSE）、概览与舞台。
 
+字段都有默认值，数值都必须大于 0；写别的键会报错。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v1.events.dispatcher_max_parallel` | `16` | 分发器同时处理的（主人，处理器）对的上限；某个处理器卡死会一直占一个名额 |
+| `v1.events.dispatcher_reconcile_seconds` | `30` | 分发器兜底对账的间隔（秒）：遍历全部主人与处理器，补上丢失的提交提示 |
+| `v1.events.dispatcher_page_size` | `200` | 分发器与事件流每次从日志读取的事件条数 |
+| `v1.events.scheduler_tick_seconds` | `1` | 定时器与分发器工作者循环的最长睡眠（秒）；处理器失败、定时触发失败后的重试也按这个节拍检查（退避 1、5、30、120、600、3600 秒，之后每小时一次） |
+| `v1.events.presence_grace_seconds` | `60` | 页面断开事件流后仍算在线的宽限（秒），刷新页面不算离线 |
+| `v1.events.stream_idle_poll_seconds` | `5` | 事件流空闲时兜底重读日志的间隔（秒），补上丢失的提交提示 |
+| `v1.events.stream_gap_grace_seconds` | `10` | 事件流遇到 seq 空洞时等它补上的宽限（秒），超过就记一条 WARNING 并越过 |
+| `v1.events.stage_recent` | `200` | 舞台不带游标时给的最近事件条数 |
+| `v1.events.overview_notifications_limit` | `20` | 概览通知块的条数 |
+
+当前只支持单实例：分发与定时没有租约，不要同时跑多个服务进程指向同一个核心存储。全部定时装在内存里，启动时重建；对账每 `dispatcher_reconcile_seconds` 遍历全部主人。处理器连续失败时不会跳过，退避到每小时重试一次：每次失败记一条 WARNING（处理器名、主人、seq、事件类型、异常类名，不含 payload 与异常消息），游标文档里留下 `attempts`、`next_attempt_at` 与 `error_code`。分发器另有进程内计数（`DurableDispatcher.stats()`：送到条数、失败次数、停在退避里的对数），目前没有接到 `GET /metrics`，排查看日志与游标文档。定时触发失败按同样的退避重试，同一条定时只在第一次失败（或异常类变了）时记一条 WARNING，恢复时记一条 INFO，故障期间不刷屏。
+
 #### `v1.agenda`
 
 事务（L4）：待办、日程、提醒与撞车判定。
@@ -327,6 +343,13 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 #### `v1.usage`
 
 模型与用量（L10）：主人自己的模型密钥、计量与上限。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v1.usage.allow_private_base_url` | `false` | 主人填的模型接口地址能不能落在内网。关着（云上）：回环、私有、链路本地地址一律拒绝。自托管写 `true`：允许回环与私有地址（接本机模型）。已知的云元数据地址（`169.254.169.254`、`fd00:ec2::254`、`100.100.100.200`、`169.254.170.2`）不管开不开都拒绝——其中 AWS 的 IPv6 元数据地址按类别是私有地址，是单列出来拒的；其他链路本地、非公网地址也一律拒绝。检查在每次调用前按此刻的解析结果做。`xuanpu up` 现在还不写这一项，自托管要接本机模型需手动在配置里写 `true` |
+| `v1.usage.provider_retry_delay_seconds` | `1.0` | 模型服务商返回 429、5xx 或传输出错、且这次还没交出任何内容时，重试一次前等多久（秒，不小于 0） |
+
+设计与行为见[模型与用量](../architecture/models-usage.md)。
 
 #### `v1.notify`
 

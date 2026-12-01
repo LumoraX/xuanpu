@@ -38,6 +38,7 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 - 体验层的 JSON Schema：对话、卡片与表单的数据形状；
 - 组合根 `server/composition/`、`/v2` 路由与开关 `v1.enabled`（见上文与[第一版接口](http-api.md#第一版接口-v2)）；平台已有的五样存储（密钥库、控制面、身份、凭据、对象存储）作为平台端口由应用生命周期交给组合根；各线的迁移集合在组合模块里登记，`xuanpu migrate` 一并执行；`compose_all` 先导入全部 `events.py`，事件类型不靠碰巧的导入顺序登记；
 - 边界报告：`scripts/ci/boundaries.sh` 用 import-linter 报告跨上下文 import 与反向依赖，先只报告并记基线（见[边界报告](boundaries.md)）。
+- 模型与用量（L10）：主人自己的模型密钥、一次调用的预算与闸门、计量与月上限、`/v2/usage` 与 `/v2/models`，见[模型与用量](models-usage.md)；
 
 ## 闸门与撤回（L6）
 
@@ -76,6 +77,8 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 **命令与查询**：命令 `governance.undo`、`governance.resolve_decision`；查询 `governance.records`、`governance.pending_decisions`、`governance.undoables`；都带声明式表单，`/v2` 的四条接口只是它们的翻译（见[第一版接口](http-api.md#第一版接口-v2)）。
 
 **与设计稿不同的取舍**（以 W0b 冻结契约为准）：撤回过期抛 `UndoExpired`，不返回 `expired` 结果；撤过再撤抛 `UndoNotFound`，不原样返回上次结果；反向命令失败句柄回到 `available`，没有终态 `failed`；R7 取 `UsageBudget.admit` 的结论，不用 `over_monthly_cap`；`Decision` 多了 `idempotency_key`（R0 按它找）与 `commission_id`（第一版恒为空）。
+
+事件骨干与委托（L3）见[事件骨干与委托](events-and-commission.md)：持久定时、事件分发、SSE 事件流、在线状态、委托聚合，以及概览与舞台两份投影。
 
 ## 现状
 

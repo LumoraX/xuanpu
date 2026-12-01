@@ -192,3 +192,17 @@
 6. **`spec/forms/v1.schema.json` 加控件 `secret`**：输入时遮蔽，表单的查询结果里永远不回显取值。
 7. **对 L8 的澄清（不改签名）**：L8 设计稿写「晨报与跟进用 `PROACTIVE`」。按产品目标第 5 节，对主人承诺的跟进、交代过的事的回报、等主人定的事不因上限停掉，应当用 `OWNER_TASK` 并带 `commission_id`；只有晨报、定时检查用 `PROACTIVE`，查证用 `VERIFICATION`。建议写进 `UsagePurpose` 的文档字符串。
 8. **错误类型**（`server/kernel/models/ports.py`）：在 `ModelNotConfigured`、`BudgetExceeded` 之外加 `ModelKeyRejected`、`ModelProviderUnavailable`、`WebSearchUnsupported`，共用基类 `ModelError`；`BudgetExceeded` 带 `state`。
+
+### 契约变更请求（第 1 波）
+
+本线实现中发现的、需要协调者在第 1 波合并时处理的契约问题（本线没有改冻结文件）：
+
+1. **`server/kernel/models/ports.py` 加 `ModelCallDenied`**（闸门不放行这次模型调用，`ModelError` 子类，`code = "model_call_denied"`，`status = 403`）。今天它定义在 `server/kernel/models/call_parts.py`（`gateway.py` 再导出），调用方要抓它只能 import 网关实现的模块；应移进端口模块，网关改为从那里导入。
+2. **`Usage.cost_estimate` 改 `Decimal | None`**。模型没有价格时现在只能报 0（冻结类型不可空），和「真的免费」分不开；账本里仍记 `null`，月汇总里 `priced=false`。
+3. **`MeteredModelClients.client` 加 `input_labels: tuple[Label, ...] = ()`**。造客户端时就要知道这次喂的数据标签，才能在每次 `stream` 里拒绝 `secret`。`OwnerMeteredClients` 已按加法实现（带默认值，不破坏现有调用方）；协议本身要补上这个参数。
+4. **产品差距登记「每位主人一把数据密钥」**：ADR 0035 第 6 条要求信封加密、每位主人一把数据密钥；现在 `EncryptedVault` 用全局主密钥加附加认证数据（本文第 7 节第 5 问）。主人的模型密钥目前靠这一层保护。该项在 `docs/product-gap.md` 里登记，归 `server/kernel/secrets.py`，不属于第一版任何一条线。
+5. **W0b 的测试缺陷，本线已就地修正**：`tests/server/test_v1_wiring.py` 用了 `RenderedForm.name`，应为 `.command`；任何注册了命令的线都会让这条测试失败。
+6. **终审记下的偏差与跨线事项（不改冻结文件）**：
+   - 验收 2 写「验证失败时文档里什么都没多」。实现上不存配置、不存密钥，但那次探测调用照样记一条 `owner_task` 用量（它真的花了钱）；多出的只有用量文档与事件，没有密钥材料。
+   - 第 5.3 节写配置项 `v1.l10.allow_private_base_url`，代码里是 `v1.usage.allow_private_base_url`（配置段按组合模块名 `usage` 起）。`xuanpu up` 还不写这一项，归 L2 处理。
+   - 探测调用的输出上限从 1 改为 16（OpenAI Responses 不收小于 16）；被截断（`context_window`）或服务商受理后才出错都算验证通过，只有 `provider_auth` 算密钥无效。
