@@ -1,0 +1,24 @@
+# 资料库上下文的登记描述（目标架构第 3 节）：目前没有程序在运行时读它，
+# 它是给插件式登记准备的清单，与代码里的登记保持一致。
+name: vault
+owner: L9
+commands:
+  - vault.upload_file
+  - vault.rename_file
+  - vault.move_file
+  - vault.delete_file
+  - vault.restore_version
+  - vault.undelete_file
+queries:
+  - vault.files
+  - vault.versions
+events:
+  - vault.FileVersioned
+  - vault.FileChanged
+subscribes:
+  - workflow.TimerFired
+collections:
+  - vault.file
+  - vault.artifact
+exportable: vault
+migration_set: vault
