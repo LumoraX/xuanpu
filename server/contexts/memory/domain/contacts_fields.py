@@ -148,7 +148,8 @@ def _parse_birth(raw: str) -> tuple[dict[str, Any] | None, str | None]:
         year = None
     try:
         info = BirthInfo(year=year, month=month, day=day, calendar="solar")
-    except Exception:
+    except (ValidationError, ValueError):
+        # 日期本身不存在（如 2 月 30 日）：不进资料，但作为告警告诉主人，不悄悄吞掉
         return None, f"生日日期「{text[:32]}」无效，已忽略"
     return info.model_dump(), None
 

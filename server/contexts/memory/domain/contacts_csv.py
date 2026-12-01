@@ -32,17 +32,23 @@ _GOOGLE_WEB_COL_RE = re.compile(r"^website\s*(\d+)\s*-\s*(value|type|label)$")
 _GOOGLE_IM_COL_RE = re.compile(r"^im\s*(\d+)\s*-\s*(value|service|type|label)$")
 _GOOGLE_CUSTOM_COL_RE = re.compile(r"^custom field\s*(\d+)\s*-\s*(value|label)$")
 
+def _sniff_delimiter(first_line: str) -> str | None:
+    """用标准库嗅探首行的分隔符；嗅探不出（``csv.Error``）交回 None，由调用方按各分隔符个数再判。"""
+    try:
+        dialect = csv.Sniffer().sniff(first_line, delimiters=",\t;")
+    except csv.Error:
+        return None
+    return dialect.delimiter if dialect.delimiter in (",", "\t", ";") else None
+
+
 def _detect_csv_delimiter(sample: str) -> str:
     """安全嗅探 CSV 分隔符（逗号 / 制表符 / 分号），默认逗号。"""
     first_line = next((ln for ln in sample.splitlines() if ln.strip()), "")
     if not first_line:
         return ","
-    try:
-        dialect = csv.Sniffer().sniff(first_line, delimiters=",\t;")
-        if dialect.delimiter in (",", "\t", ";"):
-            return dialect.delimiter
-    except csv.Error:
-        pass
+    sniffed = _sniff_delimiter(first_line)
+    if sniffed is not None:
+        return sniffed
     counts = {sep: first_line.count(sep) for sep in (",", "\t", ";")}
     best = max(counts, key=lambda k: counts[k])
     return best if counts[best] > 0 else ","
