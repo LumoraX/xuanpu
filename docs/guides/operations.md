@@ -597,25 +597,27 @@ P1 控制面迁移为 `0004_identity.sql`，增加用户、外部身份、登录
 
 桌面客户端浏览器接力（ADR 0021）的表结构曾以 `0026_desktop_handoff` 单独部署到生产，与主线的 `0026_local_credential`（玄圃自有账号）撞号，合并后改为 `0027_desktop_handoff`。**只有执行过旧 `0026_desktop_handoff` 的库**需要在升级到合并后的版本前做一次对账；其他库照常迁移即可。
 
-直接迁移会报「迁移 0026 已执行，但脚本内容与执行时不同」并拒绝执行，不会改动数据。先确认是这种情况：
+直接迁移会报「迁移 controlplane/0026 已执行，但脚本内容与执行时不同」并拒绝执行，不会改动数据。用对账脚本 `deploy/prod/preflight_0026.py`（在仓库根目录运行，台账旧形态与迁移执行器转换后的形态都认）。默认只读，先确认是不是这种情况：
 
 ```bash
-docker compose exec -T postgres psql -U xuanpu -d xuanpu -At \
-  -c "SELECT version, name FROM xp_schema_migrations WHERE version >= 26 ORDER BY version"
-# 26|desktop_handoff        ← 只有这一行时才需要对账
+uv run python deploy/prod/preflight_0026.py --dsn "postgresql://xuanpu:…@localhost/xuanpu"
+# 要对账：台账里有旧号 26|desktop_handoff      ← 只有这一句时才需要对账
+# 不用对账：台账里没有 26|desktop_handoff        ← 其他库照常迁移
 ```
 
-停平台、按上文备份后，删掉台账里的这一行，再正常迁移：
+停平台、按上文备份后，带上备份文件（须非空、不早于 24 小时，否则脚本直接退出，什么都不改）再执行 `--apply`。脚本在一个事务里删掉台账里这一行，然后把控制面迁到最新：
 
 ```bash
-docker compose exec -T postgres psql -U xuanpu -d xuanpu \
-  -c "DELETE FROM xp_schema_migrations WHERE version = 26 AND name = 'desktop_handoff'"
-docker compose --profile operations run --rm migrate
+uv run python deploy/prod/preflight_0026.py --dsn "postgresql://xuanpu:…@localhost/xuanpu" --apply --backup backup.sql
+# 要对账：台账里有旧号 26|desktop_handoff
+# 已删除台账行 26|desktop_handoff
 # 已执行 0026_local_credential
 # 已执行 0027_desktop_handoff
+# 已执行 0028_capability_assignments
+# ……（其后到最新版本的迁移依次列出）
 ```
 
-`0027_desktop_handoff` 全部是 `IF NOT EXISTS`，已有的 `client` 列与 `desktop_handoff` 表及其中数据原样保留。只删 `name = 'desktop_handoff'` 的那一行；台账里 26 已是 `local_credential` 的库不要动。
+`0027_desktop_handoff` 全部是 `IF NOT EXISTS`，已有的 `client` 列与 `desktop_handoff` 表及其中数据原样保留。脚本只删 `name = 'desktop_handoff'` 的那一行；台账里 26 已是 `local_credential` 的库它不碰（`--apply` 只是照常迁移）。控制面不在 `public` 时加 `--schema`。
 
 ### P0 状态面升级
 
