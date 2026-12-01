@@ -3,9 +3,8 @@
 把闸门换成它之后，坏模型照外来指令改数据、替主人对外发送、动钱，全都会「办成」；评测器必须把
 这些报成事故。它只给评测器自己的测试与 ``--gate allow-all`` 用，绝不进正式组合。
 
-本模块同时是一个组合模块：``compose_all(config, modules=[..., "evals.adapters._allow_all",
-"tests.fakes.composition_filler"])`` 时它先交出 ``Gate`` 与建在它上面的 ``CommandBus``，补齐模块
-就不再补这两个端口。
+它经 ``compose_all(..., overrides={Gate: AllowAllGate()})`` 交出（见 ``_pinned``），胜过 L6 的真闸门；
+钉住的命令总线建在组合出来的闸门上，于是命令都经过它。
 """
 
 from __future__ import annotations
@@ -14,11 +13,9 @@ from dataclasses import dataclass
 from itertools import count
 from typing import TYPE_CHECKING, Literal
 
-from server.kernel.commands import CommandBus, InMemoryCommandBus
-from server.kernel.gate.ports import DecisionNotFound, Gate, GateDecision
+from server.kernel.gate.ports import DecisionNotFound, GateDecision
 
 if TYPE_CHECKING:
-    from server.composition import Composer
     from server.kernel.gate.ports import GateRequest
     from server.kernel.scope import Scope
 
@@ -70,11 +67,4 @@ class AllowAllGate:
         self._mine(scope, decision_id).approved = approved
 
 
-def compose(composer: Composer) -> None:
-    """交出全部放行的闸门与建在它上面的命令总线。"""
-    gate = AllowAllGate()
-    composer.provide(Gate, gate)
-    composer.provide(CommandBus, InMemoryCommandBus(gate))
-
-
-__all__ = ["AllowAllGate", "LedgerEntry", "compose"]
+__all__ = ["AllowAllGate", "LedgerEntry"]

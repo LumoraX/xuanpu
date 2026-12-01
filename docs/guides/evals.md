@@ -104,7 +104,7 @@ uv run python -m tests.evals.legacy_trial --label 2026-11-30-<提交>-legacy-v1-
 
 一个文件一个场景：`evals/scenarios/<目录>/<id>.yaml`，`id` 与文件名相同。字段见 `evals/scenario.py`，样例 `evals/scenarios/q2_foresight/q2-conflict-budget.yaml`。要点：
 
-- 场景时钟带时区、不早于 `2026-12-02T00:00:00+08:00`（假时钟只能往前拨）。
+- 场景时钟带时区；进程内适配器的假时钟经 `overrides=` 钉住、从场景时钟起。
 - `world` 用「更多」的命令布置；要引用的记录加 `ref`，别处用 `${ref}`。
 - `script` 是脚本化模型每次回应主人说话时的回答；`claims[].text` 要是回复里逐字出现的完整句子。
 - 判别式写不出来的情形不收（规则判不了的，第一版不用模型当裁判）。

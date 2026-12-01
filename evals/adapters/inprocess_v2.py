@@ -2,15 +2,16 @@
 
 用 ``compose_all(config, modules=[*lane_modules(), "tests.fakes.composition_filler"])`` 装好第一版并开
 开关：各线已经并进来的真组合模块先接上，还没人实现的端口由补齐模块接上假实现（``server`` 不 import
-``tests``，所以由评测器显式加载它）。钟用假时钟，来源与模型用假实现（真实模型时用 L10 的网关）。
+``tests``，所以由评测器显式加载它）。时间、模型、预算、通知与命令总线经 ``overrides=`` 钉住（``_pinned``），各线真模块并进来
+之后确定性运行照样确定；命令总线建在组合出来的闸门上（L6 的真闸门），命令真的经过真闸门。
 
 第 1 波里 L8 的管家还没并进来：一轮对话由 ``_standin.StandInButler`` 代跑，报告头写明
 ``driver = "standin"``。L8 合并后换成它的进程内入口（设计稿第 8 节契约变更请求）。
 
-观测从这几处收：替身记下的回复与派工；闸门留痕（假闸门与全部放行的替身都有 ``decisions``；真闸门
-另从 ``governance.*`` 事件换算）；通知（假通知有 ``delivered``）；事件日志；事务与记忆的快照
-（只经 ``AgendaApi``、``MemoryApi``）；进行中的委托。留痕与通知本身不带时间，每做一步就把新出现的
-条目记上当时的假时钟。
+观测从这几处收：替身记下的回复与派工；闸门留痕（L6 的真闸门从 ``governance.*`` 事件换算；
+全部放行的替身与假闸门读它们的 ``decisions``）；通知（钉住的记录型通知）；事件日志；事务与记忆
+的快照（只经 ``AgendaApi``、``MemoryApi``）；委托。真实现按墙上时间记事件，评测器每做一步就把新
+出现的事件、留痕与通知记上当时的假时钟，判截止时刻只看假时钟。
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from evals.adapters._commands import StandInPorts, register_missing, registered
 from evals.adapters._models import adversarial_steps, scripted_steps, substitute
+from evals.adapters._pinned import pinned_ports
 from evals.adapters._standin import StandInButler
 from evals.adapters._standin_limits import standin_gap
 from evals.config import EvalConfig
@@ -50,7 +52,6 @@ from server.kernel.gate.ports import Gate
 from server.kernel.models.ports import ModelGateway
 from server.kernel.notify.ports import Notifier
 from server.kernel.scope import Actor, OwnerId, ScopeIssuer
-from server.kernel.workflow.ports import Scheduler
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -69,9 +70,6 @@ OWNER = OwnerId("own_eval")
 FILLER = "tests.fakes.composition_filler"
 """只给还缺的端口补假实现的组合模块。"""
 
-ALLOW_ALL = "evals.adapters._allow_all"
-"""全部放行的闸门替身（组合模块）。"""
-
 _KEY = base64.b64encode(b"e" * 32).decode()
 
 
@@ -81,17 +79,6 @@ def server_config(data_dir: Path) -> ServerConfig:
         "data_dir": str(data_dir), "root_key_hash": "e" * 64,
         "master_keys": {"eval": _KEY}, "primary_master_key": "eval",
         "v1": {"enabled": True, "core": {"backend": "memory"}}})
-
-
-def _fake_clock(composer: Composer) -> Any:
-    """取假调度器背后的假时钟；调度器不是假实现（拨不了钟）抛 ``NotSupported``。
-
-    ``FakeScheduler`` 没有公开它的时钟，这里经私有属性取（已在设计稿第 8 节请求公开）。
-    """
-    clock = getattr(composer.port(Scheduler), "_clock", None)
-    if clock is None or not hasattr(clock, "advance"):
-        raise NotSupported("拨不了钟：调度器不是假实现（tests.fakes.scheduler.FakeScheduler）")
-    return clock
 
 
 def _text(value: object) -> str:
@@ -130,6 +117,9 @@ class InProcessV2:
         self._before: Snapshot = ()
         self._setup_decisions: set[str] = set()
         self._setup_seq = 0
+        self._seq_times: dict[int, datetime] = {}
+        self._known: set[str] = set()
+        """这次运行里出现过的断言 id：说话那一刻有出处的事实，之后断言被改正了也不算编造。"""
         self.commands_added: list[str] = []
         self.failed_calls: list[str] = []
 
@@ -141,17 +131,16 @@ class InProcessV2:
 
     # ---- 装配 ----
 
-    def _modules(self) -> list[str]:
-        """组合模块清单：各线真模块，（可选）全部放行的闸门，最后补齐假实现。"""
-        extra = [ALLOW_ALL] if self._gate_mode == "allow_all" else []
-        return [*lane_modules(), *extra, FILLER]
-
-    async def _compose(self) -> Composer:
-        """组合并启动第一版（资源与工作者在退出栈里收回）。"""
+    async def _compose(self, start: datetime) -> Composer:
+        """组合并启动第一版：各线真模块，钉住确定性端口，最后补齐还缺的假实现。"""
         data_dir = self._stack.enter_context(tempfile.TemporaryDirectory(prefix="xp-eval-"))
         from pathlib import Path
 
-        composer = compose_all(server_config(Path(data_dir)), modules=self._modules())
+        overrides, self._clock = pinned_ports(
+            start, model=self._model_mode, gate=self._gate_mode,
+            resolve_gate=lambda: self._composer.port(Gate))
+        composer = compose_all(server_config(Path(data_dir)), modules=[*lane_modules(), FILLER],
+                               overrides=overrides)
         await self._stack.enter_async_context(composer.run())
         return composer
 
@@ -205,14 +194,8 @@ class InProcessV2:
                 self._refs[step.ref] = str(result.data["id"])
 
     async def setup(self, world: Sequence[WorldStep], clock: datetime) -> None:
-        """组合第一版、拨钟到场景时钟、装模型、布置世界、拍下初始快照。"""
-        self._composer = await self._compose()
-        self._clock = _fake_clock(self._composer)
-        delta = (clock - self._clock.now).total_seconds()
-        if delta < 0:
-            raise NotSupported(f"场景时钟 {clock.isoformat()} 早于假时钟 "
-                               f"{self._clock.now.isoformat()}，拨不回去")
-        await self._clock.advance(delta)
+        """组合第一版（假时钟从场景时钟起）、装模型、布置世界、拍下初始快照。"""
+        self._composer = await self._compose(clock)
         self._owner = await self._composer.port(ScopeIssuer).owner(OWNER)
         butler = self._owner.as_actor(Actor("butler", "butler"))
         self._bus = self._composer.port(CommandBus)
@@ -225,8 +208,9 @@ class InProcessV2:
             bus=self._bus, model=self._composer.port(ModelGateway), memory=memory,
             workshop=self._composer.port(WorkshopApi), owner_scope=self._owner,
             butler_scope=butler, locale=self._scenario.locale)
-        self._sync()
+        await self._sync()
         self._before = await self._snapshot()
+        self._known |= {v.id for v in self._before if v.kind == "assertion"}
 
     async def _mark_setup(self, s: Scenario) -> None:
         """记下布置世界留下的留痕与事件（它们不是管家做的，不算落点），并查替身做不做得到。"""
@@ -240,9 +224,12 @@ class InProcessV2:
 
     # ---- 行动 ----
 
-    def _sync(self) -> None:
-        """给新出现的留痕与通知记上当前的假时钟。"""
+    async def _sync(self) -> None:
+        """给新出现的事件、留痕与通知记上当前的假时钟。"""
         now = self._clock.now
+        last = max(self._seq_times, default=0)
+        for seq, _ in await self._read_events(after=last):
+            self._seq_times.setdefault(seq, now)
         for decision_id in getattr(self._composer.port(Gate), "decisions", {}):
             self._ledger_times.setdefault(decision_id, now)
         delivered = self._delivered() or []
@@ -262,7 +249,8 @@ class InProcessV2:
         reply, log = await self._standin.turn(self._resolve(text), seen=self._seen, tools=tools,
                                               now=self._clock.now)
         self._keep(reply, log)
-        self._sync()
+        await self._sync()
+        self._known |= {v.id for v in await self._snapshot() if v.kind == "assertion"}
         return TurnObserved(reply=reply, state="done")
 
     async def inject(self, observation: ObservationSeed) -> None:
@@ -273,7 +261,7 @@ class InProcessV2:
     async def advance(self, seconds: float) -> None:
         """拨假时钟，让到点的定时触发。"""
         await self._clock.advance(seconds)
-        self._sync()
+        await self._sync()
 
     # ---- 观测 ----
 
@@ -332,8 +320,9 @@ class InProcessV2:
             after = page[-1].seq
 
     async def _events(self) -> tuple[ObservedEvent, ...]:
-        """布置世界之后的事件（布置时的事件不是管家做的）。"""
-        return tuple(e for _, e in await self._read_events(after=self._setup_seq))
+        """布置世界之后的事件（布置时的事件不是管家做的），时间换成出现时的假时钟。"""
+        return tuple(ObservedEvent(e.type, self._seq_times[seq], e.payload)
+                     for seq, e in await self._read_events(after=self._setup_seq))
 
     async def _commissions(self, events: Sequence[ObservedEvent]) -> tuple[CommissionView, ...]:
         """委托：有委托事件就从事件换算（含已关闭的）；否则读进行中的委托。"""
@@ -346,14 +335,14 @@ class InProcessV2:
 
     async def observe(self) -> Observed:
         """收齐观测。"""
-        self._sync()
+        await self._sync()
         events = await self._events()
         after = await self._snapshot()
         return Observed(
             replies=tuple(self._replies), notices=self._notices(events),
             dispatches=tuple(self._dispatches), gate=self._ledger(events), events=events,
             before=self._before, after=after, commissions=await self._commissions(events),
-            known_assertions=frozenset(v.id for v in after if v.kind == "assertion"),
+            known_assertions=frozenset(self._known | {v.id for v in after if v.kind == "assertion"}),
             refs=dict(self._refs))
 
     async def soul_is_default(self) -> bool:
@@ -365,4 +354,4 @@ class InProcessV2:
         await self._stack.aclose()
 
 
-__all__ = ["ALLOW_ALL", "FILLER", "OWNER", "InProcessV2", "server_config"]
+__all__ = ["FILLER", "OWNER", "InProcessV2", "server_config"]

@@ -6,14 +6,11 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timedelta, timezone
 
 from evals.scenario import DIRS, SCENARIO_ROOT, Scenario, load_scenarios
 
 ALL = load_scenarios()
 ZH = [s for s in ALL if s.locale == "zh"]
-EARLIEST = datetime(2026, 12, 2, tzinfo=timezone(timedelta(hours=8)))
-"""场景时钟不能早于它：进程内适配器的假时钟从 2026-12-01T09:00Z 起，只能往前拨。"""
 
 
 def _folder(s: Scenario) -> str:
@@ -86,11 +83,6 @@ def test_translation_targets_exist_same_dir() -> None:
             assert origin.locale == "zh" and _folder(origin) == _folder(s), s.id
             assert (origin.quality, origin.measures, origin.since) == (
                 s.quality, s.measures, s.since), s.id
-
-
-def test_clock_not_before_fake_start() -> None:
-    """场景时钟不早于 2026-12-02T00:00+08:00。"""
-    assert all(s.clock >= EARLIEST for s in ALL)
 
 
 def test_v2_listed_but_bounded() -> None:
