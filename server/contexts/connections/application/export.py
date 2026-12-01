@@ -19,6 +19,7 @@ from server.contexts.connections.adapters.documents import (
     SEARCH,
     ConnectionDocuments,
 )
+from server.contexts.connections.domain.rules import has_oauth_tokens
 from server.kernel.errors import PlatformError
 from server.kernel.gate.ports import EffectClass, GateRequest, Origin
 from server.kernel.scope import OWNER_LABEL
@@ -38,7 +39,6 @@ logger = logging.getLogger(__name__)
 
 _COLLECTIONS = (CONNECTIONS, PRIMARY, SEARCH, ATTEMPTS)
 _PAGE = 200
-_OAUTH = frozenset({"google", "feishu"})
 
 
 class ConnectionsExportable:
@@ -67,7 +67,7 @@ class ConnectionsExportable:
     async def erase(self, scope: Scope) -> None:
         """撤销各家授权（先过闸），再删本线全部文档与密钥；可以重跑。"""
         for conn in await _DOCS.connections(self._storage().documents, scope):
-            if conn.provider in _OAUTH:
+            if has_oauth_tokens(conn):
                 await self._revoke_gated(scope, conn)
         await self._erase_documents(scope)
         await self._settings.erase_secrets(scope)

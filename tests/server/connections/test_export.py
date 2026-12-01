@@ -65,7 +65,7 @@ async def test_erase_zero_docs_and_secrets_revoke_each_once(env: Env) -> None:
     for collection in (CONNECTIONS, PRIMARY, SEARCH, ATTEMPTS):
         assert (await w.storage.documents.query(A, collection)).items == []
     assert [n for n in await w.vault.names("own_a") if n.startswith("conn-")] == []
-    assert len(w.google.revoked) == 1 + 0  # B 的没撤
+    assert len(w.google.revoked) == 1  # B 的没撤
     assert len(w.feishu.revoked) == 1
     assert (await env.settings.overview(B), await w.vault.names("own_b")) == b_before
     assert len((await env.settings.overview(B))["connections"]) == 1

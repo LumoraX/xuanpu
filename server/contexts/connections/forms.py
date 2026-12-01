@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, Field, SecretStr
 
 from server.contexts.connections.application.oauth import AttemptInvalid
-from server.contexts.connections.application.settings import SearchKeyMissing
+from server.contexts.connections.application.settings import SearchSettingsInvalid
 from server.contexts.connections.domain.models import NeedsAuthorization
 from server.kernel.commands import CommandResult, CommandSpec, QuerySpec
 from server.kernel.forms import form_from_model
@@ -33,7 +33,9 @@ if TYPE_CHECKING:
 __all__ = ["command_specs", "query_specs"]
 
 SECTION = "connections"
-FEISHU_NOTICE = "请到飞书里移除玄圃的授权"
+NOTICES = {"feishu": "请到飞书里移除玄圃的授权",
+           "google": "请到 Google 账号的安全设置里移除玄圃的访问权限"}
+"""对方那边没撤掉授权时，提示主人自己去移除。"""
 NEEDS_AUTH_REASON = "这一类还没授权：请先在连接里加上它"
 
 Kind = Literal["calendar", "todo", "contact", "mail", "doc", "message", "self_message"]
@@ -99,7 +101,7 @@ class SearchInput(BaseModel):
     provider: Literal["search-model", "search-key"] | None = Field(
         None, json_schema_extra=_label("用哪一家搜索", "Search provider"))
     api_key: SecretStr | None = Field(
-        None, json_schema_extra=_label("搜索服务的 API 密钥", "Search API key"))
+        None, min_length=1, json_schema_extra=_label("搜索服务的 API 密钥", "Search API key"))
 
 
 class NoParams(BaseModel):
@@ -142,8 +144,8 @@ def command_specs(*, flow: Provider[OAuthFlow], settings: Provider[ConnectionSet
         assert isinstance(payload, DisconnectInput)
         done = await settings().disconnect(scope, payload.connection_id)
         data: dict[str, object] = {"provider": done.provider, "revoked": done.revoked}
-        if done.provider == "feishu" and not done.revoked:
-            data["notice"] = FEISHU_NOTICE
+        if not done.revoked and done.provider in NOTICES:
+            data["notice"] = NOTICES[done.provider]
         return CommandResult(ok=True, data=data)
 
     async def set_capability(scope: Scope, payload: BaseModel,
@@ -186,7 +188,7 @@ def command_specs(*, flow: Provider[OAuthFlow], settings: Provider[ConnectionSet
         try:
             old = await settings().set_search(scope, enabled=payload.enabled,
                                               provider=payload.provider, api_key=key)
-        except SearchKeyMissing as exc:
+        except SearchSettingsInvalid as exc:
             return CommandResult(ok=False, data={}, reason=str(exc))
         handle = await undo().register(
             scope, command="connections.set_search",
@@ -214,7 +216,7 @@ def command_specs(*, flow: Provider[OAuthFlow], settings: Provider[ConnectionSet
              change="create", title={"zh": "完成授权", "en": "Complete authorization"},
              undoable=False, grant=True),
         spec("connections.disconnect", DisconnectInput, disconnect,
-             form_from_model(DisconnectInput, section=SECTION, ),
+             form_from_model(DisconnectInput, section=SECTION),
              change="delete", title={"zh": "断开连接", "en": "Disconnect"},
              undoable=False, grant=True, target_field="connection_id"),
         spec("connections.set_capability", CapabilityInput, set_capability,

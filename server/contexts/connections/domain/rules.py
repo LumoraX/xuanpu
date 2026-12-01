@@ -48,6 +48,11 @@ PRIMARY_KINDS: tuple[PrimaryKind, ...] = get_args(PrimaryKind)
 """要定正本的种类。"""
 
 
+def has_oauth_tokens(conn: Connection) -> bool:
+    """这个连接有没有走 OAuth 的令牌可向对方撤销（搜索密钥没有）。"""
+    return conn.provider in DEFAULT_KINDS
+
+
 def new_connection_id() -> str:
     """新连接 id：``con_`` 加 ULID。"""
     return f"con_{ULID()}"

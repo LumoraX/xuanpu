@@ -23,6 +23,7 @@ from server.contexts.connections.domain.models import (
 from server.contexts.connections.domain.rules import (
     PRIMARY_KINDS,
     capabilities_for,
+    has_oauth_tokens,
     new_connection_id,
     primaries_after_disconnect,
     secret_name,
@@ -65,7 +66,13 @@ KEY_ACCOUNT = "搜索服务（API 密钥）"
 """搜索密钥连接给主人看的账号名。"""
 
 
-class SearchKeyMissing(InvalidRequestError):  # noqa: N818 —— 名字由计划定
+class SearchSettingsInvalid(InvalidRequestError):
+    """搜索设置的组合不合法：命令层转成 ``ok=False`` 与理由，不抛。"""
+
+    code = "search_settings_invalid"
+
+
+class SearchKeyMissing(SearchSettingsInvalid):  # noqa: N818 —— 与本线其他异常同一种命名
     """要用搜索密钥却没有对应的连接：先填密钥。"""
 
     code = "search_key_missing"
@@ -170,6 +177,11 @@ class ConnectionSettings:
 
         连接不存在抛 ``NotFoundError``；没授权的类要打开抛 ``NeedsAuthorization``；
         这家没有这类能力抛 ``InvalidRequestError``。值变了才发 ``CapabilityToggled``。
+
+        关掉的是日历、待办或通讯录，而这个连接正是那一类的正本：正本同事务里按断开的规则换成
+        别的打开着这一类、连得最早的一家（没有就空），并发 ``PrimaryChanged``。
+        限制：撤回 ``set_capability`` 只把能力重新打开，不会自动把正本换回来；
+        主人要再用 ``set_primary`` 定一次。
         """
         async def body(uow: UnitOfWork) -> bool:
             """读、改、写、发事件。"""
@@ -182,8 +194,28 @@ class ConnectionSettings:
                 uow.events.append("connections.CapabilityToggled", CapabilityToggled(
                     connection_id=connection_id, kind=kind,
                     enabled=enabled).model_dump(mode="json"), label=OWNER_LABEL)
+                if old and not enabled and kind in PRIMARY_KINDS:
+                    await self._hand_over_primary(uow, scope, changed, kind)
             return old
         return await self._txn(scope, body)
+
+    @staticmethod
+    async def _hand_over_primary(uow: UnitOfWork, scope: Scope, conn: Connection,
+                                 kind: CapabilityKind) -> None:
+        """事务里：这个连接是 ``kind`` 的正本就换给别家（打开着这类、连得最早的），或空。"""
+        current, version = await _DOCS.primaries(uow.documents, scope)
+        if getattr(current, kind, None) != conn.id:
+            return
+        heirs = sorted((c for c in await _DOCS.connections(uow.documents, scope)
+                        if c.id != conn.id
+                        and any(cap.kind == kind and cap.enabled for cap in c.capabilities)),
+                       key=lambda c: c.connected_at)
+        heir = heirs[0].id if heirs else None
+        await _DOCS.put_primaries(uow.documents, scope, replace(current, **{kind: heir}),
+                                  expected_version=version)
+        uow.events.append("connections.PrimaryChanged", PrimaryChanged(
+            kind=kind, connection_id=heir,  # type: ignore[arg-type]
+            previous=conn.id).model_dump(mode="json"), label=OWNER_LABEL)
 
     # ---- 正本 ----
 
@@ -222,26 +254,45 @@ class ConnectionSettings:
         现在的。要用搜索密钥却没有对应连接抛 ``SearchKeyMissing``。
         """
         if api_key is not None and provider == "search-model":
-            raise InvalidRequestError("给了搜索密钥就不能选模型自带的搜索")
+            raise SearchSettingsInvalid("给了搜索密钥就不能选模型自带的搜索")
         target = "search-key" if api_key is not None else provider
         key_id: str | None = None
         created = False
+        previous: str | None = None
         if api_key is not None:
             found = await _DOCS.by_provider(self._storage().documents, scope, "search-key")
             created = found is None
             key_id = new_connection_id() if found is None else found[0].id
-            await self._vault().put(scope.owner_id, secret_name(key_id, "apikey"), api_key,
-                                    actor=vault_actor(scope))
+            name = secret_name(key_id, "apikey")
+            if not created:
+                previous = await self._previous_key(scope, name)
+            await self._vault().put(scope.owner_id, name, api_key, actor=vault_actor(scope))
         try:
             return await self._txn(scope, lambda uow: self._write_search(
                 uow, scope, enabled=enabled, target=target, key_id=key_id))
         except BaseException:
-            if created and key_id is not None:
-                with anyio.move_on_after(CLEANUP_SECONDS, shield=True) as cleanup:
-                    await self._vault().delete(scope.owner_id, secret_name(key_id, "apikey"))
-                if cleanup.cancelled_caught:
-                    logger.warning("新建搜索密钥连接 %s 失败后删密钥超时", key_id)
+            if key_id is not None:
+                await self._undo_key_write(scope, key_id, previous)
             raise
+
+    async def _previous_key(self, scope: Scope, name: str) -> str | None:
+        """换密钥前读出旧值（失败时要还原）；保管库里本来就没有就是 None。"""
+        try:
+            return await self._vault().get(scope.owner_id, name)
+        except SecretMissingError:
+            return None
+
+    async def _undo_key_write(self, scope: Scope, key_id: str, previous: str | None) -> None:
+        """事务失败后还原密钥：新建的删掉，换密钥的写回旧值（屏蔽取消、限时）。"""
+        name = secret_name(key_id, "apikey")
+        with anyio.move_on_after(CLEANUP_SECONDS, shield=True) as cleanup:
+            if previous is None:
+                await self._vault().delete(scope.owner_id, name)
+            else:
+                await self._vault().put(scope.owner_id, name, previous,
+                                        actor=vault_actor(scope))
+        if cleanup.cancelled_caught:
+            logger.warning("搜索密钥连接 %s 事务失败后还原密钥超时", key_id)
 
     async def _write_search(self, uow: UnitOfWork, scope: Scope, *, enabled: bool,
                             target: Literal["search-model", "search-key"] | None,
@@ -311,7 +362,7 @@ class ConnectionSettings:
 
     async def _revoke(self, scope: Scope, conn: Connection) -> bool:
         """撤销对方那边的授权；搜索密钥没有；对方或网络的错记警告并算没撤掉。"""
-        if conn.provider == "search-key":
+        if not has_oauth_tokens(conn):
             return False
         try:
             return await self._tokens.revoke(scope, conn)

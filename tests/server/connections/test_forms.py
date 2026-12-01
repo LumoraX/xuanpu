@@ -7,11 +7,13 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from server.contexts.connections.adapters.documents import ATTEMPTS
+from server.contexts.connections.forms import command_specs
 from server.kernel.errors import NotFoundError
 from server.kernel.gate.ports import EffectClass, Origin
 from server.kernel.scope import EXTERNAL_LABEL, Actor
 from tests.fakes.scope import scope_for
-from tests.server.connections.conftest import state_of  # noqa: F401  (夹具之外的纯函数)
+from tests.server.connections.conftest import state_of
 
 if TYPE_CHECKING:
     from tests.server.connections.conftest import Env
@@ -40,7 +42,7 @@ def test_all_six_commands_register_with_forms_and_effect(env: Env) -> None:
     assert {f.name for f in zh["connections.complete"].fields} == {"provider", "code", "state"}
     kinds = {f.name: f.kind for f in zh["connections.set_search"].fields}
     assert kinds["api_key"] == "secret"
-    for spec in __import__("server.contexts.connections.forms", fromlist=["x"]).command_specs(
+    for spec in command_specs(
             flow=lambda: env.world.flow, settings=lambda: env.settings, undo=lambda: env.undo):
         assert spec.effect is EffectClass.OWNER_DOMAIN
 
@@ -60,6 +62,16 @@ async def test_external_labels_denied(env: Env) -> None:
         assert r.ok is False, name
     assert await env.settings.overview(A) == before
     assert env.world.google.revoked == []
+    # 被拒的 connect 没留下授权尝试，也没留下 verifier
+    assert (await env.world.storage.documents.query(A, ATTEMPTS)).items == []
+    assert [n for n in await env.world.vault.names("own_a") if n.startswith("conn-att-")] == []
+    # complete 带着活的 state 也被拒：对方零次换令牌，已有连接不变
+    url = await env.world.flow.start(A, "google", None, browser_hash=None)
+    r = await env.bus.dispatch(BUTLER, "connections.complete", {
+        "provider": "google", "code": "c", "state": state_of(url)}, **EXTERNAL)
+    assert r.ok is False
+    assert env.world.google.exchanged == 1  # 只有 _connected 里那一次
+    assert await env.settings.overview(A) == before
 
 
 async def test_set_primary_undo_restores(env: Env) -> None:
@@ -175,3 +187,58 @@ async def test_unconfigured_provider_propagates(env: Env, section_factory: Any) 
     env.world.apps._section = section_factory(google=None)  # noqa: SLF001
     with pytest.raises(ProviderNotConfigured):
         await env.bus.dispatch(A, "connections.connect", {"provider": "google"})
+
+
+async def test_google_disconnect_without_revoke_has_notice(env: Env) -> None:
+    """Google 撤销没成（对方不支持）也带提示，让主人自己去移除。"""
+    env.world.google.revoke_supported = False
+    cid = await _connected(env, "google")
+    r = await env.bus.dispatch(A, "connections.disconnect", {"connection_id": cid})
+    assert r.data == {"provider": "google", "revoked": False,
+                      "notice": "请到 Google 账号的安全设置里移除玄圃的访问权限"}
+
+
+async def test_set_search_bad_input_is_ok_false(env: Env) -> None:
+    """空密钥被入参校验拒；给了密钥又选 search-model 交回 ok=False 带理由，不抛。"""
+    empty = await env.bus.dispatch(A, "connections.set_search",
+                                   {"enabled": True, "api_key": ""})
+    assert empty.ok is False and empty.reason
+    both = await env.bus.dispatch(A, "connections.set_search", {
+        "enabled": True, "provider": "search-model", "api_key": "k"})
+    assert both.ok is False and both.reason
+    assert (await env.settings.search_view(A))["key_connection_id"] is None
+
+
+async def test_set_search_key_rotation_restored_on_failure(env: Env) -> None:
+    """换密钥时事务失败：保管库里还原成旧值。"""
+    await env.settings.set_search(A, enabled=True, provider=None, api_key="old-key")
+
+    async def boom(*args: Any, **kwargs: Any) -> Any:
+        """让写搜索设置的事务失败。"""
+        raise RuntimeError("事务失败")
+
+    env.settings._write_search = boom  # type: ignore[method-assign]  # noqa: SLF001
+    with pytest.raises(RuntimeError):
+        await env.settings.set_search(A, enabled=True, provider=None, api_key="new-key")
+    assert await env.settings.search_api_key(A) == "old-key"
+
+
+async def test_turning_off_primary_capability_moves_primary(env: Env) -> None:
+    """关掉正本那家的某类能力：正本换给别家（或空），同事务发 PrimaryChanged；撤回只重开能力。"""
+    g = await _connected(env, "google")
+    f = await _connected(env, "feishu")
+    r = await env.bus.dispatch(A, "connections.set_capability",
+                               {"connection_id": g, "kind": "calendar", "enabled": False})
+    assert r.ok and r.undo is not None
+    primary = (await env.settings.overview(A))["primary"]
+    assert primary == {"calendar": f, "todo": g, "contact": g}
+    ev = await env.world.events(A, "connections.PrimaryChanged")
+    assert ev[-1] == {"kind": "calendar", "connection_id": f, "previous": g}
+    await env.bus.dispatch(A, "connections.set_capability",
+                           {"connection_id": f, "kind": "calendar", "enabled": False})
+    assert (await env.settings.overview(A))["primary"]["calendar"] is None
+    assert (await env.undo.undo(A, r.undo.undo_id)).ok
+    caps = {c["kind"]: c["enabled"] for c in (await env.settings.overview(A))[
+        "connections"][0]["capabilities"]}
+    assert caps["calendar"] is True
+    assert (await env.settings.overview(A))["primary"]["calendar"] is None
