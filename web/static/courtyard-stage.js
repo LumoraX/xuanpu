@@ -723,7 +723,7 @@
       const empty = el("div", null, "cy-hub-empty");
       empty.append(
         el("strong", "等待执行编排"),
-        el("p", "发送一条任务或上传文档后，这里会以宽屏 DAG 节点流实时展示每一步并行与串行编排，并与上方小院联动。", "meta")
+        el("p", "发送一条任务或上传文件后，这里会以宽屏 DAG 节点流实时展示每一步并行与串行编排，并与上方小院联动。", "meta")
       );
       body.replaceChildren(empty);
       return;
