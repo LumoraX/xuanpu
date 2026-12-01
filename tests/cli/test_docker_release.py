@@ -201,9 +201,9 @@ def test_finance_image_installs_root_wheel() -> None:
     dockerfile = (ROOT / 'docker/finance/Dockerfile').read_text()
     assert 'wheels/' in dockerfile and 'xuanpu' in dockerfile
     builder = (ROOT / 'docker/finance/build_image.py').read_text()
-    assert '"build", "--wheel"' in builder
+    assert '"--extra", "s3"' in builder
     assert 'packages' not in builder
-    assert 'boto3' in (ROOT / 'docker/finance/requirements.lock').read_text()
+    assert 'requirements.txt' in dockerfile and not (ROOT / 'docker/finance/requirements.lock').exists()
 
 
 def test_office_sandbox_has_document_chart_deps_and_cjk_font() -> None:
@@ -213,3 +213,51 @@ def test_office_sandbox_has_document_chart_deps_and_cjk_font() -> None:
         assert package in requirements
     dockerfile = (ROOT / 'docker/office-sandbox.Dockerfile').read_text()
     assert 'fonts-noto-cjk' in dockerfile and '--no-install-recommends' in dockerfile
+
+
+def test_finance_context_has_four_wheels_and_requirements(tmp_path: Path) -> None:
+    """财务镜像上下文含根轮子、三个子模块轮子与导出的依赖清单，且不带仓库配置。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('build_image', ROOT / 'docker/finance/build_image.py')
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    checkout = tmp_path / 'checkout'
+    (checkout / 'docker/finance').mkdir(parents=True)
+    (checkout / 'docker/finance/Dockerfile').write_text('FROM scratch')
+    (checkout / 'config.json').write_text('must-not-enter-image')
+    for package in SUBMODULES:
+        (checkout / 'external' / package).mkdir(parents=True)
+        (checkout / 'external' / package / 'pyproject.toml').write_text('占位')
+    binaries = tmp_path / 'bin'
+    binaries.mkdir()
+    uv = binaries / 'uv'
+    uv.write_text('''#!/bin/bash
+set -eu
+echo "$*" >> "$UV_CALLS"
+while [[ $# -gt 0 ]]; do
+ case "$1" in
+ --out-dir) mkdir -p "$2"; touch "$2/$(basename "${!#}").whl"; exit;;
+ --output-file) echo locked > "$2"; exit;;
+ esac
+ shift
+done
+''')
+    uv.chmod(0o755)
+    context = tmp_path / 'context'
+    context.mkdir()
+    old_path = os.environ['PATH']
+    os.environ.update(PATH=f'{binaries}:{old_path}', UV_CALLS=str(tmp_path / 'uv.log'))
+    try:
+        module.prepare_context(checkout, context)
+    finally:
+        os.environ['PATH'] = old_path
+    assert sorted(p.name for p in (context / 'wheels').iterdir()) == sorted(
+        ['checkout.whl', *(f'{name}.whl' for name in SUBMODULES)])
+    assert (context / 'requirements.txt').read_text() == 'locked\n'
+    assert not list(context.rglob('config.json'))
+    export = next(c for c in (tmp_path / 'uv.log').read_text().splitlines() if c.startswith('export'))
+    assert '--no-emit-project' in export and '--extra s3' in export
+    (checkout / 'external/taifeng/pyproject.toml').unlink()
+    with pytest.raises(SystemExit, match='缺少子模块 external/taifeng'):
+        module.prepare_context(checkout, tmp_path)
