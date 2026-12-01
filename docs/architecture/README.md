@@ -78,6 +78,8 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 
 **与设计稿不同的取舍**（以 W0b 冻结契约为准）：撤回过期抛 `UndoExpired`，不返回 `expired` 结果；撤过再撤抛 `UndoNotFound`，不原样返回上次结果；反向命令失败句柄回到 `available`，没有终态 `failed`；R7 取 `UsageBudget.admit` 的结论，不用 `over_monthly_cap`；`Decision` 多了 `idempotency_key`（R0 按它找）与 `commission_id`（第一版恒为空）。
 
+事件骨干与委托（L3）见[事件骨干与委托](events-and-commission.md)：持久定时、事件分发、SSE 事件流、在线状态、委托聚合，以及概览与舞台两份投影。
+
 ## 现状
 
 第一版加上 P0 底座升级（[ADR 0035](../decisions/0035-gates-labels-and-records.md) 决策 1）与 P1 用户身份：业务包规范、平台服务（控制面 + 运行时 + HTTP 接口 + 评测运行器）、命令行、Python 客户端、控制台五个包可用。

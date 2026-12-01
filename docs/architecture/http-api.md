@@ -1328,3 +1328,13 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `PUT /v2/usage/cap` | 设、改或去掉月上限。请求体 `{"amount": number\|null, "unit": "usd"\|"tokens", "near_ratio"?: number}`，`amount` 必填，为 `null` 表示去掉（漏写 400）；不带 `near_ratio` 沿用原来的比例（从没设过上限为 0.8）。成功 200 `{"cap": {amount, unit, near_ratio}, "undo": {undo_id, expires_at}}`（金额与比例是字符串）；金额不为正或比例不在 0 与 1 之间 422 `invalid_cap`；其他没办成（如模型没价格却按美元设）409 `{"error": {"code": "cap_refused", "message": 原因}}` |
 | `PUT /v2/models/key` | 设置模型密钥，先用这把密钥向服务商试调一次再保存。请求体 `{"provider": "openai"\|"openai_compatible", "api_key"?, "base_url"?, "models"?: {"fast"?, "balanced"?, "deep"?}}`。成功 200：`GET /v2/models/provider` 的字段加 `undo`。验证探测输出上限 16 token；被截断或服务商受理后才出错都算通过。没办成：`key_invalid`（服务商拒了密钥，消息「密钥无效」）、`base_url_refused`、`key_required`、`invalid_config`（配置不合法，或服务商不接受这次请求，如模型名不存在）都是 422；`call_denied`（闸门没放行验证调用）、`unpriced_model`（已有按美元的上限，而新配置有没价格的模型）是 409，错误码原样；`provider_unavailable`（限流、服务商内部、传输错误）是 503；其他拒绝 409 `command_refused` |
 | `GET /v2/models/provider` | 当前模型配置摘要：`configured`、`provider`、`display_name`、`models`（档位到模型名）、`supports_web_search`、`key_hint`、`base_url_host`；没配时 `configured` 为 `false`，其余为空 |
+
+### 事件流、概览与舞台（L3）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/stream?after_seq=` | 主人自己的事件流（`text/event-stream`）。起点是 `max(after_seq, Last-Event-ID 请求头)`，两者都必须是 `0..2^63-1` 的整数，否则 400（`invalid_request`）；先补发起点之后的事件再实时推，补发与实时之间不丢不重。每条事件一帧：`id` 是 `seq`，`event` 是事件类型，`data` 是 JSON `{event_id, seq, type, actor: {kind, id}, at, commission_id, causation_id, payload, trust, stage}`，`stage` 是舞台映射（映射不上为 `null`，形状同下）。空闲时每 `KEEPALIVE_SECONDS` 发一行注释 `: keepalive`；距上次认证成功超过 `KEEPALIVE_SECONDS` 就重新认证（空闲时在注释之后，事件不断时在推下一条之前），认证失败或主人变了就结束流。并发提交造成的 seq 缺号最多等 `v1.events.stream_gap_grace_seconds` 再越过。开流与关流登记在线状态 |
+| `GET /v2/overview` | 今天的概览：`{"today": [...], "waiting": [...], "in_progress": [...], "notifications": [...], "unavailable": [...]}`。每项 `{id, kind, title, ref, due_at?}`；某块取不到时那块给空列表并把块名列进 `unavailable`（全都取到时没有这个键），其余块照常 |
+| `GET /v2/stage?after_seq=` | 舞台事件：`{"events": [...], "last_seq": n}`，`events` 按 seq 升序，每条 `{actor: {kind, id}, action, commission_id, at, event_ref, waiting_for_owner}`，`action` 是主人语言的一句话。不带 `after_seq`（或给空值）给最近 `v1.events.stage_recent` 条；带了给它之后的全部。`last_seq` 是读取时的日志头，下次从它起读。`after_seq` 不是合法整数 400 |
+
+三条接口都要登录：没有登录（测试时没带 `X-Test-Owner`）401（`unauthenticated`）；`v1.enabled` 关着时 404。三条都只看调用者自己的事件。机制见[事件骨干与委托](events-and-commission.md)。
