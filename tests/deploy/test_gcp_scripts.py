@@ -1,0 +1,336 @@
+"""Google Cloud 测试服务器脚本：假 gcloud / docker 放进临时 PATH，只核对调用与幂等。"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+GCP = ROOT / 'deploy/gcp'
+SCRIPTS = [GCP / name for name in ('lib.sh', 'provision.sh', 'deploy.sh', 'backup.sh', 'restore.sh')]
+FILES = [GCP / 'files' / name for name in ('render_config.sh', 'startup.sh', 'install_units.sh')]
+
+# 假 gcloud：把每次调用记进 calls.log；describe/list 按状态目录里的标记判断，create 写标记。
+FAKE_GCLOUD = r'''#!/usr/bin/env bash
+echo "$*" >> "$FAKE_STATE/calls.log"
+pos=(); display=""; filter=""
+for a in "$@"; do
+  case "$a" in
+    --display-name=*) display="${a#*=}";;
+    --filter=*displayName=*) filter="${a##*displayName=}";;
+    -*) ;;
+    *) pos+=("$a");;
+  esac
+done
+if [ "${pos[0]:-}" = secrets ] && [ "${pos[1]:-}" = versions ]; then
+  name=""; for a in "$@"; do case "$a" in --secret=*) name="${a#*=}";; esac; done
+  [ "${pos[2]}" = list ] && name="${pos[3]}"
+  f="$FAKE_SECRETS/$name"
+  if [ "${pos[2]}" = access ]; then [ -f "$f" ] && cat "$f" || exit 1; exit; fi
+  [ -f "$f" ] && echo "1"; exit 0
+fi
+verb=""; idx=0
+for i in "${!pos[@]}"; do
+  case "${pos[$i]}" in describe|create|list|list-configs|add-iam-policy-binding|update|enable|add-metadata|ssh|scp|cp)
+    verb="${pos[$i]}"; idx=$i; break;; esac
+done
+prefix="${pos[*]:0:$idx}"
+target="${pos[$((idx+1))]:-}"; target="${target%%@*}"
+[ -z "$target" ] && [ -n "$display" ] && target="$display"; [ -n "$filter" ] && target="$filter"
+key="$prefix $target"
+case "$verb" in
+  describe|list|list-configs)
+    if [ -f "$FAKE_STATE/res/${key//\//_}" ]; then
+      for a in "$@"; do case "$a" in --format=value\(address\)) echo 203.0.113.10; exit 0;; --format=value\(name\)) echo projects/p/x/fake-id; exit 0;; esac; done
+      exit 0
+    fi
+    [ "$verb" = describe ] && exit 1
+    exit 0;;
+  create) mkdir -p "$FAKE_STATE/res"; : > "$FAKE_STATE/res/${key//\//_}"; echo "$key" >> "$FAKE_STATE/creates.log";;
+esac
+exit 0
+'''
+
+
+def _fake(path: Path, body: str) -> None:
+    """写一个假可执行文件。"""
+    path.write_text(body)
+    path.chmod(0o755)
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> dict[str, str]:
+    """假 PATH 与状态目录。"""
+    bindir = tmp_path / 'bin'
+    bindir.mkdir()
+    state = tmp_path / 'state'
+    state.mkdir()
+    (tmp_path / 'secrets').mkdir()
+    _fake(bindir / 'gcloud', FAKE_GCLOUD)
+    # 假 docker：记录调用；pg_dump 输出一段字节，其余沉默
+    _fake(bindir / 'docker', '#!/usr/bin/env bash\necho "docker $*" >> "$FAKE_STATE/docker.log"\n'
+          'case "$*" in *pg_dump*) printf PGDUMP;; esac\ncat >/dev/null 2>&1 </dev/null || true\n')
+    _fake(bindir / 'chown', '#!/usr/bin/env bash\necho "chown $*" >> "$FAKE_STATE/chown.log"\n')
+    _fake(bindir / 'sleep', '#!/usr/bin/env bash\nexit 0\n')
+    return {'PATH': f'{bindir}:/usr/bin:/bin:/usr/local/bin', 'FAKE_STATE': str(state),
+            'FAKE_SECRETS': str(tmp_path / 'secrets'), 'HOME': str(tmp_path), 'TMPDIR': str(tmp_path)}
+
+
+def _run(script: Path, args: list[str], env: dict[str, str], extra: dict[str, str] | None = None
+         ) -> subprocess.CompletedProcess[str]:
+    """用干净的环境跑脚本（不继承宿主的 GCP_* 变量）。"""
+    full = {k: v for k, v in os.environ.items() if not k.startswith(('GCP_', 'XUANPU_', 'ALERT_', 'BUCKET'))}
+    full.update(env)
+    full.update(extra or {})
+    return subprocess.run(['bash', str(script), *args], env=full, capture_output=True, text=True, check=False)
+
+
+PROVISION_ENV = {'GCP_PROJECT': 'demo-proj', 'XUANPU_DOMAIN': 'test.example.com', 'ALERT_EMAIL': 'ops@example.com',
+                 'RETRY_SLEEP': '0'}
+
+
+def _calls(env: dict[str, str]) -> list[str]:
+    """读出假 gcloud 的调用日志。"""
+    log = Path(env['FAKE_STATE']) / 'calls.log'
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_syntax_ok() -> None:
+    """全部脚本 bash -n 通过。"""
+    for script in [*SCRIPTS, *FILES]:
+        assert script.exists(), script
+        assert subprocess.run(['bash', '-n', str(script)], check=False).returncode == 0, script
+
+
+def test_scripts_use_strict_mode() -> None:
+    """每个脚本都 set -euo pipefail。"""
+    for script in [*SCRIPTS, *FILES]:
+        assert 'set -euo pipefail' in script.read_text(), script
+
+
+def test_provision_requires_project(env: dict[str, str]) -> None:
+    """缺 GCP_PROJECT / XUANPU_DOMAIN / ALERT_EMAIL 任一项：退出 2，不调 gcloud。"""
+    for missing in ('GCP_PROJECT', 'XUANPU_DOMAIN', 'ALERT_EMAIL'):
+        extra = {k: v for k, v in PROVISION_ENV.items() if k != missing}
+        result = _run(GCP / 'provision.sh', [], env, extra)
+        assert result.returncode == 2, (missing, result.stderr)
+        assert missing in result.stderr
+    assert _calls(env) == []
+
+
+def test_provision_twice_is_idempotent(env: dict[str, str]) -> None:
+    """第一次每类资源一条 create；第二次零 create，只剩授权绑定与开通接口，退出 0。"""
+    first = _run(GCP / 'provision.sh', [], env, PROVISION_ENV)
+    assert first.returncode == 0, first.stderr
+    creates = (Path(env['FAKE_STATE']) / 'creates.log').read_text().splitlines()
+    kinds = ['iam service-accounts', 'storage buckets', 'secrets', 'compute addresses',
+             'compute firewall-rules', 'compute instances', 'monitoring channels',
+             'monitoring uptime', 'monitoring policies']
+    for kind in kinds:
+        assert any(kind in line for line in creates), kind
+    assert sum('secrets' in c for c in creates) == 5
+    assert sum('firewall-rules' in c for c in creates) == 2
+    count_after_first = len(creates)
+    calls_before = len(_calls(env))
+
+    second = _run(GCP / 'provision.sh', [], env, PROVISION_ENV)
+    assert second.returncode == 0, second.stderr
+    assert len((Path(env['FAKE_STATE']) / 'creates.log').read_text().splitlines()) == count_after_first
+    allowed = ('describe', 'list', 'add-iam-policy-binding', 'services enable')
+    for line in _calls(env)[calls_before:]:
+        assert any(word in line for word in allowed), line
+
+
+def test_provision_resource_shapes(env: dict[str, str]) -> None:
+    """虚拟机规格、系统镜像、OS Login、备份桶、五个空壳密钥与授权。"""
+    assert _run(GCP / 'provision.sh', [], env, PROVISION_ENV).returncode == 0
+    calls = _calls(env)
+    vm = next(c for c in calls if 'instances create' in c)
+    assert '--machine-type=e2-standard-2' in vm
+    assert '--image-family=debian-12' in vm
+    assert 'enable-oslogin=TRUE' in vm
+    assert '--zone=asia-east1-b' in vm
+    assert 'startup-script=' in vm
+    for name in ('xuanpu-master-key', 'xuanpu-root-key-hash', 'xuanpu-google-client',
+                 'xuanpu-feishu-app', 'xuanpu-smtp'):
+        assert any(f'secrets create {name}' in c for c in calls), name
+        bind = [c for c in calls if f'secrets add-iam-policy-binding {name}' in c]
+        assert bind and 'roles/secretmanager.secretAccessor' in bind[0]
+    bucket = [c for c in calls if 'buckets add-iam-policy-binding' in c]
+    assert bucket and 'roles/storage.objectAdmin' in bucket[0]
+    assert any('--lifecycle-file=' in c for c in calls)
+    # 服务账号只授这两类角色，没有项目级绑定
+    assert not any('projects add-iam-policy-binding' in c for c in calls)
+
+
+def test_zone_follows_region(env: dict[str, str]) -> None:
+    """GCP_REGION 变了，缺省 zone 跟着变。"""
+    assert _run(GCP / 'provision.sh', [], env, {**PROVISION_ENV, 'GCP_REGION': 'us-central1'}).returncode == 0
+    vm = next(c for c in _calls(env) if 'instances create' in c)
+    assert '--zone=us-central1-b' in vm
+
+
+def test_firewall_ssh_only_from_iap(env: dict[str, str]) -> None:
+    """22 端口只对 IAP 段开；80/443 对全网。"""
+    assert _run(GCP / 'provision.sh', [], env, PROVISION_ENV).returncode == 0
+    rules = [c for c in _calls(env) if 'firewall-rules create' in c]
+    ssh = [c for c in rules if 'tcp:22' in c]
+    assert len(ssh) == 1
+    assert '--source-ranges=35.235.240.0/20' in ssh[0]
+    assert '0.0.0.0/0' not in ssh[0]
+    web = [c for c in rules if 'tcp:80,tcp:443' in c or 'tcp:80,443' in c]
+    assert len(web) == 1 and '--source-ranges=0.0.0.0/0' in web[0]
+    assert 'tcp:22' not in web[0]
+
+
+def test_uptime_check_targets_healthz(env: dict[str, str]) -> None:
+    """可用性检查打 https://域名/healthz，告警通道是邮件。"""
+    assert _run(GCP / 'provision.sh', [], env, PROVISION_ENV).returncode == 0
+    calls = _calls(env)
+    up = next(c for c in calls if 'monitoring uptime create' in c)
+    assert 'host=test.example.com' in up and '--path=/healthz' in up and '--protocol=https' in up
+    ch = next(c for c in calls if 'channels create' in c)
+    assert '--type=email' in ch and 'email_address=ops@example.com' in ch
+
+
+def _backup_env(env: dict[str, str], tmp_path: Path) -> dict[str, str]:
+    """备份脚本的目录与桶。"""
+    data = tmp_path / 'data'
+    data.mkdir()
+    (data / 'a.txt').write_text('hello')
+    return {**env, 'BUCKET': 'my-bucket', 'XUANPU_DIR': str(tmp_path), 'XUANPU_DATA_DIR': str(data)}
+
+
+def test_backup_uploads_dated_objects(env: dict[str, str], tmp_path: Path) -> None:
+    """pg_dump 与 data_dir 打包两个对象，名字带当天日期。"""
+    result = _run(GCP / 'backup.sh', [], _backup_env(env, tmp_path))
+    assert result.returncode == 0, result.stderr
+    today = datetime.date.today().isoformat()
+    cps = [c for c in _calls(env) if c.startswith('storage cp')]
+    assert len(cps) == 2
+    assert any(c.endswith(f'gs://my-bucket/{today}/postgres.dump') for c in cps)
+    assert any(c.endswith(f'gs://my-bucket/{today}/data.tar.gz') for c in cps)
+    docker = (Path(env['FAKE_STATE']) / 'docker.log').read_text()
+    assert 'pg_dump' in docker and '-Fc' in docker
+
+
+def test_backup_requires_bucket(env: dict[str, str], tmp_path: Path) -> None:
+    """没有 BUCKET：退出 2。"""
+    benv = _backup_env(env, tmp_path)
+    del benv['BUCKET']
+    assert _run(GCP / 'backup.sh', [], benv).returncode == 2
+
+
+def test_restore_argument_checks(env: dict[str, str], tmp_path: Path) -> None:
+    """无参数、日期格式错、缺 BUCKET：都退出 2，且不调 gcloud。"""
+    benv = _backup_env(env, tmp_path)
+    assert _run(GCP / 'restore.sh', [], benv).returncode == 2
+    assert _run(GCP / 'restore.sh', ['2026/11/30'], benv).returncode == 2
+    assert _run(GCP / 'restore.sh', ['../etc'], benv).returncode == 2
+    no_bucket = {k: v for k, v in benv.items() if k != 'BUCKET'}
+    assert _run(GCP / 'restore.sh', ['2026-11-30'], no_bucket).returncode == 2
+    assert _calls(env) == []
+
+
+def test_restore_downloads_and_restores(env: dict[str, str], tmp_path: Path) -> None:
+    """按日期下载两个对象，pg_restore 带 --clean --if-exists，数据目录被解开。"""
+    benv = _backup_env(env, tmp_path)
+    # 假 gcloud storage cp：把源文件内容伪造成目标文件
+    cp_script = Path(env['PATH'].split(':')[0]) / 'gcloud'
+    body = cp_script.read_text().replace(
+        'verb=""; idx=0',
+        'if [ "${pos[0]:-}" = storage ] && [ "${pos[1]:-}" = cp ]; then\n'
+        '  case "${pos[3]}" in *data.tar.gz) mkdir -p "$FAKE_STATE/pk/data"; cp "$FAKE_STATE/calls.log" "$FAKE_STATE/pk/data/"; tar -czf "${pos[3]}" -C "$FAKE_STATE/pk" data ;; *) printf DUMP > "${pos[3]}";; esac\n'
+        '  exit 0; fi\nverb=""; idx=0', 1)
+    cp_script.write_text(body)
+    result = _run(GCP / 'restore.sh', ['2026-11-30'], benv)
+    assert result.returncode == 0, result.stderr
+    cps = [c for c in _calls(env) if c.startswith('storage cp')]
+    assert any('gs://my-bucket/2026-11-30/postgres.dump' in c for c in cps)
+    assert any('gs://my-bucket/2026-11-30/data.tar.gz' in c for c in cps)
+    docker = (Path(env['FAKE_STATE']) / 'docker.log').read_text()
+    assert re.search(r'pg_restore .*--clean --if-exists', docker)
+    assert 'up -d' in docker
+    assert (Path(benv['XUANPU_DATA_DIR']) / 'calls.log').exists()
+
+
+def test_render_config_builds_private_json(env: dict[str, str], tmp_path: Path) -> None:
+    """从假密钥渲染出 0600 的 config.json；密钥值不出现在 gcloud 参数与输出里。"""
+    secrets = Path(env['FAKE_SECRETS'])
+    master = 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU='
+    (secrets / 'xuanpu-master-key').write_text(master)
+    (secrets / 'xuanpu-root-key-hash').write_text('a' * 64)
+    (secrets / 'xuanpu-smtp').write_text(json.dumps({'smtp': {'host': 'mail.example.com'}}))
+    run_dir = tmp_path / 'run'
+    pwfile = tmp_path / 'pw'
+    pwfile.write_text('s3cret-pw\n')
+    envfile = tmp_path / 'env'
+    envfile.write_text('XUANPU_DOMAIN=test.example.com\n')
+    extra = {'XUANPU_RUN_DIR': str(run_dir), 'XUANPU_PG_PASSWORD_FILE': str(pwfile),
+             'XUANPU_ENV_FILE': str(envfile)}
+    result = _run(GCP / 'files/render_config.sh', [], env, extra)
+    assert result.returncode == 0, result.stderr
+    out = run_dir / 'config.json'
+    assert oct(out.stat().st_mode & 0o777) == '0o600'
+    cfg = json.loads(out.read_text())
+    assert cfg['master_keys'] == {'k1': master} and cfg['primary_master_key'] == 'k1'
+    assert cfg['root_key_hash'] == 'a' * 64
+    assert cfg['public_url'] == 'https://test.example.com'
+    assert 's3cret-pw' in cfg['control_plane']['postgres']['dsn']
+    assert cfg['smtp'] == {'host': 'mail.example.com'}
+    for text in (result.stdout, result.stderr, '\n'.join(_calls(env))):
+        assert master not in text and 's3cret-pw' not in text
+    assert not [p for p in run_dir.iterdir() if p.name != 'config.json']
+
+
+def test_render_config_fails_without_required_secret(env: dict[str, str], tmp_path: Path) -> None:
+    """主密钥还没填：渲染失败，不留半成品配置。"""
+    run_dir = tmp_path / 'run'
+    pwfile = tmp_path / 'pw'
+    pwfile.write_text('x')
+    envfile = tmp_path / 'env'
+    envfile.write_text('XUANPU_DOMAIN=test.example.com\n')
+    extra = {'XUANPU_RUN_DIR': str(run_dir), 'XUANPU_PG_PASSWORD_FILE': str(pwfile),
+             'XUANPU_ENV_FILE': str(envfile)}
+    result = _run(GCP / 'files/render_config.sh', [], env, extra)
+    assert result.returncode != 0
+    assert not (run_dir / 'config.json').exists()
+
+
+def test_deploy_argument_check(env: dict[str, str]) -> None:
+    """deploy.sh 缺版本或缺环境变量：退出 2。"""
+    assert _run(GCP / 'deploy.sh', [], env, PROVISION_ENV).returncode == 2
+    assert _run(GCP / 'deploy.sh', ['v1'], env, {k: v for k, v in PROVISION_ENV.items() if k != 'GCP_PROJECT'}
+                ).returncode == 2
+
+
+def test_deploy_runs_pull_migrate_up_in_order(env: dict[str, str]) -> None:
+    """经 IAP SSH：先拉镜像、再迁移、最后 up -d。"""
+    extra = {**PROVISION_ENV, 'XUANPU_IMAGE': 'reg.example.com/xuanpu'}
+    result = _run(GCP / 'deploy.sh', ['v1.2.3'], env, extra)
+    assert result.returncode == 0, result.stderr
+    ssh = [c for c in _calls(env) if 'compute ssh' in c]
+    assert ssh and all('--tunnel-through-iap' in c for c in ssh)
+    # --command 是多行脚本，日志里占多行，所以取整份日志从 ssh 起的文本
+    joined = '\n'.join(_calls(env)[_calls(env).index(ssh[0]):])
+    assert joined.index('pull') < joined.index('run --rm migrate') < joined.index('up -d')
+    assert 'v1.2.3' in joined
+
+
+def test_compose_overlay_shape() -> None:
+    """compose.gcp.yml 含 caddy，配置挂载指向 /run/xuanpu/config.json 的宿主路径。"""
+    text = (GCP / 'files/compose.gcp.yml').read_text()
+    assert 'caddy:' in text and '"80:80"' in text and '"443:443"' in text
+    assert '/run/xuanpu/config.json:/run/xuanpu/config.json:ro' in text
+    caddy = (GCP / 'files/Caddyfile').read_text()
+    assert 'reverse_proxy xuanpu-platform:8420' in caddy and '/legal/' in caddy
+
+
+def test_timer_runs_daily_0330() -> None:
+    """备份定时器每天 03:30。"""
+    assert '03:30' in (GCP / 'files/xuanpu-backup.timer').read_text()

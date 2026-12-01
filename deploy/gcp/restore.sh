@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# 在一台新虚拟机上用某天的备份恢复：下载、pg_restore、解开数据目录、启动。
+# 用法：restore.sh <YYYY-MM-DD>；必填 BUCKET；可选 XUANPU_DIR、XUANPU_DATA_DIR（同 backup.sh）。
+# 前提：已经跑过一次 deploy.sh（Compose 文件、配置渲染、镜像都在位）。
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib.sh
+. "$HERE/lib.sh"
+
+if [ "$#" -ne 1 ]; then
+  log "用法：restore.sh <YYYY-MM-DD>"
+  exit 2
+fi
+DAY="$1"
+if ! [[ "$DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+  log "日期格式必须是 YYYY-MM-DD"
+  exit 2
+fi
+require_env BUCKET
+XUANPU_DIR="${XUANPU_DIR:-/opt/xuanpu/docker}"
+XUANPU_DATA_DIR="${XUANPU_DATA_DIR:-$XUANPU_DIR/volumes/data}"
+umask 077
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/xuanpu.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+log "下载 ${DAY} 的备份"
+gcloud storage cp "gs://${BUCKET}/${DAY}/postgres.dump" "$WORK/postgres.dump"
+gcloud storage cp "gs://${BUCKET}/${DAY}/data.tar.gz" "$WORK/data.tar.gz"
+
+cd "$XUANPU_DIR"
+log "停平台，起数据库"
+docker compose stop platform
+docker compose up -d postgres
+# 等数据库健康；等不到就失败，不假装成功。
+for _ in $(seq 1 30); do
+  if docker compose exec -T postgres pg_isready -U xuanpu -d xuanpu >/dev/null 2>&1; then
+    break
+  fi
+  sleep 2
+done
+docker compose exec -T postgres pg_isready -U xuanpu -d xuanpu
+
+log "恢复数据库"
+docker compose exec -T postgres pg_restore -U xuanpu -d xuanpu --clean --if-exists --no-owner --no-acl \
+  < "$WORK/postgres.dump"
+
+log "恢复数据目录（旧目录改名留底）"
+if [ -e "$XUANPU_DATA_DIR" ]; then
+  mv "$XUANPU_DATA_DIR" "${XUANPU_DATA_DIR}.before-restore-$(date +%s)"
+fi
+tar -xzf "$WORK/data.tar.gz" -C "$(dirname "$XUANPU_DATA_DIR")"
+chown -R 10001:10001 "$XUANPU_DATA_DIR"
+
+log "启动"
+docker compose up -d
+log "恢复完成。检查 https://<域名>/healthz，并用主人账号登录核对数据。"

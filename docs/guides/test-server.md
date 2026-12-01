@@ -1,0 +1,149 @@
+# 测试服务器部署（Google Cloud）
+
+适用：在 Google Cloud 上开一台给早期用户用的海外测试服务器。设计见[自托管与部署设计稿](../superpowers/specs/2026-11-30-v1-l02-selfhost-deploy.md)第 5.3 节。
+
+> **本篇的命令尚未在真实项目上执行。** 脚本只用假 `gcloud`、假 `docker` 做过调用顺序与幂等的自动测试（`tests/deploy/test_gcp_scripts.py`），没有连过真实的 Google Cloud。需要一个有 GCP 凭据的人按本篇做一遍，把每段下面的「实际输出」补上，并把发现的偏差改回脚本。验收项「`provision.sh` 连跑两次不报错、不重复建资源；用前一晚备份在新虚拟机上恢复」在补完之前不算通过。
+
+## 组成
+
+| 项 | 内容 |
+| --- | --- |
+| 计算 | 一台 `e2-standard-2`，Debian 12，区域缺省 `asia-east1`、可用区 `<区域>-b`；boot 盘 50GB 持久盘，删机器时保留 |
+| 栈 | `docker/compose.yml`（平台、`postgres:16-bookworm`、迁移任务）叠上 `deploy/gcp/files/compose.gcp.yml`（加 Caddy 自动签 TLS，配置从宿主 `/run/xuanpu/config.json` 挂入） |
+| 密钥 | Secret Manager 五个：`xuanpu-master-key`、`xuanpu-root-key-hash`、`xuanpu-google-client`、`xuanpu-feishu-app`、`xuanpu-smtp`；开机由 `xuanpu-config.service` 渲染进 tmpfs |
+| 入口 | 只开 80、443；SSH 只经 IAP（来源固定 `35.235.240.0/20`），OS Login |
+| 备份 | 每晚 03:30，`pg_dump` 加数据目录打包，传到 `gs://<项目>-xuanpu-backup/<日期>/`，桶的生命周期 30 天删除 |
+| 健康 | 可用性检查每 5 分钟打 `https://<域名>/healthz`，失败发邮件 |
+
+虚拟机上的布局：`/opt/xuanpu/docker/`（Compose 项目、`.env`、`secrets/`、`volumes/`）、`/opt/xuanpu/gcp/`（备份与恢复脚本、单元文件）。
+
+## 前提
+
+- 本机装好 `gcloud`，已 `gcloud auth login`，当前账号能在目标项目里建这些资源，并且能用 IAP 与 OS Login 登录虚拟机（`roles/compute.osAdminLogin`、`roles/iap.tunnelResourceAccessor`）。
+- 一个域名，能自己加 A 记录。
+- 平台镜像已推到虚拟机能拉取的仓库（本篇不建仓库；私有仓库要给虚拟机的服务账号读权限，或在虚拟机上先 `docker login`）。
+- 云平台审计日志：管理活动日志默认开启；IAP 与 Secret Manager 的数据访问日志在 IAM 与管理的「审计日志」里按需打开，运维登录由 OS Login 与 IAP 记录。
+
+## 1. 开通
+
+```bash
+export GCP_PROJECT=<项目 ID>
+export XUANPU_DOMAIN=<测试服务器域名>
+export ALERT_EMAIL=<告警邮箱>
+# 可选：export GCP_REGION=asia-east1  GCP_ZONE=asia-east1-b
+deploy/gcp/provision.sh
+```
+
+缺任一必填变量，脚本以退出码 2 退出。可以重复执行：已存在的资源跳过，只会重做授权绑定。脚本建出：服务账号 `xuanpu-vm`（只在五个密钥上有 `secretAccessor`、在备份桶上有 `objectAdmin`）、备份桶、五个空密钥、静态 IP、两条防火墙规则、虚拟机、邮件通道、可用性检查与告警策略。结尾打印静态 IP。
+
+实际输出（待补）：
+
+```
+（待补）
+```
+
+接着把域名的 A 记录指向静态 IP，再往五个密钥里各写一个版本：
+
+```bash
+# 主密钥：32 字节随机数的 base64；根凭据摘要：根凭据的 SHA-256 十六进制
+openssl rand -base64 32 | gcloud secrets versions add xuanpu-master-key --data-file=- --project="$GCP_PROJECT"
+printf '%s' "<根凭据的 sha256>" | gcloud secrets versions add xuanpu-root-key-hash --data-file=- --project="$GCP_PROJECT"
+# 另外三个是 JSON 对象，整体并入 config.json 顶层（不得覆盖 data_dir、master_keys 等核心字段）；没有就先留空，对应连接不启用
+gcloud secrets versions add xuanpu-google-client --data-file=google-client.json --project="$GCP_PROJECT"
+```
+
+主密钥与根凭据摘要必填，缺了配置渲染失败；其余三个没有版本时渲染日志会写明跳过。密钥的值不要放进命令行参数。
+
+实际输出（待补）：
+
+```
+（待补）
+```
+
+## 2. 部署
+
+```bash
+export XUANPU_IMAGE=<镜像仓库，不含 tag>
+deploy/gcp/deploy.sh <版本>
+```
+
+脚本把 `compose.yml`、`deploy/gcp/`、`deploy/legal/`（若存在）打包，经 IAP 上传，再在虚拟机上：落位文件与 `.env`、启用单元、重渲染配置、`docker compose pull`、`docker compose run --rm migrate`、`docker compose up -d`。迁移失败时不会换容器。首次部署还会在虚拟机上启用 `xuanpu-config.service` 与备份定时器。
+
+实际输出（待补）：
+
+```
+（待补）
+```
+
+## 3. 健康检查
+
+```bash
+curl -fsS "https://${XUANPU_DOMAIN}/healthz"
+gcloud monitoring uptime list-configs --project="$GCP_PROJECT"
+```
+
+可用性检查连续失败会向 `ALERT_EMAIL` 发邮件。在虚拟机上看栈：`gcloud compute ssh xuanpu-test --tunnel-through-iap --zone=<可用区> --command='cd /opt/xuanpu/docker && sudo docker compose ps'`。
+
+实际输出（待补）：
+
+```
+（待补）
+```
+
+## 4. 备份
+
+`xuanpu-backup.timer` 每天 03:30 触发 `xuanpu-backup.service`，调用 `backup.sh`：`pg_dump -Fc` 与数据目录打包，传到 `gs://<项目>-xuanpu-backup/<YYYY-MM-DD>/postgres.dump` 与 `data.tar.gz`。手动跑一次：
+
+```bash
+gcloud compute ssh xuanpu-test --tunnel-through-iap --zone=<可用区> \
+  --command='sudo systemctl start xuanpu-backup.service && sudo journalctl -u xuanpu-backup.service -n 20 --no-pager'
+gcloud storage ls "gs://${GCP_PROJECT}-xuanpu-backup/" 
+```
+
+实际输出（待补）：
+
+```
+（待补）
+```
+
+## 5. 恢复演练
+
+在一台新虚拟机上（同一项目重新 `provision.sh` 并 `deploy.sh` 一次，得到空库），用某天的备份恢复：
+
+```bash
+gcloud compute ssh xuanpu-test --tunnel-through-iap --zone=<可用区> \
+  --command='sudo BUCKET=<项目>-xuanpu-backup /opt/xuanpu/gcp/restore.sh 2026-11-30'
+```
+
+脚本下载两个对象，停平台、起数据库、`pg_restore --clean --if-exists`，旧数据目录改名留底后解开备份，`up -d`。验收：主人能用原账号登录，数据在。缺日期、日期格式不对或没设 `BUCKET` 时脚本以退出码 2 退出。
+
+实际输出（待补）：
+
+```
+（待补）
+```
+
+## 6. 密钥轮换
+
+往对应密钥加新版本，再让虚拟机重渲染配置并重启平台：
+
+```bash
+printf '%s' "<新值>" | gcloud secrets versions add xuanpu-root-key-hash --data-file=- --project="$GCP_PROJECT"
+gcloud compute ssh xuanpu-test --tunnel-through-iap --zone=<可用区> \
+  --command='sudo systemctl restart xuanpu-config.service && cd /opt/xuanpu/docker && sudo docker compose up -d --force-recreate platform'
+```
+
+主密钥不能直接换：配置里 `master_keys` 现在只有 `k1`，换值会让已加密的数据读不出来；要轮换先在平台里支持多把主密钥（`master_keys` 是字典），本篇不覆盖。数据库口令同理，改它要连数据库一起改。
+
+实际输出（待补）：
+
+```
+（待补）
+```
+
+## 已知缺口
+
+- Debian 12 上不装 `xuanpu-platform` 的 AppArmor 配置（叠加文件里去掉了对应 `security_opt`）；沙盒靠 user namespace 与 seccomp。
+- 办公执行（L9）的 rootless Docker 按 `docker/install_office_executor.py` 另装，本篇不含。
+- Caddy 的证书存在命名卷里，不进备份；重建虚拟机会重新签发。
+- 对象存储第一版用本地盘（在数据目录里），随数据目录一起备份。

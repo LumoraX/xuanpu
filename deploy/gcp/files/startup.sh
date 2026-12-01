@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# 虚拟机的 startup-script（元数据）：装 Docker 与 Compose 插件、备好目录与数据库口令。
+# 每次开机都会跑，必须可重复执行。部署文件包与配置渲染由 deploy.sh 之后落位。
+set -euo pipefail
+
+BASE=/opt/xuanpu
+export DEBIAN_FRONTEND=noninteractive
+
+if ! command -v docker >/dev/null 2>&1; then
+  apt-get update
+  apt-get install -y ca-certificates curl gnupg jq
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+    > /etc/apt/sources.list.d/docker.list
+  apt-get update
+  apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+fi
+
+# 渲染密钥要用 gcloud；GCE 的 Debian 镜像通常自带，没有就装。
+if ! command -v gcloud >/dev/null 2>&1; then
+  apt-get install -y google-cloud-cli
+fi
+
+install -d -m 0755 "$BASE" "$BASE/docker" "$BASE/gcp"
+install -d -m 0700 "$BASE/docker/secrets"
+# 数据库口令只在首次生成；之后改它要连数据库一起改。
+if [ ! -f "$BASE/docker/secrets/postgres_password" ]; then
+  (umask 077; openssl rand -hex 24 > "$BASE/docker/secrets/postgres_password")
+  chmod 0644 "$BASE/docker/secrets/postgres_password"
+fi
+install -d -m 0755 -o 10001 -g 10001 "$BASE/docker/volumes/data"
+install -d -m 0755 "$BASE/docker/volumes/postgres"
+
+docker network inspect xuanpu_proxy >/dev/null 2>&1 || docker network create xuanpu_proxy
+
+# 部署包已经落位过，则开机时把单元也重新启用（单元文件跟着部署走）。
+if [ -x "$BASE/gcp/files/install_units.sh" ] && [ -f "$BASE/docker/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$BASE/docker/.env"
+  set +a
+  bucket="$(sed -n 's/^BUCKET=//p' /etc/xuanpu/backup.env)"
+  "$BASE/gcp/files/install_units.sh" "$XUANPU_DOMAIN" "$IMAGE" "$VERSION" "$bucket"
+fi
