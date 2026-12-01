@@ -1,0 +1,195 @@
+"""连接线应用层测试的公共夹具：内存存储、内存保管库、可推进的时钟与假的 OAuth 对接。
+
+工作区用 importlib 导入模式，测试模块之间不能互相 import，共用的东西都经夹具提供。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+import anyio
+import pytest
+
+from plugins.connections._common.oauth import Identity, OAuthApp, TokenSet
+from server.contexts.connections.application.apps import AppResolver
+from server.contexts.connections.application.oauth import OAuthFlow
+from server.contexts.connections.application.tokens import TokenService
+from server.kernel.config_sections.connections import ConnectionsSection, OAuthAppSection
+from server.kernel.storage.memory import MemoryStorage
+from tests.fakes.secrets import MemorySecretVault
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+    from server.contexts.connections.application.oauth import Completed
+    from server.contexts.connections.domain.models import CapabilityKind, OAuthProvider
+    from server.kernel.scope import Scope
+
+T0 = datetime(2026, 11, 30, 8, 0, tzinfo=UTC)
+GOOGLE_SECRET = "google-app-secret-value"
+FEISHU_SECRET = "feishu-app-secret-value"
+
+
+class StepClock:
+    """可推进的时钟：调用返回当前时间，``advance`` 往前推。"""
+
+    def __init__(self, now: datetime) -> None:
+        """起始时间必须带时区。"""
+        self.now = now
+
+    def __call__(self) -> datetime:
+        """当前时间。"""
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        """往前推若干秒。"""
+        self.now += timedelta(seconds=seconds)
+
+
+@dataclass
+class FakeOAuthClient:
+    """内存里的假 ``OAuthClient``：记下换令牌、刷新、撤销的次数，可设刷新出错与刷新耗时。"""
+
+    provider: str
+    exchanged: int = 0
+    refreshed: int = 0
+    revoked: list[str] = field(default_factory=list)
+    refresh_error: Exception | None = None
+    refresh_delay: float = 0.0
+    rotate_refresh: bool = False
+    revoke_supported: bool = True
+    expires_in: int | None = 3600
+    account: str = "me@x.com"
+    last_scopes: tuple[str, ...] = ()
+    last_verifier: str | None = None
+    apps_seen: list[OAuthApp] = field(default_factory=list)
+    _serial: int = 0
+
+    def _next(self) -> int:
+        """令牌序号。"""
+        self._serial += 1
+        return self._serial
+
+    def scopes_for(self, kinds: Iterable[str]) -> tuple[str, ...]:
+        """每类一个范围：``<provider>:<kind>``。"""
+        return tuple(f"{self.provider}:{k}" for k in sorted(kinds))
+
+    def authorize_url(self, app: OAuthApp, *, scopes: Sequence[str], state: str,
+                      code_challenge: str) -> str:
+        """拼授权地址，并记下这次申请的范围（换令牌时原样给回）。"""
+        self.apps_seen.append(app)
+        self.last_scopes = tuple(scopes)
+        query = urlencode({"client_id": app.client_id, "redirect_uri": app.redirect_uri,
+                           "scope": " ".join(scopes), "state": state,
+                           "code_challenge": code_challenge, "code_challenge_method": "S256"})
+        return f"https://auth.{self.provider}.test/authorize?{query}"
+
+    async def exchange_code(self, app: OAuthApp, *, code: str, code_verifier: str) -> TokenSet:
+        """换令牌：每次给一对新令牌。"""
+        self.exchanged += 1
+        self.last_verifier = code_verifier
+        n = self._next()
+        return TokenSet(f"{self.provider}-access-{n}", f"{self.provider}-refresh-{n}",
+                        self.expires_in, self.last_scopes)
+
+    async def refresh(self, app: OAuthApp, refresh_token: str) -> TokenSet:
+        """刷新：先记次数，再等 ``refresh_delay`` 秒（让并发真的撞上），再按设置出错或给新令牌。"""
+        self.refreshed += 1
+        await anyio.sleep(self.refresh_delay)
+        if self.refresh_error is not None:
+            raise self.refresh_error
+        n = self._next()
+        new_refresh = f"{self.provider}-refresh-{n}" if self.rotate_refresh else None
+        return TokenSet(f"{self.provider}-access-{n}", new_refresh, self.expires_in, ())
+
+    async def revoke(self, app: OAuthApp, token: str) -> bool:
+        """撤销：记下撤的是哪一个；不支持时返回 False。"""
+        if not self.revoke_supported:
+            return False
+        self.revoked.append(token)
+        return True
+
+    async def identity(self, access_token: str) -> Identity:
+        """令牌对应的账号。"""
+        return Identity(account=self.account, owner_ids=(self.account,))
+
+
+def state_of(url: str) -> str:
+    """从授权地址里取 ``state``。"""
+    return parse_qs(urlsplit(url).query)["state"][0]
+
+
+@dataclass
+class World:
+    """一套接好的连接应用层：存储、保管库、时钟、两家假对接、令牌服务与授权流程。"""
+
+    clock: StepClock
+    storage: MemoryStorage
+    vault: MemorySecretVault
+    google: FakeOAuthClient
+    feishu: FakeOAuthClient
+    section: ConnectionsSection
+    apps: AppResolver
+    tokens: TokenService
+    flow: OAuthFlow
+
+    async def events(self, scope: Scope, type_: str) -> list[dict[str, Any]]:
+        """读这位主人某一类事件的载荷。"""
+        return [e.payload for e in await self.storage.read(scope, types={type_})]
+
+    async def connect(self, scope: Scope, provider: OAuthProvider,
+                      kinds: frozenset[CapabilityKind] | None = None) -> Completed:
+        """走一遍 start 与 complete（不绑浏览器）。"""
+        url = await self.flow.start(scope, provider, kinds, browser_hash=None)
+        return await self.flow.complete(scope, provider, code="the-code", state=state_of(url),
+                                        browser_hash=None)
+
+
+def make_section(**overrides: Any) -> ConnectionsSection:
+    """配好 Google、飞书与回调地址的配置段。"""
+    values: dict[str, Any] = {
+        "redirect_base_url": "https://xp.test/",
+        "google": OAuthAppSection(client_id="g-client", client_secret_ref="google-app"),
+        "feishu": OAuthAppSection(client_id="f-client", client_secret_ref="feishu-app"),
+    }
+    values.update(overrides)
+    return ConnectionsSection(**values)
+
+
+@pytest.fixture
+def section() -> ConnectionsSection:
+    """配好 Google、飞书与 ``redirect_base_url`` 的配置段。"""
+    return make_section()
+
+
+@pytest.fixture
+def section_factory() -> Any:
+    """造配置段的工厂（可覆盖字段）。"""
+    return make_section
+
+
+@pytest.fixture
+async def world(section: ConnectionsSection) -> World:
+    """接好的一套；应用 secret 预先放进 ``platform`` 租户。"""
+    clock = StepClock(T0)
+    storage = MemoryStorage(clock=clock)
+    vault = MemorySecretVault()
+    await vault.put("platform", "google-app", GOOGLE_SECRET, actor="test")
+    await vault.put("platform", "feishu-app", FEISHU_SECRET, actor="test")
+    google, feishu = FakeOAuthClient("google"), FakeOAuthClient("feishu")
+    clients = {"google": google, "feishu": feishu}
+    apps = AppResolver(section, lambda: vault)
+    tokens = TokenService(storage=lambda: storage, vault=lambda: vault, clients=clients,
+                          apps=apps, clock=clock, lease_seconds=section.refresh_lease_seconds)
+    flow = OAuthFlow(storage=lambda: storage, vault=lambda: vault, clients=clients, apps=apps,
+                     tokens=tokens, clock=clock, attempt_ttl_seconds=section.attempt_ttl_seconds)
+    return World(clock, storage, vault, google, feishu, section, apps, tokens, flow)
+
+
+@pytest.fixture
+def state_from() -> Any:
+    """从授权地址取 ``state`` 的函数。"""
+    return state_of
