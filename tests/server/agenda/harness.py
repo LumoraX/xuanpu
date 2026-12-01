@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from server.contexts.agenda.application.ports import AgendaPorts
+from server.contexts.agenda.application.wiring import command_specs
 from server.kernel.commands import InMemoryCommandBus
 from server.kernel.config_sections.agenda import AgendaSection
 from server.kernel.events.memory import InMemoryEventBus
@@ -57,3 +58,8 @@ class Harness:
     async def settle(self) -> None:
         """等事件总线把已提交的事件都分发完。"""
         await self.events.idle()
+
+    def install(self) -> None:
+        """把事务的命令登记到这条命令总线上。"""
+        for spec in command_specs(self.ports):
+            self.bus.register(spec)

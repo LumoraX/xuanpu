@@ -1,0 +1,29 @@
+"""把事务的命令、查询与到点处理接起来：组合模块与测试都从这里取。"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from server.contexts.agenda.application import todo_commands
+from server.contexts.agenda.application.restore import restore_spec
+
+if TYPE_CHECKING:
+    from server.contexts.agenda.application.ports import PortsFn
+    from server.contexts.agenda.application.restore import Restorer
+    from server.kernel.commands import CommandSpec
+
+TIMER_HANDLER = "agenda.timers"
+"""到点处理器在事件登记处的名字。"""
+
+
+def restorers() -> dict[str, Restorer]:
+    """各种条目的恢复函数。"""
+    return {"todo": todo_commands.restore_todo}
+
+
+def command_specs(ports: PortsFn) -> list[CommandSpec]:
+    """事务的全部命令。"""
+    return [*todo_commands.specs(ports), restore_spec(ports, restorers())]
+
+
+__all__ = ["TIMER_HANDLER", "command_specs", "restorers"]

@@ -240,6 +240,32 @@ def todo_from_external(todo: ExternalTodo, link: Document | None) -> TodoView:
         trust=todo.label.trust, assigned_to_owner_only=todo.assigned_to_owner_only)
 
 
+def todo_view_of(record: TodoRecord, *, ref: str, source_id: str | None,
+                 trust: Trust) -> TodoView:
+    """刚写下的一条待办的视图：``source_id`` 不空表示已写进那一家正本（``ref`` 是外部引用）。"""
+    sync: ViewSync = "synced" if source_id is not None else record.sync
+    return TodoView(
+        ref=ref, title=record.title, due=record.due_at, status=record.status,
+        matter_id=record.matter_id, source=source_id or record.source, source_id=source_id,
+        sync=sync, pending_target=None if source_id else _pending_target(
+            record.sync, record.target_source),
+        trust=trust, assigned_to_owner_only=True)
+
+
+def event_view_of(record: EventRecord, *, ref: str, source_id: str | None,
+                  trust: Trust) -> EventView:
+    """刚写下的一条日程的视图：写进正本的参与人只有主人（传给来源的是空元组）。"""
+    sync: ViewSync = "synced" if source_id is not None else record.sync
+    return EventView(
+        ref=ref, title=record.title, start=record.start, end=record.end,
+        all_day=record.all_day, busy=True,
+        attendees=() if source_id is not None else record.attendees,
+        source=source_id or record.source, source_id=source_id, matter_id=record.matter_id,
+        hold_for=record.hold_for, sync=sync,
+        pending_target=None if source_id else _pending_target(record.sync, record.target_source),
+        trust=trust, organizer_is_owner=True)
+
+
 __all__ = [
     "EventView",
     "TodayView",
@@ -249,8 +275,10 @@ __all__ = [
     "conflict_json",
     "event_from_external",
     "event_from_local",
+    "event_view_of",
     "record_json",
     "reminder_to_api",
     "todo_from_external",
     "todo_from_local",
+    "todo_view_of",
 ]
