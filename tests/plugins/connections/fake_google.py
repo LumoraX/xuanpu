@@ -63,6 +63,8 @@ class FakeGoogle:
         self.expired: set[str] = set()
         self.refresh_result: Json | None = None
         self.token_owner = "a@x.com"
+        self.page_size: int | None = None
+        self._failures: list[tuple[str, str, int | Exception]] = []
         self._seq = 0
 
     # ---- 测试用的口子 ----
@@ -70,6 +72,22 @@ class FakeGoogle:
     def expire(self, token: str) -> None:
         """之后这枚令牌一律回 401。"""
         self.expired.add(token)
+
+    def fail_once(self, method: str, path_part: str, outcome: int | Exception) -> None:
+        """下一次方法与路径片段都对上的请求：``int`` 回该状态码，异常则抛出（请求仍记入 calls）。"""
+        self._failures.append((method, path_part, outcome))
+
+    def _paginate(self, items: list[Json], params: Any, key: str) -> Json:
+        """按 ``pageToken``（偏移）切页；``page_size`` 可把页压小。空时不带 key（同官方）。"""
+        size = int(params.get("maxResults") or params.get("pageSize") or len(items) or 1)
+        if self.page_size is not None:
+            size = min(size, self.page_size)
+        start = int(params.get("pageToken", "0"))
+        chunk = items[start:start + size]
+        body: Json = {key: chunk} if chunk else {}
+        if start + size < len(items):
+            body["nextPageToken"] = str(start + size)
+        return body
 
     def writes(self) -> list[tuple[str, str]]:
         """到日历与 Tasks 的写请求（方法，路径）。"""
@@ -150,6 +168,12 @@ class FakeGoogle:
         self.calls.append((request.method, path))
         self.requests.append(request)
         host = request.url.host
+        for i, (method, part, outcome) in enumerate(self._failures):
+            if method == request.method and part in path:
+                del self._failures[i]
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return httpx.Response(outcome, json={"error": {"code": outcome}})
         if host == "oauth2.googleapis.com":
             return self._oauth(request, path)
         owner = self._owner(request)
@@ -212,7 +236,8 @@ class FakeGoogle:
                 items = [e for e in box.events.values()
                          if _event_bounds(e)[0] < hi and _event_bounds(e)[1] > lo]
                 items.sort(key=lambda e: _event_bounds(e)[0])
-                return httpx.Response(200, json={"items": items})
+                return httpx.Response(200, json=self._paginate(items, params, "items") or
+                                      {"items": []})
             body = json.loads(request.content)
             for att in body.get("attendees", []):
                 att["self"] = att["email"].lower() == owner
@@ -245,7 +270,7 @@ class FakeGoogle:
         needle = re.sub(r"\\(.)", r"\1", match.group(1)).lower() if match else ""
         files = [view(f) for f in box.files.values()
                  if needle in f["name"].lower() or needle in f["_body"].lower()]
-        return httpx.Response(200, json={"files": files})
+        return httpx.Response(200, json=self._paginate(files, request.url.params, "files"))
 
     # ---- Tasks ----
 
@@ -260,7 +285,8 @@ class FakeGoogle:
             if request.method == "GET":
                 show = request.url.params.get("showCompleted", "true") == "true"
                 items = [t for t in box.tasks.values() if show or t["status"] != "completed"]
-                return httpx.Response(200, json={"items": items} if items else {})
+                return httpx.Response(200, json=self._paginate(
+                    items, request.url.params, "items"))
             body = json.loads(request.content)
             created = self.put_task(owner, body["title"])
             created.update({k: v for k, v in body.items() if k != "title"})
@@ -282,7 +308,8 @@ class FakeGoogle:
         """通讯录：列、搜、按 resourceName 取。"""
         if path == "/v1/people/me/connections":
             people = list(box.people.values())
-            return httpx.Response(200, json={"connections": people} if people else {})
+            return httpx.Response(200, json=self._paginate(
+                people, request.url.params, "connections"))
         if path == "/v1/people:searchContacts":
             needle = request.url.params.get("query", "").lower()
             hits = [p for p in box.people.values()
@@ -308,7 +335,6 @@ class FakeGoogle:
             return httpx.Response(200, json={k: v for k, v in msg.items()
                                              if not k.startswith("_")})
         needle = request.url.params.get("q", "").lower()
-        limit = int(request.url.params.get("maxResults", "100"))
         ids = [{"id": m["id"], "threadId": m["threadId"]} for m in box.messages.values()
-               if needle in m["_subject"].lower() or needle in m["_text"].lower()][:limit]
-        return httpx.Response(200, json={"messages": ids} if ids else {"resultSizeEstimate": 0})
+               if needle in m["_subject"].lower() or needle in m["_text"].lower()]
+        return httpx.Response(200, json=self._paginate(ids, request.url.params, "messages"))

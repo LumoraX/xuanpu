@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     import httpx
 
     from plugins.connections._common.grants import GrantSource
+    from plugins.connections.google.client import GoogleSession
     from server.kernel.connectors.sources import (
         EventDraft,
         EventPatch,
@@ -75,31 +76,34 @@ class GoogleCalendar:
     async def list_events(self, scope: Scope, *, start: datetime,
                           end: datetime) -> list[ExternalEvent]:
         """与 [start, end) 有交叠的日程，按开始时间升序（展开重复日程）。"""
-        grant = await self._api.grant(scope)
-        resp = await self._api.request(scope, "GET", EVENTS_URL, params={
+        session = self._api.session(scope)
+        grant = await session.grant()
+        items = await session.pages(EVENTS_URL, "items", params={
             "timeMin": _aware(start).isoformat(), "timeMax": _aware(end).isoformat(),
             "singleEvents": "true", "orderBy": "startTime", "maxResults": 250})
         return [event_from_google(i, source_id=self.source_id, owner_ids=grant.owner_ids)
-                for i in resp.json().get("items", [])]
+                for i in items]
 
     async def create_event(self, scope: Scope, draft: EventDraft) -> ExternalEvent:
         """新建；参与人不全是主人 → ``OutwardNotAllowed``，不发任何写请求。请求体不带参与人。"""
-        grant = await self._api.grant(scope)
+        session = self._api.session(scope)
+        grant = await session.grant()
         if not draft.organizer_is_owner or not _only_owner(draft.attendees, grant.owner_ids):
             raise OutwardNotAllowed("第一版只建主人一个人的日程")
         body = {"summary": draft.title,
                 "transparency": "opaque" if draft.busy else "transparent",
                 **_time_body(draft.start, draft.end, draft.all_day)}
-        resp = await self._api.request(scope, "POST", EVENTS_URL, write=True,
-                                       params=_NO_NOTIFY, body=body)
+        resp = await session.request("POST", EVENTS_URL, write=True,
+                                     params=_NO_NOTIFY, body=body)
         return event_from_google(resp.json(), source_id=self.source_id,
                                  owner_ids=grant.owner_ids)
 
-    async def _owned(self, scope: Scope, external_id: str) -> tuple[str, Sequence[str]]:
+    async def _owned(self, session: GoogleSession,
+                     external_id: str) -> tuple[str, Sequence[str]]:
         """先读回这条，确认是主人一个人的；返回它的地址与主人身份。"""
-        grant = await self._api.grant(scope)
+        grant = await session.grant()
         url = f"{EVENTS_URL}/{quote(external_id, safe='')}"
-        item = (await self._api.request(scope, "GET", url)).json()
+        item = (await session.request("GET", url)).json()
         if not _is_owner_only_item(item, grant.owner_ids):
             raise OutwardNotAllowed("这条日程有别人参与或不是主人组织的，要主人自己来")
         return url, grant.owner_ids
@@ -107,7 +111,8 @@ class GoogleCalendar:
     async def update_event(self, scope: Scope, external_id: str,
                            patch: EventPatch) -> ExternalEvent:
         """改；只改主人一个人的日程，补丁里带非主人参与人也拒。"""
-        url, owner_ids = await self._owned(scope, external_id)
+        session = self._api.session(scope)
+        url, owner_ids = await self._owned(session, external_id)
         if patch.attendees is not None and not _only_owner(patch.attendees, owner_ids):
             raise OutwardNotAllowed("第一版不替主人把别人加进日程")
         body: dict[str, Any] = {}
@@ -119,11 +124,11 @@ class GoogleCalendar:
             body.update(_time_body(patch.start, patch.end, bool(patch.all_day)))
         elif patch.start is not None or patch.end is not None:
             raise ValueError("改时间要同时给开始与结束")
-        resp = await self._api.request(scope, "PATCH", url, write=True,
-                                       params=_NO_NOTIFY, body=body)
+        resp = await session.request("PATCH", url, write=True, params=_NO_NOTIFY, body=body)
         return event_from_google(resp.json(), source_id=self.source_id, owner_ids=owner_ids)
 
     async def delete_event(self, scope: Scope, external_id: str) -> None:
         """删；只删主人一个人的日程。"""
-        url, _ = await self._owned(scope, external_id)
-        await self._api.request(scope, "DELETE", url, write=True, params=_NO_NOTIFY)
+        session = self._api.session(scope)
+        url, _ = await self._owned(session, external_id)
+        await session.request("DELETE", url, write=True, params=_NO_NOTIFY)

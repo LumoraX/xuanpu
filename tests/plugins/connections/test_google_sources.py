@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import httpx
 import pytest
 
+from plugins.connections._common.errors import SourceUnavailable, is_uncertain
 from plugins.connections._common.grants import Grant
 from plugins.connections._common.http import make_client
 from plugins.connections.google.client import GOOGLE_HOSTS
@@ -28,6 +29,7 @@ from server.kernel.connectors.sources import (
     EventPatch,
     OutwardNotAllowed,
     ReauthRequired,
+    SourceWriteFailed,
     TodoDraft,
     TodoPatch,
 )
@@ -324,3 +326,96 @@ async def test_tasks_patch_and_assigned_flags() -> None:
     with pytest.raises(OutwardNotAllowed):
         await h.source.update_todo(A, shared.external_id, TodoPatch(title="x"))
     assert B.owner_id == "own_b"
+
+
+async def test_patch_adding_non_owner_attendee_refused_no_write() -> None:
+    """改自己的日程时补丁想加别人：被拒，对方一次写请求都没有。"""
+    h = _CalHarness()
+    created = await h.source.create_event(A, EventDraft("会", T0, T0 + HOUR,
+                                                        attendees=("a@x.com",)))
+    before = h.write_calls()
+    with pytest.raises(OutwardNotAllowed):
+        await h.source.update_event(A, created.external_id,
+                                    EventPatch(attendees=("a@x.com", "wang@x.com")))
+    assert h.write_calls() == before
+
+
+async def test_write_5xx_and_timeout_are_uncertain_without_retry() -> None:
+    """写遇 5xx 或超时：结果不明（``is_uncertain``），不自动重发，只有一次写请求到对方。"""
+    h = _CalHarness()
+    h.env.fake.fail_once("POST", "/events", 500)
+    with pytest.raises(SourceWriteFailed) as info:
+        await h.source.create_event(A, EventDraft("会", T0, T0 + HOUR, attendees=("a@x.com",)))
+    assert is_uncertain(info.value)
+    assert len(h.env.fake.writes()) == 1
+    created = await h.source.create_event(A, EventDraft("会2", T0, T0 + HOUR))
+    h.env.fake.fail_once("DELETE", "/events/", httpx.ReadTimeout("slow"))
+    before = len(h.env.fake.writes())
+    with pytest.raises(SourceWriteFailed) as info2:
+        await h.source.delete_event(A, created.external_id)
+    assert is_uncertain(info2.value)
+    assert len(h.env.fake.writes()) == before + 1
+
+
+async def test_read_5xx_is_not_uncertain_write() -> None:
+    """读遇 5xx 是可重试的读失败，不是写失败。"""
+    h = _CalHarness()
+    h.env.fake.fail_once("GET", "/events", 503)
+    with pytest.raises(SourceUnavailable) as info:
+        await h.source.list_events(A, start=T0, end=T0 + HOUR)
+    assert info.value.retryable
+
+
+async def test_list_events_follows_pages() -> None:
+    """日程列表跟着 nextPageToken 翻完所有页；一次操作只取一次授权。"""
+    h = _CalHarness()
+    h.env.fake.page_size = 2
+    for n in range(5):
+        await h.seed(A, title=f"e{n}", start=T0 + n * HOUR, end=T0 + (n + 1) * HOUR)
+    events = await h.source.list_events(A, start=T0 - HOUR, end=T0 + 10 * HOUR)
+    assert [e.title for e in events] == ["e0", "e1", "e2", "e3", "e4"]
+    pages = [r for r in h.env.fake.requests if r.method == "GET"]
+    assert len(pages) == 3
+
+
+async def test_page_cap_raises_not_truncates() -> None:
+    """翻页超过上限：报 ``SourceUnavailable``，不悄悄截断。"""
+    h = _TodoHarness()
+    h.env.fake.page_size = 1
+    for n in range(25):
+        h.env.fake.put_task("a@x.com", f"t{n}")
+    with pytest.raises(SourceUnavailable, match="页"):
+        await h.source.list_todos(A)
+
+
+async def test_contacts_and_mail_stop_at_limit() -> None:
+    """通讯录、邮件分页取到 limit 为止。"""
+    c = _ContactHarness()
+    c.env.fake.page_size = 2
+    for n in range(5):
+        c.env.fake.put_person("a@x.com", f"人{n}", f"p{n}@x.com")
+    assert len(await c.source.list_contacts(A, limit=4)) == 4
+    assert len(await c.source.list_contacts(A, limit=100)) == 5
+    m = _MailHarness()
+    m.env.fake.page_size = 2
+    for n in range(5):
+        m.env.fake.put_message("a@x.com", subject=f"信{n}", body="正文")
+    assert len(await m.source.search(A, "信", limit=3)) == 3
+
+
+async def test_single_grant_lookup_per_operation() -> None:
+    """改一条日程（读回加写）只向宿主取一次授权。"""
+    h = _CalHarness()
+    created = await h.source.create_event(A, EventDraft("会", T0, T0 + HOUR))
+    calls = 0
+    inner = h.env.grants
+
+    async def counting(scope: Scope, *, refresh: bool = False) -> Grant:
+        """数取授权的次数。"""
+        nonlocal calls
+        calls += 1
+        return await inner(scope, refresh=refresh)
+
+    src = GoogleCalendar(h.env.http, counting, clock=_clock)
+    await src.update_event(A, created.external_id, EventPatch(title="改"))
+    assert calls == 1

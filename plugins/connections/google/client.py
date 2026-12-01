@@ -101,16 +101,24 @@ class GoogleOAuth:
             raise SourceUnavailable("Google 没有返回邮箱", retryable=False)
         return Identity(account=email, owner_ids=(email.lower(),))
 
-    async def _post(self, url: str, form: Mapping[str, str]) -> httpx.Response:
-        """表单 POST；网络错误映射成 ``SourceUnavailable``。"""
+    async def _post(self, url: str, form: Mapping[str, str], *,
+                    consumes_code: bool = False) -> httpx.Response:
+        """表单 POST；网络错误映射成 ``SourceUnavailable``。
+
+        ``consumes_code`` 为真（换令牌）时超时算结果不明：``code`` 可能已被用掉。
+        """
         try:
             return await self._http.post(url, data=dict(form))
+        except httpx.TimeoutException as exc:
+            raise SourceUnavailable("Google 超时", retryable=True,
+                                    uncertain=consumes_code) from exc
         except httpx.TransportError as exc:
             raise SourceUnavailable("连不上 Google", retryable=True) from exc
 
     async def _token(self, form: Mapping[str, str]) -> TokenSet:
         """调令牌端点并解析；``invalid_grant`` 抛 ``InvalidGrant``。"""
-        resp = await self._post(TOKEN_URL, form)
+        resp = await self._post(TOKEN_URL, form,
+                                consumes_code=form["grant_type"] == "authorization_code")
         if not resp.is_success:
             try:
                 error = resp.json().get("error")
@@ -120,23 +128,43 @@ class GoogleOAuth:
                 raise InvalidGrant("Google 说授权已失效")
             raise SourceUnavailable(f"换令牌失败（HTTP {resp.status_code}）",
                                     retryable=resp.status_code == 429 or resp.status_code >= 500)
-        body = resp.json()
-        expires = body.get("expires_in")
-        return TokenSet(access_token=body["access_token"],
-                        refresh_token=body.get("refresh_token"),
-                        expires_in=int(expires) if expires is not None else None,
-                        scopes=tuple(str(body.get("scope", "")).split()))
+        try:
+            body = resp.json()
+            expires = body.get("expires_in")
+            return TokenSet(access_token=body["access_token"],
+                            refresh_token=body.get("refresh_token"),
+                            expires_in=int(expires) if expires is not None else None,
+                            scopes=tuple(str(body.get("scope", "")).split()))
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            # 报错信息不带响应内容：里面可能有令牌
+            raise SourceUnavailable("Google 的令牌响应格式不对", retryable=False) from exc
 
 
-class GoogleApi:
-    """各来源的共同底座：带授权发请求，状态码映射成端口异常。"""
+_MAX_PAGES = 20
+"""一次列表最多翻多少页；超过说明数据量或对方行为异常，宁可报错也不悄悄截断。"""
 
-    def __init__(self, http: httpx.AsyncClient, grants: GrantSource) -> None:
-        """``http`` 已带出口白名单；``grants`` 由宿主注入。"""
+
+class GoogleSession:
+    """一次操作的会话：只向宿主取一次授权；令牌被拒才换新，之后各请求沿用新的。"""
+
+    def __init__(self, http: httpx.AsyncClient, grants: GrantSource, scope: Scope) -> None:
+        """记下客户端、授权来源与作用域。"""
         self._http = http
         self._grants = grants
+        self._scope = scope
+        self._current: Grant | None = None
 
-    async def request(self, scope: Scope, method: str, url: str, *, write: bool = False,
+    async def __call__(self, scope: Scope, *, refresh: bool = False) -> Grant:
+        """作为 ``GrantSource`` 给 ``call_with_grant``：缓存当下授权，``refresh`` 才重取。"""
+        if refresh or self._current is None:
+            self._current = await self._grants(scope, refresh=refresh)
+        return self._current
+
+    async def grant(self) -> Grant:
+        """这次操作当下的授权（例如要读 ``owner_ids``）。"""
+        return await self(self._scope)
+
+    async def request(self, method: str, url: str, *, write: bool = False,
                       params: Mapping[str, str | int] | None = None,
                       body: Any = None) -> httpx.Response:
         """发一次请求（令牌被拒会换授权重试一次）；非 2xx 抛约定的异常。"""
@@ -149,8 +177,44 @@ class GoogleApi:
             raise_for_status(resp, write=write)
             return resp
 
-        return await call_with_grant(self._grants, scope, send, write=write)
+        return await call_with_grant(self, self._scope, send, write=write)
 
-    async def grant(self, scope: Scope) -> Grant:
-        """当下的授权（只为读主人身份；请求本身仍走 ``request``）。"""
-        return await self._grants(scope)
+    async def pages(self, url: str, key: str, *, params: Mapping[str, str | int],
+                    limit: int | None = None) -> list[dict[str, Any]]:
+        """跟着 ``nextPageToken`` 翻页收集 ``key`` 下的条目；给了 ``limit`` 收够即停。
+
+        超过页数上限抛 ``SourceUnavailable``，不悄悄截断。
+        """
+        out: list[dict[str, Any]] = []
+        token: str | None = None
+        for _ in range(_MAX_PAGES):
+            page_params = dict(params)
+            if token:
+                page_params["pageToken"] = token
+            body = (await self.request("GET", url, params=page_params)).json()
+            out.extend(body.get(key, []))
+            token = body.get("nextPageToken")
+            if not token or (limit is not None and len(out) >= limit):
+                return out if limit is None else out[:limit]
+        raise SourceUnavailable(f"Google 的列表超过 {_MAX_PAGES} 页，拒绝继续翻",
+                                retryable=False)
+
+
+class GoogleApi:
+    """各来源的共同底座：每次操作开一个会话。"""
+
+    def __init__(self, http: httpx.AsyncClient, grants: GrantSource) -> None:
+        """``http`` 已带出口白名单；``grants`` 由宿主注入。"""
+        self._http = http
+        self._grants = grants
+
+    def session(self, scope: Scope) -> GoogleSession:
+        """开一次操作的会话。"""
+        return GoogleSession(self._http, self._grants, scope)
+
+    async def request(self, scope: Scope, method: str, url: str, *, write: bool = False,
+                      params: Mapping[str, str | int] | None = None,
+                      body: Any = None) -> httpx.Response:
+        """单请求的操作：开会话发一次。"""
+        return await self.session(scope).request(method, url, write=write, params=params,
+                                                 body=body)

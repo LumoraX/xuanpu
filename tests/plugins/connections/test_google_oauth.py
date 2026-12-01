@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
+from plugins.connections._common.errors import SourceUnavailable
 from plugins.connections._common.http import make_client
 from plugins.connections._common.oauth import InvalidGrant, OAuthApp, pkce_pair
 from plugins.connections.google.client import GOOGLE_HOSTS, GoogleOAuth
@@ -89,3 +90,27 @@ async def test_refresh_invalid_grant_raises() -> None:
         await oauth.refresh(APP, "dead")
     with pytest.raises(InvalidGrant):
         await oauth.exchange_code(APP, code="x", code_verifier="v")
+
+
+async def test_malformed_token_response_is_unavailable() -> None:
+    """2xx 但缺 access_token：报 ``SourceUnavailable``，信息里没有响应内容。"""
+    fake = FakeGoogle()
+    fake.refresh_result = {"refresh_token": "SECRET-RT"}
+    with pytest.raises(SourceUnavailable) as info:
+        await _oauth(fake).refresh(APP, "rt")
+    assert "SECRET" not in str(info.value)
+    assert not info.value.retryable
+
+
+async def test_exchange_timeout_is_uncertain_but_refresh_timeout_is_not() -> None:
+    """换令牌超时：``code`` 可能已被用掉，算结果不明；刷新超时不算。"""
+    fake = FakeGoogle()
+    oauth = _oauth(fake)
+    fake.fail_once("POST", "/token", httpx.ReadTimeout("slow"))
+    with pytest.raises(SourceUnavailable) as info:
+        await oauth.exchange_code(APP, code="c", code_verifier="v")
+    assert info.value.uncertain
+    fake.fail_once("POST", "/token", httpx.ReadTimeout("slow"))
+    with pytest.raises(SourceUnavailable) as info2:
+        await oauth.refresh(APP, "rt")
+    assert not info2.value.uncertain

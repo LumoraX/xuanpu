@@ -52,18 +52,19 @@ class GoogleContacts:
     async def list_contacts(self, scope: Scope, *, query: str | None = None,
                             limit: int = 100) -> list[Contact]:
         """不给 ``query`` 列全部；给了按名字、邮箱搜。"""
+        session = self._api.session(scope)
         if query:
-            resp = await self._api.request(
-                scope, "GET", f"{PEOPLE}/people:searchContacts",
+            # searchContacts 没有翻页，一页最多 30 条（对方的硬上限）
+            resp = await session.request(
+                "GET", f"{PEOPLE}/people:searchContacts",
                 params={"query": query, "readMask": PERSON_FIELDS,
                         "pageSize": min(limit, _SEARCH_PAGE_MAX)})
-            people = [r["person"] for r in resp.json().get("results", [])]
+            people = [r["person"] for r in resp.json().get("results", [])][:limit]
         else:
-            resp = await self._api.request(
-                scope, "GET", f"{PEOPLE}/people/me/connections",
+            people = await session.pages(
+                f"{PEOPLE}/people/me/connections", "connections", limit=limit,
                 params={"personFields": PERSON_FIELDS, "pageSize": min(limit, 1000)})
-            people = resp.json().get("connections", [])
-        return [contact_from_google(p, source_id=self.source_id) for p in people[:limit]]
+        return [contact_from_google(p, source_id=self.source_id) for p in people]
 
     async def get_contact(self, scope: Scope, external_id: str) -> Contact | None:
         """按 ``resourceName`` 取；对方没有（或不是 resourceName 的形状）返回 None。"""
@@ -90,10 +91,10 @@ class GoogleMail:
 
     async def search(self, scope: Scope, query: str, *, limit: int = 20) -> list[Observation]:
         """先取 id，再逐封读全文做摘要。"""
-        resp = await self._api.request(scope, "GET", GMAIL,
-                                       params={"q": query, "maxResults": limit})
+        refs = await self._api.session(scope).pages(
+            GMAIL, "messages", limit=limit, params={"q": query, "maxResults": min(limit, 500)})
         out: list[Observation] = []
-        for ref in resp.json().get("messages", []):
+        for ref in refs:
             try:
                 out.append(await self.get_summary(scope, ref["id"]))
             except NotFoundError:
@@ -120,12 +121,11 @@ class GoogleDocs:
 
     async def search(self, scope: Scope, query: str, *, limit: int = 20) -> list[Observation]:
         """按全文搜（不含回收站里的）。"""
-        resp = await self._api.request(scope, "GET", DRIVE, params={
+        files = await self._api.session(scope).pages(DRIVE, "files", limit=limit, params={
             "q": f"fullText contains '{_drive_escape(query)}' and trashed=false",
-            "fields": f"files({DRIVE_FIELDS})", "pageSize": limit})
+            "fields": f"nextPageToken,files({DRIVE_FIELDS})", "pageSize": min(limit, 1000)})
         now = self._clock()
-        return [doc_observation(f, source_id=self.source_id, fetched_at=now)
-                for f in resp.json().get("files", [])]
+        return [doc_observation(f, source_id=self.source_id, fetched_at=now) for f in files]
 
     async def get_summary(self, scope: Scope, external_id: str) -> Observation:
         """一个文件的摘要；不存在抛 ``NotFoundError``。"""

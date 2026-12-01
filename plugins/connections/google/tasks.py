@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     import httpx
 
     from plugins.connections._common.grants import GrantSource
+    from plugins.connections.google.client import GoogleSession
     from server.kernel.connectors.sources import ExternalTodo, TodoDraft, TodoPatch
     from server.kernel.scope import Scope
 
@@ -43,10 +44,9 @@ class GoogleTasks:
     async def list_todos(self, scope: Scope, *, include_done: bool = False) -> list[ExternalTodo]:
         """列出待办；默认不含已完成的。"""
         flag = "true" if include_done else "false"
-        resp = await self._api.request(scope, "GET", TASKS_URL, params={
+        items = await self._api.session(scope).pages(TASKS_URL, "items", params={
             "showCompleted": flag, "showHidden": flag, "maxResults": 100})
-        return [todo_from_google(i, source_id=self.source_id)
-                for i in resp.json().get("items", [])]
+        return [todo_from_google(i, source_id=self.source_id) for i in items]
 
     async def create_todo(self, scope: Scope, draft: TodoDraft) -> ExternalTodo:
         """新建；派给别人的 → ``OutwardNotAllowed``。"""
@@ -60,17 +60,18 @@ class GoogleTasks:
         resp = await self._api.request(scope, "POST", TASKS_URL, write=True, body=body)
         return todo_from_google(resp.json(), source_id=self.source_id)
 
-    async def _owned(self, scope: Scope, external_id: str) -> str:
+    async def _owned(self, session: GoogleSession, external_id: str) -> str:
         """先读回这条，确认只属于主人；返回它的地址。"""
         url = f"{TASKS_URL}/{quote(external_id, safe='')}"
-        item = (await self._api.request(scope, "GET", url)).json()
+        item = (await session.request("GET", url)).json()
         if "assignmentInfo" in item:
             raise OutwardNotAllowed("这条待办是别人派的，要主人自己来")
         return url
 
     async def update_todo(self, scope: Scope, external_id: str, patch: TodoPatch) -> ExternalTodo:
         """改；别人派的 → ``OutwardNotAllowed``；补丁想派给别人也拒。"""
-        url = await self._owned(scope, external_id)
+        session = self._api.session(scope)
+        url = await self._owned(session, external_id)
         if patch.assigned_to_owner_only is False:
             raise OutwardNotAllowed("第一版不替主人把待办派给别人")
         body: dict[str, Any] = {}
@@ -80,17 +81,18 @@ class GoogleTasks:
             body["due"] = _due(patch.due)
         if patch.done is not None:
             body["status"] = "completed" if patch.done else "needsAction"
-        resp = await self._api.request(scope, "PATCH", url, write=True, body=body)
+        resp = await session.request("PATCH", url, write=True, body=body)
         return todo_from_google(resp.json(), source_id=self.source_id)
 
     async def complete_todo(self, scope: Scope, external_id: str) -> ExternalTodo:
         """标为完成（``PATCH status=completed``）。"""
-        url = await self._owned(scope, external_id)
-        resp = await self._api.request(scope, "PATCH", url, write=True,
-                                       body={"status": "completed"})
+        session = self._api.session(scope)
+        url = await self._owned(session, external_id)
+        resp = await session.request("PATCH", url, write=True, body={"status": "completed"})
         return todo_from_google(resp.json(), source_id=self.source_id)
 
     async def delete_todo(self, scope: Scope, external_id: str) -> None:
         """删；别人派的 → ``OutwardNotAllowed``。"""
-        url = await self._owned(scope, external_id)
-        await self._api.request(scope, "DELETE", url, write=True)
+        session = self._api.session(scope)
+        url = await self._owned(session, external_id)
+        await session.request("DELETE", url, write=True)
