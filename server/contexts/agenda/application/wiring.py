@@ -7,9 +7,11 @@ from typing import TYPE_CHECKING
 from server.contexts.agenda.application import (
     event_commands,
     invitation_commands,
+    sync_commands,
     todo_commands,
 )
 from server.contexts.agenda.application.restore import restore_spec
+from server.contexts.agenda.application.timers import TimerRouter
 
 if TYPE_CHECKING:
     from server.contexts.agenda.application.ports import PortsFn
@@ -26,10 +28,16 @@ def restorers() -> dict[str, Restorer]:
             "invitation": invitation_commands.restore_invitation}
 
 
+def timer_router(ports: PortsFn) -> TimerRouter:
+    """事务的到点处理器（提醒、承诺、同步重试）。"""
+    return TimerRouter(ports)
+
+
 def command_specs(ports: PortsFn) -> list[CommandSpec]:
     """事务的全部命令。"""
     return [*todo_commands.specs(ports), *event_commands.specs(ports),
-            *invitation_commands.specs(ports), restore_spec(ports, restorers())]
+            *invitation_commands.specs(ports), sync_commands.spec(ports),
+            restore_spec(ports, restorers())]
 
 
-__all__ = ["TIMER_HANDLER", "command_specs", "restorers"]
+__all__ = ["TIMER_HANDLER", "command_specs", "restorers", "timer_router"]

@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from server.contexts.agenda.application.ports import AgendaPorts
-from server.contexts.agenda.application.wiring import command_specs
+from server.contexts.agenda.application.wiring import TIMER_HANDLER, command_specs, timer_router
 from server.kernel.commands import InMemoryCommandBus
 from server.kernel.config_sections.agenda import AgendaSection
 from server.kernel.events.memory import InMemoryEventBus
@@ -60,6 +60,13 @@ class Harness:
         await self.events.idle()
 
     def install(self) -> None:
-        """把事务的命令登记到这条命令总线上。"""
+        """把事务的命令登记到命令总线上，到点处理器登记到事件总线上。"""
         for spec in command_specs(self.ports):
             self.bus.register(spec)
+        self.events.on("workflow.TimerFired", timer_router(self.ports).handle,
+                       name=TIMER_HANDLER)
+
+    async def tick(self, seconds: float) -> None:
+        """时钟往前走 ``seconds`` 秒，并等到点的处理都做完（含处理里又排出的事件）。"""
+        await self.clock.advance(seconds)
+        await self.settle()
