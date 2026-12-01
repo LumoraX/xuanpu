@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Protocol
 
+from server.kernel.errors import InvalidRequestError
+
 if TYPE_CHECKING:
     from datetime import datetime
 
@@ -28,10 +30,25 @@ class SubjectRef:
     name: str
 
 
+class ProvenanceViolation(InvalidRequestError, ValueError):  # noqa: N818 —— 名字由计划定
+    """出处与标签不合：外部内容不是 pending、主人说的不是主人可信度等。
+
+    同时是 ``ValueError``，冻结契约里「构造时抛 ValueError」的约定不变；HTTP 400。
+    """
+
+    code = "provenance_violation"
+
+
+class PreferenceIsGrant(InvalidRequestError, ValueError):  # noqa: N818 —— 名字由计划定
+    """偏好想管主人地盘以外的动作：那等于长期授权，偏好不收。HTTP 400。"""
+
+    code = "preference_is_grant"
+
+
 def _check_provenance(label: Label, provenance: Provenance) -> None:
-    """外部内容（标签 trust 为 external）只能以 pending 进来。"""
+    """外部内容（标签 trust 为 external）只能以 pending 进来，否则抛 ``ProvenanceViolation``。"""
     if label.trust == "external" and provenance != "pending":
-        raise ValueError("含外部内容的断言只能以 pending 进来")
+        raise ProvenanceViolation("含外部内容的断言只能以 pending 进来")
 
 
 @dataclass(frozen=True)
@@ -95,8 +112,13 @@ class MemoryApi(Protocol):
         ...
 
     async def find(self, scope: Scope, *, subject: str | SubjectRef | None = None,
-                   text: str | None = None, limit: int = 20) -> list[Assertion]:
-        """按主体与文字找有效的断言。"""
+                   text: str | None = None, limit: int = 20,
+                   include_inactive: bool = False) -> list[Assertion]:
+        """按主体与文字找有效的断言。
+
+        ``include_inactive`` 为真时连同已撤回的（``retracted``）与被改掉的旧修订
+        （``corrected``，每个旧修订一条）一起返回。
+        """
         ...
 
     async def correct(self, scope: Scope, assertion_id: str, new_value: str) -> Assertion:
