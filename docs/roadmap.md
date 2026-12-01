@@ -21,7 +21,7 @@
 | 7 | **内核进化没有人工审批**：L0 门禁一过就切流 | `warden/worktree_evolve.py`、`supervisor.py` | [0038](decisions/0038-self-evolution.md) 第 1、3 条 |
 | 8 | **多项能力不能逐个开放**：平台无条件挂载 7 个插件（含在进程内 import playwright 的浏览器插件、IM 外推）；人物、造匠、能力市场没有开关；持久执行等三个开关在名单为空时对全部租户开放 | `server/platform.py`；`server/kernel/config.py`；`server/contexts/workshop/work_tasks/config.py`（`allows`） | [0034](decisions/0034-unified-plugins.md) 第 2、4 条 |
 | 9 | **IM 拍板卡不接真正的确认**：一键批准只改插件内状态；回调签名密钥存在数据目录文件里，不进 `SecretVault`；默认发送器是空转 | `server/kernel/plugins/builtin/channel_plugins.py` | [0035](decisions/0035-gates-labels-and-records.md) 第 4、6 条 |
-| 10 | **发不了版（镜像脚本已修，验收工具未修）**：工程扁平化后 `docker/deploy.sh`、财务镜像与验收工具仍指向已删除的 `packages/`；财务测试默认不选后，`scripts/acceptance/finance_runner.py` 调 pytest 时还要加 `-m finance`，否则一项都选不中。L2 已把 `docker/deploy.sh` 与财务镜像改为根轮子，还没有在有 Docker 的机器上真实构建；`scripts/acceptance/finance_runner.py` 仍有 `['packages']` 与缺 `-m finance` 的问题，没有修 | `docker/deploy.sh`；`docker/finance/`；`scripts/acceptance/finance_*.py` | 完成定义 |
+| 10 | **发不了版（脚本已修，待有 Docker 的机器真实构建）**：工程扁平化后 `docker/deploy.sh`、财务镜像与验收工具仍指向已删除的 `packages/`；财务测试默认不选后，`scripts/acceptance/finance_runner.py` 调 pytest 时还要加 `-m finance`，否则一项都选不中。L2 已把 `docker/deploy.sh` 与财务镜像改为根轮子，还没有在有 Docker 的机器上真实构建；`scripts/acceptance/finance_runner.py` 的完整集改为 `tests/finance`，并以 `-m "finance or not finance"` 盖掉默认的反选 | `docker/deploy.sh`；`docker/finance/`；`scripts/acceptance/finance_*.py` | 完成定义 |
 | 13 | **生产迁移要先对账（脚本已写，待在真实生产库上演练）**：生产曾单独执行旧号 `0026_desktop_handoff`，主线改为 `0027_desktop_handoff`、`0026_local_credential`；L2 已写 `deploy/prod/preflight_0026.py`（只读检查、带备份的 `--apply`），用法见[部署与运维](guides/operations.md)「桌面接力迁移改号」 | [部署与运维](guides/operations.md) | 发版前置 |
 
 ## 2. 生产现状

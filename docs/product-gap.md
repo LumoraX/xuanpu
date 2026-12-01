@@ -93,7 +93,7 @@
 | 外来代码不进内核进程 | **违背** | 造匠时任何用户都能让主机运行草稿里的代码；浏览器插件在内核进程内 |
 | 进化不绕过门禁与审批 | 部分 | 门禁不在沙盒、不做行为评测、发布绕过治理；内核进化没有人工审批 |
 | 隔离 | **违背** | 插件卸载对所有企业生效；管理员可读成员执行记录 |
-| 能发版 | 部分 | `docker/deploy.sh` 与财务镜像已改用根轮子；财务验收工具 `scripts/acceptance/finance_runner.py` 还指着旧的 `packages`；还没有在有 Docker 的机器上真实构建过，`OUTPUT_MODE=load` 的镜像里 `xuanpu up --check` 未验证 |
+| 能发版 | 部分 | `docker/deploy.sh` 与财务镜像已改用根轮子；财务验收工具 `scripts/acceptance/finance_runner.py` 已改指 `tests/finance`；还没有在有 Docker 的机器上真实构建过，`OUTPUT_MODE=load` 的镜像里 `xuanpu up --check` 未验证 |
 
 ## 6. 托付与信任
 
