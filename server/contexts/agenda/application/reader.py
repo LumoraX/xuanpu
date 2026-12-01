@@ -175,6 +175,20 @@ class AgendaReader:
         found, _ = await self.conflicts(scope, start - _DAY, end + _DAY)
         return involving(found, ref)
 
+    async def conflicts_with(self, scope: Scope, ref: str, start: datetime, end: datetime, *,
+                             replacing: str | None = None) -> list[Conflict]:
+        """一条日程（还没写下，或改了时间）放进日程表后牵涉它的撞车。
+
+        在 [start-1天, end+1天) 里取合并日程，去掉 ``ref`` 自己与 ``replacing``（改之前那一份的
+        引用），换上新的时间再比；全天、标为空闲的不算。读不到的来源已由网关记 warning。
+        """
+        events, _ = await self.list_events(scope, start - _DAY, end + _DAY)
+        slots = [Slot(v.ref, v.start, v.end) for v in events
+                 if not v.all_day and v.busy and v.ref not in (ref, replacing)]
+        slots.append(Slot(ref, start, end))
+        found = detect_conflicts(slots, self._ports().settings.tight_gap_minutes)
+        return involving(found, ref)
+
     async def today(self, scope: Scope) -> TodayView:
         """主人当地今天的概览：日程、提醒、到期与逾期的待办、到期承诺、撞车、没读到的来源。"""
         ports = self._ports()
