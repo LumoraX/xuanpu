@@ -45,24 +45,13 @@ async def test_butler_diagnose_trace_tool_reads_transcript_and_summarizes_root_c
 async def test_butler_forge_artisan_tool_enforces_admin_gates_and_refuses_publish(
     butler: dict[str, Any], step: Any,
 ) -> None:
-    """造匠关着时 forge_artisan 回「造匠没有开放」；打开后非管理员被拒；管理员经管家对话建草稿→L-Control→门禁
+    """造匠关着时不给 forge_artisan；打开后非管理员被拒；管理员经管家对话建草稿→L-Control→门禁
     →审核→发布：L2 不过、作者不能自批、发布一律拒绝；账本里已有的节点可经工具查询与回退。"""
     world = butler["world"]
     platform = world.platform
 
-    # 0. 默认配置下造匠关着，工具直接回「造匠没有开放」，什么也不建
-    world.models.script(
-        step(calls=[("f00", "forge_artisan", {
-            "op": "create_draft", "package_name": "closed-bot", "description": "造匠关着时尝试"
-        })]),
-        step(text="造匠还没开放。"),
-    )
-    r_closed = await butler["http"].post(
-        "/v1/assistant/messages", json={"request_id": "forge_closed_1", "text": "帮我造个新匠人"}
-    )
-    assert r_closed.status_code == 200, r_closed.text
-    assert "造匠没有开放" in str(world.models.requests[-1])
-    assert platform.forge._drafts == {}
+    # 0. 默认配置下造匠关着，forge_artisan 不给模型
+    assert "forge_artisan" not in [t.name for t in platform.butler.tools.specs()]
     platform.baseline = BaselineSection(forge_enabled=True)
 
     # 1. 普通成员调用 forge_artisan 必须被拒绝
@@ -120,17 +109,15 @@ async def test_butler_forge_artisan_tool_enforces_admin_gates_and_refuses_publis
         step(calls=[("f4", "forge_artisan", {
             "op": "review", "draft_id": draft_id, "summary": "自己批自己", "approved": True,
         })]),
-        step(calls=[("f5", "forge_artisan", {"op": "publish", "draft_id": draft_id})]),
-        step(text="门禁没全过，发布也要经进化流水线。"),
+        step(text="门禁没全过。"),
     )
     r_pub = await butler["http"].post(
-        "/v1/assistant/messages", json={"request_id": "forge_adm_2", "text": "跑完门禁审核发版"}
+        "/v1/assistant/messages", json={"request_id": "forge_adm_2", "text": "跑完门禁并审核"}
     )
     assert r_pub.status_code == 200, r_pub.text
     seen = str(world.models.requests[-1])
     assert "草稿没有测试，L2 不通过" in seen
     assert "审核不能批准自己写的草稿" in seen
-    assert "造匠发布要经进化流水线" in seen
     assert await platform.releases.history("acme", "artisan", "chat-forged") == ()
 
     # 4. 账本里已有两代节点（造匠发布关闭，直接登记）：经工具查询并回退到第一代

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -10,6 +11,8 @@ if TYPE_CHECKING:
 
 OUTWARD_MODES = ("owner_confirmed_as_owner;grant_as_butler", "always_as_owner", "always_as_butler")
 DEFAULT_OUTWARD_MODE = OUTWARD_MODES[0]
+# 默认魂的文本路径：只算路径、不读文件（导入时不做 IO）
+DEFAULT_SOUL_PATH = Path(__file__).resolve().parents[1] / "butler" / "skills" / "butler" / "SOUL.md"
 
 
 @dataclass(frozen=True)

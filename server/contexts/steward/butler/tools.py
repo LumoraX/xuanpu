@@ -155,7 +155,12 @@ class ButlerTools:
         self._now = now
 
     def specs(self) -> list[taifeng.ToolSpec]:
-        """全部管家工具。"""
+        """本轮可用的管家工具；造匠关着时不给 forge_artisan，免得模型白试。"""
+        forge_open = self._platform.baseline.forge_enabled
+        return [spec for spec in self._all_specs() if forge_open or spec.name != "forge_artisan"]
+
+    def _all_specs(self) -> list[taifeng.ToolSpec]:
+        """全部管家工具（未按开关过滤）。"""
         return [
             self._spec("propose", PROPOSE_DESCRIPTION,
                        {"choice": {"type": "object", "description":
@@ -355,13 +360,13 @@ class ButlerTools:
             ),
             self._spec(
                 "forge_artisan",
-                "（仅租户管理员）受控全栈造匠工作坊与三层不可变发布节点工具（ADR 0025/0027）：支持 create_draft / checkout_draft / control_mutate（强类型改 xuanpu.yaml，含 add_entry / set_policy / set_connector_tools / upsert_eval / bump_version / register_ui_plugin / remove_ui_plugin）/ content_patch（Hook 护栏编辑 skills、tests 与 ui 前端静态插件）/ diff / run_gates（L1+L2+L3）/ review / publish / list_releases / rollback / disable。",
+                "（仅租户管理员，造匠开放时才有）受控全栈造匠工作坊：支持 create_draft / checkout_draft / control_mutate（强类型改 xuanpu.yaml，含 add_entry / set_policy / set_connector_tools / upsert_eval / bump_version / register_ui_plugin / remove_ui_plugin）/ content_patch（Hook 护栏编辑 skills、tests 与 ui 前端静态插件）/ diff / run_gates（L1+L2+L3）/ review / list_releases / rollback / disable。",
                 {
                     "op": {
                         "type": "string",
                         "enum": [
                             "create_draft", "checkout_draft", "control_mutate", "content_patch",
-                            "diff", "run_gates", "review", "publish",
+                            "diff", "run_gates", "review",
                             "list_releases", "rollback", "disable",
                         ],
                     },
