@@ -209,16 +209,16 @@ class StewardDocuments:
             after = page.next_after
 
     async def _upsert(self, scope: Scope, collection: str, id: str, body: dict[str, Any], *,
-                      events: Sequence[PendingEvent]) -> Document:
+                      events: Sequence[PendingEvent], label: Label = OWNER_LABEL) -> Document:
         """按当前版本改写（没有就新建）；与别的写者争用时重试，至多 5 次。"""
         for _ in range(_RETRIES):
             try:
                 async with self._storage().unit_of_work(scope) as uow:
                     old = await uow.documents.get(scope, collection, id)
                     doc = await uow.documents.put(
-                        scope, collection, id, body, label=OWNER_LABEL,
+                        scope, collection, id, body, label=label,
                         expected_version=None if old is None else old.version)
-                    _append_events(uow, events, OWNER_LABEL)
+                    _append_events(uow, events, label)
                 return doc
             except VersionConflict:
                 continue
@@ -226,20 +226,27 @@ class StewardDocuments:
 
     async def _put_versioned(self, scope: Scope, collection: str, id: str,
                              body: dict[str, Any], *, expected_version: int | None,
-                             events: Sequence[PendingEvent]) -> Document:
+                             events: Sequence[PendingEvent],
+                             label: Label = OWNER_LABEL) -> Document:
         """按调用方给的期望版本写（None 为新建）；版本不符照实抛出。"""
         async with self._storage().unit_of_work(scope) as uow:
-            doc = await uow.documents.put(scope, collection, id, body, label=OWNER_LABEL,
+            doc = await uow.documents.put(scope, collection, id, body, label=label,
                                           expected_version=expected_version)
-            _append_events(uow, events, OWNER_LABEL)
+            _append_events(uow, events, label)
         return doc
 
     # ---- 消息 ----
 
     async def _write_numbered(self, scope: Scope,
                               write: Callable[[UnitOfWork, int], Awaitable[Any]]) -> Any:
-        """在事务里领一个消息序号再写；序号争用时重试，至多 5 次，仍失败抛 VersionConflict。"""
+        """在事务里领一个消息序号再写。
+
+        只有序号计数器本身（或提交时）的版本冲突才重试，至多 5 次，仍失败抛 VersionConflict；
+        ``write`` 里抛出的冲突（请求版本过期、消息 id 重复）是调用方的问题，立刻原样抛出。
+        """
         for _ in range(_RETRIES):
+            stage = "counter"
+            result: Any = None
             try:
                 async with self._storage().unit_of_work(scope) as uow:
                     counter = await uow.documents.get(scope, COUNTER, _COUNTER_ID)
@@ -247,8 +254,13 @@ class StewardDocuments:
                     await uow.documents.put(
                         scope, COUNTER, _COUNTER_ID, {"n": n}, label=OWNER_LABEL,
                         expected_version=None if counter is None else counter.version)
-                    return await write(uow, n)
+                    stage = "write"
+                    result = await write(uow, n)
+                    stage = "commit"
+                return result
             except VersionConflict:
+                if stage == "write":
+                    raise
                 continue
         raise VersionConflict(f"消息序号争用过多，重试 {_RETRIES} 次仍失败")
 
@@ -386,11 +398,13 @@ class StewardDocuments:
         return None if doc is None else _concern_of(doc)
 
     async def put_concern(self, scope: Scope, rec: ConcernRecord, *,
-                          events: Sequence[PendingEvent] = ()) -> ConcernRecord:
+                          events: Sequence[PendingEvent] = (),
+                          label: Label = OWNER_LABEL) -> ConcernRecord:
         """新建（version=0）或按版本改写一条关注；返回带新版本的记录。"""
         doc = await self._put_versioned(
             scope, CONCERNS, rec.id, _concern_body(rec),
-            expected_version=None if rec.version == 0 else rec.version, events=events)
+            expected_version=None if rec.version == 0 else rec.version, events=events,
+            label=label)
         return _concern_of(doc)
 
     async def concerns(self, scope: Scope, *,
@@ -414,9 +428,11 @@ class StewardDocuments:
         return None if doc is None else _followup_of(doc)
 
     async def put_followup(self, scope: Scope, f: FollowUp, *,
-                           events: Sequence[PendingEvent] = ()) -> None:
+                           events: Sequence[PendingEvent] = (),
+                           label: Label = OWNER_LABEL) -> None:
         """新建或覆盖一条跟进（跟进没有版本，以最后写的为准）。"""
-        await self._upsert(scope, FOLLOWUPS, f.id, _followup_body(f), events=events)
+        await self._upsert(scope, FOLLOWUPS, f.id, _followup_body(f), events=events,
+                           label=label)
 
     async def followups(self, scope: Scope, *, state: str | None = None) -> list[FollowUp]:
         """全部跟进，按下次时间升序；可按状态过滤。"""
@@ -470,7 +486,8 @@ class StewardDocuments:
         return None if doc is None else dict(doc.body)
 
     async def put_brief(self, scope: Scope, local_date: date, body: Mapping[str, Any], *,
-                        events: Sequence[PendingEvent] = ()) -> None:
+                        events: Sequence[PendingEvent] = (),
+                        label: Label = OWNER_LABEL) -> None:
         """写某天的晨报；同一天已有一份就抛 VersionConflict。"""
         await self._put_versioned(scope, BRIEFS, local_date.isoformat(), dict(body),
-                                  expected_version=None, events=events)
+                                  expected_version=None, events=events, label=label)

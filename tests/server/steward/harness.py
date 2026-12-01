@@ -9,7 +9,7 @@
 撤回句柄（反向命令是登记在本文件里的 ``agenda.undo_fake``，只回报成功，不真的还原——
 这里测的是管家怎么用命令，不是 agenda 的撤回）。
 
-``tool_call(name, **args)`` 返回 ``(name, args)`` 元组；``model_reply(*calls, text="")`` 把它们
+``tool_call(name, **args)`` 返回 ``{"name", "arguments"}`` 字典；``model_reply(*calls, text="")`` 把它们
 造成 ``ModelResponse``，``tool_calls`` 的形状是 ``{"call_id", "name", "arguments": JSON 串}``。
 """
 
@@ -334,15 +334,15 @@ def register_agenda_commands(world: World) -> None:
     bus.register_query(QuerySpec("agenda.list_matters", NoParams, list_matters))
 
 
-def tool_call(name: str, **args: Any) -> tuple[str, dict[str, Any]]:
-    """脚本里的一次工具调用：``(工具名, 参数)``，交给 ``model_reply``。"""
-    return name, args
+def tool_call(name: str, **args: Any) -> dict[str, Any]:
+    """脚本里的一次工具调用：``{"name": 工具名, "arguments": 参数}``，交给 ``model_reply``。"""
+    return {"name": name, "arguments": args}
 
 
-def model_reply(*calls: tuple[str, dict[str, Any]], text: str = "") -> ModelResponse:
+def model_reply(*calls: dict[str, Any], text: str = "") -> ModelResponse:
     """造一条脚本模型的回答：文字加上若干工具调用（``call_id`` 依次是 c0、c1……）。"""
-    tool_calls = [{"call_id": f"c{i}", "name": name,
-                   "arguments": json.dumps(args, ensure_ascii=False, default=str)}
-                  for i, (name, args) in enumerate(calls)]
+    tool_calls = [{"call_id": f"c{i}", "name": c["name"],
+                   "arguments": json.dumps(c["arguments"], ensure_ascii=False, default=str)}
+                  for i, c in enumerate(calls)]
     return ModelResponse(text=text, tool_calls=tool_calls, citations=[],
                          usage=Usage(10, 5, Decimal("0.001")))

@@ -230,3 +230,90 @@ async def test_erase_removes_conversation_index() -> None:
     assert await docs.search(A, "预算") == []
     assert len(await docs.search(B, "预算")) == 1
     await exportable.erase(A)  # 可重跑
+
+
+async def test_concurrent_claims_hit_conflict_path_and_agree() -> None:
+    """已认领后布防过期读，10 个并发认领：全都 False、拿到同一条主人消息，冲突路径真的跑过。"""
+    from server.contexts.steward.adapters.documents import REQUESTS
+    from tests.fakes.race_storage import RaceStorage
+
+    inner = MemoryStorage()
+    race = RaceStorage(inner, collection=REQUESTS)
+    docs, _ = make(race)  # type: ignore[arg-type]
+    _, first, won = await docs.claim_request(A, "same", msg("first"))
+    assert won
+    race.stale_next_get(None)  # 下一次事务内读请求文档，当作还没人认领
+    outcomes: list[tuple[str, bool]] = []
+
+    async def go(i: int) -> None:
+        """一次认领。"""
+        _, owner, w = await docs.claim_request(A, "same", msg(f"c{i}"))
+        outcomes.append((owner.id, w))
+
+    async with anyio.create_task_group() as tg:
+        for i in range(10):
+            tg.start_soon(go, i)
+    assert race.conflicts > 0
+    assert [w for _, w in outcomes] == [False] * 10
+    assert {oid for oid, _ in outcomes} == {first.id}
+    assert len((await inner.documents.query(A, "steward.message")).items) == 1
+
+
+async def test_concurrent_appends_retry_counter() -> None:
+    """序号计数器读到过期值：并发追加仍得 n == 1..4，且至少重试过一次。"""
+    from server.contexts.steward.adapters.documents import COUNTER
+    from tests.fakes.race_storage import RaceStorage
+
+    inner = MemoryStorage()
+    race = RaceStorage(inner, collection=COUNTER)
+    docs, _ = make(race)  # type: ignore[arg-type]
+    await docs.append_message(A, msg(1))
+    stale = await inner.documents.get(A, COUNTER, "messages")
+    await docs.append_message(A, msg(2))
+    race.stale_next_get(stale)
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(docs.append_message, A, msg(3))
+        tg.start_soon(docs.append_message, A, msg(4))
+    assert race.conflicts >= 1
+    ns = sorted(m.n for m in await docs.recent(A, limit=10))
+    assert ns == [1, 2, 3, 4]
+
+
+async def test_stale_request_version_fails_without_retry() -> None:
+    """append_message 带过期的请求版本：第一次就抛 VersionConflict，不当序号争用重试。"""
+    from dataclasses import replace
+
+    from server.contexts.steward.adapters.documents import REQUESTS
+    from tests.fakes.race_storage import RaceStorage
+
+    inner = MemoryStorage()
+    race = RaceStorage(inner, collection=REQUESTS)
+    docs, _ = make(race)  # type: ignore[arg-type]
+    rec, _, _ = await docs.claim_request(A, "r", msg(1))
+    await docs.update_request(A, replace(rec, state="working"))
+    race.conflicts = 0
+    with pytest.raises(VersionConflict) as err:
+        await docs.append_message(A, msg(2), request=replace(rec, state="done"))
+    assert race.conflicts == 1
+    assert "争用过多" not in str(err.value)
+    assert len((await inner.documents.query(A, "steward.message")).items) == 1
+
+
+async def test_labels_kept_for_concern_followup_brief() -> None:
+    """put_concern / put_followup / put_brief 的 label 落在文档与事件上。"""
+    from server.kernel.scope import Compartment, Label
+
+    ext = Label(Compartment.private(), "external")
+    docs, st = make()
+    await docs.put_concern(A, ConcernRecord("k", "stall", None, None, "s", 0.5, False, False,
+                                            None, 0), label=ext)
+    await docs.put_followup(A, FollowUp("f", "parked", "r", "x", T0, None, "active"), label=ext)
+    await docs.put_brief(A, date(2026, 12, 1), {"x": 1}, label=ext,
+                         events=[PendingEvent("steward.BriefComposed", {
+                             "brief_id": "b", "item_refs": [], "outcome": "empty"})])
+    for coll, id in (("steward.concern", "k"), ("steward.followup", "f"),
+                     ("steward.brief", "2026-12-01")):
+        doc = await st.documents.get(A, coll, id)
+        assert doc is not None
+        assert doc.label == ext
+    assert (await st.read(A))[0].label == ext  # type: ignore[attr-defined]
