@@ -101,7 +101,7 @@ v1:
 xuanpu up --service
 ```
 
-macOS 装成 launchd 用户代理 `~/Library/LaunchAgents/ai.xuanpu.up.plist`；Linux 装成 `systemd --user` 单元 `~/.config/systemd/user/xuanpu.service`，没登录也要起来时再运行一次 `loginctl enable-linger $USER`。单元里跑的是前台的 `xuanpu up`，崩溃会被拉起，检查没过（退出码 3）不会反复重启（launchd 按 60 秒节流）。
+macOS 装成 launchd 用户代理 `~/Library/LaunchAgents/ai.xuanpu.up.plist`；Linux 装成 `systemd --user` 单元 `~/.config/systemd/user/xuanpu.service`，没登录也要起来时再运行一次 `loginctl enable-linger $USER`。单元里跑的是前台的 `xuanpu up`，崩溃会被拉起，检查没过（退出码 3）时 systemd 不再重启；launchd 分不出退出码，每 60 秒重试一次。
 
 ### 装在自己电脑上时，电脑合上就停，再打开接着办
 
