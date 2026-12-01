@@ -138,3 +138,21 @@ async def test_key_transient_and_timeout() -> None:
     with pytest.raises(SourceUnavailable) as err2:
         await search.search(A, "q", purpose=UsagePurpose.OWNER_TASK)
     assert is_uncertain(err2.value) and "brave-key" not in str(err2.value)
+
+
+async def test_key_non_json_2xx_is_unavailable() -> None:
+    """2xx 却不是 JSON：按约定抛 SourceUnavailable，不漏出解析异常。"""
+    fake, search, _ = _key_env()
+    fake.raw_body = "<html>oops</html>"
+    with pytest.raises(SourceUnavailable) as err:
+        await search.search(A, "q", purpose=UsagePurpose.OWNER_TASK)
+    assert not err.value.retryable
+
+
+async def test_key_drops_urlless_and_dedups() -> None:
+    """没有网址的结果丢掉；网址重复只留第一条。"""
+    fake, search, _ = _key_env()
+    fake.results = [{"title": "无链接"}, {"title": "一", "url": "https://u.example/1"},
+                    {"title": "二", "url": "https://u.example/1"}]
+    got = await search.search(A, "q", purpose=UsagePurpose.OWNER_TASK)
+    assert [(o.external_id, o.summary) for o in got] == [("https://u.example/1", "一")]

@@ -99,7 +99,10 @@ class KeyWebSearch:
 
     def _observations(self, resp: httpx.Response) -> list[Observation]:
         """把 ``web.results`` 映射成外部观察；网址重复的只留第一条。"""
-        body: Any = resp.json()
+        try:
+            body: Any = resp.json()
+        except ValueError:
+            raise SourceUnavailable("搜索服务返回了意外的内容", retryable=False) from None
         web = body.get("web") if isinstance(body, dict) else None
         items = web.get("results") if isinstance(web, dict) else None
         if not isinstance(items, list):

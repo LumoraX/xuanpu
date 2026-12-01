@@ -18,6 +18,7 @@ class FakeBrave:
         self.keys = keys
         self.status: int | None = None
         self.timeout = False
+        self.raw_body: str | None = None
         self.results: list[Json] = results if results is not None else [
             {"title": "北京天气", "url": "https://w.example/bj", "description": "明天晴，" * 80},
             {"title": "Beijing", "url": "https://b.example/x", "description": "sunny"}]
@@ -30,6 +31,8 @@ class FakeBrave:
             raise httpx.ReadTimeout("慢", request=request)
         if self.status is not None:
             return httpx.Response(self.status, json={})
+        if self.raw_body is not None:
+            return httpx.Response(200, text=self.raw_body)
         if request.headers.get("X-Subscription-Token") not in self.keys:
             return httpx.Response(401, json={"error": "bad key"})
         return httpx.Response(200, json={"web": {"results": self.results}})
