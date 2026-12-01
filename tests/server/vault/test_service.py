@@ -1,0 +1,198 @@
+"""资料库服务的测试：版本链、事件、删除与恢复、成果幂等、标签合并与事务失败清理。"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from server.contexts.vault import events as _events  # noqa: F401 —— 登记事件类型
+from server.contexts.vault.application.service import VaultService
+from server.contexts.vault.domain.files import strictest
+from server.kernel.errors import ConflictError, NotFoundError
+from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL, Actor, Compartment, Label
+from server.kernel.storage.memory import MemoryStorage
+from tests.fakes.scope import scope_for
+
+A = scope_for("own_a")
+T = datetime(2026, 11, 30, 8, 0, tzinfo=UTC)
+
+
+def _make() -> tuple[VaultService, MemoryStorage]:
+    """造服务与存储。"""
+    storage = MemoryStorage()
+    return VaultService(storage, clock=lambda: T), storage
+
+
+async def _events_of(storage: MemoryStorage, kind: str) -> list[Any]:
+    """读主人 A 的某类事件。"""
+    return await storage.read(A, types={kind})
+
+
+async def test_store_three_times_versions_1_2_3() -> None:
+    """同一文件存三次：版本 1,2,3；按版本取到各自内容。"""
+    svc, _ = _make()
+    r1 = await svc.store(A, "a.txt", b"one", "text/plain", label=OWNER_LABEL)
+    await svc.store(A, "a.txt", b"two", "text/plain", label=OWNER_LABEL, file_id=r1.id)
+    await svc.store(A, "a.txt", b"three", "text/plain", label=OWNER_LABEL, file_id=r1.id)
+    assert [r.version for r in await svc.versions(A, r1.id)] == [1, 2, 3]
+    assert (await svc.get(A, r1.id, version=2)).data == b"two"
+
+
+async def test_restore_version_appends_copy() -> None:
+    """存三版后还原版本 1 得版本 4，内容与版本 1 相同。"""
+    svc, _ = _make()
+    r1 = await svc.store(A, "a.txt", b"one", "text/plain", label=OWNER_LABEL)
+    for body in (b"two", b"three"):
+        await svc.store(A, "a.txt", body, "text/plain", label=OWNER_LABEL, file_id=r1.id)
+    ref = await svc.restore_version(A, r1.id, 1)
+    assert ref.version == 4
+    assert (await svc.get(A, r1.id, version=4)).data == (await svc.get(A, r1.id, version=1)).data
+
+
+async def test_file_versioned_event_by_actor() -> None:
+    """事件的 by 取执行者种类，事件信封的 actor 也是它。"""
+    svc, storage = _make()
+    await svc.store(A, "a", b"x", "text/plain", label=OWNER_LABEL)
+    artisan = A.as_actor(Actor("artisan", "sheet"))
+    await svc.store(artisan, "b", b"y", "text/plain", label=OWNER_LABEL)
+    evs = await _events_of(storage, "vault.FileVersioned")
+    assert [e.payload["by"] for e in evs] == ["owner", "artisan"]
+    assert evs[1].actor.kind == "artisan"
+    assert evs[0].payload["job_id"] is None
+
+
+async def test_store_on_deleted_file_conflicts() -> None:
+    """已删的文件：加版本、改名抛 ConflictError；get 抛 NotFoundError；list 不列。"""
+    svc, _ = _make()
+    ref = await svc.store(A, "a", b"x", "text/plain", label=OWNER_LABEL)
+    await svc.delete(A, ref.id)
+    with pytest.raises(ConflictError):
+        await svc.store(A, "a", b"y", "text/plain", label=OWNER_LABEL, file_id=ref.id)
+    with pytest.raises(ConflictError):
+        await svc.rename(A, ref.id, "b")
+    with pytest.raises(ConflictError):
+        await svc.move(A, ref.id, "m1")
+    with pytest.raises(NotFoundError):
+        await svc.get(A, ref.id)
+    with pytest.raises(NotFoundError):
+        await svc.versions(A, ref.id)
+    assert await svc.list(A) == []
+    assert (await svc.info(A, ref.id)).deleted_at is not None
+    assert [i.ref.id for i in await svc.list_all(A, include_deleted=True)] == [ref.id]
+    await svc.undelete(A, ref.id)
+    assert [r.id for r in await svc.list(A)] == [ref.id]
+
+
+async def test_rename_move_and_events() -> None:
+    """改名、挪事项给回新的 FileRef，并各发一条 FileChanged。"""
+    svc, storage = _make()
+    ref = await svc.store(A, "a", b"x", "text/plain", label=OWNER_LABEL)
+    assert (await svc.rename(A, ref.id, "b")).name == "b"
+    assert (await svc.move(A, ref.id, "m1")).id == ref.id
+    assert [r.id for r in await svc.list(A, "m1")] == [ref.id]
+    await svc.delete(A, ref.id)
+    await svc.undelete(A, ref.id)
+    changes = [e.payload["change"] for e in await _events_of(storage, "vault.FileChanged")]
+    assert changes == ["renamed", "moved", "deleted", "undeleted"]
+
+
+async def test_store_artifact_idempotent_per_job_and_name() -> None:
+    """同 (job_id, name) 存两次只有一个版本、同一个成果 id；字段齐。"""
+    svc, storage = _make()
+    artisan = A.as_actor(Actor("artisan", "sheet"))
+    kw: dict[str, Any] = {"label": OWNER_LABEL, "job_id": "job_1", "artisan_id": "sheet",
+                          "commission_id": "com_1"}
+    a1 = await svc.store_artifact(artisan, "r.xlsx", b"1", "application/x", **kw)
+    a2 = await svc.store_artifact(artisan, "r.xlsx", b"2", "application/x", **kw)
+    assert a1 == a2 and a1.id.startswith("art_") and a1.file_id.startswith("file_")
+    got = await svc.artifact(A, a1.id)
+    assert (got.job_id, got.commission_id, got.artisan_id, got.version) == (
+        "job_1", "com_1", "sheet", 1)
+    assert [r.version for r in got.versions] == [1]
+    evs = await _events_of(storage, "vault.FileVersioned")
+    assert len(evs) == 1 and evs[0].payload["job_id"] == "job_1"
+    with pytest.raises(NotFoundError):
+        await svc.artifact(A, "art_nope")
+
+
+async def test_label_is_strictest() -> None:
+    """先 owner、再加一个 external 的版本，info 的标签是 external。"""
+    svc, _ = _make()
+    ref = await svc.store(A, "a", b"x", "text/plain", label=OWNER_LABEL)
+    await svc.store(A, "a", b"y", "text/plain", label=EXTERNAL_LABEL, file_id=ref.id)
+    assert (await svc.info(A, ref.id)).label.trust == "external"
+
+
+class _FailingUow:
+    """提交时抛错的事务包装。"""
+
+    def __init__(self, inner: Any) -> None:
+        """包住真事务。"""
+        self._inner = inner
+        self.documents = inner.documents
+        self.events = inner.events
+
+    async def __aenter__(self) -> _FailingUow:
+        """开始。"""
+        await self._inner.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        """回滚真事务，再抛提交失败。"""
+        await self._inner.__aexit__(*exc)
+        raise RuntimeError("提交失败")
+
+
+class _FailingStorage:
+    """让 unit_of_work 提交失败的存储包装。"""
+
+    def __init__(self, inner: MemoryStorage) -> None:
+        """包住真存储。"""
+        self._inner = inner
+
+    def __getattr__(self, name: str) -> Any:
+        """其余转发。"""
+        return getattr(self._inner, name)
+
+    def unit_of_work(self, scope: Any) -> _FailingUow:
+        """给会失败的事务。"""
+        return _FailingUow(self._inner.unit_of_work(scope))
+
+
+async def test_blob_removed_when_transaction_fails() -> None:
+    """事务提交抛错：刚写的 blob 被删，异常原样抛出。"""
+    storage = MemoryStorage()
+    svc = VaultService(_FailingStorage(storage), clock=lambda: T)  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="提交失败"):
+        await svc.store(A, "a", b"x", "text/plain", label=OWNER_LABEL)
+    assert await storage.stored_blobs(A) == []
+
+
+async def test_purge_removes_blobs_only_after_delete() -> None:
+    """未删时 purge 返回 False；删后 purge 删光 blob 与文档并发 purged 事件。"""
+    storage = MemoryStorage()
+    now = [T]
+    svc = VaultService(storage, clock=lambda: now[0])
+    ref = await svc.store(A, "a", b"x", "text/plain", label=OWNER_LABEL)
+    await svc.store(A, "a", b"y", "text/plain", label=OWNER_LABEL, file_id=ref.id)
+    assert await svc.purge(A, ref.id) is False
+    await svc.delete(A, ref.id)
+    now[0] = T + timedelta(days=31)
+    assert await svc.purge(A, ref.id) is True
+    assert await storage.stored_blobs(A) == []
+    with pytest.raises(NotFoundError):
+        await svc.info(A, ref.id)
+    changes = [e.payload["change"] for e in await _events_of(storage, "vault.FileChanged")]
+    assert changes == ["deleted", "purged"]
+
+
+def test_strictest_orders_and_rejects_mixed_compartments() -> None:
+    """trust、sensitivity 各取最严；混隔间抛 ValueError。"""
+    c = Compartment.private()
+    got = strictest([Label(c, "verified", "private"), Label(c, "external"),
+                     Label(c, "owner", "secret")])
+    assert (got.trust, got.sensitivity) == ("external", "secret")
+    with pytest.raises(ValueError, match="隔间"):
+        strictest([Label(c, "owner"), Label(Compartment("realm", "r1"), "owner")])

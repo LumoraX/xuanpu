@@ -1,0 +1,273 @@
+"""资料库服务：文件的版本链、改名挪动删除恢复、成果幂等，事件与文档同事务。
+
+存法：先把内容写进 blob，再在一个事务里写文档与事件；事务失败就把刚写的 blob 删掉。
+"""
+
+from __future__ import annotations
+
+import hashlib
+from typing import TYPE_CHECKING
+
+import anyio
+from ulid import ULID
+
+from server.contexts.vault import events
+from server.contexts.vault.adapters.documents import ArtifactDoc, VaultDocuments
+from server.contexts.vault.api import ArtifactInfo, FileContent, FileRef, VaultFileInfo
+from server.contexts.vault.domain.files import By, FileDoc, VersionEntry, strictest
+from server.kernel.errors import ConflictError, InvalidRequestError, NotFoundError
+from server.kernel.storage.ports import BlobRef, VersionConflict
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from datetime import datetime
+
+    from server.kernel.scope import Label, Scope
+    from server.kernel.storage.ports import Document, Storage
+
+_RETRIES = 3
+_Infos = list[VaultFileInfo]  # 类里有个 list 方法，类内的注解不能直接写 list[...]
+_DOCS = VaultDocuments()
+_BY: dict[str, By] = {"owner": "owner", "butler": "butler", "artisan": "artisan",
+                      "system": "system"}
+
+
+def _by(scope: Scope) -> By:
+    """事件里的 ``by``：取执行者种类；连接不能直接写资料库。"""
+    by = _BY.get(scope.actor.kind)
+    if by is None:
+        raise InvalidRequestError(f"{scope.actor.kind} 不能直接写资料库")
+    return by
+
+
+def _ref(f: FileDoc, n: int | None = None) -> FileRef:
+    """文件某一版的 ``FileRef``（名字与类型取该版的）。"""
+    v = f.version(n)
+    return FileRef(f.id, v.name, v.n, v.content_type, v.size)
+
+
+class VaultService:
+    """真资料库：实现 ``VaultApi`` 与 ``VaultArtifacts``，外加文件管理动作。"""
+
+    def __init__(self, storage: Storage, *, clock: Callable[[], datetime]) -> None:
+        """注入存储与时钟。"""
+        self._storage = storage
+        self._clock = clock
+
+    # ---- 读 ----
+
+    async def _load(self, scope: Scope, file_id: str) -> tuple[FileDoc, Document]:
+        """读文件（含已删的）；没有抛 ``NotFoundError``。"""
+        found = await _DOCS.file(self._storage.documents, scope, file_id)
+        if found is None:
+            raise NotFoundError(f"没有文件 {file_id}")
+        return found
+
+    async def _load_live(self, scope: Scope, file_id: str) -> FileDoc:
+        """读文件；已删的当作不存在。"""
+        f, _ = await self._load(scope, file_id)
+        if f.deleted_at is not None:
+            raise NotFoundError(f"没有文件 {file_id}")
+        return f
+
+    async def get(self, scope: Scope, file_id: str, *,
+                  version: int | None = None) -> FileContent:
+        """取文件内容；不给版本就取最新。"""
+        f = await self._load_live(scope, file_id)
+        entry = f.version(version)
+        data = await self._storage.blobs.get(
+            scope, BlobRef(entry.blob_key, entry.size, entry.content_type))
+        return FileContent(_ref(f, entry.n), data)
+
+    async def versions(self, scope: Scope, file_id: str) -> list[FileRef]:
+        """一个文件的全部版本，旧到新。"""
+        f = await self._load_live(scope, file_id)
+        return [_ref(f, v.n) for v in f.versions]
+
+    async def list(self, scope: Scope, matter_id: str | None = None) -> list[FileRef]:
+        """列文件（各取最新版，不含已删的）。"""
+        found = await _DOCS.files(self._storage.documents, scope, matter_id=matter_id)
+        return [_ref(f) for f, _ in found]
+
+    async def list_all(self, scope: Scope, *, matter_id: str | None = None,
+                       include_deleted: bool = False) -> _Infos:
+        """列文件概况（含标签）；可含已删的。"""
+        found = await _DOCS.files(self._storage.documents, scope, matter_id=matter_id,
+                                  include_deleted=include_deleted)
+        return [self._info(f, d) for f, d in found]
+
+    async def info(self, scope: Scope, file_id: str) -> VaultFileInfo:
+        """取一个文件的概况；已删的也给。"""
+        f, doc = await self._load(scope, file_id)
+        return self._info(f, doc)
+
+    @staticmethod
+    def _info(f: FileDoc, doc: Document) -> VaultFileInfo:
+        """由文件与它的文档拼概况。"""
+        return VaultFileInfo(_ref(f), f.matter_id, doc.label, f.deleted_at)
+
+    async def artifact(self, scope: Scope, artifact_id: str) -> ArtifactInfo:
+        """取一份成果；没有抛 ``NotFoundError``。"""
+        a = await _DOCS.artifact(self._storage.documents, scope, artifact_id)
+        if a is None:
+            raise NotFoundError(f"没有成果 {artifact_id}")
+        return await self._artifact_info(scope, a)
+
+    async def _artifact_info(self, scope: Scope, a: ArtifactDoc) -> ArtifactInfo:
+        """成果记录加上文件的全部版本。"""
+        f, _ = await self._load(scope, a.file_id)
+        v = f.version(a.version)
+        return ArtifactInfo(a.id, a.file_id, a.version, v.name, v.content_type, a.job_id,
+                            a.commission_id, a.artisan_id, a.created_at,
+                            tuple(_ref(f, e.n) for e in f.versions))
+
+    # ---- 存 ----
+
+    async def store(self, scope: Scope, name: str, data: bytes, content_type: str, *,
+                    label: Label, matter_id: str | None = None,
+                    file_id: str | None = None) -> FileRef:
+        """存一个文件；给了 ``file_id`` 就为它加一个新版本，否则新建。"""
+        f = await self._add_version(scope, name, data, content_type, label=label,
+                                    matter_id=matter_id, file_id=file_id)
+        return _ref(f)
+
+    async def store_artifact(self, scope: Scope, name: str, data: bytes, content_type: str, *,
+                             label: Label, job_id: str, artisan_id: str,
+                             commission_id: str | None,
+                             matter_id: str | None = None) -> ArtifactInfo:
+        """存一份成果；同一 ``(job_id, name)`` 已存过就原样交回，不加版本。"""
+        old = await _DOCS.artifact_of_job(self._storage.documents, scope, job_id, name)
+        if old is not None:
+            return await self._artifact_info(scope, old)
+        artifact = ArtifactDoc(f"art_{ULID()}", f"file_{ULID()}", 1, job_id, name,
+                               commission_id, artisan_id, self._clock())
+        await self._add_version(scope, name, data, content_type, label=label,
+                                matter_id=matter_id, file_id=None, job_id=job_id,
+                                artifact=artifact)
+        return await self._artifact_info(scope, artifact)
+
+    async def restore_version(self, scope: Scope, file_id: str, version: int) -> FileRef:
+        """把旧版本的内容复制成一个新版本追加到末尾。"""
+        content = await self.get(scope, file_id, version=version)
+        _, doc = await self._load(scope, file_id)
+        f = await self._add_version(
+            scope, content.ref.name, content.data, content.ref.content_type,
+            label=doc.label, matter_id=None, file_id=file_id)
+        return _ref(f)
+
+    async def _add_version(self, scope: Scope, name: str, data: bytes, content_type: str, *,
+                           label: Label, matter_id: str | None, file_id: str | None,
+                           job_id: str | None = None,
+                           artifact: ArtifactDoc | None = None) -> FileDoc:
+        """加版本：并发改了同一文件就重读重试，至多 ``_RETRIES`` 次。"""
+        for attempt in range(_RETRIES):
+            try:
+                return await self._attempt(scope, name, data, content_type, label=label,
+                                           matter_id=matter_id, file_id=file_id,
+                                           job_id=job_id, artifact=artifact)
+            except VersionConflict:
+                if attempt == _RETRIES - 1:
+                    raise ConflictError(f"文件 {file_id} 被并发修改，请重试") from None
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    async def _attempt(self, scope: Scope, name: str, data: bytes, content_type: str, *,
+                       label: Label, matter_id: str | None, file_id: str | None,
+                       job_id: str | None, artifact: ArtifactDoc | None) -> FileDoc:
+        """一次尝试：读链、写 blob、开事务写文档与事件；事务失败就删 blob。"""
+        old: tuple[FileDoc, Document] | None = None
+        if artifact is not None:
+            fid = artifact.file_id
+        elif file_id is None:
+            fid = f"file_{ULID()}"
+        else:
+            fid = file_id
+            old = await self._load(scope, file_id)
+            old[0].ensure_live()
+        n = 1 if old is None else old[0].next_number
+        by = _by(scope)
+        entry = VersionEntry(
+            n, f"vault/{fid}/{n}", len(data), hashlib.sha256(data).hexdigest(), content_type,
+            name, by, self._clock(), job_id, None if artifact is None else artifact.id)
+        merged = label if old is None else strictest([old[1].label, label])
+        ref = await self._storage.blobs.put(scope, entry.blob_key, data,
+                                            content_type=content_type, label=merged)
+        try:
+            doc = FileDoc.first(fid, entry, matter_id) if old is None \
+                else old[0].with_version(entry, matter_id)
+            async with self._storage.unit_of_work(scope) as uow:
+                await _DOCS.put_file(uow, scope, doc, label=merged,
+                                     expected_version=None if old is None else old[1].version)
+                if artifact is not None:
+                    await _DOCS.put_artifact(uow, scope, artifact, label=merged)
+                uow.events.append("vault.FileVersioned", events.FileVersioned(
+                    file_id=fid, version=n, matter_id=doc.matter_id, by=by,
+                    job_id=job_id).model_dump(mode="json"), label=merged)
+        except BaseException as exc:
+            await self._drop_blob(scope, ref, exc)
+            raise
+        return doc
+
+    async def _drop_blob(self, scope: Scope, ref: BlobRef, cause: BaseException) -> None:
+        """事务失败后删掉刚写的 blob；删也失败就把两个异常一起抛，不吞。"""
+        try:
+            with anyio.CancelScope(shield=True):  # 被取消时也要把 blob 清掉
+                await self._storage.blobs.delete(scope, ref)
+        except Exception as drop_exc:
+            if isinstance(cause, Exception):
+                raise ExceptionGroup("存文件失败，清理 blob 也失败", [cause, drop_exc]) from None
+            raise
+
+    # ---- 管理动作 ----
+
+    async def _change(self, scope: Scope, file_id: str, change: str,
+                      apply: Callable[[FileDoc], FileDoc]) -> FileDoc:
+        """读改写一个文件的文档并发 ``FileChanged``；并发冲突重读重试。"""
+        for attempt in range(_RETRIES):
+            f, doc = await self._load(scope, file_id)
+            new = apply(f)
+            try:
+                async with self._storage.unit_of_work(scope) as uow:
+                    await _DOCS.put_file(uow, scope, new, label=doc.label,
+                                         expected_version=doc.version)
+                    uow.events.append("vault.FileChanged", {"file_id": file_id,
+                                                            "change": change}, label=doc.label)
+            except VersionConflict:
+                if attempt == _RETRIES - 1:
+                    raise ConflictError(f"文件 {file_id} 被并发修改，请重试") from None
+                continue
+            return new
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    async def rename(self, scope: Scope, file_id: str, name: str) -> FileRef:
+        """改名；已删的抛 ``ConflictError``。"""
+        return _ref(await self._change(scope, file_id, "renamed", lambda f: f.renamed(name)))
+
+    async def move(self, scope: Scope, file_id: str, matter_id: str | None) -> FileRef:
+        """换事项；已删的抛 ``ConflictError``。"""
+        return _ref(await self._change(scope, file_id, "moved", lambda f: f.moved(matter_id)))
+
+    async def delete(self, scope: Scope, file_id: str) -> datetime:
+        """标记删除（可恢复），返回删除时刻。"""
+        at = self._clock()
+        await self._change(scope, file_id, "deleted", lambda f: f.deleted(at))
+        return at
+
+    async def undelete(self, scope: Scope, file_id: str) -> FileRef:
+        """恢复已删的文件。"""
+        return _ref(await self._change(scope, file_id, "undeleted", lambda f: f.undeleted()))
+
+    async def purge(self, scope: Scope, file_id: str) -> bool:
+        """彻底删除：只删「已删且过了删除时刻」的，返回删没删；文件不存在抛 ``NotFoundError``。"""
+        f, doc = await self._load(scope, file_id)
+        if f.deleted_at is None or self._clock() < f.deleted_at:
+            return False
+        arts = await _DOCS.artifacts_of_file(self._storage.documents, scope, file_id)
+        async with self._storage.unit_of_work(scope) as uow:
+            await _DOCS.delete_file(uow, scope, file_id, expected_version=doc.version)
+            for a in arts:
+                await _DOCS.delete_artifact(uow, scope, a)
+            uow.events.append("vault.FileChanged", {"file_id": file_id, "change": "purged"},
+                              label=doc.label)
+        for v in f.versions:  # 文档先没，再删 blob：中途失败只留孤儿 blob，不留指向空的文档
+            await self._storage.blobs.delete(scope, BlobRef(v.blob_key, v.size, v.content_type))
+        return True
