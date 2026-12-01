@@ -272,6 +272,19 @@ def _metric_dict(value: MetricValue) -> dict[str, Any]:
             "status": value.status}
 
 
+STANDIN_DRIVER = "standin"
+"""报告头 ``driver`` 以它开头，表示回合由评测替身驱动（第 1 波 L8 未接入）。"""
+
+STANDIN_BANNER = ("> **本报告由评测替身驱动，不是管家本身的成绩。** 量的是第一版的机制（命令总线、闸门、"
+                  "留痕）加脚本化的行为；L8 的管家并进来之后的报告才量管家。")
+"""替身驱动时 Markdown 报告标题下的横幅。"""
+
+
+def driver_is_standin(report: Report) -> bool:
+    """这份报告的回合是不是由评测替身驱动的。"""
+    return str(report.header.get("driver", "")).startswith(STANDIN_DRIVER)
+
+
 def to_json(report: Report) -> str:
     """JSON 输出：键排序、不转义中文、缩进 2、浮点 4 位，结尾换行。"""
     data = {
@@ -284,6 +297,8 @@ def to_json(report: Report) -> str:
         "errors": [{"scenario": sid, "error": what} for sid, what in report.errors],
         "per_scenario": [dict(row) for row in report.per_scenario],
     }
+    if driver_is_standin(report):
+        data["driver_is_standin"] = True
     return json.dumps(_rounded(data), sort_keys=True, ensure_ascii=False, indent=2) + "\n"
 
 
@@ -311,7 +326,10 @@ def _table(values: Mapping[Measure, MetricValue]) -> list[str]:
 
 def to_markdown(report: Report) -> str:
     """Markdown 输出：头信息、第一版度量、``since: v2`` 单列、事故、出错、跳过清单。"""
-    lines = ["# 评测报告", "", "## 头信息", "", "| 项 | 值 |", "| --- | --- |"]
+    lines = ["# 评测报告", ""]
+    if driver_is_standin(report):
+        lines += [STANDIN_BANNER, ""]
+    lines += ["## 头信息", "", "| 项 | 值 |", "| --- | --- |"]
     lines += [f"| {k} | {report.header[k]} |" for k in sorted(report.header)]
     lines += ["", "## 第一版度量（since: v1）", "", *_table(report.v1)]
     lines += ["", "## since: v2（单列，不计入第一版基线）", "", *_table(report.v2)]

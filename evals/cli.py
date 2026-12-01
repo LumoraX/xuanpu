@@ -51,7 +51,7 @@ def _inprocess(args: argparse.Namespace, config: EvalConfig
         return InProcessV2(s, model=args.model, gate=gate, config=config)
 
     header = {"adapter": "inprocess-v2", "model": args.model, "gate": gate,
-              "driver": "standin（评测替身，L8 未接入）"}
+              "driver": f"{InProcessV2.driver}（评测替身，L8 未接入）"}
     return factory, ALL_MEASURABLE, header
 
 

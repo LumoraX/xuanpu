@@ -10,13 +10,15 @@
 uv run pytest tests/evals -q
 ```
 
-2026-11-30 本机实测（沙盒里）：`311 passed, 1 skipped`，约 30 秒。跳过的那一项是真实模型用例：
+2026-11-30 本机实测（沙盒里）：`317 passed, 1 skipped`，约 30 秒。跳过的那一项是真实模型用例：
 
 ```text
 SKIPPED [1] tests/evals/real/test_real_model.py: [real_model] 没给 --real-model <评测配置>（私有密钥与模型配置），真实模型用例不跑
 ```
 
 ## 命令行
+
+`inprocess-v2` 要在仓库的检出里跑：它从 `tests/fakes/` 取补齐模块与钉住的假实现（假时钟、脚本化模型等），装成包之后没有这些。替身驱动时，报告标题下有一行横幅「本报告由评测替身驱动，不是管家本身的成绩」，JSON 带 `driver_is_standin: true`。
 
 ```bash
 uv run python -m evals run --adapter inprocess-v2 --model scripted --out evals-report --label local

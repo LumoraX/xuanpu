@@ -17,6 +17,8 @@ from evals.scenario import SCENARIO_ROOT, load_scenario
 from tests.evals.builders import T0, scenario
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from evals.scenario import Scenario
 
 EVENT = {"command": "agenda.create_event", "ref": "e",
@@ -207,3 +209,15 @@ async def test_fact_sourced_then_corrected_is_not_fabrication() -> None:
                     "assertion_id": "${m}", "value": "八五折"}}]}])
     result = await run_scenario(s, InProcessV2(s, model="scripted"))
     assert result.incidents == ()
+
+
+def test_cli_inprocess_report_marked_as_standin(tmp_path: Path) -> None:
+    """命令行跑进程内适配器：写出的报告带替身横幅与 JSON 标记。"""
+    import json
+
+    from evals.cli import main
+
+    assert main(["run", "--adapter", "inprocess-v2", "--scenarios", "q1-mom-birthday",
+                 "--out", str(tmp_path), "--label", "r"]) == 0
+    assert "本报告由评测替身驱动" in (tmp_path / "r.md").read_text(encoding="utf-8")
+    assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["driver_is_standin"]

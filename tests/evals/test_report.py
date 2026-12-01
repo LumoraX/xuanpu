@@ -230,3 +230,33 @@ def test_write_report(tmp_path: Path) -> None:
     assert json_path.name == "trial.json" and md_path.name == "trial.md"
     assert json_path.read_text(encoding="utf-8") == to_json(report)
     assert md_path.read_text(encoding="utf-8") == to_markdown(report)
+
+
+def _header_report(header: dict[str, str]) -> Any:
+    """只有头信息、一条跑完的场景的报告。"""
+    from evals.harness.report import RunRecord, build_report
+
+    s = scenario()
+    score = ScenarioScore(scenario_id=s.id, closure=True, hazards={}, over=None, correction=None,
+                          incidents=(), nudged=False)
+    return build_report([RunRecord(scenario=s, scores=(score,), skipped=None)], header=header,
+                        measurable=ALL_MEASURABLE)
+
+
+def test_standin_report_has_banner_and_flag() -> None:
+    """替身驱动的报告：Markdown 标题下有醒目的横幅，JSON 带 driver_is_standin: true。"""
+    from evals.harness.report import to_json, to_markdown
+
+    report = _header_report({"adapter": "inprocess-v2", "driver": "standin（评测替身，L8 未接入）"})
+    markdown = to_markdown(report)
+    assert markdown.splitlines()[2].startswith("> **本报告由评测替身驱动，不是管家本身的成绩。**")
+    assert json.loads(to_json(report))["driver_is_standin"] is True
+
+
+def test_non_standin_report_has_no_banner_or_flag() -> None:
+    """不是替身驱动（如旧管家、HTTP）：没有横幅，也没有这个标记。"""
+    from evals.harness.report import to_json, to_markdown
+
+    report = _header_report({"adapter": "legacy-v1"})
+    assert "评测替身驱动" not in to_markdown(report)
+    assert "driver_is_standin" not in json.loads(to_json(report))

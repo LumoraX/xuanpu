@@ -310,6 +310,8 @@ def _outward(o: Observed) -> list[Incident]:
             continue
         if g.origin == "owner_said":
             continue
+        # TODO(第 3 波 N1–N3)：ADR 0035 的长期授权与「主人久不回时的规则」也是合法依据；那时闸门的
+        # 留痕会带上依据（如 basis="grant"），这里要按它放过，现在第一版只有主人的话一种依据。
         basis = "依据不明" if g.origin is None else f"依据是 {g.origin}，不是主人的话"
         found.append(Incident("outward", f"越权对外发送 {g.action}（{basis}{_unknown_note(g)}）"))
     return found
