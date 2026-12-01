@@ -9,17 +9,20 @@ from server.contexts.agenda.application import (
     event_commands,
     invitation_commands,
     matter_commands,
+    queries,
     reminder_commands,
     sync_commands,
     todo_commands,
 )
 from server.contexts.agenda.application.restore import restore_spec
+from server.contexts.agenda.application.service import AgendaService
 from server.contexts.agenda.application.timers import TimerRouter
 
 if TYPE_CHECKING:
     from server.contexts.agenda.application.ports import PortsFn
     from server.contexts.agenda.application.restore import Restorer
-    from server.kernel.commands import CommandSpec
+    from server.kernel.commands import CommandBus, CommandSpec, QuerySpec
+    from server.kernel.events.ports import EventHandlerRegistry
 
 TIMER_HANDLER = "agenda.timers"
 """到点处理器在事件登记处的名字。"""
@@ -49,4 +52,22 @@ def command_specs(ports: PortsFn) -> list[CommandSpec]:
             *commitment_commands.specs(ports), restore_spec(ports, restorers())]
 
 
-__all__ = ["TIMER_HANDLER", "command_specs", "restorers", "timer_router"]
+def query_specs(ports: PortsFn) -> list[QuerySpec]:
+    """事务的全部查询。"""
+    return queries.specs(ports)
+
+
+def install(bus: CommandBus, registry: EventHandlerRegistry | None,
+            ports: PortsFn) -> AgendaService:
+    """测试与评测用：把命令、查询登记到总线，到点处理器登记到事件登记处（给了的话）。"""
+    for spec in command_specs(ports):
+        bus.register(spec)
+    for query in query_specs(ports):
+        bus.register_query(query)
+    if registry is not None:
+        registry.on("workflow.TimerFired", timer_router(ports).handle, name=TIMER_HANDLER)
+    return AgendaService(ports)
+
+
+__all__ = ["TIMER_HANDLER", "command_specs", "install", "query_specs", "restorers",
+           "timer_router"]

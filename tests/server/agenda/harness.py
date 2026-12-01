@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from server.contexts.agenda.application.ports import AgendaPorts
-from server.contexts.agenda.application.wiring import TIMER_HANDLER, command_specs, timer_router
+from server.contexts.agenda.application.wiring import install
 from server.kernel.commands import InMemoryCommandBus
 from server.kernel.config_sections.agenda import AgendaSection
 from server.kernel.events.memory import InMemoryEventBus
@@ -21,6 +22,9 @@ from tests.fakes.owner import FakeOwnerProfiles
 from tests.fakes.scheduler import FakeClock, FakeScheduler
 from tests.fakes.scope import FakeScopeIssuer
 from tests.fakes.sources import FakeSourceDirectory
+
+if TYPE_CHECKING:
+    from server.contexts.agenda.application.service import AgendaService
 
 START = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
 """假时钟的起点：上海 2026-12-01 08:00。"""
@@ -59,12 +63,9 @@ class Harness:
         """等事件总线把已提交的事件都分发完。"""
         await self.events.idle()
 
-    def install(self) -> None:
-        """把事务的命令登记到命令总线上，到点处理器登记到事件总线上。"""
-        for spec in command_specs(self.ports):
-            self.bus.register(spec)
-        self.events.on("workflow.TimerFired", timer_router(self.ports).handle,
-                       name=TIMER_HANDLER)
+    def install(self, *, timers: bool = True) -> AgendaService:
+        """把事务的命令、查询登记到命令总线上，到点处理器登记到事件总线上；交回 ``AgendaApi``。"""
+        return install(self.bus, self.events if timers else None, self.ports)
 
     async def tick(self, seconds: float) -> None:
         """时钟往前走 ``seconds`` 秒，并等到点的处理都做完（含处理里又排出的事件）。"""

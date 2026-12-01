@@ -72,7 +72,7 @@ def test_all_lane_modules_compose_with_filler() -> None:
     composer = compose_all(config(), modules=[*lane_modules(), FILLER])
     assert "server.composition.core" in lane_modules()
     bus = cast("CommandBus", composer.port(CommandBus))
-    assert {f.name for f in bus.forms("zh")} == set(composer.commands())
+    assert {f.command for f in bus.forms("zh")} == set(composer.commands())
     assert Storage in composer.promised_ports()  # 核心存储由资源交出，补齐模块没有盖掉它
 
 
