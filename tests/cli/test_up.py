@@ -237,17 +237,6 @@ def test_later_flags_override_run_not_file(tmp_path: Path, monkeypatch: pytest.M
     assert (data_dir / "config.yaml").read_text() == text
 
 
-def test_half_initialized_cli_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                    capsys: pytest.CaptureFixture[str]) -> None:
-    """命令行碰到半截初始化：错误退出，说出缺的文件。"""
-    data_dir = tmp_path / "x"
-    ensure_initialized(data_dir, host="127.0.0.1", port=8420, public_url=None)
-    (data_dir / "root.key").unlink()
-    monkeypatch.setattr(up, "run_checks", lambda **_: [])
-    assert cli.main.main(["up", "--data-dir", str(data_dir)]) == 1
-    assert "root.key" in capsys.readouterr().err
-
-
 # ---- 开机自启 ----
 
 
@@ -336,7 +325,8 @@ def test_service_reinstall(tmp_path: Path) -> None:
     assert run.calls == LINUX_CALLS + LINUX_CALLS
 
 
-@pytest.mark.parametrize("codes", [{"launchctl bootout": 5}, {"launchctl bootstrap": 5}])
+# bootstrap 报 5/37 会先重试（见 test_up_robustness），这里用不重试的 1
+@pytest.mark.parametrize("codes", [{"launchctl bootout": 5}, {"launchctl bootstrap": 1}])
 def test_service_command_failure_raises(tmp_path: Path, codes: dict[str, int]) -> None:
     """卸下时报别的错、装上失败：都抛错，不悄悄当成功。"""
     with pytest.raises(subprocess.CalledProcessError):

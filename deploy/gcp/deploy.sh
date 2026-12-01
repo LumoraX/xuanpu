@@ -76,6 +76,9 @@ before=\$(sudo sha256sum /run/xuanpu/config.json 2>/dev/null || true)
 sudo systemctl restart xuanpu-config.service
 after=\$(sudo sha256sum /run/xuanpu/config.json)
 sudo docker compose pull
+# 第一版的运行时数据库角色：数据库健康之后、迁移之前建好（幂等），迁移建的表才自动授权给它。
+sudo docker compose up -d --wait postgres
+sudo bash /opt/xuanpu/gcp/files/ensure_app_role.sh
 sudo docker compose run --rm migrate
 sudo docker compose up -d
 # 配置文件是单文件挂载，重新渲染换了 inode，容器要重启才看到新配置（不重启 docker 本身）。

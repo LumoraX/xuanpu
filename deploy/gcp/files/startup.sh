@@ -36,6 +36,13 @@ if [ ! -f "$BASE/docker/secrets/postgres_password" ]; then
   (umask 077; openssl rand -hex 24 > "$BASE/docker/secrets/postgres_password")
   chmod 0644 "$BASE/docker/secrets/postgres_password"
 fi
+# 第一版核心存储的运行时角色 xuanpu_app 的口令：只在首次生成，只有 root 能读。
+# 角色由 deploy.sh 经 ensure_app_role.sh 建，配置由 render_config.sh 渲染。
+install -d -m 0755 /etc/xuanpu
+if [ ! -f /etc/xuanpu/app_db_password ]; then
+  (umask 077; openssl rand -hex 24 > /etc/xuanpu/app_db_password)
+fi
+chmod 0600 /etc/xuanpu/app_db_password
 install -d -m 0755 -o 10001 -g 10001 "$BASE/docker/volumes/data"
 install -d -m 0755 "$BASE/docker/volumes/postgres"
 

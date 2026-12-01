@@ -14,7 +14,7 @@ import base64
 import os
 from dataclasses import dataclass
 from pathlib import Path  # noqa: TC003 —— dataclass 字段标注
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -23,8 +23,11 @@ from server.kernel.config_sections.owner import OwnerSection
 from server.kernel.owner.tenancy import generate_root_key
 from server.kernel.secrets import generate_master_key
 
+if TYPE_CHECKING:
+    from server.kernel.config import ServerConfig
+
 __all__ = ["CONFIG_FILE", "DB_FILE", "ROOT_KEY_FILE", "InitResult", "default_public_url",
-           "ensure_initialized", "is_any_address"]
+           "ensure_initialized", "follow_data_dir", "is_any_address"]
 
 CONFIG_FILE = "config.yaml"
 """数据目录里的配置文件名。"""
@@ -162,3 +165,58 @@ def ensure_initialized(data_dir: Path, *, host: str, port: int,
     _write_private(root_key_path, f"{root_key}\n")
     _write_private(config_path, yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
     return InitResult(config_path, root_key_path, created=True)
+
+
+def _same_place(a: Path, b: Path) -> bool:
+    """两个路径是否指同一处（解析符号链接后比，``/var`` 与 ``/private/var`` 算同一处）。"""
+    return a.resolve() == b.resolve()
+
+
+def _stale_paths(data_dir: Path, config: ServerConfig) -> dict[tuple[str, ...], str]:
+    """配置里还指着别处的路径（键路径 → 改到 ``data_dir`` 下的新值）。
+
+    查三处：``data_dir``；``v1.core.sqlite_path`` 与 ``control_plane.sqlite.path``（给了才查），库文件
+    不在 ``data_dir`` 里就改成 ``data_dir`` 下的同名文件。
+    """
+    stale: dict[tuple[str, ...], str] = {}
+    if not _same_place(config.data_dir, data_dir):
+        stale[("data_dir",)] = str(data_dir)
+    files = {("v1", "core", "sqlite_path"): config.v1.core.sqlite_path,
+             ("control_plane", "sqlite", "path"): config.control_plane.sqlite.path}
+    for keys, path in files.items():
+        if path is not None and not _same_place(path.parent, data_dir):
+            stale[keys] = str(data_dir / path.name)
+    return stale
+
+
+def follow_data_dir(data_dir: Path, config: ServerConfig) -> Path | None:
+    """数据目录被搬走或从备份拷来时，把配置里的路径改到 ``data_dir``（以给定目录里的数据为准）。
+
+    改的是 ``config.yaml`` 的原文（``${NAME}`` 占位符原样保留，不把展开后的值写回文件），以 0600
+    原子替换。
+
+    Args:
+        data_dir: 命令行给的数据目录（绝对路径），里面已有 ``config.yaml``。
+        config: 从这个 ``config.yaml`` 读出的配置。
+
+    Returns:
+        配置原来指的数据目录（改写过）；已经对上时为 ``None``，什么都不写。
+
+    Raises:
+        ConfigError: ``config.yaml`` 的顶层不是映射。
+    """
+    stale = _stale_paths(data_dir, config)
+    if not stale:
+        return None
+    path = data_dir / CONFIG_FILE
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path} 的顶层必须是映射")
+    for keys, value in stale.items():
+        node = raw
+        for key in keys[:-1]:
+            # 校验过的配置里这些键可能省略（取缺省值），缺的一层补成空映射
+            node = node.setdefault(key, {})
+        node[keys[-1]] = value
+    _write_private(path, yaml.safe_dump(raw, allow_unicode=True, sort_keys=False))
+    return config.data_dir

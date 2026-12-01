@@ -23,13 +23,19 @@ if TYPE_CHECKING:
     from server.kernel.config import ServerConfig
     from server.platform import Platform
 
-__all__ = ["LID_NOTICE", "reset_link", "serve"]
+__all__ = ["LID_NOTICE", "print_now", "reset_link", "serve"]
 
 LID_NOTICE = "装在自己电脑上时，电脑合上就停，再打开接着办"
 """起服务时必打的一句：自托管在笔记本上，合盖即停。"""
 
 Announce = Callable[[str], None]
 RunServer = Callable[["FastAPI", "ServerConfig"], Awaitable[None]]
+
+
+def print_now(line: str) -> None:
+    """打印一行并立刻冲出去：标准输出是管道或日志文件时 Python 按块缓冲，常驻的服务填不满缓冲区，
+    设置链接就一直出不来（验收脚本读管道、launchd 写日志文件都是这种情况）。"""
+    print(line, flush=True)
 
 
 async def run_uvicorn(app: FastAPI, config: ServerConfig) -> None:
@@ -99,13 +105,13 @@ def _provide_platform(composer: Composer, platform: Platform) -> None:
 
 
 async def serve(config: ServerConfig, *, modules: Sequence[str] | None = None,
-                announce: Announce = print, run_server: RunServer = run_uvicorn) -> int:
+                announce: Announce = print_now, run_server: RunServer = run_uvicorn) -> int:
     """迁移、组合、打开平台、前台跑服务，直到收到终止信号。
 
     Args:
         config: 完整配置。
         modules: 组合模块；不给就是 ``server/composition/`` 下的全部（只给测试用）。
-        announce: 打印一行给人看的话。
+        announce: 打印一行给人看的话；缺省立刻冲出（见 ``print_now``）。
         run_server: 跑 HTTP 服务；缺省 uvicorn，测试换成只跑一遍生命周期的。
 
     Raises:

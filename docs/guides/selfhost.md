@@ -33,9 +33,9 @@ curl -fsSL https://github.com/LumoraX/xuanpu/releases/latest/download/install.sh
 | `--service` | 装成开机自启，不前台跑 |
 | `--reset-password <邮箱>` | 本机找回口令：打出一条只能用一次的重置链接 |
 
-`--host`、`--port`、`--public-url` 只在**首次**初始化时写进 `config.yaml`；之后再给只覆盖这一次运行，不改文件。要永久改，直接改 `config.yaml`。监听全部网卡（`--host 0.0.0.0`）而对外地址还是本机时，会提醒你配 `--public-url`。
+`--host`、`--port`、`--public-url` 只在**首次**初始化时写进 `config.yaml`；之后再给只覆盖这一次运行，不改文件（和 `--service` 一起给时带进服务命令，开机后照样生效）。要永久改，直接改 `config.yaml`。监听全部网卡（`--host 0.0.0.0`）而对外地址还是本机时，会提醒你配 `--public-url`。
 
-`--check`、`--service`、`--reset-password` 三个互斥。退出码：`0` 正常；`1` 出错（配置不对、数据目录半截初始化、缺端口等）；`3` 检查没过（缺什么、怎么装会打到标准错误）。
+`--check`、`--service`、`--reset-password` 三个互斥。退出码：`0` 正常；`3` 检查没过（缺什么、怎么装会打到标准错误），或配置不对（数据目录半截初始化、打开了旧功能、缺端口：重跑也一样失败）；`1` 是别的出错。
 
 ### 先检查
 
@@ -101,7 +101,14 @@ v1:
 xuanpu up --service
 ```
 
-macOS 装成 launchd 用户代理 `~/Library/LaunchAgents/ai.xuanpu.up.plist`；Linux 装成 `systemd --user` 单元 `~/.config/systemd/user/xuanpu.service`，没登录也要起来时再运行一次 `loginctl enable-linger $USER`。单元里跑的是前台的 `xuanpu up`，崩溃会被拉起，检查没过（退出码 3）时 systemd 不再重启；launchd 分不出退出码，每 60 秒重试一次。
+macOS 装成 launchd 用户代理 `~/Library/LaunchAgents/ai.xuanpu.up.plist`；Linux 装成 `systemd --user` 单元 `~/.config/systemd/user/xuanpu.service`，没登录也要起来时再运行一次 `loginctl enable-linger $USER`。单元里跑的是前台的 `xuanpu up`，崩溃会被拉起，检查没过或配置不对（退出码 3）时 systemd 不再重启，别的反复失败 300 秒内最多拉起 5 次；launchd 分不出退出码，每 60 秒重试一次。
+
+装成开机自启后服务在后台跑，**首位主人的设置链接打在日志里**，装完时也会提示去哪看：
+
+- macOS：`<数据目录>/logs/xuanpu.out.log`（如 `grep 设置链接 ~/.xuanpu/logs/xuanpu.out.log`）；
+- Linux：`journalctl --user -u xuanpu`。
+
+链接与各行提示是立刻写出的（单元里设了 `PYTHONUNBUFFERED=1`），服务一起来就看得到。
 
 ### 装在自己电脑上时，电脑合上就停，再打开接着办
 
@@ -140,7 +147,9 @@ $ sqlite3 bk/xuanpu.db "pragma integrity_check;"
 ok
 ```
 
-恢复：停服务，把备份拷回数据目录（或 `--data-dir` 指到备份上），再 `xuanpu up`。SQLite 备份不含 `-wal`，因为 `.backup` 已经把它合进去了。
+恢复：停服务，把备份拷回数据目录，再 `xuanpu up`；也可以直接 `xuanpu up --data-dir <备份目录>`。数据目录以 `--data-dir` 为准：`config.yaml` 里的路径（`data_dir`、`v1.core.sqlite_path`，以及写了的 `control_plane.sqlite.path`）还指着原来的目录时，`xuanpu up` 把它们改写到给定目录（仍是 0600），打印一行「数据目录从 … 换到了 …」，用的是这个目录里的数据和原来的主密钥，不会重新初始化。装成开机自启的，换了目录后用新的 `--data-dir` 再跑一次 `xuanpu up --service`，单元才指向新目录。SQLite 备份不含 `-wal`，因为 `.backup` 已经把它合进去了。
+
+`xuanpu migrate` 在 SQLite 控制面下会打印「控制面用的不是 Postgres，没有需要迁移的表」：这句只说旧控制面的 Postgres 表，SQLite 控制面自己的表（`selfhost` 集合）是在服务打开库时迁的，不用手动迁。
 
 ## 旧功能在这个模式下不可用
 

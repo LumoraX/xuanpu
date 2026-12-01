@@ -13,7 +13,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 GCP = ROOT / 'deploy/gcp'
 SCRIPTS = [GCP / name for name in ('lib.sh', 'provision.sh', 'deploy.sh', 'backup.sh', 'restore.sh')]
-FILES = [GCP / 'files' / name for name in ('render_config.sh', 'startup.sh', 'install_units.sh')]
+FILES = [GCP / 'files' / name for name in ('render_config.sh', 'startup.sh', 'install_units.sh',
+                                                'ensure_app_role.sh')]
+APP_PW = '0123456789abcdef' * 3
+"""假的运行时角色口令（十六进制，与 openssl rand -hex 24 同形）。"""
 
 # 假 gcloud：把每次调用记进 calls.log；describe/list 按状态目录里的标记判断，create 写标记。
 FAKE_GCLOUD = r'''#!/usr/bin/env bash
@@ -88,8 +91,11 @@ def env(tmp_path: Path) -> dict[str, str]:
           'case "$*" in *pg_dump*) [ -n "${FAKE_EMPTY_DUMP:-}" ] || printf PGDUMP;; esac\ncat >/dev/null 2>&1 </dev/null || true\n')
     _fake(bindir / 'chown', '#!/usr/bin/env bash\necho "chown $*" >> "$FAKE_STATE/chown.log"\n')
     _fake(bindir / 'sleep', '#!/usr/bin/env bash\nexit 0\n')
+    app_pw = tmp_path / 'app_db_password'
+    app_pw.write_text(APP_PW + '\n')
     return {'PATH': f'{bindir}:/usr/bin:/bin:/usr/local/bin', 'FAKE_STATE': str(state),
-            'FAKE_SECRETS': str(tmp_path / 'secrets'), 'HOME': str(tmp_path), 'TMPDIR': str(tmp_path)}
+            'FAKE_SECRETS': str(tmp_path / 'secrets'), 'HOME': str(tmp_path), 'TMPDIR': str(tmp_path),
+            'XUANPU_APP_PG_PASSWORD_FILE': str(app_pw)}
 
 
 def _run(script: Path, args: list[str], env: dict[str, str], extra: dict[str, str] | None = None
@@ -333,7 +339,10 @@ def test_deploy_runs_pull_migrate_up_in_order(env: dict[str, str]) -> None:
     assert '.startup-done' in ssh[0]  # 先等启动脚本
     # --command 是多行脚本，日志里占多行，所以取整份日志从 ssh 起的文本
     joined = '\n'.join(_calls(env)[_calls(env).index(ssh[1]):])
-    assert joined.index('pull') < joined.index('run --rm migrate') < joined.index('up -d')
+    assert joined.index('pull') < joined.index('run --rm migrate') < joined.index('up -d\n')
+    # 第一版的运行时角色：数据库健康之后、迁移之前建
+    assert (joined.index('pull') < joined.index('up -d --wait postgres')
+            < joined.index('ensure_app_role.sh') < joined.index('run --rm migrate'))
     assert 'v1.2.3' in joined
 
 
@@ -500,3 +509,95 @@ def test_vm_name_max_63(env: dict[str, str]) -> None:
     """虚拟机名超过 63 个字符：退出 2。"""
     assert _run(GCP / 'provision.sh', [], env, {**PROVISION_ENV, 'XUANPU_VM_NAME': 'a' * 64}).returncode == 2
     assert _run(GCP / 'provision.sh', [], env, {**PROVISION_ENV, 'XUANPU_VM_NAME': 'a' * 63}).returncode == 0
+
+
+# ---- 第一版：核心存储的两个数据库角色（终审重要问题 3） ----
+
+
+def test_render_config_enables_v1_with_two_roles(env: dict[str, str], tmp_path: Path) -> None:
+    """渲染出的配置开着第一版，核心存储的运行时与迁移连接串用不同角色；不开 test_auth；口令不进参数。"""
+    from server.kernel.config import load_config
+
+    secrets = Path(env['FAKE_SECRETS'])
+    (secrets / 'xuanpu-master-key').write_text('QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU=')
+    (secrets / 'xuanpu-root-key-hash').write_text('c' * 64)
+    result = _render(env, tmp_path)
+    assert result.returncode == 0, result.stderr
+    cfg = json.loads((tmp_path / 'run' / 'config.json').read_text())
+    core = cfg['v1']['core']
+    assert cfg['v1']['enabled'] is True and 'test_auth' not in cfg['v1']
+    assert core['backend'] == 'postgres'
+    assert core['postgres_dsn'].startswith(f'postgresql://xuanpu_app:{APP_PW}@')
+    assert core['postgres_migrate_dsn'].startswith('postgresql://xuanpu:pw@')
+    assert core['postgres_migrate_dsn'] == cfg['control_plane']['postgres']['dsn']
+    for text in (result.stdout, result.stderr, '\n'.join(_calls(env))):
+        assert APP_PW not in text
+    # 渲染结果能被平台的配置加载接受
+    config = load_config(tmp_path / 'run' / 'config.json', variables={})
+    assert config.v1.enabled and not config.v1.test_auth
+    assert config.v1.core.postgres_dsn != config.v1.core.postgres_migrate_dsn
+
+
+def test_render_config_needs_app_password(env: dict[str, str], tmp_path: Path) -> None:
+    """运行时角色的口令文件缺了：渲染失败，不留配置。"""
+    secrets = Path(env['FAKE_SECRETS'])
+    (secrets / 'xuanpu-master-key').write_text('QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU=')
+    (secrets / 'xuanpu-root-key-hash').write_text('c' * 64)
+    Path(env['XUANPU_APP_PG_PASSWORD_FILE']).unlink()
+    assert _render(env, tmp_path).returncode != 0
+    assert not (tmp_path / 'run' / 'config.json').exists()
+
+
+def _role_env(env: dict[str, str], tmp_path: Path) -> dict[str, str]:
+    """跑 ensure_app_role.sh 的环境：假 docker 记下参数与标准输入。"""
+    bindir = Path(env['PATH'].split(':')[0])
+    _fake(bindir / 'docker', '#!/usr/bin/env bash\necho "docker $*" >> "$FAKE_STATE/docker.log"\n'
+          'cat > "$FAKE_STATE/psql.stdin"\n')
+    compose = tmp_path / 'compose'
+    compose.mkdir(exist_ok=True)
+    return {**env, 'XUANPU_COMPOSE_DIR': str(compose)}
+
+
+def test_app_role_sql_is_safe_and_idempotent(env: dict[str, str], tmp_path: Path) -> None:
+    """建角色：不是超级用户、没有 BYPASSRLS；不存在才建；授权照运维手册；口令经标准输入，不进参数。"""
+    role_env = _role_env(env, tmp_path)
+    state = Path(env['FAKE_STATE'])
+    for _ in range(2):
+        result = _run(GCP / 'files/ensure_app_role.sh', [], role_env)
+        assert result.returncode == 0, result.stderr
+    argv = (state / 'docker.log').read_text()
+    assert argv.count('compose exec -T postgres psql -v ON_ERROR_STOP=1') == 2
+    assert APP_PW not in argv and APP_PW not in result.stdout + result.stderr
+    sql = (state / 'psql.stdin').read_text()
+    assert f'\\set app_password {APP_PW}' in sql
+    assert re.search(r"IF NOT EXISTS \(SELECT FROM pg_roles WHERE rolname = 'xuanpu_app'\)", sql)
+    assert 'CREATE ROLE xuanpu_app LOGIN NOSUPERUSER NOBYPASSRLS;' in sql
+    assert "ALTER ROLE xuanpu_app WITH LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD :'app_password';" in sql
+    assert 'GRANT USAGE ON SCHEMA public TO xuanpu_app;' in sql
+    flat = ' '.join(sql.split())
+    for grant in ('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO xuanpu_app',
+                  'GRANT USAGE, SELECT ON SEQUENCES TO xuanpu_app',
+                  'GRANT EXECUTE ON FUNCTIONS TO xuanpu_app'):
+        assert f'ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu IN SCHEMA public {grant};' in flat
+    assert 'SUPERUSER' not in sql.replace('NOSUPERUSER', '')
+    assert 'BYPASSRLS' not in sql.replace('NOBYPASSRLS', '')
+
+
+def test_app_role_refuses_bad_password_file(env: dict[str, str], tmp_path: Path) -> None:
+    """口令文件缺了或不是十六进制：不碰数据库。"""
+    role_env = _role_env(env, tmp_path)
+    pw = Path(env['XUANPU_APP_PG_PASSWORD_FILE'])
+    pw.write_text("x'; DROP ROLE xuanpu; --\n")
+    assert _run(GCP / 'files/ensure_app_role.sh', [], role_env).returncode == 1
+    pw.unlink()
+    assert _run(GCP / 'files/ensure_app_role.sh', [], role_env).returncode == 1
+    assert not (Path(env['FAKE_STATE']) / 'docker.log').exists()
+
+
+def test_app_password_generated_once() -> None:
+    """运行时角色的口令只在不存在时生成、0600：开机（startup.sh）与部署（install_units.sh）都补。"""
+    for name in ('startup.sh', 'install_units.sh'):
+        text = (GCP / 'files' / name).read_text()
+        assert 'if [ ! -f /etc/xuanpu/app_db_password ]; then' in text, name
+        assert '(umask 077; openssl rand -hex 24 > /etc/xuanpu/app_db_password)' in text, name
+        assert 'chmod 0600 /etc/xuanpu/app_db_password' in text, name

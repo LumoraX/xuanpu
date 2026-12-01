@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -112,3 +114,46 @@ def test_drive_without_model_url_fails_clearly(monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(RuntimeError, match='没有给 --model-base-url'):
         selfhost_up._drive(_args([]), StepTimer(), _mock_client(seen), (None, _lines()))
     assert ('PUT', '/v2/models/key') not in seen
+
+
+def _alive(pid: int) -> bool:
+    """进程还在不在（向它发 0 号信号）。"""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_stop_group_kills_grandchildren() -> None:
+    """安装命令是 shell，服务是它的子进程：收尾时整组终止，不留占着端口的孤儿。"""
+    proc, lines = selfhost_up._start_install('sleep 60 & echo "$!"; wait')
+    grandchild = int(lines.get(timeout=10))
+    assert _alive(grandchild)
+    selfhost_up.stop_group(proc, timeout=5.0)
+    assert proc.returncode is not None
+    deadline = time.monotonic() + 5.0
+    while _alive(grandchild) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive(grandchild)
+
+
+def test_stop_group_after_exit() -> None:
+    """组长已经退出、整组都没了：照常返回，不报错。"""
+    proc, _ = selfhost_up._start_install('true')
+    proc.wait(timeout=10)
+    selfhost_up.stop_group(proc, timeout=5.0)
+    assert proc.returncode == 0
+
+
+def test_stop_group_orphan_after_leader_exit() -> None:
+    """组长（shell）已退出、孤儿还在组里：照样终止孤儿。"""
+    proc, lines = selfhost_up._start_install('sleep 60 & echo "$!"')
+    orphan = int(lines.get(timeout=10))
+    proc.wait(timeout=10)
+    assert _alive(orphan)
+    selfhost_up.stop_group(proc, timeout=5.0)
+    deadline = time.monotonic() + 5.0
+    while _alive(orphan) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive(orphan)

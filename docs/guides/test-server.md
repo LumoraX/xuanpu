@@ -14,6 +14,22 @@
 | 入口 | 只开 80、443（虚拟机在专用网络 `xuanpu-net`）；SSH 只经 IAP（来源固定 `35.235.240.0/20`），OS Login |
 | 备份 | 每晚 03:30，`pg_dump` 加数据目录打包，传到 `gs://<项目>-xuanpu-backup/<虚拟机名>/<日期>/`，桶的生命周期 30 天删除 |
 | 健康 | 可用性检查每 5 分钟打 `https://<域名>/healthz`，失败发邮件 |
+| 第一版 | 配置里开着 `v1.enabled`，核心存储 `v1.core.backend: postgres`，按[部署与运维](operations.md#v1core)的「两个角色」：运行时角色 `xuanpu_app`（`NOSUPERUSER NOBYPASSRLS`，`postgres_dsn` 用它），迁移角色就是 Compose 的超级用户 `xuanpu`（`postgres_migrate_dsn` 与旧控制面都用它）。不开 `v1.test_auth` |
+
+## 两个数据库角色
+
+主人隔离靠行级安全，只有运行时角色不是超级用户、没有 `BYPASSRLS` 时才起作用（不满足时平台以 `RoleSetupError` 拒绝启动）。所以测试服务器的数据库有两个角色：
+
+| 角色 | 口令文件（虚拟机上，0600） | 怎么来 |
+| --- | --- | --- |
+| `xuanpu`（超级用户，迁移角色） | `/opt/xuanpu/docker/secrets/postgres_password` | Compose 的 `POSTGRES_USER`，首次起数据库时建 |
+| `xuanpu_app`（运行时角色） | `/etc/xuanpu/app_db_password` | 口令由 `startup.sh`（开机）或 `install_units.sh`（部署）在不存在时生成；角色由 `deploy/gcp/files/ensure_app_role.sh` 建 |
+
+`ensure_app_role.sh` 每次部署都跑，在数据库健康之后、迁移之前：角色不存在才建（`DO` 块里查 `pg_roles`），然后把 `LOGIN NOSUPERUSER NOBYPASSRLS` 与口令对齐，`GRANT USAGE ON SCHEMA public`，再照运维手册设 `ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu`（表的增删改查、序列、函数的执行），之后迁移建的表自动授权给 `xuanpu_app`。口令经标准输入交给 `psql`，不进命令行参数。连跑两次的效果在本机 Postgres 16 上验证过：第二次不报错，角色属性 `rolsuper=f`、`rolbypassrls=f`，`xuanpu` 新建的表 `xuanpu_app` 能读写。
+
+恢复演练时，新机器先 `deploy.sh`（建好自己的 `xuanpu_app` 与默认权限），`pg_restore` 以 `xuanpu` 身份建表，默认权限照样生效；角色是整个数据库集群的，不在 `pg_dump` 里，口令用新机器自己的。
+
+**第一版开着时，平台启动前会检查各线声明的端口都有实现，缺了就拒绝启动。** 在各线合并之前部署，平台容器会以缺端口报错退出；这台机器是给第一版用的，不再回到只跑旧功能的配置。
 
 虚拟机上的布局：`/opt/xuanpu/docker/`（Compose 项目、`.env`、`secrets/`、`volumes/`）、`/opt/xuanpu/gcp/`（备份与恢复脚本、单元文件）。
 
@@ -67,7 +83,7 @@ export XUANPU_IMAGE=<镜像仓库，不含 tag>
 deploy/gcp/deploy.sh <版本>
 ```
 
-脚本把 `compose.yml`、`deploy/gcp/`、`deploy/legal/`（若存在）打包，经 IAP 上传，先等虚拟机的启动脚本写下 `/opt/xuanpu/.startup-done`（最多 10 分钟），再在虚拟机上：落位文件与 `.env`、启用单元、重渲染配置（`systemctl restart xuanpu-config.service`，只重渲染配置，不动 docker 服务；配置变了才 `docker compose restart platform`）、`docker compose pull`、`docker compose run --rm migrate`、`docker compose up -d`。迁移失败时不会换容器。首次部署还会在虚拟机上启用 `xuanpu-config.service` 与备份定时器。
+脚本把 `compose.yml`、`deploy/gcp/`、`deploy/legal/`（若存在）打包，经 IAP 上传，先等虚拟机的启动脚本写下 `/opt/xuanpu/.startup-done`（最多 10 分钟），再在虚拟机上：落位文件与 `.env`、启用单元、重渲染配置（`systemctl restart xuanpu-config.service`，只重渲染配置，不动 docker 服务；配置变了才 `docker compose restart platform`）、`docker compose pull`、`docker compose up -d --wait postgres`（等数据库健康）、`ensure_app_role.sh`（第一版的运行时角色，见上）、`docker compose run --rm migrate`、`docker compose up -d`。迁移失败时不会换容器。首次部署还会在虚拟机上启用 `xuanpu-config.service` 与备份定时器。
 
 实际输出（待补）：
 
@@ -140,7 +156,7 @@ gcloud compute ssh "${XUANPU_VM_NAME:-xuanpu-test}" --tunnel-through-iap --zone=
   --command='sudo systemctl restart xuanpu-config.service && cd /opt/xuanpu/docker && sudo docker compose restart platform'
 ```
 
-主密钥不能直接换：配置里 `master_keys` 现在只有 `k1`，换值会让已加密的数据读不出来；要轮换先在平台里支持多把主密钥（`master_keys` 是字典），本篇不覆盖。数据库口令同理，改它要连数据库一起改。
+主密钥不能直接换：配置里 `master_keys` 现在只有 `k1`，换值会让已加密的数据读不出来；要轮换先在平台里支持多把主密钥（`master_keys` 是字典），本篇不覆盖。数据库口令同理（`postgres_password` 与 `app_db_password` 都是），改它要连数据库一起改：`app_db_password` 改了之后再跑一次 `deploy.sh`，`ensure_app_role.sh` 会把角色的口令对齐。
 
 实际输出（待补）：
 

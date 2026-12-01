@@ -92,6 +92,8 @@ xuanpu up [--data-dir 路径] [--host 127.0.0.1] [--port 8420] [--public-url URL
 
 - `--service`：装成开机自启（macOS 用 launchd 用户代理，Linux 用 `systemd --user`），重启电脑后接着办。
 - `--reset-password`：本机找回口令，打出一条重置链接（L1 第 7 节第 8 问）。
+- 数据目录以 `--data-dir` 为准：目录搬过或从备份拷来，`config.yaml` 里的 `data_dir` 与库路径还指着原目录时改写到给定目录（打印一行），不重新初始化。
+- 配置类错误（半截初始化、打开了旧功能、缺端口）与检查没过一样以 3 退出，服务管理器不空转重启。
 - 模型密钥不在命令行里填，首次登录后在界面里填（L10）。
 - 安装一条命令：`curl -fsSL https://github.com/LumoraX/xuanpu/releases/latest/download/install.sh | sh`。`deploy/install.sh` 没有 `uv` 就用官方安装器装上，再从同一个 Release 的轮子（`xuanpu` 加 `taifeng`、`taifeng-sandbox`、`taifeng-stores`，后三者不在 PyPI）`uv tool install`，最后执行 `xuanpu up`。另给一条 Docker 用法（可选，不要求）：`docker run -p 8420:8420 -v xuanpu:/data <镜像> up --data-dir /data --host 0.0.0.0`。
 
@@ -106,6 +108,7 @@ xuanpu up [--data-dir 路径] [--host 127.0.0.1] [--port 8420] [--public-url URL
 | 运维入口 | 只开 80、443；SSH 只经 IAP，用 OS Login；云平台审计日志打开，运维登录都有记录 |
 | 备份 | 每晚 `pg_dump` 加 `data_dir` 打包，上传到一个 GCS 桶，保留 30 天 |
 | 健康 | 云平台的可用性检查打 `/healthz`，失败发邮件 |
+| 第一版 | 配置开着 `v1.enabled`，核心存储 `v1.core.backend: postgres`，按运维手册的两个角色：运行时角色 `xuanpu_app`（`NOSUPERUSER NOBYPASSRLS`）给 `postgres_dsn`，Compose 的超级用户 `xuanpu` 当迁移角色给 `postgres_migrate_dsn`；角色由部署脚本在迁移前幂等地建。不开 `v1.test_auth` |
 
 `deploy/gcp/provision.sh` 用 `gcloud` 幂等地建出以上全部；`deploy/gcp/deploy.sh` 拉指定版本的镜像、先跑迁移再换容器。手册写进 `docs/guides/`（新建「测试服务器部署」一篇），命令与输出必须是实际跑过的。
 
@@ -200,3 +203,6 @@ Google（与测试服务器同一个 Cloud 项目）：
 3. `scripts/acceptance/selfhost_up.py` 用的接口形状：`POST /v2/auth/signup` 的 `setup_token`、设置链接里的 `token` 查询参数、`agenda.create_todo` 命令名、`PUT /v2/models/key` 的 `{base_url, api_key}`，要在 I1 集成时按 L1、L4、L10 的实现核对。
 4. `server/contexts/agenda/workspace/task_usage.py::bind_memory_usage` 直接读写内存控制面的私有字典 `_usage`；SQLite 模式下只在 `durable_execution` 路径可达（该功能在 SQLite 模式启动即拒绝），请 L4 在拆旧代码时去掉对私有字段的依赖。
 5. 根目录 `README.md` 第 120 行的 `uv run mypy packages/*/src` 已过时，转协调者。
+6. 删旧配置段或旧子存储的线，要同步改 `server/kernel/storage/controlplane/backends/sqlite.py` 的 `LEGACY_FEATURES` 与 `sqlite.py` 的 `LEGACY_SUB_STORES`（否则 SQLite 模式启动报 `AttributeError`）。
+7. `cli/main.py` 的 `xuanpu migrate` 在 SQLite 控制面下提示「控制面用的不是 Postgres，没有需要迁移的表」有误导（`selfhost` 集合在打开时迁），转协调者；自托管手册已注明。
+8. 测试服务器开着第一版（`v1.enabled`，核心存储用 Postgres 的两个角色，见第 5.3 节）：各线合并之前，平台在那台机器上会以缺端口拒绝启动，I1 集成后再部署。

@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import queue
+import signal
 import subprocess
 import sys
 import threading
@@ -31,6 +33,8 @@ if TYPE_CHECKING:
 DEFAULT_INSTALL = "curl -fsSL https://github.com/LumoraX/xuanpu/releases/latest/download/install.sh | sh"
 LINK_PREFIX = "首位主人的设置链接："
 BUDGET_SECONDS = 600.0
+STOP_SECONDS = 10.0
+"""收尾时等进程组退出的时限（秒）；到时还在就 SIGKILL。"""
 
 
 class StepTimer:
@@ -76,9 +80,14 @@ def finish(steps: dict[str, float], *, report_path: Path, budget: float,
 
 
 def _start_install(command: str) -> tuple[subprocess.Popen[str], queue.Queue[str]]:
-    """后台跑安装命令，输出逐行放进队列（同时回显）。"""
+    """后台跑安装命令，输出逐行放进队列（同时回显）。
+
+    放进新的会话（进程组），收尾时整组终止：安装命令是 shell 管道，``xuanpu up`` 是它的孙进程，只终止
+    shell 会留下占着端口的孤儿。``PYTHONUNBUFFERED=1`` 让设置链接经管道立刻出来。
+    """
+    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
     proc = subprocess.Popen(command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True)
+                            text=True, start_new_session=True, env=env)
     lines: queue.Queue[str] = queue.Queue()
 
     def pump() -> None:
@@ -91,6 +100,48 @@ def _start_install(command: str) -> tuple[subprocess.Popen[str], queue.Queue[str
 
     threading.Thread(target=pump, daemon=True).start()
     return proc, lines
+
+
+def _group_gone(proc: subprocess.Popen[str], timeout: float) -> bool:
+    """在 ``timeout`` 秒内等进程组全部退出；顺手回收组长（僵尸也算组员，不回收组就一直「在」）。"""
+    deadline = time.monotonic() + timeout
+    while True:
+        proc.poll()
+        try:
+            os.killpg(proc.pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            # macOS：组里只剩正在退出、还没被回收的进程时报 EPERM；不算退完，接着等到时限
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+
+
+def stop_group(proc: subprocess.Popen[str], timeout: float = STOP_SECONDS) -> None:
+    """终止安装命令的整个进程组：先 SIGTERM，``timeout`` 秒内没全退出就 SIGKILL。
+
+    组长（shell）早已退出也照样向整组发信号（孤儿还在组里）；整组都没了（``ProcessLookupError``）
+    就是已经停了。
+
+    Raises:
+        TimeoutError: SIGKILL 之后 ``timeout`` 秒仍有组员没退出。
+    """
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        proc.poll()  # 先回收已退出的组长，免得它的僵尸让整组看着还在
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            break  # 整组都已经退出
+        except PermissionError:
+            # macOS：组员正在退出时报 EPERM；是否退完由下面按时限确认，确认不了照样升级或报错
+            pass
+        if _group_gone(proc, timeout):
+            break
+    else:
+        raise TimeoutError(f"进程组 {proc.pid} 收到 SIGKILL 后 {timeout:.0f} 秒仍没退出")
+    proc.wait(timeout)
 
 
 def _wait_healthy(base: str, proc: subprocess.Popen[str] | None, timeout: float) -> None:
@@ -196,7 +247,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         if not args.keep_running:
             for proc in spawned:
-                proc.terminate()
+                stop_group(proc)
     code = finish(timer.report(), report_path=args.report, budget=args.budget,
                   extra={"model_base_url": args.model_base_url, "error": error})
     return 1 if error else code

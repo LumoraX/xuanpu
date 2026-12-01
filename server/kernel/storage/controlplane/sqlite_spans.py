@@ -148,7 +148,8 @@ class SqliteSpanStore:
                 "SELECT trace_id FROM xp_trace WHERE tenant_id = ? AND created_at < ? "
                 "ORDER BY created_at LIMIT ?", (tenant_id, before.timestamp(), batch))
             ids = json.dumps([r["trace_id"] for r in await cursor.fetchall()])
-            # 外键级联在 SQLite 里要开 PRAGMA 才生效：显式先删 span，不依赖它
+            # plane_db 开着 foreign_keys=ON，删 trace 本会级联删 span；仍显式先删，与 Postgres 实现一致，
+            # 也不依赖连接上的 PRAGMA
             await tx.execute(
                 "DELETE FROM xp_trace_span WHERE tenant_id = ? "
                 "AND trace_id IN (SELECT value FROM json_each(?))", (tenant_id, ids))

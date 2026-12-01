@@ -22,7 +22,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 install -m 0644 "$HERE/compose.gcp.yml" "$BASE/docker/compose.gcp.yml"
 install -m 0644 "$HERE/Caddyfile" "$BASE/docker/Caddyfile"
-chmod 0755 "$BASE/gcp/backup.sh" "$BASE/gcp/restore.sh" "$HERE/render_config.sh"
+chmod 0755 "$BASE/gcp/backup.sh" "$BASE/gcp/restore.sh" "$HERE/render_config.sh" "$HERE/ensure_app_role.sh"
 
 # .env 只放非密钥项，随部署整体改写。
 umask 022
@@ -36,6 +36,12 @@ XUANPU_BACKUP=${BACKUP}
 XUANPU_VM_NAME=${VM_NAME}
 ENV
 install -d -m 0755 /etc/xuanpu
+# 运行时数据库角色的口令（同 startup.sh）：已经开着的机器不重启就拿不到 startup.sh 生成的，
+# 部署时也补一次；只在不存在时生成，之后改它要连角色一起改。
+if [ ! -f /etc/xuanpu/app_db_password ]; then
+  (umask 077; openssl rand -hex 24 > /etc/xuanpu/app_db_password)
+fi
+chmod 0600 /etc/xuanpu/app_db_password
 printf 'BUCKET=%s\nVM_NAME=%s\n' "$BUCKET" "$VM_NAME" > /etc/xuanpu/backup.env
 
 for unit in xuanpu-config.service xuanpu-backup.service xuanpu-backup.timer; do
