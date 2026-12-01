@@ -182,12 +182,15 @@ class ReminderCommands:
         old = ReminderRecord.from_body(doc.id, doc.body)
         changes = _record_changes(given(x, skip=frozenset({"reminder_id"})))
         new = replace(old, **changes)
-        if {"due_at", "repeat", "timezone"} & changes.keys():
+        rearm = bool({"due_at", "repeat", "timezone"} & changes.keys())
+        if rearm:
             new = replace(new, status="scheduled")
-            await _arm(ports, scope, new)
         await commit(ports.storage, scope,
                      puts=[Put("reminder", new.id, new.to_body(), doc.label, doc.version)],
                      emits=[_set_emit("agenda.ReminderUpdated", new, doc.label)])
+        if rearm:
+            # 提交之后再改期：提交失败时定时器仍对着旧时间，与文档一致
+            await _arm(ports, scope, new)
         inverse: dict[str, Any] = {"reminder_id": old.id}
         for name, field in (("at", "due_at"), ("text", "title"), ("repeat", "repeat"),
                             ("timezone", "timezone")):
@@ -204,11 +207,12 @@ class ReminderCommands:
         doc = await self._get(scope, as_input(ReminderRef, model).reminder_id)
         snapshot = Snapshot("local", dict(doc.body), doc.label.trust)
         record = replace(ReminderRecord.from_body(doc.id, doc.body), status="cancelled")
-        await ports.scheduler.cancel(scope, key=reminder_key(record.id))
         await commit(ports.storage, scope,
                      puts=[Put("reminder", record.id, record.to_body(), doc.label, doc.version)],
                      emits=[Emit("agenda.ReminderCancelled",
                                  ReminderCancelled(reminder_id=record.id), doc.label)])
+        # 先提交再取消定时器：提交失败时定时器还在；多出来的到点会因为已取消而跳过
+        await ports.scheduler.cancel(scope, key=reminder_key(record.id))
         return await with_undo(ports, scope, data={"id": record.id, "item": record_json(record)},
                                inverse="agenda.restore_item",
                                payload={"kind": "reminder", "item_id": record.id,
@@ -246,16 +250,15 @@ async def on_reminder_timer(ports: AgendaPorts, owner_id: OwnerId, payload: Mapp
     await ports.notifier.notify(scope, Notification(
         kind="reminder", urgency="interrupt", title=record.title, body=body, ref=record.id,
         proactive=False))
-    if upcoming is None:
-        updated = replace(record, status="fired")
-    else:
-        updated = replace(record, due_at=upcoming)
-        await _arm(ports, scope, updated)
+    updated = replace(record, status="fired") if upcoming is None \
+        else replace(record, due_at=upcoming)
     fired = ReminderFired(reminder_id=record.id, title=summary_of(record.title),
                           due_at=iso(this) or "", late_by_seconds=late)
     await commit(ports.storage, scope,
                  puts=[Put("reminder", record.id, updated.to_body(), doc.label, doc.version)],
                  emits=[Emit("agenda.ReminderFired", fired, doc.label)])
+    if upcoming is not None:
+        await _arm(ports, scope, updated)
 
 
 def specs(ports: PortsFn) -> list[CommandSpec]:

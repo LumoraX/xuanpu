@@ -56,8 +56,14 @@ TIMER_ACTOR = "agenda.timers"
 _NOUN = {"todo": "待办", "event": "日程"}
 
 type Record = TodoRecord | EventRecord
-type EmitsFor = Callable[[str, str | None], list[Emit]]
-"""给出新建事件：参数是条目的引用与写进的正本（本地为 None）。"""
+type EmitsFor = Callable[[str, str | None], list[Emit | Put]]
+"""给出与新建同一事务的事件（与附带的文档写入，如占位日程的邀请草稿）：参数是条目的引用与写进的
+正本（本地为 None）。"""
+
+
+def _split(items: list[Emit | Put]) -> tuple[list[Put], list[Emit]]:
+    """把附带的写入与事件分开。"""
+    return ([i for i in items if isinstance(i, Put)], [i for i in items if isinstance(i, Emit)])
 
 
 def sync_key(item_id: str) -> str:
@@ -114,10 +120,11 @@ async def create_or_park(ports: AgendaPorts, scope: Scope, *, record: Record, la
     gateway = gateway_for(ports)
     primary = await gateway.primary(scope, "todo" if kind == "todo" else "calendar")
     if primary is None:
+        puts, events = _split(emits(record.id, None))
         await commit(ports.storage, scope,
                      puts=[Put(kind, record.id, replace(record, sync="local").to_body(),
-                               label, None)],
-                     emits=emits(record.id, None))
+                               label, None), *puts],
+                     emits=events)
         return Placed(record.id, None, None)
     written = await gateway.write(
         primary, lambda: _create_external(gateway, scope, primary, record, label))
@@ -127,13 +134,14 @@ async def create_or_park(ports: AgendaPorts, scope: Scope, *, record: Record, la
         return Placed(record.id, None, written)
     ref = external_ref(primary, written)
     link = _link(record, ref, primary, written, None)
-    await commit(ports.storage, scope, puts=[Put("link", ref, link.to_body(), label, None)],
-                 emits=emits(ref, primary))
+    puts, events = _split(emits(ref, primary))
+    await commit(ports.storage, scope,
+                 puts=[Put("link", ref, link.to_body(), label, None), *puts], emits=events)
     return Placed(ref, primary, None)
 
 
 async def park(ports: AgendaPorts, scope: Scope, *, record: Record, label: Label,
-               failure: WriteFailure, emits: list[Emit]) -> None:
+               failure: WriteFailure, emits: list[Emit | Put]) -> None:
     """写不进去：存本地 ``pending_push``、排重试、发 ``SyncFailed``，提交后告诉主人。"""
     kind = kind_of_record(record)
     parked = replace(record, sync="pending_push", target_source=failure.source_id, attempts=1,
@@ -144,8 +152,10 @@ async def park(ports: AgendaPorts, scope: Scope, *, record: Record, label: Label
                                    payload={"kind": kind, "id": record.id})
     failed = SyncFailed(item_id=record.id, kind=kind, source_id=failure.source_id, attempts=1,
                         error_code=failure.code)
-    await commit(ports.storage, scope, puts=[Put(kind, record.id, parked.to_body(), label, None)],
-                 emits=[*emits, Emit("agenda.SyncFailed", failed, label)])
+    puts, events = _split(emits)
+    await commit(ports.storage, scope,
+                 puts=[Put(kind, record.id, parked.to_body(), label, None), *puts],
+                 emits=[*events, Emit("agenda.SyncFailed", failed, label)])
     noun = _NOUN[kind]
     await ports.notifier.notify(scope, Notification(
         kind="result", urgency="digest", title="先记在玄圃这边了",
@@ -222,15 +232,26 @@ async def on_sync_timer(ports: AgendaPorts, owner_id: OwnerId,
         logger.info("同步重试到点，但 %s 已不在等写进正本，跳过", item_id)
         return
     origin = Origin.EXTERNAL_DERIVED if doc.label.trust == "external" else Origin.BUTLER_DRAFTED
-    result = await ports.bus.dispatch(scope, "agenda.retry_sync", {"item_id": item_id},
-                                      labels=[doc.label], origin=origin)
+    try:
+        result = await ports.bus.dispatch(scope, "agenda.retry_sync", {"item_id": item_id},
+                                          labels=[doc.label], origin=origin)
+    except Exception:
+        # 重试本身出了意外（不是「写不进去」）：记下来，照样排下一次，不让重试就此断掉
+        logger.exception("同步重试出错（%s），稍后再试", item_id)
+        await _rearm(ports, scope, kind, item_id, int(doc.body["attempts"]) + 1)
+        return
     if not result.ok and result.decision_id is not None:
-        # 闸门没放行（处理函数没跑，也就没人排下一次）：按当前失败次数再排一次，不让它就此停下
+        # 闸门没放行（处理函数没跑，也就没人排下一次）：按当前失败次数再排一次
         logger.warning("同步重试被闸门拦下（%s）：%s", item_id, result.reason)
-        await ports.scheduler.schedule(
-            scope, key=sync_key(item_id),
-            at=ports.clock() + retry_delay(max(1, int(doc.body["attempts"]))),
-            topic=SYNC_TOPIC, payload={"kind": kind, "id": item_id})
+        await _rearm(ports, scope, kind, item_id, int(doc.body["attempts"]))
+
+
+async def _rearm(ports: AgendaPorts, scope: Scope, kind: SyncKind, item_id: str,
+                 attempts: int) -> None:
+    """按失败次数排下一次重试。"""
+    await ports.scheduler.schedule(scope, key=sync_key(item_id),
+                                   at=ports.clock() + retry_delay(max(1, attempts)),
+                                   topic=SYNC_TOPIC, payload={"kind": kind, "id": item_id})
 
 
 __all__ = [

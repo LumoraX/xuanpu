@@ -250,7 +250,8 @@ class TodoCommands:
         inverse: dict[str, Any] = {"todo_id": target.ref}
         if "title" in changes:
             inverse["title"] = old.title
-        if "due_at" in changes:
+        if "due_at" in changes and old.due is not None:
+            # 外部待办的截止清不掉：原来没有截止的，撤回时只改回其余字段
             inverse["due"] = iso(old.due)
         if "matter_id" in changes:
             inverse["matter_id"] = None if target.link is None \
@@ -345,11 +346,11 @@ class TodoCommands:
         target = await self._target(scope, as_input(TodoRef, model).todo_id)
         if isinstance(target, _Local):
             record, doc = target.record, target.doc
-            if record.sync == "pending_push":
-                await ports.scheduler.cancel(scope, key=sync_key(record.id))
             await commit(ports.storage, scope, deletes=[Delete("todo", record.id, doc.version)],
                          emits=[_emit("agenda.TodoDeleted", record.id, record.title,
                                       record.due_at, None, doc.label)])
+            if record.sync == "pending_push":
+                await ports.scheduler.cancel(scope, key=sync_key(record.id))
             ref, title = record.id, record.title
             snapshot = Snapshot("local", dict(doc.body), doc.label.trust)
         else:

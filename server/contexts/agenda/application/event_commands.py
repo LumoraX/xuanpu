@@ -33,6 +33,7 @@ from server.contexts.agenda.application.commanding import (
 )
 from server.contexts.agenda.application.invitation_commands import (
     draft,
+    draft_writes,
     join_attendees,
     status_change,
 )
@@ -75,6 +76,8 @@ from server.kernel.connectors.sources import EventPatch
 from server.kernel.errors import NotFoundError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pydantic import BaseModel
 
     from server.contexts.agenda.api import Conflict
@@ -231,7 +234,7 @@ class EventCommands:
 
     async def create(self, scope: Scope, model: BaseModel,
                      ctx: CommandContext) -> CommandResult:
-        """新建日程；带了别人就改成占位加邀请草稿。"""
+        """新建日程；带了别人就改成占位加邀请草稿（与占位同一事务提交）。"""
         x = as_input(CreateEvent, model)
         label = label_for(ctx)
         people = split_attendees(x.attendees)
@@ -243,28 +246,38 @@ class EventCommands:
             timezone=x.timezone, all_day=x.all_day, matter_id=x.matter_id,
             hold_for=invitation_id, attendees=() if guests else people, source=x.source,
             sync="local", target_source=None, attempts=0, last_error_code=None)
-        ref, view, conflicts = await self._place(scope, record, label)
+
+        def invitation(ref: str) -> list[Emit | Put]:
+            """占位日程的邀请草稿：指向落定后的占位引用。"""
+            if invitation_id is None:
+                return []
+            _, put, emit = draft_writes(
+                title=x.title, attendees=guests, start=x.start, end=x.end,
+                body=f"邀请：{x.title}", hold_event_ref=ref, label=label,
+                invitation_id=invitation_id)
+            return [put, emit]
+
+        ref, view, conflicts = await self._place(scope, record, label, invitation)
         data: dict[str, Any] = {"id": ref, "item": view,
                                 "conflicts": [conflict_json(c) for c in conflicts]}
         if invitation_id is not None:
-            await draft(self._ports(), scope, title=x.title, attendees=guests, start=x.start,
-                        end=x.end, body=f"邀请：{x.title}", hold_event_ref=ref, label=label,
-                        invitation_id=invitation_id)
             data.update(invitation_id=invitation_id, message="邀请拟好了，请你自己发")
         return await with_undo(self._ports(), scope, data=data, inverse="agenda.delete_event",
                                payload={"event_id": ref},
                                summary=f"新建日程「{summary_of(record.title)}」")
 
-    async def _place(self, scope: Scope, record: EventRecord,
-                     label: Label) -> tuple[str, dict[str, Any], list[Conflict]]:
-        """按正本规则写下一条日程，返回（引用、视图、牵涉它的撞车）。"""
+    async def _place(self, scope: Scope, record: EventRecord, label: Label,
+                     extra: Callable[[str], list[Emit | Put]],
+                     ) -> tuple[str, dict[str, Any], list[Conflict]]:
+        """按正本规则写下一条日程（``extra`` 是同一事务里附带的写入），返回（引用、视图、撞车）。"""
         found = [] if record.all_day else await self._reader.conflicts_with(
             scope, record.id, record.start, record.end)
         placed = await create_or_park(
             self._ports(), scope, record=record, label=label,
             emits=lambda ref, sid: [_scheduled("agenda.EventScheduled", ref, record.title,
                                                record.start, record.end, sid,
-                                               _refs(found, record.id, ref), label)])
+                                               _refs(found, record.id, ref), label),
+                                    *extra(ref)])
         if placed.failure is not None:
             record = replace(record, sync="pending_push", target_source=placed.failure.source_id)
         view = event_view_of(record, ref=placed.ref, source_id=placed.source_id,
@@ -315,13 +328,16 @@ class EventCommands:
         start, end = changes.get("start", old.start), changes.get("end", old.end)
         check_span(start, end)
         guests = await self._others(scope, (*old.attendees, *changes.get("attendees", ())))
-        if guests or not old.organizer_is_owner:
+        if guests:
             invitation = await draft(ports, scope, title=changes.get("title", old.title),
-                                     attendees=guests or ("（原日程的参与人）",), start=start,
-                                     end=end, body=f"改期：{old.title}",
-                                     hold_event_ref=target.ref, label=label)
+                                     attendees=guests, start=start, end=end,
+                                     body=f"改期：{old.title}", hold_event_ref=target.ref,
+                                     label=label)
             return refused(_OTHERS, refused="others", invitation_id=invitation.id)
-        if "description" in changes:
+        if not old.organizer_is_owner:
+            return refused("这条日程不是你发起的，第一版不替你改，请在原处改",
+                           refused="others")
+        if {"description", "attendees"} & changes.keys():
             raise AgendaRuleError("外部日程第一版只改标题与起止")
         patch = EventPatch(title=changes.get("title"), start=changes.get("start"),
                            end=changes.get("end"))
@@ -370,13 +386,13 @@ class EventCommands:
                             target: _Local) -> tuple[str, str, Snapshot]:
         """删本地日程（在等写进正本的取消重试）。"""
         ports, record, doc = self._ports(), target.record, target.doc
-        if record.sync == "pending_push":
-            await ports.scheduler.cancel(scope, key=sync_key(record.id))
         puts, emits = ([], []) if record.hold_for is None else await status_change(
             ports, scope, record.hold_for, "discarded")
         await commit(ports.storage, scope, deletes=[Delete("event", record.id, doc.version)],
                      puts=puts, emits=[_cancelled(record.id, record.title, None, doc.label),
                                        *emits])
+        if record.sync == "pending_push":
+            await ports.scheduler.cancel(scope, key=sync_key(record.id))
         return record.id, record.title, Snapshot("local", dict(doc.body), doc.label.trust)
 
     async def _delete_remote(self, scope: Scope,
@@ -429,8 +445,7 @@ async def restore_event(ports: AgendaPorts, scope: Scope, item_id: str, snapshot
         puts, _ = ([], []) if record.hold_for is None else await status_change(
             ports, scope, record.hold_for, "drafted")
         await put_back(ports, scope, "event", item_id, record.to_body(), label,
-                       [restored_emit("event", item_id, label)])
-        await commit(ports.storage, scope, puts=puts)
+                       [restored_emit("event", item_id, label)], extra_puts=puts)
         view = event_view_of(record, ref=item_id, source_id=None, trust=label.trust)
         return Restored(item_id, view.as_json(), "agenda.delete_event", {"event_id": item_id})
     body = snapshot.body
@@ -440,10 +455,13 @@ async def restore_event(ports: AgendaPorts, scope: Scope, item_id: str, snapshot
         timezone=None, all_day=bool(body["all_day"]), matter_id=body.get("matter_id"),
         hold_for=body.get("hold_for"), attendees=(), source="owner", sync="local",
         target_source=None, attempts=0, last_error_code=None)
+    hold_for = record.hold_for
     placed = await create_or_park(ports, scope, record=record, label=label,
                                   emits=lambda ref, _sid: [restored_emit("event", ref, label)])
-    if record.hold_for is not None:
-        puts, _ = await status_change(ports, scope, record.hold_for, "drafted")
+    if hold_for is not None:
+        # 草稿改回 drafted，并指向重建后的新外部引用
+        puts, _ = await status_change(ports, scope, hold_for, "drafted",
+                                      hold_event_ref=placed.ref)
         await commit(ports.storage, scope, puts=puts)
     view = event_view_of(record, ref=placed.ref, source_id=placed.source_id, trust=label.trust)
     return Restored(placed.ref, view.as_json(), "agenda.delete_event", {"event_id": placed.ref})

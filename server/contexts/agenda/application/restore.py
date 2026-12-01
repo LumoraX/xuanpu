@@ -22,7 +22,7 @@ from server.contexts.agenda.application.commanding import (
     text,
     with_undo,
 )
-from server.contexts.agenda.application.store import AgendaStore, Emit, Put, commit
+from server.contexts.agenda.application.store import AgendaStore, Emit, Put, commit, kind_of
 from server.contexts.agenda.domain.errors import AgendaRuleError
 from server.contexts.agenda.domain.records import weakest_label
 from server.contexts.agenda.events import ItemKind, ItemRestored
@@ -100,13 +100,22 @@ def restored_emit(kind: ItemKind, item_id: str, label: Label) -> Emit:
 
 
 async def put_back(ports: AgendaPorts, scope: Scope, kind: Kind, item_id: str,
-                   body: dict[str, Any], label: Label, emits: Sequence[Emit]) -> None:
-    """把正文原样放回同一个 id：不存在就新建，已存在就覆盖（按当前版本）。"""
+                   body: dict[str, Any], label: Label, emits: Sequence[Emit], *,
+                   extra_puts: Sequence[Put] = ()) -> None:
+    """把正文原样放回同一个 id：不存在就新建，已存在就覆盖（按当前版本）；``extra_puts`` 同一事务。"""
     existing = await AgendaStore(ports.storage).get(scope, kind, item_id)
     await commit(ports.storage, scope,
                  puts=[Put(kind, item_id, body, label,
-                           None if existing is None else existing.version)],
+                           None if existing is None else existing.version), *extra_puts],
                  emits=emits)
+
+
+def _kind_of_id(item_id: str) -> str | None:
+    """本地 id 的种类；认不出返回 None（由调用方报错）。"""
+    try:
+        return kind_of(item_id)
+    except ValueError:
+        return None
 
 
 class RestoreItem(Input):
@@ -129,8 +138,13 @@ def restore_spec(ports: PortsFn, restorers: Mapping[str, Restorer]) -> CommandSp
         if restorer is None:
             raise AgendaRuleError(f"{x.kind} 还不能恢复")
         snapshot = Snapshot.parse(x.snapshot)
+        if snapshot.origin == "local" and _kind_of_id(x.item_id) != x.kind:
+            raise AgendaRuleError(f"{x.item_id} 不是一条 {x.kind}")
         label = weakest_label([snapshot.label(), label_for(ctx)])
-        done = await restorer(ports(), scope, x.item_id, snapshot, label)
+        try:
+            done = await restorer(ports(), scope, x.item_id, snapshot, label)
+        except KeyError as exc:
+            raise AgendaRuleError(f"快照缺字段：{exc}") from exc
         return await with_undo(ports(), scope, data={"id": done.ref, "item": done.item},
                                inverse=done.inverse, payload=done.inverse_payload,
                                summary=f"恢复 {done.ref}")

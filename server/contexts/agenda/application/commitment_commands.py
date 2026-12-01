@@ -217,12 +217,13 @@ class CommitmentCommands:
         ports = self._ports()
         doc = await self._get(scope, x.commitment_id)
         record = replace(CommitmentRecord.from_body(doc.id, doc.body), status=x.outcome)
-        await disarm(ports, scope, record.id)
         await commit(ports.storage, scope,
                      puts=[Put("commitment", record.id, record.to_body(), doc.label,
                                doc.version)],
                      emits=[Emit("agenda.CommitmentClosed", CommitmentClosed(
                          commitment_id=record.id, status=x.outcome), doc.label)])
+        # 先提交再取消定时器：提交失败时定时器还在；多出来的到点会因为已关闭而跳过
+        await disarm(ports, scope, record.id)
         return await with_undo(ports, scope, data={"id": record.id, "item": record_json(record)},
                                inverse="agenda.restore_item", payload=_snapshot_undo(record, doc),
                                summary="关闭一条承诺")
@@ -233,10 +234,10 @@ class CommitmentCommands:
         ports = self._ports()
         doc = await self._get(scope, as_input(CommitmentRef, model).commitment_id)
         record = CommitmentRecord.from_body(doc.id, doc.body)
-        await disarm(ports, scope, record.id)
         await commit(ports.storage, scope, deletes=[Delete("commitment", doc.id, doc.version)],
                      emits=[Emit("agenda.CommitmentDeleted",
                                  CommitmentDeleted(commitment_id=doc.id), doc.label)])
+        await disarm(ports, scope, record.id)
         return await with_undo(ports, scope, data={"id": doc.id}, inverse="agenda.restore_item",
                                payload=_snapshot_undo(record, doc), summary="删除一条承诺")
 

@@ -5,8 +5,11 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
+import pytest
+
 from server.contexts.agenda.application.reader import AgendaReader
 from server.contexts.agenda.application.store import AgendaStore
+from server.contexts.agenda.domain.errors import AgendaRuleError
 from server.kernel.connectors.sources import SourceWriteFailed
 from server.kernel.scope import EXTERNAL_LABEL
 from tests.fakes.scope import scope_for
@@ -171,3 +174,26 @@ async def test_invalid_input_rejected(h: Harness) -> None:
     assert not (await _do(h, "agenda.create_todo", {"title": "x", "due": naive})).ok
     assert not (await _do(h, "agenda.create_todo", {"title": "   "})).ok
     assert await _todos(h) == []
+
+
+async def test_external_todo_set_due_then_undo(h: Harness) -> None:
+    """外部待办原来没有截止，设了截止再撤回：撤回能办成（截止清不掉，其余回到旧值）。"""
+    h.install()
+    todos = FakeTodos()
+    h.sources.connect("own_a", "todo", todos, primary=True)
+    ref = f"ext:fake.todo:{todos.seed(A, title='原名').external_id}"
+    edited = await _do(h, "agenda.update_todo", {"todo_id": ref, "title": "新名",
+                                                 "due": h.now() + timedelta(days=1)})
+    assert edited.ok and edited.undo is not None
+    assert (await h.undo.undo(A, edited.undo.undo_id)).ok
+    assert [t.title for t in await todos.list_todos(A)] == ["原名"]
+
+
+async def test_restore_item_rejects_wrong_kind(h: Harness) -> None:
+    """恢复时 id 与种类对不上：拒绝，不写一份认不出来的文档。"""
+    h.install()
+    snapshot = '{"origin": "local", "body": {}, "trust": "owner"}'
+    with pytest.raises(AgendaRuleError, match="不是一条 todo"):
+        await _do(h, "agenda.restore_item", {"kind": "todo", "item_id": "ext:x:1",
+                                             "snapshot": snapshot})
+    assert await AgendaStore(h.storage).all(A, "todo") == []

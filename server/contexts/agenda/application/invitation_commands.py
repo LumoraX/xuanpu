@@ -85,10 +85,10 @@ class InvitationRef(Input):
         "邀请草稿", "Invitation draft", ref="agenda.invitation"))
 
 
-async def draft(ports: AgendaPorts, scope: Scope, *, title: str, attendees: tuple[str, ...],
-                start: datetime, end: datetime, body: str, hold_event_ref: str | None,
-                label: Label, invitation_id: str | None = None) -> InvitationRecord:
-    """拟一份草稿并发 ``agenda.InvitationDrafted``（参与人已去掉主人自己）。"""
+def draft_writes(*, title: str, attendees: tuple[str, ...], start: datetime, end: datetime,
+                 body: str, hold_event_ref: str | None, label: Label,
+                 invitation_id: str | None = None) -> tuple[InvitationRecord, Put, Emit]:
+    """一份草稿的写入与 ``agenda.InvitationDrafted``（参与人已去掉主人自己），交给调用方提交。"""
     if not attendees:
         raise AgendaRuleError("邀请至少要有一位别人")
     record = InvitationRecord(id=invitation_id or new_id("iv"), title=title,
@@ -96,19 +96,32 @@ async def draft(ports: AgendaPorts, scope: Scope, *, title: str, attendees: tupl
                               hold_event_ref=hold_event_ref, status="drafted")
     drafted = InvitationDrafted(invitation_id=record.id, hold_event_ref=hold_event_ref,
                                 start=record.to_body()["start"], end=record.to_body()["end"])
-    await commit(ports.storage, scope, puts=[Put("invitation", record.id, record.to_body(),
-                                                 label, None)],
-                 emits=[Emit("agenda.InvitationDrafted", drafted, label)])
+    return (record, Put("invitation", record.id, record.to_body(), label, None),
+            Emit("agenda.InvitationDrafted", drafted, label))
+
+
+async def draft(ports: AgendaPorts, scope: Scope, *, title: str, attendees: tuple[str, ...],
+                start: datetime, end: datetime, body: str, hold_event_ref: str | None,
+                label: Label) -> InvitationRecord:
+    """拟一份草稿并提交。"""
+    record, put, emit = draft_writes(title=title, attendees=attendees, start=start, end=end,
+                                     body=body, hold_event_ref=hold_event_ref, label=label)
+    await commit(ports.storage, scope, puts=[put], emits=[emit])
     return record
 
 
-async def status_change(ports: AgendaPorts, scope: Scope, invitation_id: str,
-                        status: Status) -> tuple[list[Put], list[Emit]]:
-    """把一份草稿改成 ``status`` 的写法（占位日程删掉或恢复时与之同一事务）；草稿不在就不改。"""
+async def status_change(ports: AgendaPorts, scope: Scope, invitation_id: str, status: Status,
+                        *, hold_event_ref: str | None = None) -> tuple[list[Put], list[Emit]]:
+    """把一份草稿改成 ``status`` 的写法（占位日程删掉或恢复时与之同一事务）；草稿不在就不改。
+
+    ``hold_event_ref`` 给了就一并改指向（外部占位日程恢复后是新的外部引用）。
+    """
     doc = await AgendaStore(ports.storage).get(scope, "invitation", invitation_id)
-    if doc is None or doc.body["status"] == status:
+    if doc is None or (doc.body["status"] == status and hold_event_ref is None):
         return [], []
     record = replace(InvitationRecord.from_body(doc.id, doc.body), status=status)
+    if hold_event_ref is not None:
+        record = replace(record, hold_event_ref=hold_event_ref)
     puts = [Put("invitation", record.id, record.to_body(), doc.label, doc.version)]
     if status == "discarded":
         return puts, [Emit("agenda.InvitationDiscarded",
@@ -179,5 +192,5 @@ def specs(ports: PortsFn) -> list[CommandSpec]:
     ]
 
 
-__all__ = ["DraftInvitation", "InvitationCommands", "InvitationRef", "draft",
+__all__ = ["DraftInvitation", "InvitationCommands", "InvitationRef", "draft", "draft_writes",
            "join_attendees", "restore_invitation", "specs", "status_change"]
