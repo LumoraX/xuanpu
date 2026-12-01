@@ -289,7 +289,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 
 | 字段 | 默认 | 含义 |
 | --- | --- | --- |
-| `signup` | `invite` | 注册策略。`open`：谁都能注册；`invite`：必须带邀请或设置令牌；`closed`：一律不收（没有令牌回 `403 signup_closed`；`open` 时带了令牌也认） |
+| `signup` | `invite` | 注册策略。`open`：谁都能注册；`invite`：必须带邀请或设置令牌；`closed`：不开放自助注册，只收运维打出的设置令牌与邀请令牌（没有令牌回 `403 signup_closed`；`open` 时带了令牌也认） |
 | `session_ttl_days` | `30` | 登录会话有效天数，1–365，不滑动 |
 | `google.client_id` / `google.client_secret` | 空 | Google OAuth 应用；两个要么都给要么都不给，都不给即不开 Google 登录。`client_secret` 是密文字段 |
 | `feishu.app_id` / `feishu.app_secret` | 空 | 飞书应用，成对出现；`app_secret` 是密文字段 |
@@ -300,6 +300,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 | `worker_interval_seconds` | `30` | 导出、注销、过期清理工作者的轮询间隔（秒） |
 
 **回调地址。** 在 Google 与飞书的应用后台登记 `<public_url>/v2/auth/oauth/google/callback` 与 `<public_url>/v2/auth/oauth/feishu/callback`。**必须配置 `server.public_url`**：没配时 `/v2` 不认 `xp_session` cookie，所有要写 cookie 的接口（注册、登录、验证、OAuth）回 `503`「没有配置 public_url」。`public_url` 是 https 时 cookie 带 Secure。
+
+**限速。** 注册按 IP 每小时至多 10 次；找回口令按 IP 每小时至多 10 次、按邮箱每小时至多 3 次（超了接口照常回 `202`，只是不发信）。这些限速都在**进程内存里**，每个进程各算各的，重启即清零；按**直连的客户端地址**算，放在反向代理后面时要把服务配成能看到真实客户端 IP（否则所有人共用代理那一个地址，很快互相限死），多实例部署时上限按实例数放大。
 
 **首位主人、找回与邀请链接。** 都由 `OwnerBootstrapService` 在本机进程里打出，不开 HTTP：`setup_link()`（已有主人时返回 `None`；24 小时）、`reset_link(email)`（1 小时）、`invite_link(email=None)`（7 天，用一次；给了邮箱只有该邮箱能用）。链接形如 `<public_url>/setup#token=…`，令牌在片段里。命令行入口（`xuanpu up`）归 L2，本线不提供。验证邮件 24 小时有效；发信走 `TransactionalMail` 端口（SMTP 由 L11 提供）。
 
