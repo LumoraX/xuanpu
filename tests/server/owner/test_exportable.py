@@ -6,7 +6,7 @@ import json
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
-from server.kernel.owner.domain import AuthSession, LoginMethod
+from server.kernel.owner.domain import AuthSession, LoginMethod, OneTimeToken
 from server.kernel.owner.exportable import OwnerExportable
 from server.kernel.owner.profiles import ProfileStore
 from server.kernel.scope import OwnerId
@@ -63,3 +63,25 @@ async def test_export_has_no_secrets_and_erase_clears_rows(
     await exp.erase(scope)
     assert await directory.logins(oid) == []
     assert await directory.sessions(oid, clock.now) == []
+
+
+async def test_erase_deletes_email_keyed_tokens(
+        accounts: AccountsFactory, clock: AdjustableClock, directory: MemoryOwnerDirectory,
+        storage: MemoryStorage) -> None:
+    """邮箱为键、没挂主人的令牌（verify_email、invite、reset_password、setup）注销时也删；别人的邮箱不动。"""
+    login = LoginMethod(owner_id=OwnerId("own_placeholder"), kind="password",
+                        subject="me@example.com", verified_at=clock.now, created_at=clock.now,
+                        password_hash="$argon2id$secret", email="me@example.com")
+    oid = await accounts().register(login=login, display_name="小明", email="me@example.com",
+                                    locale="zh-CN", timezone="Asia/Shanghai", method="password")
+    expires = clock.now + timedelta(days=1)
+    purposes = ("verify_email", "invite", "reset_password", "setup")
+    for purpose in purposes:
+        await directory.put_token(OneTimeToken(f"mine_{purpose}", purpose, expires,  # type: ignore[arg-type]
+                                               email="me@example.com"))
+        await directory.put_token(OneTimeToken(f"other_{purpose}", purpose, expires,  # type: ignore[arg-type]
+                                               email="you@example.com"))
+    await OwnerExportable(directory, ProfileStore(storage)).erase(scope_for(oid))
+    for purpose in purposes:
+        assert await directory.take_token(f"mine_{purpose}", purpose, clock.now) is None  # type: ignore[arg-type]
+        assert await directory.take_token(f"other_{purpose}", purpose, clock.now) is not None  # type: ignore[arg-type]

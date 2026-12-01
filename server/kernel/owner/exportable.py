@@ -48,9 +48,16 @@ class OwnerExportable:
             "created_at": x.created_at.isoformat()} for x in logins])
 
     async def erase(self, scope: Scope) -> None:
-        """删这位主人的登录方式、会话与一次性令牌。"""
+        """删这位主人的登录方式、会话与一次性令牌（含以他的邮箱为键的）。"""
         d = self._dir()
-        for x in await d.logins(scope.owner_id):
+        logins = await d.logins(scope.owner_id)
+        # 以邮箱为键、没挂主人的令牌（待验证的注册、绑邮箱的邀请等）也含这位主人的邮箱，一并删，且要在删登录方式之前
+        emails = {e for x in logins for e in (x.email, x.subject if x.kind == "password" else None)
+                  if e is not None}
+        for email in sorted(emails):
+            for purpose in _PURPOSES:
+                await d.delete_tokens(email=email, purpose=purpose)  # type: ignore[arg-type]
+        for x in logins:
             await d.remove_login(scope.owner_id, x.kind, x.subject)
         await d.delete_sessions(scope.owner_id)
         for purpose in _PURPOSES:

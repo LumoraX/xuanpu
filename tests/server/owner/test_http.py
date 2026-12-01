@@ -18,8 +18,10 @@ from server.kernel.errors import ConflictError
 from server.kernel.export_runner import ExportRunner
 from server.kernel.models.ports import ModelGateway
 from server.kernel.notify.ports import TransactionalMail
+from server.kernel.owner.legacy import LegacySessions
 from server.kernel.owner.oauth import OwnerOAuth
 from server.kernel.owner.ports import OwnerBootstrap
+from server.kernel.scope import OwnerId
 from tests.fakes.models import ScriptedModel
 from tests.server.owner.conftest import link_token
 
@@ -278,3 +280,72 @@ async def test_test_auth_still_works_for_tests(world: Any) -> None:
         assert (await plain.get("/v2/me")).status_code == 401
         ok = await plain.get("/v2/me", headers={"X-Test-Owner": owner_id})
         assert ok.status_code == 200 and ok.json()["owner_id"] == owner_id
+
+
+async def test_cookie_writes_without_header_are_403(world: Any) -> None:
+    """带 cookie 的注销、导出、登出缺 X-Requested-By 一律 403；带了才行。"""
+    async with site(world) as s:
+        http = await s.register("a@example.com")
+        body = {"email_confirmation": "a@example.com"}
+        assert (await http.post("/v2/me/export")).status_code == 403
+        assert (await http.post("/v2/me/delete", json=body)).status_code == 403
+        assert (await http.post("/v2/auth/logout")).status_code == 403
+        assert (await http.get("/v2/me")).status_code == 200  # 没被误伤，会话还在
+        assert (await http.post("/v2/me/export", headers=WRITE)).status_code == 202
+        assert (await http.post("/v2/auth/logout", headers=WRITE)).status_code == 204
+
+
+async def test_legacy_cookie_writes_need_header(world: Any,
+                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """旧 /v1 登录 cookie 认人的写请求同样要 X-Requested-By。"""
+    async with site(world, make_config(accept_legacy_session=True)) as s:
+        owner_id = (await (await s.register("a@example.com")).get("/v2/me")).json()["owner_id"]
+        legacy = s.composer.port(LegacySessions)
+
+        async def owner_for(_: str) -> OwnerId:
+            """任何旧令牌都认成这位主人。"""
+            return OwnerId(owner_id)
+
+        monkeypatch.setattr(legacy, "owner_for", owner_for)
+        http = await s.browser()
+        http.cookies.set(legacy.cookie_name(), "legacy-token")
+        assert (await http.get("/v2/me")).status_code == 200
+        assert (await http.post("/v2/me/export")).status_code == 403
+        assert (await http.post("/v2/me/export", headers=WRITE)).status_code == 202
+
+
+async def test_no_public_url_means_no_cookies(world: Any) -> None:
+    """没配 public_url：看着有效的 xp_session 也是 401，登录回 503。"""
+    cfg = ServerConfig.model_validate(
+        make_config().model_dump(mode="json") | {"public_url": None})
+    async with site(world, cfg) as s:
+        http = await s.browser()
+        http.cookies.set("xp_session", "looks-valid-token")
+        assert (await http.get("/v2/me")).status_code == 401
+        login = await http.post("/v2/auth/login", json={"email": "a@example.com",
+                                                        "password": PASSWORD}, headers=WRITE)
+        assert login.status_code == 503
+
+
+async def test_https_public_url_marks_cookie_secure(world: Any) -> None:
+    """public_url 是 https：会话 cookie 带 Secure、HttpOnly、SameSite=Lax。"""
+    cfg = ServerConfig.model_validate(
+        make_config().model_dump(mode="json") | {"public_url": "https://xuanpu.test"})
+    async with site(world, cfg) as s:
+        http = await s.browser()
+        body = {"email": "a@example.com", "password": PASSWORD}
+        assert (await http.post("/v2/auth/signup", json=body, headers=WRITE)).status_code == 202
+        done = await http.post("/v2/auth/verify-email", json={"token": s.token()}, headers=WRITE)
+        cookie = done.headers["set-cookie"]
+        assert "xp_session=" in cookie
+        assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=lax" in cookie
+
+
+async def test_forgot_always_202_even_when_throttled(world: Any) -> None:
+    """找回口令被限速时接口仍回 202，不透露。"""
+    async with site(world) as s:
+        http = await s.browser()
+        for _ in range(5):
+            r = await http.post("/v2/auth/password/forgot", json={"email": "a@example.com"},
+                                headers=WRITE)
+            assert r.status_code == 202
