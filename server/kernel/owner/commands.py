@@ -3,7 +3,8 @@
 七条命令、四条查询，表单都在 ``settings`` 栏。资料与偏好的修改可撤回（登记旧值为反向命令）；
 改口令、摘登录方式、退出其他会话、要导出、注销不可撤回。用户能自己改正的错误（入参不合规、
 旧口令不对、只剩一种登录方式……）一律返回 ``ok=False`` 与一句理由，不让异常漏出去。
-需要「当前会话」的三条命令只能在登录的页面上用，管家调用时回 ``ok=False``。
+需要「当前会话」的三条命令只能在登录的页面上用；改口令、摘登录方式、退出其他会话、注销四条账号安全命令
+还要求执行者是主人本人且来源是 ``owner_said``，管家调用时回 ``ok=False``。
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from pydantic import BaseModel
 from server.kernel.commands import CommandContext, CommandResult, CommandSpec, QuerySpec
 from server.kernel.errors import PlatformError
 from server.kernel.forms import form_from_model
-from server.kernel.gate.ports import EffectClass
+from server.kernel.gate.ports import EffectClass, Origin
 from server.kernel.owner.command_models import (
     ChangePasswordInput,
     DeleteAccountInput,
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
 RECENT_LOGIN = timedelta(minutes=10)
 """注销账号要求登录不超过这么久。"""
 NEEDS_SESSION = "只能在登录的页面上操作"
+ONLY_OWNER_SAID = "这件事只能由主人本人亲自在登录的页面上做，管家不能代办"
 
 _Handler = Callable[["Scope", BaseModel, CommandContext], Awaitable[CommandResult]]
 
@@ -70,6 +72,11 @@ def _fail(reason: str) -> CommandResult:
 def _need_session() -> CurrentSession | None:
     """当前登录会话；不在登录请求里为 ``None``。"""
     return current_session.get()
+
+
+def _owner_said(scope: Scope, ctx: CommandContext) -> bool:
+    """账号安全命令的门槛：执行者是主人本人，且来源是「主人自己说的」。"""
+    return scope.actor.kind == "owner" and ctx.origin == Origin.OWNER_SAID
 
 
 def _iso(at: datetime | None) -> str | None:
@@ -186,6 +193,8 @@ class _Handlers:
                               ctx: CommandContext) -> CommandResult:
         """改口令，留下当前会话。"""
         m = cast("ChangePasswordInput", model)
+        if not _owner_said(scope, ctx):
+            return _fail(ONLY_OWNER_SAID)
         cur = _need_session()
         if cur is None:
             return _fail(NEEDS_SESSION)
@@ -198,6 +207,8 @@ class _Handlers:
                                   ctx: CommandContext) -> CommandResult:
         """摘掉一种登录方式；没给标识时这种方式只有一个才删。"""
         m = cast("RemoveLoginMethodInput", model)
+        if not _owner_said(scope, ctx):
+            return _fail(ONLY_OWNER_SAID)
         subject = m.subject
         if subject is None:
             mine = [x for x in await _dir(self._directory).logins(scope.owner_id)
@@ -212,6 +223,8 @@ class _Handlers:
     async def sign_out_others(self, scope: Scope, model: BaseModel,
                               ctx: CommandContext) -> CommandResult:
         """退出当前会话以外的全部会话。"""
+        if not _owner_said(scope, ctx):
+            return _fail(ONLY_OWNER_SAID)
         cur = _need_session()
         if cur is None:
             return _fail(NEEDS_SESSION)
@@ -227,6 +240,8 @@ class _Handlers:
                              ctx: CommandContext) -> CommandResult:
         """注销：要 10 分钟内登录过，且邮箱（没有邮箱填主人 id）对得上。"""
         m = cast("DeleteAccountInput", model)
+        if not _owner_said(scope, ctx):
+            return _fail(ONLY_OWNER_SAID)
         cur = _need_session()
         if cur is None:
             return _fail(NEEDS_SESSION)

@@ -1,4 +1,4 @@
-"""按键（如客户端 IP）的滑动窗口限速：注册接口用，超了报 ``429``。
+"""按键（如客户端 IP）的滑动窗口限速：注册与找回口令接口用，超了报 ``429``。
 
 只在本进程内存里计数：多实例部署时每个实例各算各的，上限按实例数放大；第一版单实例够用。
 """
@@ -16,6 +16,10 @@ if TYPE_CHECKING:
 
 SIGNUPS_PER_IP_PER_HOUR = 10
 """同一 IP 每小时至多注册几次。"""
+FORGOT_PER_IP_PER_HOUR = 10
+"""同一 IP 每小时至多发几次「忘记口令」。"""
+FORGOT_PER_EMAIL_PER_HOUR = 3
+"""同一邮箱每小时至多收几封找回信（防被人拿来轰炸邮箱）。"""
 
 
 class SignupThrottled(PlatformError):
@@ -62,4 +66,4 @@ class SlidingWindowLimit:
                 del self._hits[key]
 
 
-__all__ = ["SIGNUPS_PER_IP_PER_HOUR", "SignupThrottled", "SlidingWindowLimit"]
+__all__ = ["FORGOT_PER_EMAIL_PER_HOUR", "FORGOT_PER_IP_PER_HOUR", "SIGNUPS_PER_IP_PER_HOUR", "SignupThrottled", "SlidingWindowLimit"]

@@ -13,7 +13,12 @@ from server.kernel.owner.accounts import AccountsSettings, OwnerAccounts
 from server.kernel.owner.directory_memory import MemoryOwnerDirectory
 from server.kernel.owner.identity import InMemoryIdentityStore
 from server.kernel.owner.identity.passwords import PasswordHashing
-from server.kernel.owner.ratelimit import SIGNUPS_PER_IP_PER_HOUR, SlidingWindowLimit
+from server.kernel.owner.ratelimit import (
+    FORGOT_PER_EMAIL_PER_HOUR,
+    FORGOT_PER_IP_PER_HOUR,
+    SIGNUPS_PER_IP_PER_HOUR,
+    SlidingWindowLimit,
+)
 from server.kernel.owner.scope_issuer import DirectoryScopeIssuer
 from server.kernel.storage.controlplane import InMemoryControlPlane
 from server.kernel.storage.memory import MemoryStorage
@@ -124,6 +129,9 @@ def accounts(clock: AdjustableClock, directory: MemoryOwnerDirectory, storage: M
                                       session_ttl=timedelta(days=30)),
             clock=clock,
             signup_limit=SlidingWindowLimit(SIGNUPS_PER_IP_PER_HOUR, timedelta(hours=1), clock),
+            forgot_ip_limit=SlidingWindowLimit(FORGOT_PER_IP_PER_HOUR, timedelta(hours=1), clock),
+            forgot_email_limit=SlidingWindowLimit(
+                FORGOT_PER_EMAIL_PER_HOUR, timedelta(hours=1), clock),
         )
 
     return make

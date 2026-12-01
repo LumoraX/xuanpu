@@ -10,13 +10,14 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from server.kernel.commands import InMemoryCommandBus
+from server.kernel.gate.ports import Origin
 from server.kernel.owner import events  # noqa: F401 —— 导入即登记事件类型
-from server.kernel.owner.commands import owner_commands
+from server.kernel.owner.commands import ONLY_OWNER_SAID, owner_commands
 from server.kernel.owner.deferred import Deferred
 from server.kernel.owner.domain import AuthSession, LoginMethod
 from server.kernel.owner.profiles import ProfileStore
 from server.kernel.owner.session_context import CurrentSession, current_session
-from server.kernel.scope import OwnerId, Scope
+from server.kernel.scope import OWNER_LABEL, Actor, OwnerId, Scope
 from tests.fakes.gate import FakeUndo, TableGate
 from tests.fakes.models import FakeBudget
 from tests.fakes.scheduler import FakeClock
@@ -225,3 +226,21 @@ async def test_queries_never_leak_hashes(env: Env) -> None:
     assert sorted(s["current"] for s in sessions) == [False, True]
     profile = await env.bus.query(env.scope, "owner.profile", {})
     assert profile["display_name"] == "小明" and profile["skin"] == "courtyard"
+
+
+@pytest.mark.parametrize(("name", "payload"), [
+    ("owner.change_password", {"current_password": "x" * 12, "new_password": "y" * 12}),
+    ("owner.remove_login_method", {"kind": "password"}),
+    ("owner.sign_out_others", {}),
+    ("owner.delete_account", {"email_confirmation": EMAIL}),
+])
+async def test_account_security_commands_refuse_butler(
+        env: Env, name: str, payload: dict[str, Any]) -> None:
+    """账号安全命令只认主人本人说的：管家的作用域即使带着当前会话也 ok=False。"""
+    current_session.set(await _add_session(env, "h_mine"))
+    butler = scope_for(env.owner_id, Actor("butler", "butler"))
+    r = await env.bus.dispatch(butler, name, payload, origin=Origin.BUTLER_DRAFTED,
+                                labels=[OWNER_LABEL])
+    assert not r.ok and r.reason == ONLY_OWNER_SAID
+    assert env.exports.erased == []
+    assert len(await env.directory.sessions(env.owner_id, env.clock.now)) == 1

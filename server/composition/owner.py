@@ -41,7 +41,12 @@ from server.kernel.owner.legacy import LegacyBackfill, LegacySessions
 from server.kernel.owner.oauth import OwnerOAuth
 from server.kernel.owner.ports import OwnerBootstrap, OwnerProfiles
 from server.kernel.owner.profiles import DocumentOwnerProfiles
-from server.kernel.owner.ratelimit import SIGNUPS_PER_IP_PER_HOUR, SlidingWindowLimit
+from server.kernel.owner.ratelimit import (
+    FORGOT_PER_EMAIL_PER_HOUR,
+    FORGOT_PER_IP_PER_HOUR,
+    SIGNUPS_PER_IP_PER_HOUR,
+    SlidingWindowLimit,
+)
 from server.kernel.owner.scope_issuer import DirectoryScopeIssuer
 from server.kernel.scope import ScopeIssuer
 from server.kernel.storage.controlplane.store import ControlPlaneStore
@@ -127,7 +132,9 @@ def compose(composer: Composer) -> None:
     accounts = OwnerAccounts(
         directory=directory, storage=storage, control=control, identity=identity, mail=mail,
         issuer=issuer, hashing=PasswordHashing(), settings=settings, clock=_now,
-        signup_limit=SlidingWindowLimit(SIGNUPS_PER_IP_PER_HOUR, timedelta(hours=1), _now))
+        signup_limit=SlidingWindowLimit(SIGNUPS_PER_IP_PER_HOUR, timedelta(hours=1), _now),
+        forgot_ip_limit=SlidingWindowLimit(FORGOT_PER_IP_PER_HOUR, timedelta(hours=1), _now),
+        forgot_email_limit=SlidingWindowLimit(FORGOT_PER_EMAIL_PER_HOUR, timedelta(hours=1), _now))
     google, feishu, feishu_app = _clients(section)
     oauth = OwnerOAuth(accounts=accounts, directory=directory, issuer=issuer, storage=storage,
                        settings=settings,

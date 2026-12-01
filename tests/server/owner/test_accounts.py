@@ -231,9 +231,9 @@ async def test_forgot_and_reset_kills_sessions(
     await _registered(acc, mail)
     s1, s2 = await acc.login(EMAIL, PW), await acc.login(EMAIL, PW)
     sent = len(mail.sent)
-    await acc.forgot_password("nobody@x.com")
+    await acc.forgot_password("nobody@x.com", client_ip=IP)
     assert len(mail.sent) == sent
-    await acc.forgot_password(" Me@Example.com")
+    await acc.forgot_password(" Me@Example.com", client_ip=IP)
     assert len(mail.sent) == sent + 1 and mail.sent[-1].purpose == "reset_password"
     assert mail.sent[-1].subject == "重置玄圃口令"
     await acc.reset_password(link_token(mail), PW2)
@@ -242,7 +242,7 @@ async def test_forgot_and_reset_kills_sessions(
     assert (await acc.login(EMAIL, PW2)).owner_id == s1.owner_id
     with pytest.raises(AuthenticationError):
         await acc.login(EMAIL, PW)
-    await acc.forgot_password(EMAIL)
+    await acc.forgot_password(EMAIL, client_ip=IP)
     clock.advance(timedelta(hours=1))
     with pytest.raises(InvalidRequestError):
         await acc.reset_password(link_token(mail), "yet another secret")
@@ -253,9 +253,9 @@ async def test_forgot_replaces_older_reset_link(accounts: AccountsFactory,
     """同一主人只认最新的一条重置链接。"""
     acc = accounts()
     await _registered(acc, mail)
-    await acc.forgot_password(EMAIL)
+    await acc.forgot_password(EMAIL, client_ip=IP)
     old = link_token(mail)
-    await acc.forgot_password(EMAIL)
+    await acc.forgot_password(EMAIL, client_ip=IP)
     with pytest.raises(InvalidRequestError):
         await acc.reset_password(old, PW2)
     await acc.reset_password(link_token(mail), PW2)
@@ -266,7 +266,7 @@ async def test_reset_with_bad_password_keeps_link(accounts: AccountsFactory,
     """新口令不合规则时链接不作废，改一个合格的还能用。"""
     acc = accounts()
     await _registered(acc, mail)
-    await acc.forgot_password(EMAIL)
+    await acc.forgot_password(EMAIL, client_ip=IP)
     token = link_token(mail)
     with pytest.raises(InvalidRequestError):
         await acc.reset_password(token, "short")
@@ -283,7 +283,7 @@ async def test_reset_clears_lockout(accounts: AccountsFactory,
     for _ in range(5):
         with pytest.raises(AuthenticationError):
             await acc.login(EMAIL, "wrong password!!")
-    await acc.forgot_password(EMAIL)
+    await acc.forgot_password(EMAIL, client_ip=IP)
     await acc.reset_password(link_token(mail), PW2)
     assert (await acc.login(EMAIL, PW2)).owner_id
 
@@ -458,7 +458,7 @@ async def test_already_registered_notice_keeps_pending_reset(
     """「你已有账号」那封信多签一张令牌，不作废主人手里的重置链接。"""
     acc = accounts()
     await _registered(acc, mail)
-    await acc.forgot_password(EMAIL)
+    await acc.forgot_password(EMAIL, client_ip=IP)
     mine = link_token(mail)
     await acc.signup(email=EMAIL, password=PW2, client_ip="10.0.0.9")
     assert mail.sent[-1].subject == "你已经有玄圃账号了"
@@ -553,3 +553,30 @@ async def test_setup_token_refused_once_owner_exists(accounts: AccountsFactory,
     assert str(e.value) == "链接无效或已过期"
     assert await acc.signup(email="you@example.com", password=PW, setup_token=invite,
                             client_ip=IP) is not None
+
+
+async def test_forgot_limited_per_email(accounts: AccountsFactory, mail: FakeTransactionalMail,
+                                        clock: AdjustableClock) -> None:
+    """同一邮箱每小时至多 3 封找回信（换 IP 也一样）；超了静默不发，过一小时恢复。"""
+    acc = accounts()
+    await _registered(acc, mail)
+    sent = len(mail.sent)
+    for i in range(5):
+        await acc.forgot_password(EMAIL, client_ip=f"198.51.100.{i}")
+    assert len(mail.sent) == sent + 3
+    clock.advance(timedelta(hours=1, seconds=1))
+    await acc.forgot_password(EMAIL, client_ip="198.51.100.77")
+    assert len(mail.sent) == sent + 4
+
+
+async def test_forgot_limited_per_ip(accounts: AccountsFactory, mail: FakeTransactionalMail) -> None:
+    """同一 IP 每小时至多 10 次（不管邮箱认不认识）；超了对真邮箱也静默不发，别的 IP 不受影响。"""
+    acc = accounts()
+    await _registered(acc, mail)
+    sent = len(mail.sent)
+    for i in range(10):
+        await acc.forgot_password(f"nobody{i}@x.com", client_ip=IP)
+    await acc.forgot_password(EMAIL, client_ip=IP)
+    assert len(mail.sent) == sent
+    await acc.forgot_password(EMAIL, client_ip="198.51.100.1")
+    assert len(mail.sent) == sent + 1

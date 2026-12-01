@@ -175,9 +175,9 @@ def _auth_routes(api: APIRouter, composer: Composer) -> None:
         return response
 
     @api.post("/auth/password/forgot", status_code=202)
-    async def forgot(body: ForgotBody) -> dict[str, str]:
-        """发找回信；不透露邮箱在不在，总是 202。"""
-        await accounts().forgot_password(body.email)
+    async def forgot(body: ForgotBody, request: Request) -> dict[str, str]:
+        """发找回信；不透露邮箱在不在、也不透露有没有被限速，总是 202。"""
+        await accounts().forgot_password(body.email, client_ip=_client_ip(request))
         return {"status": "sent_if_registered"}
 
     @api.post("/auth/password/reset")

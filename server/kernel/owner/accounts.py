@@ -63,6 +63,7 @@ from server.kernel.owner.profiles import (
     validate_locale,
     validate_timezone,
 )
+from server.kernel.owner.ratelimit import SignupThrottled
 from server.kernel.owner.shadow_tenant import create_shadow_tenant, erase_shadow_tenant
 from server.kernel.scope import OWNER_LABEL, OwnerId, new_owner_id
 
@@ -144,7 +145,9 @@ class OwnerAccounts:
                  mail: Deferred[TransactionalMail] | TransactionalMail,
                  issuer: Deferred[ScopeIssuer] | ScopeIssuer,
                  hashing: PasswordHashing, settings: AccountsSettings,
-                 clock: Callable[[], datetime], signup_limit: SlidingWindowLimit) -> None:
+                 clock: Callable[[], datetime], signup_limit: SlidingWindowLimit,
+                 forgot_ip_limit: SlidingWindowLimit,
+                 forgot_email_limit: SlidingWindowLimit) -> None:
         """依赖都经构造函数注入；带 ``Deferred`` 的在用到时才取。"""
         self._directory = directory
         self._storage = storage
@@ -156,6 +159,8 @@ class OwnerAccounts:
         self._settings = settings
         self._clock = clock
         self._signup_limit = signup_limit
+        self._forgot_ip_limit = forgot_ip_limit
+        self._forgot_email_limit = forgot_email_limit
         self._profiles = ProfileStore(storage)
         self._public_url = settings.public_url.rstrip("/")
 
@@ -449,9 +454,20 @@ class OwnerAccounts:
 
     # --- 找回与改口令 ---
 
-    async def forgot_password(self, email: str) -> None:
-        """认识的邮箱发重置信；不认识的什么都不做、照常返回（不透露）。"""
-        m = await self._dir().find_login("password", normalize_email(email))
+    async def forgot_password(self, email: str, *, client_ip: str) -> None:
+        """认识的邮箱发重置信；不认识的什么都不做、照常返回（不透露）。
+
+        每 IP 每小时 10 次、每邮箱每小时 3 次；超了静默什么都不做（接口照常回 202，不让人探测），
+        只记一条不带邮箱的 INFO 日志。
+        """
+        addr = normalize_email(email)
+        try:
+            self._forgot_ip_limit.hit(client_ip)
+            self._forgot_email_limit.hit(addr)
+        except SignupThrottled:
+            _log.info("找回口令请求太频繁，已忽略（client_ip=%s）", client_ip)
+            return
+        m = await self._dir().find_login("password", addr)
         if m is not None:
             await self._send_reset(m, notice=False)
 
