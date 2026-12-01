@@ -134,3 +134,82 @@ def test_deploy_env_is_ignored_and_template_lists_server_keys() -> None:
     # 模板只能用文档保留地址与示例域名
     assert 'DEPLOY_SERVER_IP=203.0.113.' in example
     assert 'example.com' in example
+
+
+def _fake_uv_with_call_log(binaries: Path) -> None:
+    """把假 uv 换成会记录每次调用参数与工作目录的版本。"""
+    uv = binaries / 'uv'
+    uv.write_text('''#!/bin/bash
+set -eu
+echo "$PWD :: $*" >> "$UV_CALLS"
+out=""; file=""
+while [[ $# -gt 0 ]]; do
+ case "$1" in
+ --out-dir) out="$2";;
+ --output-file) file="$2";;
+ esac
+ shift
+done
+if [[ -n "$out" ]]; then mkdir -p "$out"; touch "$out/test.whl"; fi
+if [[ -n "$file" ]]; then echo 'locked-runtime-dependency' > "$file"; fi
+''')
+
+
+def _deploy_with_uv_log(tmp_path: Path, **extra: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """跑发布脚本并返回假 uv 记录的调用行。"""
+    directory, binaries = _prepare_checkout(tmp_path, 'IMAGE=registry/example\n')
+    _fake_uv_with_call_log(binaries)
+    env = {key: value for key, value in os.environ.items() if key != 'IMAGE'}
+    env.update(PATH=f'{binaries}:{os.environ["PATH"]}', PUSH_FAILS='no', VERSION='release-test',
+               DOCKER_CALLS=str(tmp_path / 'docker-calls.log'), UV_CALLS=str(tmp_path / 'uv-calls.log'), **extra)
+    result = subprocess.run(['bash', str(directory / 'deploy.sh')], env=env,
+                            capture_output=True, text=True, check=False)
+    return result, (tmp_path / 'uv-calls.log').read_text().splitlines()
+
+
+def test_deploy_builds_root_wheel_and_exports_without_project(tmp_path: Path) -> None:
+    """镜像只构建仓库根的一个轮子；依赖导出排除项目本身，且不再引用 packages/。"""
+    result, calls = _deploy_with_uv_log(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert not any('packages/' in call for call in calls)
+    root_builds = [c for c in calls if ' build ' in c and '--wheel' in c and '/external/' not in c]
+    assert len(root_builds) == 1
+    assert root_builds[0].split(' :: ')[0].endswith('checkout')
+    export = next(c for c in calls if ' export ' in c)
+    assert '--no-emit-project' in export
+    assert '--all-packages' not in export and '--no-emit-workspace' not in export
+
+
+def test_load_mode_outputs_docker_without_push(tmp_path: Path) -> None:
+    """OUTPUT_MODE=load 时只载入本地镜像，不推送。"""
+    result, _ = _deploy_with_uv_log(tmp_path, OUTPUT_MODE='load')
+    assert result.returncode == 0, result.stderr
+    docker_calls = (tmp_path / 'docker-calls.log').read_text().splitlines()
+    assert any(c.startswith('buildx build') and '--output type=docker' in c for c in docker_calls)
+    assert not any(c.startswith('push') for c in docker_calls)
+
+
+def test_docker_dir_has_no_packages_references() -> None:
+    """docker/ 下的脚本与 Dockerfile 不再引用已不存在的 packages/ 目录。"""
+    for path in (ROOT / 'docker').rglob('*'):
+        if path.is_file() and path.suffix in {'', '.sh', '.py', '.yml', '.yaml', '.in', '.lock', '.Dockerfile'}:
+            assert 'packages/' not in path.read_text(), path
+
+
+def test_finance_image_installs_root_wheel() -> None:
+    """财务镜像从白名单上下文里的根轮子安装，并带上 s3 依赖。"""
+    dockerfile = (ROOT / 'docker/finance/Dockerfile').read_text()
+    assert 'wheels/' in dockerfile and 'xuanpu' in dockerfile
+    builder = (ROOT / 'docker/finance/build_image.py').read_text()
+    assert '"build", "--wheel"' in builder
+    assert 'packages' not in builder
+    assert 'boto3' in (ROOT / 'docker/finance/requirements.lock').read_text()
+
+
+def test_office_sandbox_has_document_chart_deps_and_cjk_font() -> None:
+    """办公沙盒带上文档、表格、画图依赖与中文字体。"""
+    requirements = (ROOT / 'docker/office-requirements.in').read_text()
+    for package in ('openpyxl==', 'python-docx==', 'matplotlib=='):
+        assert package in requirements
+    dockerfile = (ROOT / 'docker/office-sandbox.Dockerfile').read_text()
+    assert 'fonts-noto-cjk' in dockerfile and '--no-install-recommends' in dockerfile
