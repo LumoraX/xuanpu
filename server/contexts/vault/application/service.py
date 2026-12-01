@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from datetime import datetime
 
+    from server.contexts.vault.events import Change
     from server.kernel.scope import Label, Scope
     from server.kernel.storage.ports import Document, Storage
 
@@ -30,6 +31,16 @@ _Infos = list[VaultFileInfo]  # 类里有个 list 方法，类内的注解不能
 _DOCS = VaultDocuments()
 _BY: dict[str, By] = {"owner": "owner", "butler": "butler", "artisan": "artisan",
                       "system": "system"}
+
+
+class _ArtifactExists(Exception):  # noqa: N818 —— 内部信号，不是错误
+    """并发里别人先存了同一 ``(job_id, name)`` 的成果；本次的 blob 与文档已回滚。"""
+
+
+def artifact_id_for(job_id: str, name: str) -> str:
+    """成果 id 由 ``(job_id, name)`` 决定：并发存同一份时，后到的撞上主键而不是各建一份。"""
+    digest = hashlib.sha256(f"{job_id}\x00{name}".encode()).hexdigest()
+    return f"art_{digest[:32]}"
 
 
 def _by(scope: Scope) -> By:
@@ -139,17 +150,24 @@ class VaultService:
         old = await _DOCS.artifact_of_job(self._storage.documents, scope, job_id, name)
         if old is not None:
             return await self._artifact_info(scope, old)
-        artifact = ArtifactDoc(f"art_{ULID()}", f"file_{ULID()}", 1, job_id, name,
+        artifact = ArtifactDoc(artifact_id_for(job_id, name), f"file_{ULID()}", 1, job_id, name,
                                commission_id, artisan_id, self._clock())
-        await self._add_version(scope, name, data, content_type, label=label,
-                                matter_id=matter_id, file_id=None, job_id=job_id,
-                                artifact=artifact)
+        try:
+            await self._add_version(scope, name, data, content_type, label=label,
+                                    matter_id=matter_id, file_id=None, job_id=job_id,
+                                    artifact=artifact)
+        except _ArtifactExists:
+            winner = await _DOCS.artifact(self._storage.documents, scope, artifact.id)
+            if winner is None:
+                raise
+            return await self._artifact_info(scope, winner)
         return await self._artifact_info(scope, artifact)
 
     async def restore_version(self, scope: Scope, file_id: str, version: int) -> FileRef:
         """把旧版本的内容复制成一个新版本追加到末尾。"""
+        f, doc = await self._load(scope, file_id)
+        f.ensure_live()
         content = await self.get(scope, file_id, version=version)
-        _, doc = await self._load(scope, file_id)
         f = await self._add_version(
             scope, content.ref.name, content.data, content.ref.content_type,
             label=doc.label, matter_id=None, file_id=file_id)
@@ -166,6 +184,9 @@ class VaultService:
                                            matter_id=matter_id, file_id=file_id,
                                            job_id=job_id, artifact=artifact)
             except VersionConflict:
+                if artifact is not None and await _DOCS.artifact(
+                        self._storage.documents, scope, artifact.id) is not None:
+                    raise _ArtifactExists from None  # 别人先存了：不重试，交回他那份
                 if attempt == _RETRIES - 1:
                     raise ConflictError(f"文件 {file_id} 被并发修改，请重试") from None
         raise AssertionError("unreachable")  # pragma: no cover
@@ -219,7 +240,7 @@ class VaultService:
 
     # ---- 管理动作 ----
 
-    async def _change(self, scope: Scope, file_id: str, change: str,
+    async def _change(self, scope: Scope, file_id: str, change: Change,
                       apply: Callable[[FileDoc], FileDoc]) -> FileDoc:
         """读改写一个文件的文档并发 ``FileChanged``；并发冲突重读重试。"""
         for attempt in range(_RETRIES):
@@ -229,8 +250,10 @@ class VaultService:
                 async with self._storage.unit_of_work(scope) as uow:
                     await _DOCS.put_file(uow, scope, new, label=doc.label,
                                          expected_version=doc.version)
-                    uow.events.append("vault.FileChanged", {"file_id": file_id,
-                                                            "change": change}, label=doc.label)
+                    uow.events.append(
+                        "vault.FileChanged",
+                        events.FileChanged(file_id=file_id, change=change).model_dump(mode="json"),
+                        label=doc.label)
             except VersionConflict:
                 if attempt == _RETRIES - 1:
                     raise ConflictError(f"文件 {file_id} 被并发修改，请重试") from None
@@ -266,8 +289,10 @@ class VaultService:
             await _DOCS.delete_file(uow, scope, file_id, expected_version=doc.version)
             for a in arts:
                 await _DOCS.delete_artifact(uow, scope, a)
-            uow.events.append("vault.FileChanged", {"file_id": file_id, "change": "purged"},
-                              label=doc.label)
+            uow.events.append(
+                "vault.FileChanged",
+                events.FileChanged(file_id=file_id, change="purged").model_dump(mode="json"),
+                label=doc.label)
         for v in f.versions:  # 文档先没，再删 blob：中途失败只留孤儿 blob，不留指向空的文档
             await self._storage.blobs.delete(scope, BlobRef(v.blob_key, v.size, v.content_type))
         return True

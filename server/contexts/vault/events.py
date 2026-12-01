@@ -8,6 +8,8 @@ from pydantic import BaseModel, ConfigDict
 
 from server.kernel.events.registry import event_type
 
+Change = Literal["renamed", "moved", "deleted", "undeleted", "purged"]
+
 
 @event_type("vault.FileVersioned")
 class FileVersioned(BaseModel):
@@ -30,4 +32,4 @@ class FileChanged(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     file_id: str
-    change: Literal["renamed", "moved", "deleted", "undeleted", "purged"]
+    change: Change

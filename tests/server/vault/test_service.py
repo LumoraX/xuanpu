@@ -250,3 +250,46 @@ async def test_concurrent_version_conflict_keeps_both_blobs() -> None:
     assert [(await real.get(A, ref.id, version=n)).data for n in (1, 2, 3)] == [
         b"one", b"theirs", b"mine"]
     assert len(await storage.stored_blobs(A)) == 3  # 败的那次 blob 已删，没有孤儿
+
+
+async def test_store_artifact_concurrent_same_job_and_name_is_one() -> None:
+    """并发存同一 (job_id, name)：别人先提交后，本次交回他那份，只有一个文件、一个版本。"""
+    storage = MemoryStorage()
+    real = VaultService(storage, clock=lambda: T)
+    kw: dict[str, Any] = {"label": OWNER_LABEL, "job_id": "job_1", "artisan_id": "sheet",
+                          "commission_id": "com_1"}
+    holder: list[Any] = []
+
+    async def intruder() -> None:
+        """别的写者抢先存完同一份成果。"""
+        holder.append(await real.store_artifact(A, "r.md", b"theirs", "text/markdown", **kw))
+
+    racing = VaultService(_RacingStorage(storage, intruder),  # type: ignore[arg-type]
+                          clock=lambda: T)
+    mine = await racing.store_artifact(A, "r.md", b"mine", "text/markdown", **kw)
+    assert mine.id == holder[0].id and mine == holder[0]
+    assert len(await real.list_all(A)) == 1 and len(mine.versions) == 1
+    assert len(await storage.stored_blobs(A)) == 1
+    assert (await real.get(A, mine.file_id)).data == b"theirs"
+
+
+async def test_store_artifact_gather_same_job_and_name_is_one() -> None:
+    """asyncio.gather 两个同 (job_id, name) 的存：只落一个文件。"""
+    import asyncio
+
+    svc, _ = _make()
+    kw: dict[str, Any] = {"label": OWNER_LABEL, "job_id": "job_1", "artisan_id": "sheet",
+                          "commission_id": None}
+    a, b = await asyncio.gather(
+        svc.store_artifact(A, "r.md", b"1", "text/markdown", **kw),
+        svc.store_artifact(A, "r.md", b"2", "text/markdown", **kw))
+    assert a.id == b.id and len(await svc.list_all(A)) == 1
+
+
+async def test_restore_version_on_deleted_file_conflicts() -> None:
+    """已删文件还原版本抛 ConflictError。"""
+    svc, _ = _make()
+    ref = await svc.store(A, "a", b"x", "text/plain", label=OWNER_LABEL)
+    await svc.delete(A, ref.id)
+    with pytest.raises(ConflictError):
+        await svc.restore_version(A, ref.id, 1)
