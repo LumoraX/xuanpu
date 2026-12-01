@@ -28,12 +28,20 @@ for a in "$@"; do
   esac
 done
 if [ "${pos[0]:-}" = secrets ] && [ "${pos[1]:-}" = versions ]; then
+  # 只授 secretAccessor 的服务账号：没有 versions.list 权限
+  if [ "${pos[2]}" = list ]; then echo "ERROR: PERMISSION_DENIED: secretmanager.versions.list" >&2; exit 1; fi
   name=""; for a in "$@"; do case "$a" in --secret=*) name="${a#*=}";; esac; done
-  [ "${pos[2]}" = list ] && name="${pos[3]}"
   f="$FAKE_SECRETS/$name"
-  if [ "${pos[2]}" = access ]; then [ -f "$f" ] && cat "$f" || exit 1; exit; fi
-  [ -f "$f" ] && echo "1"; exit 0
+  if [ -f "$FAKE_SECRETS/.deny-$name" ]; then echo "ERROR: PERMISSION_DENIED: access" >&2; exit 1; fi
+  if [ -f "$f" ]; then cat "$f"; exit 0; fi
+  echo "ERROR: NOT_FOUND: Secret [$name] not found or has no enabled versions" >&2; exit 1
 fi
+if [ "${pos[0]:-}" = projects ] && [ "${pos[1]:-}" = get-iam-policy ]; then
+  cat "$FAKE_STATE/policy.json" 2>/dev/null || echo '{"etag": "BwX"}'; exit 0; fi
+if [ "${pos[0]:-}" = projects ] && [ "${pos[1]:-}" = set-iam-policy ]; then
+  cp "${pos[3]}" "$FAKE_STATE/policy.json"; exit 0; fi
+if [ "${pos[0]:-} ${pos[1]:-} ${pos[2]:-}" = "storage buckets update" ] && [ -f "$FAKE_STATE/fail_update" ]; then
+  echo "ERROR: transient failure" >&2; exit 1; fi
 verb=""; idx=0
 for i in "${!pos[@]}"; do
   case "${pos[$i]}" in describe|create|list|list-configs|add-iam-policy-binding|update|enable|add-metadata|ssh|scp|cp)
@@ -49,7 +57,10 @@ case "$verb" in
       for a in "$@"; do case "$a" in --format=value\(address\)) echo 203.0.113.10; exit 0;; --format=value\(name\)) echo projects/p/x/fake-id; exit 0;; esac; done
       exit 0
     fi
-    [ "$verb" = describe ] && exit 1
+    if [ "$verb" = describe ]; then
+      if [ -f "$FAKE_STATE/describe_error" ]; then echo "ERROR: PERMISSION_DENIED: nope" >&2; exit 1; fi
+      echo "ERROR: (gcloud) NOT_FOUND: resource was not found" >&2; exit 1
+    fi
     exit 0;;
   create) mkdir -p "$FAKE_STATE/res"; : > "$FAKE_STATE/res/${key//\//_}"; echo "$key" >> "$FAKE_STATE/creates.log";;
 esac
@@ -74,7 +85,7 @@ def env(tmp_path: Path) -> dict[str, str]:
     _fake(bindir / 'gcloud', FAKE_GCLOUD)
     # 假 docker：记录调用；pg_dump 输出一段字节，其余沉默
     _fake(bindir / 'docker', '#!/usr/bin/env bash\necho "docker $*" >> "$FAKE_STATE/docker.log"\n'
-          'case "$*" in *pg_dump*) printf PGDUMP;; esac\ncat >/dev/null 2>&1 </dev/null || true\n')
+          'case "$*" in *pg_dump*) [ -n "${FAKE_EMPTY_DUMP:-}" ] || printf PGDUMP;; esac\ncat >/dev/null 2>&1 </dev/null || true\n')
     _fake(bindir / 'chown', '#!/usr/bin/env bash\necho "chown $*" >> "$FAKE_STATE/chown.log"\n')
     _fake(bindir / 'sleep', '#!/usr/bin/env bash\nexit 0\n')
     return {'PATH': f'{bindir}:/usr/bin:/bin:/usr/local/bin', 'FAKE_STATE': str(state),
@@ -129,19 +140,21 @@ def test_provision_twice_is_idempotent(env: dict[str, str]) -> None:
     assert first.returncode == 0, first.stderr
     creates = (Path(env['FAKE_STATE']) / 'creates.log').read_text().splitlines()
     kinds = ['iam service-accounts', 'storage buckets', 'secrets', 'compute addresses',
-             'compute firewall-rules', 'compute instances', 'monitoring channels',
+             'compute firewall-rules', 'compute networks', 'compute instances', 'monitoring channels',
              'monitoring uptime', 'monitoring policies']
     for kind in kinds:
         assert any(kind in line for line in creates), kind
     assert sum('secrets' in c for c in creates) == 5
     assert sum('firewall-rules' in c for c in creates) == 2
+    assert sum('compute networks' in c for c in creates) == 2  # 网络与子网
     count_after_first = len(creates)
     calls_before = len(_calls(env))
 
     second = _run(GCP / 'provision.sh', [], env, PROVISION_ENV)
     assert second.returncode == 0, second.stderr
     assert len((Path(env['FAKE_STATE']) / 'creates.log').read_text().splitlines()) == count_after_first
-    allowed = ('describe', 'list', 'add-iam-policy-binding', 'services enable')
+    allowed = ('describe', 'list', 'add-iam-policy-binding', 'services enable', 'get-iam-policy',
+               'buckets update')
     for line in _calls(env)[calls_before:]:
         assert any(word in line for word in allowed), line
 
@@ -232,7 +245,7 @@ def test_restore_argument_checks(env: dict[str, str], tmp_path: Path) -> None:
     assert _run(GCP / 'restore.sh', [], benv).returncode == 2
     assert _run(GCP / 'restore.sh', ['2026/11/30'], benv).returncode == 2
     assert _run(GCP / 'restore.sh', ['../etc'], benv).returncode == 2
-    no_bucket = {k: v for k, v in benv.items() if k != 'BUCKET'}
+    no_bucket = {k: v for k, v in benv.items() if k != 'BUCKET'} | {'XUANPU_BACKUP_ENV': str(tmp_path / 'none.env')}
     assert _run(GCP / 'restore.sh', ['2026-11-30'], no_bucket).returncode == 2
     assert _calls(env) == []
 
@@ -316,8 +329,9 @@ def test_deploy_runs_pull_migrate_up_in_order(env: dict[str, str]) -> None:
     assert result.returncode == 0, result.stderr
     ssh = [c for c in _calls(env) if 'compute ssh' in c]
     assert ssh and all('--tunnel-through-iap' in c for c in ssh)
+    assert '.startup-done' in ssh[0]  # 先等启动脚本
     # --command 是多行脚本，日志里占多行，所以取整份日志从 ssh 起的文本
-    joined = '\n'.join(_calls(env)[_calls(env).index(ssh[0]):])
+    joined = '\n'.join(_calls(env)[_calls(env).index(ssh[1]):])
     assert joined.index('pull') < joined.index('run --rm migrate') < joined.index('up -d')
     assert 'v1.2.3' in joined
 
@@ -326,7 +340,7 @@ def test_compose_overlay_shape() -> None:
     """compose.gcp.yml 含 caddy，配置挂载指向 /run/xuanpu/config.json 的宿主路径。"""
     text = (GCP / 'files/compose.gcp.yml').read_text()
     assert 'caddy:' in text and '"80:80"' in text and '"443:443"' in text
-    assert '/run/xuanpu/config.json:/run/xuanpu/config.json:ro' in text
+    assert 'source: /run/xuanpu/config.json' in text and 'create_host_path: false' in text
     caddy = (GCP / 'files/Caddyfile').read_text()
     assert 'reverse_proxy xuanpu-platform:8420' in caddy and '/legal/' in caddy
 
@@ -334,3 +348,124 @@ def test_compose_overlay_shape() -> None:
 def test_timer_runs_daily_0330() -> None:
     """备份定时器每天 03:30。"""
     assert '03:30' in (GCP / 'files/xuanpu-backup.timer').read_text()
+
+
+def test_config_service_not_required_by_docker() -> None:
+    """配置单元只排在 docker 之前，不被 docker 依赖，重渲染不会牵动 docker。"""
+    unit = (GCP / 'files/xuanpu-config.service').read_text()
+    assert 'Before=docker.service' in unit and 'RequiredBy' not in unit
+    assert 'WantedBy=multi-user.target' in unit
+
+
+def test_network_is_dedicated(env: dict[str, str]) -> None:
+    """虚拟机与防火墙都在专用网络，没有任何规则对别处开 22。"""
+    assert _run(GCP / 'provision.sh', [], env, PROVISION_ENV).returncode == 0
+    calls = _calls(env)
+    assert any('networks create xuanpu-net' in c and '--subnet-mode=custom' in c for c in calls)
+    vm = next(c for c in calls if 'instances create' in c)
+    assert '--network=xuanpu-net' in vm and '--subnet=xuanpu-subnet' in vm
+    rules = [c for c in calls if 'firewall-rules create' in c]
+    assert rules and all('--network=xuanpu-net' in c for c in rules)
+    assert not any('network=default' in c for c in calls)
+    for c in rules:
+        if 'tcp:22' in c:
+            assert '--source-ranges=35.235.240.0/20' in c
+
+
+def test_lifecycle_retried_after_partial_failure(env: dict[str, str]) -> None:
+    """桶建好但第一次设生命周期失败：下一次运行补上。"""
+    state = Path(env['FAKE_STATE'])
+    (state / 'fail_update').write_text('')
+    assert _run(GCP / 'provision.sh', [], env, PROVISION_ENV).returncode != 0
+    (state / 'fail_update').unlink()
+    before = len([c for c in _calls(env) if '--lifecycle-file=' in c])
+    assert _run(GCP / 'provision.sh', [], env, PROVISION_ENV).returncode == 0
+    assert len([c for c in _calls(env) if '--lifecycle-file=' in c]) > before
+
+
+def test_vm_name_configurable(env: dict[str, str]) -> None:
+    """XUANPU_VM_NAME 让同一项目能再开一台（恢复演练）。"""
+    assert _run(GCP / 'provision.sh', [], env, PROVISION_ENV).returncode == 0
+    assert _run(GCP / 'provision.sh', [], env, {**PROVISION_ENV, 'XUANPU_VM_NAME': 'xuanpu-restore'}).returncode == 0
+    vms = [c for c in _calls(env) if 'instances create' in c]
+    assert len(vms) == 2 and 'instances create xuanpu-restore' in vms[1]
+
+
+def test_audit_logs_merge_is_idempotent(env: dict[str, str]) -> None:
+    """数据访问审计日志：第一次写回策略，第二次不再 set-iam-policy。"""
+    assert _run(GCP / 'provision.sh', [], env, PROVISION_ENV).returncode == 0
+    sets = [c for c in _calls(env) if 'set-iam-policy' in c]
+    assert len(sets) == 1
+    policy = json.loads((Path(env['FAKE_STATE']) / 'policy.json').read_text())
+    by_service = {c['service']: {x['logType'] for x in c['auditLogConfigs']} for c in policy['auditConfigs']}
+    assert set(by_service) == {'iap.googleapis.com', 'oslogin.googleapis.com',
+                               'secretmanager.googleapis.com', 'compute.googleapis.com'}
+    assert all(v == {'ADMIN_READ', 'DATA_READ', 'DATA_WRITE'} for v in by_service.values())
+    assert _run(GCP / 'provision.sh', [], env, PROVISION_ENV).returncode == 0
+    assert len([c for c in _calls(env) if 'set-iam-policy' in c]) == 1
+
+
+def test_describe_error_other_than_not_found_is_fatal(env: dict[str, str]) -> None:
+    """describe 因权限失败：不去创建，直接失败。"""
+    (Path(env['FAKE_STATE']) / 'describe_error').write_text('')
+    result = _run(GCP / 'provision.sh', [], env, PROVISION_ENV)
+    assert result.returncode != 0
+    assert not (Path(env['FAKE_STATE']) / 'creates.log').exists()
+
+
+def test_deploy_validates_domain_and_image(env: dict[str, str]) -> None:
+    """域名与镜像含引号、空格等：退出 2，不调 gcloud。"""
+    base = {**PROVISION_ENV, 'XUANPU_IMAGE': 'reg.example.com/xuanpu'}
+    assert _run(GCP / 'deploy.sh', ['v1'], env, {**base, 'XUANPU_IMAGE': "x'; rm -rf /"}).returncode == 2
+    assert _run(GCP / 'deploy.sh', ['v1'], env, {**base, 'XUANPU_DOMAIN': 'a b;c'}).returncode == 2
+    assert _calls(env) == []
+
+
+def test_backup_fails_on_empty_dump(env: dict[str, str], tmp_path: Path) -> None:
+    """pg_dump 输出为空：失败，不上传。"""
+    result = _run(GCP / 'backup.sh', [], _backup_env(env, tmp_path), {'FAKE_EMPTY_DUMP': '1'})
+    assert result.returncode != 0
+    assert not [c for c in _calls(env) if c.startswith('storage cp')]
+
+
+def test_restore_reads_bucket_from_env_file(env: dict[str, str], tmp_path: Path) -> None:
+    """没给 BUCKET 时读 backup.env；到下载那一步才会调 gcloud。"""
+    benv = _backup_env(env, tmp_path)
+    del benv['BUCKET']
+    (tmp_path / 'backup.env').write_text('BUCKET=from-file\n')
+    _run(GCP / 'restore.sh', ['2026-11-30'], benv, {'XUANPU_BACKUP_ENV': str(tmp_path / 'backup.env')})
+    assert any('gs://from-file/2026-11-30/postgres.dump' in c for c in _calls(env))
+
+
+def test_render_config_optional_unset_is_skipped(env: dict[str, str], tmp_path: Path) -> None:
+    """可选密钥没有版本（NOT_FOUND）：跳过并渲染成功；不需要 versions.list 权限。"""
+    secrets = Path(env['FAKE_SECRETS'])
+    (secrets / 'xuanpu-master-key').write_text('QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU=')
+    (secrets / 'xuanpu-root-key-hash').write_text('b' * 64)
+    result = _render(env, tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert '跳过' in result.stderr
+    assert not any('versions list' in c for c in _calls(env))
+
+
+def test_render_config_optional_other_error_is_fatal(env: dict[str, str], tmp_path: Path) -> None:
+    """可选密钥读取因权限失败：不当成“没设置”，渲染失败且不留配置。"""
+    secrets = Path(env['FAKE_SECRETS'])
+    (secrets / 'xuanpu-master-key').write_text('QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU=')
+    (secrets / 'xuanpu-root-key-hash').write_text('b' * 64)
+    (secrets / '.deny-xuanpu-smtp').write_text('')
+    result = _render(env, tmp_path)
+    assert result.returncode != 0
+    assert 'PERMISSION_DENIED' in result.stderr
+    assert not (tmp_path / 'run' / 'config.json').exists()
+
+
+def _render(env: dict[str, str], tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    """跑 render_config.sh（运行目录、口令文件、.env 都在临时目录）。"""
+    pwfile = tmp_path / 'pw'
+    pwfile.write_text('pw')
+    envfile = tmp_path / 'env'
+    envfile.write_text('XUANPU_DOMAIN=test.example.com\n')
+    return _run(GCP / 'files/render_config.sh', [], env, {
+        'XUANPU_RUN_DIR': str(tmp_path / 'run'), 'XUANPU_PG_PASSWORD_FILE': str(pwfile),
+        'XUANPU_ENV_FILE': str(envfile)})

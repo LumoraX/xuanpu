@@ -18,6 +18,12 @@ if ! command -v docker >/dev/null 2>&1; then
   apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
 fi
 
+# 配置渲染用 python3，数据库口令用 openssl：显式装，不依赖镜像自带。
+if ! command -v python3 >/dev/null 2>&1 || ! command -v openssl >/dev/null 2>&1; then
+  apt-get update
+  apt-get install -y python3 openssl
+fi
+
 # 渲染密钥要用 gcloud；GCE 的 Debian 镜像通常自带，没有就装。
 if ! command -v gcloud >/dev/null 2>&1; then
   apt-get install -y google-cloud-cli
@@ -44,3 +50,6 @@ if [ -x "$BASE/gcp/files/install_units.sh" ] && [ -f "$BASE/docker/.env" ]; then
   bucket="$(sed -n 's/^BUCKET=//p' /etc/xuanpu/backup.env)"
   "$BASE/gcp/files/install_units.sh" "$XUANPU_DOMAIN" "$IMAGE" "$VERSION" "$bucket"
 fi
+
+# 全部做完才写标记；deploy.sh 等这个标记再上传部署包。
+touch "$BASE/.startup-done"

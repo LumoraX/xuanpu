@@ -3,7 +3,13 @@
 services:
   migrate:
     volumes:
-      - /run/xuanpu/config.json:/run/xuanpu/config.json:ro
+      - &config_mount
+        type: bind
+        source: /run/xuanpu/config.json
+        target: /run/xuanpu/config.json
+        read_only: true
+        # 配置还没渲染时让启动失败，而不是让 Docker 在宿主上建出一个同名目录。
+        bind: {create_host_path: false}
       - ./volumes/data:/var/lib/xuanpu
     # Debian 12 上不装 AppArmor 配置；沙盒靠 user namespace 与 seccomp。
     security_opt: !override
@@ -13,7 +19,7 @@ services:
 
   platform:
     volumes:
-      - /run/xuanpu/config.json:/run/xuanpu/config.json:ro
+      - *config_mount
       - ./volumes/data:/var/lib/xuanpu
     security_opt: !override
       - no-new-privileges:true

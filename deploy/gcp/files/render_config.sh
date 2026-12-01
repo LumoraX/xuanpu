@@ -14,18 +14,26 @@ chmod 0755 "$RUN_DIR"
 WORK="$(mktemp -d "$RUN_DIR/.work.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
-# 必填密钥取不到就失败；可选密钥没有启用的版本才跳过（并写明），取不到仍然失败。
+# 服务账号只有 secretAccessor（没有 versions.list），所以只用 access。
+# 必填密钥取不到就失败；可选密钥只有错误明确是“不存在 / 没有启用的版本”才跳过，其他错误一律失败。
 fetch_required() {
   gcloud secrets versions access latest --secret="$1" > "$WORK/$1"
 }
 fetch_optional() {
-  local enabled
-  enabled="$(gcloud secrets versions list "$1" --filter=state=ENABLED --limit=1 --format='value(name)')"
-  if [ -z "$enabled" ]; then
-    echo "[render_config] 密钥 $1 还没有版本，跳过（对应连接不会启用）" >&2
+  local err="$WORK/err.$1"
+  if gcloud secrets versions access latest --secret="$1" > "$WORK/$1" 2> "$err"; then
+    rm -f "$err"
     return 0
   fi
-  gcloud secrets versions access latest --secret="$1" > "$WORK/$1"
+  rm -f "$WORK/$1"
+  if grep -Eiq 'NOT_FOUND|no enabled versions|has no versions|was not found' "$err"; then
+    echo "[render_config] 密钥 $1 还没有可用版本，跳过（对应连接不会启用）" >&2
+    rm -f "$err"
+    return 0
+  fi
+  echo "[render_config] 读取密钥 $1 失败：" >&2
+  cat "$err" >&2
+  return 1
 }
 fetch_required xuanpu-master-key
 fetch_required xuanpu-root-key-hash

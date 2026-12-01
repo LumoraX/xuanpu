@@ -11,7 +11,7 @@
 | 计算 | 一台 `e2-standard-2`，Debian 12，区域缺省 `asia-east1`、可用区 `<区域>-b`；boot 盘 50GB 持久盘，删机器时保留 |
 | 栈 | `docker/compose.yml`（平台、`postgres:16-bookworm`、迁移任务）叠上 `deploy/gcp/files/compose.gcp.yml`（加 Caddy 自动签 TLS，配置从宿主 `/run/xuanpu/config.json` 挂入） |
 | 密钥 | Secret Manager 五个：`xuanpu-master-key`、`xuanpu-root-key-hash`、`xuanpu-google-client`、`xuanpu-feishu-app`、`xuanpu-smtp`；开机由 `xuanpu-config.service` 渲染进 tmpfs |
-| 入口 | 只开 80、443；SSH 只经 IAP（来源固定 `35.235.240.0/20`），OS Login |
+| 入口 | 只开 80、443（虚拟机在专用网络 `xuanpu-net`）；SSH 只经 IAP（来源固定 `35.235.240.0/20`），OS Login |
 | 备份 | 每晚 03:30，`pg_dump` 加数据目录打包，传到 `gs://<项目>-xuanpu-backup/<日期>/`，桶的生命周期 30 天删除 |
 | 健康 | 可用性检查每 5 分钟打 `https://<域名>/healthz`，失败发邮件 |
 
@@ -19,10 +19,10 @@
 
 ## 前提
 
-- 本机装好 `gcloud`，已 `gcloud auth login`，当前账号能在目标项目里建这些资源，并且能用 IAP 与 OS Login 登录虚拟机（`roles/compute.osAdminLogin`、`roles/iap.tunnelResourceAccessor`）。
+- 本机装好 `gcloud`，并装上 alpha 与 beta 组件（脚本用到 `gcloud alpha monitoring policies` 与 `gcloud beta monitoring channels`）：`gcloud components install alpha beta`。已 `gcloud auth login`，当前账号能在目标项目里建这些资源，并且能用 IAP 与 OS Login 登录虚拟机（`roles/compute.osAdminLogin`、`roles/iap.tunnelResourceAccessor`）。
 - 一个域名，能自己加 A 记录。
 - 平台镜像已推到虚拟机能拉取的仓库（本篇不建仓库；私有仓库要给虚拟机的服务账号读权限，或在虚拟机上先 `docker login`）。
-- 云平台审计日志：管理活动日志默认开启；IAP 与 Secret Manager 的数据访问日志在 IAM 与管理的「审计日志」里按需打开，运维登录由 OS Login 与 IAP 记录。
+- 云平台审计日志：管理活动日志默认开启；`provision.sh` 还会为 IAP、OS Login、Secret Manager、Compute 打开数据访问日志（管理读、数据读、数据写），做法是取下项目 IAM 策略、合并 `auditConfigs`、有变化才写回，所以需要 `resourcemanager.projects.setIamPolicy` 权限；运维登录由 OS Login 与 IAP 记录。
 
 ## 1. 开通
 
@@ -34,7 +34,7 @@ export ALERT_EMAIL=<告警邮箱>
 deploy/gcp/provision.sh
 ```
 
-缺任一必填变量，脚本以退出码 2 退出。可以重复执行：已存在的资源跳过，只会重做授权绑定。脚本建出：服务账号 `xuanpu-vm`（只在五个密钥上有 `secretAccessor`、在备份桶上有 `objectAdmin`）、备份桶、五个空密钥、静态 IP、两条防火墙规则、虚拟机、邮件通道、可用性检查与告警策略。结尾打印静态 IP。
+缺任一必填变量，脚本以退出码 2 退出。`XUANPU_VM_NAME`（缺省 `xuanpu-test`）可以改虚拟机名，用于恢复演练。备份桶的 30 天生命周期每次运行都会重设。可以重复执行：已存在的资源跳过，只会重做授权绑定。脚本建出：专用网络 `xuanpu-net` 与子网（自定义模式；不用 `default` 网络，因为它自带对 0.0.0.0/0 开放 22、3389 与 icmp 的规则，会让「SSH 只经 IAP」落空）、服务账号 `xuanpu-vm`（只在五个密钥上有 `secretAccessor`、在备份桶上有 `objectAdmin`）、备份桶、五个空密钥、静态 IP、两条防火墙规则、虚拟机、邮件通道、可用性检查与告警策略。结尾打印静态 IP。
 
 实际输出（待补）：
 
@@ -67,7 +67,7 @@ export XUANPU_IMAGE=<镜像仓库，不含 tag>
 deploy/gcp/deploy.sh <版本>
 ```
 
-脚本把 `compose.yml`、`deploy/gcp/`、`deploy/legal/`（若存在）打包，经 IAP 上传，再在虚拟机上：落位文件与 `.env`、启用单元、重渲染配置、`docker compose pull`、`docker compose run --rm migrate`、`docker compose up -d`。迁移失败时不会换容器。首次部署还会在虚拟机上启用 `xuanpu-config.service` 与备份定时器。
+脚本把 `compose.yml`、`deploy/gcp/`、`deploy/legal/`（若存在）打包，经 IAP 上传，先等虚拟机的启动脚本写下 `/opt/xuanpu/.startup-done`（最多 10 分钟），再在虚拟机上：落位文件与 `.env`、启用单元、重渲染配置（`systemctl restart xuanpu-config.service`，只重渲染配置，不动 docker 服务；配置变了才 `docker compose restart platform`）、`docker compose pull`、`docker compose run --rm migrate`、`docker compose up -d`。迁移失败时不会换容器。首次部署还会在虚拟机上启用 `xuanpu-config.service` 与备份定时器。
 
 实际输出（待补）：
 
@@ -82,7 +82,7 @@ curl -fsS "https://${XUANPU_DOMAIN}/healthz"
 gcloud monitoring uptime list-configs --project="$GCP_PROJECT"
 ```
 
-可用性检查连续失败会向 `ALERT_EMAIL` 发邮件。在虚拟机上看栈：`gcloud compute ssh xuanpu-test --tunnel-through-iap --zone=<可用区> --command='cd /opt/xuanpu/docker && sudo docker compose ps'`。
+可用性检查连续失败会向 `ALERT_EMAIL` 发邮件。在虚拟机上看栈：`gcloud compute ssh "${XUANPU_VM_NAME:-xuanpu-test}" --tunnel-through-iap --zone=<可用区> --command='cd /opt/xuanpu/docker && sudo docker compose ps'`。
 
 实际输出（待补）：
 
@@ -95,7 +95,7 @@ gcloud monitoring uptime list-configs --project="$GCP_PROJECT"
 `xuanpu-backup.timer` 每天 03:30 触发 `xuanpu-backup.service`，调用 `backup.sh`：`pg_dump -Fc` 与数据目录打包，传到 `gs://<项目>-xuanpu-backup/<YYYY-MM-DD>/postgres.dump` 与 `data.tar.gz`。手动跑一次：
 
 ```bash
-gcloud compute ssh xuanpu-test --tunnel-through-iap --zone=<可用区> \
+gcloud compute ssh "${XUANPU_VM_NAME:-xuanpu-test}" --tunnel-through-iap --zone=<可用区> \
   --command='sudo systemctl start xuanpu-backup.service && sudo journalctl -u xuanpu-backup.service -n 20 --no-pager'
 gcloud storage ls "gs://${GCP_PROJECT}-xuanpu-backup/" 
 ```
@@ -108,14 +108,20 @@ gcloud storage ls "gs://${GCP_PROJECT}-xuanpu-backup/"
 
 ## 5. 恢复演练
 
-在一台新虚拟机上（同一项目重新 `provision.sh` 并 `deploy.sh` 一次，得到空库），用某天的备份恢复：
+在同一项目里再开一台（换名字、换域名，共用同一个备份桶与密钥），得到空库后恢复：
 
 ```bash
-gcloud compute ssh xuanpu-test --tunnel-through-iap --zone=<可用区> \
-  --command='sudo BUCKET=<项目>-xuanpu-backup /opt/xuanpu/gcp/restore.sh 2026-11-30'
+export XUANPU_VM_NAME=xuanpu-restore
+export XUANPU_DOMAIN=<演练用域名>
+deploy/gcp/provision.sh
+XUANPU_IMAGE=<镜像仓库> deploy/gcp/deploy.sh <版本>
+gcloud compute ssh "$XUANPU_VM_NAME" --tunnel-through-iap --zone=<可用区> \
+  --command='sudo /opt/xuanpu/gcp/restore.sh 2026-11-30'
 ```
 
-脚本下载两个对象，停平台、起数据库、`pg_restore --clean --if-exists`，旧数据目录改名留底后解开备份，`up -d`。验收：主人能用原账号登录，数据在。缺日期、日期格式不对或没设 `BUCKET` 时脚本以退出码 2 退出。
+没有传 `BUCKET` 时，`restore.sh` 读 `/etc/xuanpu/backup.env`（`deploy.sh` 已写入）。演练完 `gcloud compute instances delete "$XUANPU_VM_NAME"` 即可。
+
+脚本下载两个对象，停平台、起数据库、`pg_restore --clean --if-exists`，旧数据目录改名留底后解开备份，`up -d`。验收：主人能用原账号登录，数据在。缺日期、日期格式不对或找不到 `BUCKET` 时脚本以退出码 2 退出；下载下来的备份是空的则中止。
 
 实际输出（待补）：
 
@@ -125,12 +131,12 @@ gcloud compute ssh xuanpu-test --tunnel-through-iap --zone=<可用区> \
 
 ## 6. 密钥轮换
 
-往对应密钥加新版本，再让虚拟机重渲染配置并重启平台：
+往对应密钥加新版本，再让虚拟机重渲染配置，只重启平台容器（不重启 docker 服务）：
 
 ```bash
 printf '%s' "<新值>" | gcloud secrets versions add xuanpu-root-key-hash --data-file=- --project="$GCP_PROJECT"
-gcloud compute ssh xuanpu-test --tunnel-through-iap --zone=<可用区> \
-  --command='sudo systemctl restart xuanpu-config.service && cd /opt/xuanpu/docker && sudo docker compose up -d --force-recreate platform'
+gcloud compute ssh "${XUANPU_VM_NAME:-xuanpu-test}" --tunnel-through-iap --zone=<可用区> \
+  --command='sudo systemctl restart xuanpu-config.service && cd /opt/xuanpu/docker && sudo docker compose restart platform'
 ```
 
 主密钥不能直接换：配置里 `master_keys` 现在只有 `k1`，换值会让已加密的数据读不出来；要轮换先在平台里支持多把主密钥（`master_keys` 是字典），本篇不覆盖。数据库口令同理，改它要连数据库一起改。

@@ -17,6 +17,11 @@ if ! [[ "$DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
   log "日期格式必须是 YYYY-MM-DD"
   exit 2
 fi
+# 没传 BUCKET 就读部署时写下的 /etc/xuanpu/backup.env。
+if [ -z "${BUCKET:-}" ] && [ -f "${XUANPU_BACKUP_ENV:-/etc/xuanpu/backup.env}" ]; then
+  # shellcheck disable=SC1090
+  . "${XUANPU_BACKUP_ENV:-/etc/xuanpu/backup.env}"
+fi
 require_env BUCKET
 XUANPU_DIR="${XUANPU_DIR:-/opt/xuanpu/docker}"
 XUANPU_DATA_DIR="${XUANPU_DATA_DIR:-$XUANPU_DIR/volumes/data}"
@@ -27,6 +32,8 @@ trap 'rm -rf "$WORK"' EXIT
 log "下载 ${DAY} 的备份"
 gcloud storage cp "gs://${BUCKET}/${DAY}/postgres.dump" "$WORK/postgres.dump"
 gcloud storage cp "gs://${BUCKET}/${DAY}/data.tar.gz" "$WORK/data.tar.gz"
+
+[ -s "$WORK/postgres.dump" ] && [ -s "$WORK/data.tar.gz" ] || { log "下载的备份为空，中止恢复"; exit 1; }
 
 cd "$XUANPU_DIR"
 log "停平台，起数据库"

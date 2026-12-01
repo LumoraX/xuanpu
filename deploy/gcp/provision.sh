@@ -10,7 +10,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 require_env GCP_PROJECT XUANPU_DOMAIN ALERT_EMAIL
 GCP_REGION="${GCP_REGION:-asia-east1}"
 GCP_ZONE="${GCP_ZONE:-${GCP_REGION}-b}"
-NAME="xuanpu-test"
+# 虚拟机名可改（恢复演练要在同一项目再开一台）；其余共享资源名固定。
+NAME="${XUANPU_VM_NAME:-xuanpu-test}"
+NETWORK="xuanpu-net"
+SUBNET="xuanpu-subnet"
+if ! [[ "$XUANPU_DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || ! [[ "$NAME" =~ ^[a-z][a-z0-9-]*$ ]]; then
+  log "XUANPU_DOMAIN 或 XUANPU_VM_NAME 含不允许的字符"
+  exit 2
+fi
 SA_NAME="xuanpu-vm"
 SA_EMAIL="${SA_NAME}@${GCP_PROJECT}.iam.gserviceaccount.com"
 BUCKET="${GCP_PROJECT}-xuanpu-backup"
@@ -24,36 +31,77 @@ gc() {
   gcloud "$@" --project="$GCP_PROJECT"
 }
 
-# 备份桶：统一桶级访问、30 天后自动删除。只在新建时设置生命周期。
+# 备份桶只负责创建；30 天生命周期每次运行都重设（幂等），避免“建好桶但设置失败”后永远缺规则。
 create_bucket() {
   gc storage buckets create "gs://${BUCKET}" --location="$GCP_REGION" --uniform-bucket-level-access
+}
+apply_lifecycle() {
   cat > "$WORK/lifecycle.json" <<'JSON'
 {"rule": [{"action": {"type": "Delete"}, "condition": {"age": 30}}]}
 JSON
   gc storage buckets update "gs://${BUCKET}" --lifecycle-file="$WORK/lifecycle.json"
 }
 
+# 数据访问审计日志：IAP、OS Login、Secret Manager、Compute 的管理读、数据读、数据写。
+# 取下项目策略，合并 auditConfigs，只有真的有变化才写回。
+configure_audit_logs() {
+  local policy="$WORK/iam-policy.json" rc=0
+  gcloud projects get-iam-policy "$GCP_PROJECT" --format=json > "$policy"
+  python3 -I - "$policy" <<'PY' || rc=$?
+import json
+import sys
+
+path = sys.argv[1]
+services = ["iap.googleapis.com", "oslogin.googleapis.com", "secretmanager.googleapis.com", "compute.googleapis.com"]
+types = ["ADMIN_READ", "DATA_READ", "DATA_WRITE"]
+policy = json.load(open(path))
+configs = policy.setdefault("auditConfigs", [])
+changed = False
+for service in services:
+    entry = next((c for c in configs if c.get("service") == service), None)
+    if entry is None:
+        entry = {"service": service, "auditLogConfigs": []}
+        configs.append(entry)
+        changed = True
+    present = {c.get("logType") for c in entry.setdefault("auditLogConfigs", [])}
+    for log_type in types:
+        if log_type not in present:
+            entry["auditLogConfigs"].append({"logType": log_type})
+            changed = True
+if not changed:
+    sys.exit(10)
+json.dump(policy, open(path, "w"))
+PY
+  case "$rc" in
+    0) gcloud projects set-iam-policy "$GCP_PROJECT" "$policy" >/dev/null ;;
+    10) log "审计日志配置已是期望状态" ;;
+    *) return 1 ;;
+  esac
+}
+
 # 可用性检查、邮件通道、告警策略没有按名字的 describe，用显示名过滤。
 channel_name() {
   local out
-  out="$(gc beta monitoring channels list --filter="displayName=${NAME}-email" --format='value(name)')"
-  [ -n "$out" ] && printf '%s\n' "$out"
+  out="$(gc beta monitoring channels list --filter="displayName=${NAME}-email" --format='value(name)')" || return 1
+  [ -n "$out" ] || { echo "NOT_FOUND: 邮件通道" >&2; return 1; }
+  printf '%s\n' "$out"
 }
 uptime_id() {
   local out
-  out="$(gc monitoring uptime list-configs --filter="displayName=${NAME}-healthz" --format='value(name)')"
-  [ -n "$out" ] && printf '%s\n' "${out##*/}"
+  out="$(gc monitoring uptime list-configs --filter="displayName=${NAME}-healthz" --format='value(name)')" || return 1
+  [ -n "$out" ] || { echo "NOT_FOUND: 可用性检查" >&2; return 1; }
+  printf '%s\n' "${out##*/}"
 }
 policy_exists() {
   local out
-  out="$(gc alpha monitoring policies list --filter="displayName=${NAME}-healthz" --format='value(name)')"
-  [ -n "$out" ]
+  out="$(gc alpha monitoring policies list --filter="displayName=${NAME}-healthz" --format='value(name)')" || return 1
+  [ -n "$out" ] || { echo "NOT_FOUND: 告警策略" >&2; return 1; }
 }
 
 create_policy() {
   local channel check_id
-  channel="$(channel_name)"
-  check_id="$(uptime_id)"
+  channel="$(channel_name)" || return 1
+  check_id="$(uptime_id)" || return 1
   cat > "$WORK/policy.json" <<JSON
 {"displayName": "${NAME}-healthz",
  "combiner": "OR",
@@ -71,13 +119,22 @@ JSON
 
 log "项目 ${GCP_PROJECT}，区域 ${GCP_REGION}，可用区 ${GCP_ZONE}"
 gc services enable compute.googleapis.com secretmanager.googleapis.com iap.googleapis.com \
-  monitoring.googleapis.com storage.googleapis.com iam.googleapis.com
+  monitoring.googleapis.com storage.googleapis.com iam.googleapis.com oslogin.googleapis.com \
+  cloudresourcemanager.googleapis.com
+configure_audit_logs
+
+# 专用网络：不用 default 网络，免得它自带的 0.0.0.0/0:22、rdp、icmp 规则让“只经 IAP”落空。
+ensure gc compute networks describe "$NETWORK" -- \
+  gc compute networks create "$NETWORK" --subnet-mode=custom
+ensure gc compute networks subnets describe "$SUBNET" --region="$GCP_REGION" -- \
+  gc compute networks subnets create "$SUBNET" --network="$NETWORK" --region="$GCP_REGION" --range=10.10.0.0/24
 
 # 服务账号：虚拟机用它读密钥、写备份桶，不授项目级角色。
 ensure gc iam service-accounts describe "$SA_EMAIL" -- \
   gc iam service-accounts create "$SA_NAME" --display-name="玄圃测试服务器"
 
 ensure gc storage buckets describe "gs://${BUCKET}" -- create_bucket
+retry 3 apply_lifecycle
 retry 5 gc storage buckets add-iam-policy-binding "gs://${BUCKET}" \
   --member="serviceAccount:${SA_EMAIL}" --role=roles/storage.objectAdmin >/dev/null
 
@@ -94,15 +151,15 @@ IP="$(gc compute addresses describe "${NAME}-ip" --region="$GCP_REGION" --format
 
 # 防火墙：网页端口对全网；SSH 只对 IAP 的固定段。
 ensure gc compute firewall-rules describe "${NAME}-web" -- \
-  gc compute firewall-rules create "${NAME}-web" --network=default --direction=INGRESS \
+  gc compute firewall-rules create "${NAME}-web" --network="$NETWORK" --direction=INGRESS \
   --allow=tcp:80,tcp:443 --source-ranges=0.0.0.0/0 --target-tags="$NAME"
 ensure gc compute firewall-rules describe "${NAME}-iap-ssh" -- \
-  gc compute firewall-rules create "${NAME}-iap-ssh" --network=default --direction=INGRESS \
+  gc compute firewall-rules create "${NAME}-iap-ssh" --network="$NETWORK" --direction=INGRESS \
   --allow=tcp:22 "--source-ranges=${IAP_RANGE}" --target-tags="$NAME"
 
 # 虚拟机：boot 盘是持久盘，删机器时保留；SSH 走 OS Login。
 ensure gc compute instances describe "$NAME" --zone="$GCP_ZONE" -- \
-  gc compute instances create "$NAME" --zone="$GCP_ZONE" --machine-type=e2-standard-2 \
+  retry 3 gc compute instances create "$NAME" --zone="$GCP_ZONE" --network="$NETWORK" --subnet="$SUBNET" --machine-type=e2-standard-2 \
   --image-family=debian-12 --image-project=debian-cloud \
   --boot-disk-size=50GB --boot-disk-type=pd-balanced --no-boot-disk-auto-delete \
   --tags="$NAME" --address="$IP" \

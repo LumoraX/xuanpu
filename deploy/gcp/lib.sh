@@ -39,9 +39,16 @@ ensure() {
     log "ensure 用法：ensure <描述命令…> -- <创建命令…>"
     return 2
   fi
-  if "${describe[@]}" >/dev/null 2>&1; then
+  local out
+  if out="$("${describe[@]}" 2>&1)"; then
     log "已存在，跳过：${describe[*]:0:4}"
     return 0
+  fi
+  # 只有“不存在”才去创建；权限不足、网络故障等其他失败一律中止，不拿创建去掩盖。
+  if ! printf '%s' "$out" | grep -Eiq 'NOT_FOUND|was not found|not found|does not exist|HTTPError 404'; then
+    log "查询失败（不是“不存在”），中止：${describe[*]:0:4}"
+    printf '%s\n' "$out" >&2
+    return 1
   fi
   log "创建：${create[*]:0:4}"
   "${create[@]}"

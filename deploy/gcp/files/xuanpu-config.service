@@ -13,5 +13,4 @@ Restart=on-failure
 RestartSec=15
 
 [Install]
-RequiredBy=docker.service
 WantedBy=multi-user.target

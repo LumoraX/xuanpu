@@ -18,9 +18,11 @@ trap 'rm -rf "$WORK"' EXIT
 cd "$XUANPU_DIR"
 log "导出数据库"
 docker compose exec -T postgres pg_dump -U xuanpu -d xuanpu -Fc --no-owner --no-acl > "$WORK/postgres.dump"
+[ -s "$WORK/postgres.dump" ] || { log "pg_dump 输出为空，中止备份"; exit 1; }
 log "打包数据目录"
 tar -czf "$WORK/data.tar.gz" -C "$(dirname "$XUANPU_DATA_DIR")" "$(basename "$XUANPU_DATA_DIR")"
 
+[ -s "$WORK/data.tar.gz" ] || { log "数据目录打包为空，中止备份"; exit 1; }
 # 对象名带日期；任何一步失败都让脚本失败，由 systemd 记下，不吞错误。
 gcloud storage cp "$WORK/postgres.dump" "gs://${BUCKET}/${DAY}/postgres.dump"
 gcloud storage cp "$WORK/data.tar.gz" "gs://${BUCKET}/${DAY}/data.tar.gz"
