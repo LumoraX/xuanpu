@@ -299,7 +299,10 @@ approvals:
 #   owner: {}              # 主人与账号
 #   selfhost: {}           # 单人存储与部署
 #   events: {}             # 事件骨干与委托
-#   agenda: {}             # 事务
+#   agenda:                # 事务：事项、待办、日程、提醒、承诺
+#     tight_gap_minutes: 30              # 两条日程间隔不足这么多分钟算挨得太紧；0 只报重叠
+#     source_write_timeout_seconds: 10   # 写进正本（飞书、Google）最多等几秒，超时先存在玄圃这边
+#     source_read_timeout_seconds: 3     # 合并视图读每一家来源最多等几秒，超时的那一家这次算没读到
 #   connections: {}        # 连接
 #   gate: {}               # 闸门与撤回
 #   memory: {}             # 记忆
