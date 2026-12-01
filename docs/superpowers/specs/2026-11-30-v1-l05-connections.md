@@ -262,3 +262,7 @@ class Primaries:
 4. **值类型补全**（W0b 用 `...` 省略了的）：`ExternalEvent` 至少带 `source_id`、`external_id`、`title`、`start`、`end`、`all_day`、`attendees`、`organizer_is_owner`、`ref`、`label`；`EventDraft`、`EventPatch`、`TodoDraft`、`TodoPatch` 带可选的 `label: Label | None = None`，让本线过闸时能带上上游数据的标签。W0b 已有定义的以 W0b 为准，缺的按此补。
 5. **`TodoSource`、`ContactSource`、`MailReader`、`DocReader`、`MessageReader` 写全签名**：按 W0b 注释里的动词（`list`、`create`、`update`、`complete`、`delete`、`get`、`search`、`get_summary`、`list_recent`），每个都以 `scope` 开头；返回值是 `Observation` 或带 `label` 的值类型。
 6. **`pyproject.toml` 与边界合约**：把 `plugins` 加进打包、门禁 ruff 与 mypy 的路径（现在 `AGENTS.md` 的门禁命令里没有 `plugins`），并在 `.importlinter` 加一份合约「`plugins` 不得 import `server.contexts` 与 `server.platform`」。
+
+### 契约变更请求（第 1 波）
+
+1. **`WebSearch.search` 加可选的 `labels`**（加法）：`async def search(self, scope, query, *, purpose, labels: Sequence[Label] | None = None) -> list[Observation]`。搜索词可能由外面读来的内容引出（如一封邮件里写着「去搜某某」），闸门的 R2 本该挡住这种搜索，但端口不带标签，本线判断不出来源。本线的实现已经先收这个参数：给了就按标签定来源（含外部内容 → `EXTERNAL_DERIVED`，R2 拒绝）；没给且执行者不是主人本人时，按「来源不明」交给闸门（`input_labels=()`、`BUTLER_DRAFTED`），不冒充主人标签。请协调者在 `server/kernel/connectors/sources.py` 的协议与 `tests/fakes/sources.py::FakeWebSearch` 上加这个参数，L8 调用时如实传。
