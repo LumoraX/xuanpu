@@ -186,7 +186,7 @@ class VaultService:
         n = 1 if old is None else old[0].next_number
         by = _by(scope)
         entry = VersionEntry(
-            n, f"vault/{fid}/{n}", len(data), hashlib.sha256(data).hexdigest(), content_type,
+            n, f"vault/{fid}/{n}-{ULID()}", len(data), hashlib.sha256(data).hexdigest(), content_type,
             name, by, self._clock(), job_id, None if artifact is None else artifact.id)
         merged = label if old is None else strictest([old[1].label, label])
         ref = await self._storage.blobs.put(scope, entry.blob_key, data,

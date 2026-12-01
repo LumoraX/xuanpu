@@ -196,3 +196,57 @@ def test_strictest_orders_and_rejects_mixed_compartments() -> None:
     assert (got.trust, got.sensitivity) == ("external", "secret")
     with pytest.raises(ValueError, match="隔间"):
         strictest([Label(c, "owner"), Label(Compartment("realm", "r1"), "owner")])
+
+
+class _RacingUow(_FailingUow):
+    """开事务前先让「别的写者」存完一版：本事务按旧版本号改写必然撞上真实的版本冲突。"""
+
+    def __init__(self, inner: Any, intruder: Any) -> None:
+        """包住真事务；``intruder`` 是别的写者那次存的回调，只跑一次。"""
+        super().__init__(inner)
+        self._intruder = intruder
+
+    async def __aenter__(self) -> _RacingUow:
+        """先插队，再开事务。"""
+        if self._intruder is not None:
+            intruder, self._intruder = self._intruder, None
+            await intruder()
+        await self._inner.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        """正常转发提交或回滚。"""
+        await self._inner.__aexit__(*exc)
+
+
+class _RacingStorage(_FailingStorage):
+    """第一次事务前插队的存储包装。"""
+
+    def __init__(self, inner: MemoryStorage, intruder: Any) -> None:
+        """记下插队回调（只在第一次事务前跑）。"""
+        super().__init__(inner)
+        self._intruder = intruder
+
+    def unit_of_work(self, scope: Any) -> _RacingUow:
+        """给会插队的事务。"""
+        intruder, self._intruder = self._intruder, None
+        return _RacingUow(self._inner.unit_of_work(scope), intruder)
+
+
+async def test_concurrent_version_conflict_keeps_both_blobs() -> None:
+    """并发加版本撞上冲突重试后，两边的版本内容都读得到（blob key 各自唯一）。"""
+    storage = MemoryStorage()
+    real = VaultService(storage, clock=lambda: T)
+    ref = await real.store(A, "a", b"one", "text/plain", label=OWNER_LABEL)
+
+    async def intruder() -> None:
+        """别的写者抢先存了版本 2。"""
+        await real.store(A, "a", b"theirs", "text/plain", label=OWNER_LABEL, file_id=ref.id)
+
+    racing = VaultService(_RacingStorage(storage, intruder),  # type: ignore[arg-type]
+                          clock=lambda: T)
+    mine = await racing.store(A, "a", b"mine", "text/plain", label=OWNER_LABEL, file_id=ref.id)
+    assert mine.version == 3
+    assert [(await real.get(A, ref.id, version=n)).data for n in (1, 2, 3)] == [
+        b"one", b"theirs", b"mine"]
+    assert len(await storage.stored_blobs(A)) == 3  # 败的那次 blob 已删，没有孤儿
