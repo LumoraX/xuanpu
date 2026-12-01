@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+import anyio
 import pytest
 
-from plugins.connections._common.errors import UncertainWriteFailed
+from plugins.connections._common.errors import SourceUnavailable, UncertainWriteFailed
 from server.contexts.connections.adapters.documents import ConnectionDocuments
 from server.contexts.connections.application.gated import (
     GateCall,
@@ -118,11 +119,38 @@ async def test_timeout_recorded_unknown_no_retry(world: World) -> None:
         await rig.gcal.create_event(OWNER, draft())
     rec = next(iter(rig.gate.decisions.values()))
     assert rec.outcome == "unknown"
-    assert rig.cal._failures == []  # 故障只消耗了一次，没有重发
+    assert len(rig.gate.decisions) == 1  # 只判定了一次，没有重发
+    assert [e.title for e in await rig.cal.list_events(OWNER, start=T0, end=T0 + timedelta(1))
+            ] == []  # 故障那次没真写
     # 同一件事再来：R0 挡住
     with pytest.raises(GateDenied) as info:
         await rig.gcal.create_event(OWNER, draft())
     assert "不清楚" in str(info.value) and info.value.code == "gate_denied"
+
+
+async def test_read_timeout_recorded_failed(world: World) -> None:
+    """读超时（结果不明）也记 failed：读没有效应，不进「等我」；同样的读可以再来。"""
+    await seed(world.storage, OWNER)
+    rig = make_rig(world)
+    rig.cal.fail_next(SourceUnavailable("超时", retryable=True, uncertain=True))
+    with pytest.raises(SourceUnavailable):
+        await rig.gcal.list_events(OWNER, start=T0, end=T0 + timedelta(days=1))
+    assert next(iter(rig.gate.decisions.values())).outcome == "failed"
+    await rig.gcal.list_events(OWNER, start=T0, end=T0 + timedelta(days=1))
+    assert [r.verdict for r in rig.gate.decisions.values()] == ["allow", "allow"]
+
+
+async def test_unlabelled_butler_read_is_external_derived(world: World) -> None:
+    """管家没带标签的读：外部标签、EXTERNAL_DERIVED，R8 照放行；主人读是 OWNER_SAID。"""
+    await seed(world.storage, OWNER)
+    rig = make_rig(world)
+    await rig.gcal.list_events(BUTLER, start=T0, end=T0 + timedelta(days=1))
+    await rig.gcal.list_events(OWNER, start=T0, end=T0 + timedelta(days=1))
+    butler, owner = rig.gate.decisions.values()
+    assert butler.request.origin == Origin.EXTERNAL_DERIVED
+    assert butler.request.input_labels == (EXTERNAL_LABEL,) and butler.verdict == "allow"
+    assert owner.request.origin == Origin.OWNER_SAID
+    assert owner.request.input_labels == (OWNER_LABEL,)
 
 
 async def test_plain_failure_recorded_failed(world: World) -> None:
@@ -289,10 +317,24 @@ async def test_real_gate_integration(world: World) -> None:
     assert len(await world.events(OWNER, "governance.EffectRecorded")) == 2
 
 
+async def test_cancel_during_read_recorded_failed(world: World) -> None:
+    """读被取消：记 failed（不是 unknown）。"""
+    await seed(world.storage, OWNER)
+    rig = make_rig(world)
+
+    async def slow() -> None:
+        await anyio.sleep(10)
+
+    with anyio.move_on_after(0.05):
+        await rig.call.run(
+            OWNER, provider="feishu", kind="calendar", op="list_events",
+            effect=EffectClass.READ_EXTERNAL, summary="测试", change="none", labels=None,
+            key_payload=None, call=slow)
+    assert next(iter(rig.gate.decisions.values())).outcome == "failed"
+
+
 async def test_cancel_during_call_recorded_unknown(world: World) -> None:
     """调用中被取消：屏蔽取消记 unknown，取消照常传出去。"""
-    import anyio
-
     await seed(world.storage, OWNER)
     rig = make_rig(world)
 

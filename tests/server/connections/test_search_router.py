@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
@@ -15,9 +14,9 @@ from server.contexts.connections.application.search import RoutedWebSearch
 from server.contexts.connections.domain.models import Connection, SearchSettings
 from server.contexts.connections.domain.rules import capabilities_for
 from server.kernel.connectors.sources import SearchUnavailable
-from server.kernel.gate.ports import EffectClass
+from server.kernel.gate.ports import EffectClass, Origin
 from server.kernel.models.ports import UsagePurpose
-from server.kernel.scope import Actor
+from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL, Actor
 from tests.fakes.gate import TableGate
 from tests.fakes.models import FakeBudget, FakeMeter
 from tests.fakes.scope import scope_for
@@ -106,7 +105,6 @@ async def test_key_routes_and_meters(world: World) -> None:
     [usage] = rig.meter.searches
     assert (usage.provider, usage.purpose, usage.cost_estimate) == (
         "search-key", UsagePurpose.PROACTIVE, None)
-    assert usage.cost_estimate != Decimal(0)
 
 
 async def test_key_selected_but_missing_is_no_provider(world: World) -> None:
@@ -124,3 +122,36 @@ async def test_gate_denied_on_budget(world: World) -> None:
     with pytest.raises(GateDenied):
         await rig.router.search(OWNER, "天气", purpose=UsagePurpose.PROACTIVE)
     assert rig.model.queries == [] and rig.meter.searches == []
+
+
+async def test_butler_search_with_external_labels_denied(world: World) -> None:
+    """管家带外部标签搜：R2 拒，零次出网。"""
+    rig = Rig(world, FakeBudget())
+    with pytest.raises(GateDenied):
+        await rig.router.search(BUTLER, "天气", purpose=UsagePurpose.OWNER_TASK,
+                                labels=(EXTERNAL_LABEL,))
+    assert [r.rule for r in rig.gate.decisions.values()] == ["R2"]
+    assert rig.model.queries == []
+
+
+async def test_butler_search_without_labels_allowed_empty_labels(world: World) -> None:
+    """管家不带标签搜：放行，输入标签为空、来源 BUTLER_DRAFTED；主人搜是 OWNER_SAID。"""
+    rig = Rig(world, FakeBudget())
+    await rig.router.search(BUTLER, "天气", purpose=UsagePurpose.OWNER_TASK)
+    await rig.router.search(OWNER, "天气", purpose=UsagePurpose.OWNER_TASK)
+    butler, owner = rig.gate.decisions.values()
+    assert butler.verdict == "allow" and butler.request.input_labels == ()
+    assert butler.request.origin == Origin.BUTLER_DRAFTED
+    assert owner.request.origin == Origin.OWNER_SAID
+    assert owner.request.input_labels == (OWNER_LABEL,)
+
+
+async def test_search_isolation_between_owners(world: World) -> None:
+    """B 有 search-key 连接；A 选了 search-key 也只会得到 no_provider。"""
+    rig = Rig(world, FakeBudget())
+    other = scope_for("own_b")
+    await rig.key_connection(other)
+    await rig.settings(OWNER, SearchSettings(provider="search-key"))
+    with pytest.raises(SearchUnavailable) as info:
+        await rig.router.search(OWNER, "天气", purpose=UsagePurpose.OWNER_TASK)
+    assert info.value.reason == "no_provider" and rig.key.queries == []

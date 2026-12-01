@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
     from server.contexts.connections.application import Provider
     from server.contexts.connections.application.guard import ConnectionGuard
+    from server.contexts.connections.domain.models import Connection
     from server.kernel.connectors.sources import (
         CalendarSource,
         Contact,
@@ -103,15 +104,19 @@ def origin_and_labels(scope: Scope, effect: EffectClass,
                       labels: tuple[Label, ...] | None) -> tuple[Origin, tuple[Label, ...]]:
     """按取舍 6 定来源与标签。
 
-    主人本人：``OWNER_SAID``、标签缺省主人标签；其余执行者：``BUTLER_DRAFTED``、
+    主人本人（``actor.kind == "owner"`` 且 ``actor.id == owner_id``，同命令总线）：
+    ``OWNER_SAID``、标签缺省主人标签。其余执行者：``BUTLER_DRAFTED``，
     标签缺省按外部内容算（宁可多拒）；标签里有外部内容一律 ``EXTERNAL_DERIVED``。
-    读与搜索没有要写的数据，输入只是主人或管家自己的查询，缺省标签是主人标签、
-    不记成外部引出（否则 R2 会拒掉管家的搜索）。
+    例外是联网搜索：非主人又没带标签时，查询词从哪来不明，不冒称主人标签，
+    输入标签留空、来源记 ``BUTLER_DRAFTED``；带了外部标签则按上面的规则（R2 会拒）。
     """
-    owner = scope.actor.kind == "owner"
+    actor = scope.actor
+    owner = actor.kind == "owner" and actor.id == scope.owner_id
     if labels is None:
-        if effect in (EffectClass.READ_EXTERNAL, EffectClass.SEARCH) or owner:
+        if owner:
             labels = (OWNER_LABEL,)
+        elif effect == EffectClass.SEARCH:
+            labels = ()
         else:
             labels = (EXTERNAL_LABEL,)
     if any(label.trust == "external" for label in labels):
@@ -139,6 +144,11 @@ class GateCall:
         搜索（``provider == "search"``）不看连接守卫、目标为空；其余目标是 ``"self"``。
         没放行抛 ``GateDenied``；插件抛 ``ReauthRequired`` 先标连接再记 failed 后原样抛；
         其它异常带 ``uncertain`` 记 unknown 否则 failed；被取消屏蔽取消记 unknown。
+        读与搜索（``change == "none"``）没有效应可言，结果不明或被取消也记 failed，
+        免得把没发生什么的事推进主人的「等我」队列。
+
+        ``kind`` 是 ``str`` 而不是 ``SourceKind``：搜索传的是 ``"model"`` / ``"key"``，
+        不是来源种类（此时不过连接守卫）。
         """
         searching = provider == "search"
         conn = None if searching else await self._guard.check(
@@ -156,21 +166,38 @@ class GateCall:
         try:
             result = await call()
         except BaseException as exc:
-            await self._settle_failure(scope, decision.decision_id, exc)
+            await self._settle_failure(scope, decision.decision_id, exc, change)
             raise
-        await gate.record(scope, decision.decision_id, outcome="done", receipt_ref=receipt(result))
-        if conn is not None:
-            await self._guard.succeeded(scope, conn)
+        await self._settle_success(scope, decision.decision_id, receipt(result), conn)
         return result
 
-    async def _settle_failure(self, scope: Scope, decision_id: str, exc: BaseException) -> None:
+    async def _settle_success(self, scope: Scope, decision_id: str, receipt_ref: str | None,
+                              conn: Connection | None) -> None:
+        """成功后的收尾：屏蔽取消、限时记 done，再顺手记「最近一次成功」。
+
+        不管此时有没有被取消，一次判定都要有一个结果。``record`` 出错照常上抛；
+        「最近一次成功」只是提示，出错记日志，不让已经办成的事变成失败。
+        """
+        with anyio.move_on_after(CLEANUP_SECONDS, shield=True) as cleanup:
+            await self._gate().record(scope, decision_id, outcome="done",
+                                      receipt_ref=receipt_ref)
+            if conn is not None:
+                try:
+                    await self._guard.succeeded(scope, conn)
+                except Exception:
+                    logger.exception("记连接 %s 的最近一次成功失败", conn.id)
+        if cleanup.cancelled_caught:
+            logger.warning("给判定 %s 记 done 超时", decision_id)
+
+    async def _settle_failure(self, scope: Scope, decision_id: str, exc: BaseException,
+                              change: Change) -> None:
         """调用失败或被取消后的收尾：授权失效先标连接，再按结果记 failed 或 unknown。
 
         屏蔽取消、限时做完；收尾自己出错只记日志，抛出去的仍是调用本身的原始错误。
         """
         outcome: Literal["failed", "unknown"] = "failed"
-        if not isinstance(exc, ReauthRequired) and (
-                isinstance(exc, anyio.get_cancelled_exc_class()) or is_uncertain(exc)):
+        uncertain = isinstance(exc, anyio.get_cancelled_exc_class()) or is_uncertain(exc)
+        if change != "none" and not isinstance(exc, ReauthRequired) and uncertain:
             outcome = "unknown"
         with anyio.move_on_after(CLEANUP_SECONDS, shield=True) as cleanup:
             if isinstance(exc, ReauthRequired):
