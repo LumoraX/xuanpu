@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from server.kernel.errors import NotFoundError
-from server.kernel.scope import EXTERNAL_LABEL
+from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL
 from server.kernel.storage.ports import BlobRef, NotFound
 from tests.server.vault._env import A, B, Env
 
@@ -32,10 +32,10 @@ async def _undo(env: Env, result: CommandResult, scope: Any = A) -> None:
 
 
 async def test_every_command_has_form_and_effect() -> None:
-    """六条命令都登记进总线，带中英表单、栏 files 与列表查询。"""
+    """七条命令都登记进总线，带中英表单、栏 files 与列表查询。"""
     env = Env()
     assert {s.name for s in env.specs} == {
-        "vault.upload_file", "vault.rename_file", "vault.move_file", "vault.delete_file",
+        "vault.upload_file", "vault.replace_file", "vault.rename_file", "vault.move_file", "vault.delete_file",
         "vault.restore_version", "vault.undelete_file"}
     for locale in ("zh", "en"):
         forms = {f.command: f for f in env.bus.forms(locale)}
@@ -64,32 +64,45 @@ async def test_upload_then_undo_deletes() -> None:
     assert await _files(env) == []
 
 
-async def test_upload_default_name_and_new_version() -> None:
-    """不给名字取上传 key 的最后一段；给 file_id 就是新版本，撤回回到原版。"""
+async def test_upload_requires_name_and_has_no_file_id() -> None:
+    """新上传的 name 必填、没有 file_id 字段：缺名字入参校验失败。"""
     env = Env()
-    first = await env.upload(key="uploads/upl_first")
-    assert (await _files(env))[0]["name"] == "upl_first"
-    fid = first.data["file_id"]
-    second = await env.upload(key="uploads/upl_2", data=b"second!", name="b.txt", file_id=fid)
-    assert second.ok
-    assert (await _files(env))[0]["version"] == 2
-    await _undo(env, second)
-    versions = (await env.bus.query(A, "vault.versions", {"file_id": fid}))["versions"]
-    assert [v["version"] for v in versions] == [1, 2, 3]  # 撤回是还原版本 1 成第 3 版
-    current = await env.vault.get(A, fid)
-    assert current.data == b"hello"
+    res = await env.upload()
+    assert not res.ok and "name" in (res.reason or "")
+    fields = {f.name for f in next(f for f in env.bus.forms("zh")
+                                   if f.command == "vault.upload_file").fields}
+    assert fields == {"file", "name", "matter_id"}
 
 
-async def test_upload_external_label_kept() -> None:
-    """含外部内容的上传照存，文件标 external。"""
+async def test_replace_keeps_name_and_undo_restores() -> None:
+    """替换不给名字沿用旧名；撤回把内容还原成原来的当前版。"""
     env = Env()
+    fid = (await env.upload(name="a.txt")).data["file_id"]
+    ref = await env.storage.blobs.put(A, "uploads/upl_2", b"second!",
+                                      content_type="text/plain", label=OWNER_LABEL)
+    res = await env.bus.dispatch(A, "vault.replace_file", {"file_id": fid, "file": ref})
+    assert res.ok
+    assert [(f["name"], f["version"]) for f in await _files(env)] == [("a.txt", 2)]
+    await _undo(env, res)
+    assert (await env.vault.get(A, fid)).data == b"hello"
+    with pytest.raises(NotFound):
+        await env.storage.blobs.get(A, ref)
+
+
+async def test_external_replace_denied_but_new_upload_allowed() -> None:
+    """含外部内容：替换已有文件（modify）被闸门拒，新上传（create）放行并标 external。"""
+    env = Env()
+    fid = (await env.upload(name="a.txt")).data["file_id"]
     ref = await env.storage.blobs.put(A, "uploads/upl_e", b"x", content_type="text/plain",
                                       label=EXTERNAL_LABEL)
-    res = await env.bus.dispatch(A, "vault.upload_file", {"file": ref, "name": "e.txt"},
-                                 labels=[EXTERNAL_LABEL])
-    assert res.ok
-    info = await env.vault.info(A, res.data["file_id"])
-    assert info.label.trust == "external"
+    denied = await env.bus.dispatch(A, "vault.replace_file", {"file_id": fid, "file": ref},
+                                    labels=[EXTERNAL_LABEL])
+    assert not denied.ok and denied.decision_id is not None
+    assert (await env.vault.get(A, fid)).ref.version == 1
+    ok = await env.bus.dispatch(A, "vault.upload_file", {"file": ref, "name": "e.txt"},
+                                labels=[EXTERNAL_LABEL])
+    assert ok.ok
+    assert (await env.vault.info(A, ok.data["file_id"])).label.trust == "external"
 
 
 async def test_rename_move_restore_undo_roundtrip() -> None:
@@ -105,7 +118,9 @@ async def test_rename_move_restore_undo_roundtrip() -> None:
     assert (await _files(env))[0]["matter_id"] == "m2"
     await _undo(env, mv)
     assert (await _files(env))[0]["matter_id"] == "m1"
-    await env.upload(key="uploads/upl_2", data=b"v2", file_id=fid)
+    ref2 = await env.storage.blobs.put(A, "uploads/upl_2", b"v2", content_type="text/plain",
+                                       label=OWNER_LABEL)
+    await env.bus.dispatch(A, "vault.replace_file", {"file_id": fid, "file": ref2})
     rs = await env.bus.dispatch(A, "vault.restore_version", {"file_id": fid, "version": 1})
     assert rs.ok and (await env.vault.get(A, fid)).data == b"hello"
     assert (await _files(env))[0]["version"] == 3

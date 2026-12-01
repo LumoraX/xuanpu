@@ -40,13 +40,20 @@ def _label(zh: str, en: str) -> JsonDict:
 
 
 class UploadInput(BaseModel):
-    """上传文件的入参。"""
+    """上传一个新文件的入参（只新建，不动已有文件）。"""
 
     file: BlobRef = Field(json_schema_extra=_label("文件", "File"))
-    name: str | None = Field(None, json_schema_extra=_label("文件名", "Name"))
+    name: str = Field(min_length=1, json_schema_extra=_label("文件名", "Name"))
     matter_id: str | None = Field(None, json_schema_extra=_label("所属事项", "Matter"))
-    file_id: str | None = Field(
-        None, json_schema_extra=_label("替换哪个文件（成为新版本）", "Replace file (new version)"))
+
+
+class ReplaceInput(BaseModel):
+    """替换文件（加一个新版本）的入参。"""
+
+    file_id: str = Field(json_schema_extra=_label("替换哪个文件", "File to replace"))
+    file: BlobRef = Field(json_schema_extra=_label("新文件", "New file"))
+    name: str | None = Field(None, json_schema_extra=_label("文件名（不填沿用）",
+                                                          "Name (keep current if empty)"))
 
 
 class RenameInput(BaseModel):
@@ -88,13 +95,8 @@ class VersionsParams(BaseModel):
     file_id: str = Field(json_schema_extra=_label("文件", "File"))
 
 
-def _upload_name(payload: UploadInput) -> str:
-    """没给文件名就取上传 key 的最后一段。"""
-    return payload.name or payload.file.key.rsplit("/", 1)[-1]
-
-
 class _Handlers:
-    """六条命令的处理函数；端口延迟取（组合时还没装好）。"""
+    """七条命令的处理函数；端口延迟取（组合时还没装好）。"""
 
     def __init__(self, vault: Provider[VaultService], undo: Provider[UndoRegistry],
                  storage: Provider[Storage], purge: Provider[PurgePlanner]) -> None:
@@ -111,25 +113,38 @@ class _Handlers:
                                              summary=summary)
         return CommandResult(ok=True, data=data, undo=handle)
 
+    async def _read_upload(self, scope: Scope, ref: BlobRef) -> bytes:
+        """读出 uploads/ 里的字节。"""
+        return await self._storage().blobs.get(scope, ref)
+
     async def upload(self, scope: Scope, payload: BaseModel,
                      ctx: CommandContext) -> CommandResult:
-        """上传：读出 uploads/ 的字节存进资料库，再删掉上传那份。"""
+        """上传新文件：读出 uploads/ 的字节存进资料库，再删掉上传那份；反向是删除。"""
         assert isinstance(payload, UploadInput)
-        vault, blobs = self._vault(), self._storage().blobs
         label = strictest(ctx.labels) if ctx.labels else Label(scope.compartment, "owner")
-        before = None if payload.file_id is None else (await vault.info(scope, payload.file_id)).ref
-        data = await blobs.get(scope, payload.file)
-        ref = await vault.store(scope, _upload_name(payload), data, payload.file.content_type,
-                                label=label, matter_id=payload.matter_id,
+        data = await self._read_upload(scope, payload.file)
+        ref = await self._vault().store(scope, payload.name, data, payload.file.content_type,
+                                        label=label, matter_id=payload.matter_id)
+        await self._storage().blobs.delete(scope, payload.file)
+        return await self._done(scope, "vault.delete_file", {"file_id": ref.id},
+                                "上传了一个文件", {"file_id": ref.id, "version": ref.version})
+
+    async def replace(self, scope: Scope, payload: BaseModel,
+                      ctx: CommandContext) -> CommandResult:
+        """给已有文件加新版本（modify）；不给名字沿用当前名；反向是还原到原来的当前版。"""
+        assert isinstance(payload, ReplaceInput)
+        vault = self._vault()
+        before = (await vault.info(scope, payload.file_id)).ref
+        label = strictest(ctx.labels) if ctx.labels else Label(scope.compartment, "owner")
+        data = await self._read_upload(scope, payload.file)
+        ref = await vault.store(scope, payload.name or before.name, data,
+                                payload.file.content_type, label=label,
                                 file_id=payload.file_id)
-        await blobs.delete(scope, payload.file)
-        out: dict[str, object] = {"file_id": ref.id, "version": ref.version}
-        if before is None:
-            return await self._done(scope, "vault.delete_file", {"file_id": ref.id},
-                                    "上传了一个文件", out)
+        await self._storage().blobs.delete(scope, payload.file)
         return await self._done(scope, "vault.restore_version",
                                 {"file_id": ref.id, "version": before.version},
-                                "给一个文件传了新版本", out)
+                                "给一个文件传了新版本",
+                                {"file_id": ref.id, "version": ref.version})
 
     async def rename(self, scope: Scope, payload: BaseModel,
                      ctx: CommandContext) -> CommandResult:
@@ -191,10 +206,12 @@ def _spec(name: str, model: type[BaseModel], handler: object, change: Change,
 
 def command_specs(*, vault: Provider[VaultService], undo: Provider[UndoRegistry],
                   storage: Provider[Storage], purge: Provider[PurgePlanner]) -> list[CommandSpec]:
-    """资料库的六条命令。"""
+    """资料库的七条命令。"""
     h = _Handlers(vault, undo, storage, purge)
     return [
         _spec("vault.upload_file", UploadInput, h.upload, "create", "上传文件", "Upload a file"),
+        _spec("vault.replace_file", ReplaceInput, h.replace, "modify",
+              "替换文件（加一个新版本）", "Replace file (new version)"),
         _spec("vault.rename_file", RenameInput, h.rename, "modify", "文件改名", "Rename a file"),
         _spec("vault.move_file", MoveInput, h.move, "modify", "挪文件到别的事项",
               "Move a file to another matter"),

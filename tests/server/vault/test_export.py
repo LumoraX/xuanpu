@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from server.contexts.vault.adapters.documents import ARTIFACTS, FILES
+from server.kernel.scope import OWNER_LABEL
 from tests.server.vault._env import A, Env
 
 
@@ -31,7 +32,9 @@ async def test_export_writes_every_version_and_erase_removes_blobs() -> None:
     """两个文件共三个版本：三个字节文件与每文件一行的 jsonl；erase 后什么都不剩。"""
     env = Env()
     f1 = (await env.upload(name="a.txt", data=b"one")).data["file_id"]
-    await env.upload(key="uploads/upl_2", data=b"two", name="a.txt", file_id=f1)
+    ref = await env.storage.blobs.put(A, "uploads/upl_2", b"two", content_type="text/plain",
+                                      label=OWNER_LABEL)
+    await env.bus.dispatch(A, "vault.replace_file", {"file_id": f1, "file": ref})
     f2 = (await env.upload(key="uploads/upl_3", data=b"three", name="b/c.txt")).data["file_id"]
     await env.bus.dispatch(A, "vault.delete_file", {"file_id": f2})
     sink = Sink()

@@ -4,6 +4,7 @@ name: vault
 owner: L9
 commands:
   - vault.upload_file
+  - vault.replace_file
   - vault.rename_file
   - vault.move_file
   - vault.delete_file
