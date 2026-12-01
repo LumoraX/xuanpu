@@ -143,7 +143,9 @@ def test_reports_and_reconciles_production_ledger(
     assert "要对账" in capsys.readouterr().out
     assert any(r[1] == 26 and r[2] == "desktop_handoff" for r in asyncio.run(_rows(postgres_dsn, schema)))
     assert preflight.main([*base, "--apply", "--backup", str(_backup(tmp_path))]) == 0
-    print(capsys.readouterr().out)
+    out = capsys.readouterr().out
+    assert "已执行 0026_local_credential" in out
+    assert "已执行 0027_desktop_handoff" in out
     assert asyncio.run(_rows(postgres_dsn, schema)) == asyncio.run(_fresh_rows(postgres_dsn))
     assert asyncio.run(_inspect(postgres_dsn, schema)) == "clean"
 
@@ -176,10 +178,14 @@ def test_apply_requires_fresh_backup(postgres_dsn: str, schema: str, tmp_path: P
     old.write_text("-- dump\n")
     stale = time.time() - 25 * 3600
     os.utime(old, (stale, stale))
+    future = tmp_path / "future.sql"
+    future.write_text("-- dump\n")
+    ahead = time.time() + 3600
+    os.utime(future, (ahead, ahead))
     empty = tmp_path / "empty.sql"
     empty.write_text("")
     for extra in ([], ["--backup", str(tmp_path / "missing.sql")], ["--backup", str(old)],
-                  ["--backup", str(empty)]):
+                  ["--backup", str(empty)], ["--backup", str(future)]):
         with pytest.raises(SystemExit) as raised:
             preflight.main([*base, *extra])
         assert raised.value.code not in (0, None)

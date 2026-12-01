@@ -44,6 +44,7 @@ _LEDGER = "schema_migrations"
 _OLD_VERSION = 26
 _OLD_NAME = "desktop_handoff"
 _MAX_BACKUP_AGE = 86400.0
+_CLOCK_SKEW = 300.0
 
 
 async def _ledger_exists(conn: asyncpg.Connection, namespace: SqlNamespace) -> bool:
@@ -89,6 +90,8 @@ def check_backup(path: Path | None, *, now: float, max_age_seconds: float = _MAX
     stat = path.stat()
     if stat.st_size == 0:
         raise SystemExit(f"备份文件是空的：{path}")
+    if stat.st_mtime - now > _CLOCK_SKEW:
+        raise SystemExit(f"备份文件的修改时间在未来（晚于现在超过 {_CLOCK_SKEW:.0f} 秒）：{path}；请核对时钟与文件")
     if now - stat.st_mtime > max_age_seconds:
         raise SystemExit(f"备份文件太旧（超过 {max_age_seconds / 3600:.0f} 小时）：{path}；请重新备份")
 
@@ -106,8 +109,10 @@ async def _run(dsn: str, schema: str, apply: bool) -> int:
         if not apply:
             return 0
         if verdict == "needs_reconcile":
-            await reconcile(conn, namespace)
-            print("已删除台账行 26|desktop_handoff")
+            if await reconcile(conn, namespace):
+                print("已删除台账行 26|desktop_handoff")
+            else:
+                print("台账行 26|desktop_handoff 已经不在了（可能被并发修正），继续迁移")
     finally:
         await conn.close()
     pool = await asyncpg.create_pool(dsn, min_size=1, max_size=1)
