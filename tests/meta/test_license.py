@@ -41,6 +41,8 @@ def test_pyproject_license_metadata() -> None:
     """pyproject 的许可证元数据指向 LicenseRef-Xuanpu 与两个许可证文件。"""
     project = tomllib.loads(_read("pyproject.toml"))["project"]
     assert project["license"] == "LicenseRef-Xuanpu"
+    requires = tomllib.loads(_read("pyproject.toml"))["build-system"]["requires"]
+    assert "hatchling>=1.27" in requires  # PEP 639 需要
     assert project["license-files"] == ["LICENSE", "NOTICE"]
 
 

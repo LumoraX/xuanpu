@@ -343,7 +343,7 @@ def test_compose_overlay_shape() -> None:
     assert 'caddy:' in text and '"80:80"' in text and '"443:443"' in text
     assert 'source: /run/xuanpu/config.json' in text and 'create_host_path: false' in text
     caddy = (GCP / 'files/Caddyfile').read_text()
-    assert 'reverse_proxy xuanpu-platform:8420' in caddy and '/legal/' in caddy
+    assert 'reverse_proxy xuanpu-platform:8420' in caddy and '/legal/' in caddy and 'try_files {path} {path}.md' in caddy
 
 
 def test_timer_runs_daily_0330() -> None:

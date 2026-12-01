@@ -1,7 +1,7 @@
 # Google 与飞书应用验证
 
 > 这是清单与做法，不是已完成的记录。凡标「需要有 Google Cloud 项目权限的人执行，结果记进本篇」的步骤，必须在真实控制台上做，做完把结果填进各节的结果表。
-> 依据：[L2 设计稿 5.7](../superpowers/specs/2026-11-30-v1-l02-selfhost-deploy.md)、[L5 设计稿](../superpowers/specs/2026-11-30-v1-l05-connections.md)。隐私政策与服务条款草稿在 `deploy/legal/`，由测试服务器的反向代理提供在 `/legal/` 下（文件名带 `.md`，如 `/legal/privacy.md`），**均待律师审**。
+> 依据：[L2 设计稿 5.7](../superpowers/specs/2026-11-30-v1-l02-selfhost-deploy.md)、[L5 设计稿](../superpowers/specs/2026-11-30-v1-l05-connections.md)。隐私政策与服务条款草稿在 `deploy/legal/`，由测试服务器的反向代理提供在 `/legal/` 下（`/legal/privacy`、`/legal/terms`，原文件为 `.md`，以纯文本显示；以后可再做成 HTML 页），**均待律师审**。
 
 ## 1. Google
 
@@ -27,8 +27,8 @@
 
 - [ ] 应用名称、标志、用户支持邮箱、开发者联系邮箱。
 - [ ] 应用主页：放在已验证的域名上。
-- [ ] 隐私政策：`https://<域名>/legal/privacy.md`，内容见 `deploy/legal/privacy.md`，须含 Google API Services User Data Policy「有限使用」披露（草稿里已有英文原句与中文说明）；律师审定后再提交。
-- [ ] 服务条款：`https://<域名>/legal/terms.md`，内容见 `deploy/legal/terms.md`；律师审定后再提交。
+- [ ] 隐私政策：`https://<域名>/legal/privacy`，内容见 `deploy/legal/privacy.md`，须含 Google API Services User Data Policy「有限使用」披露（草稿里已有英文原句与中文说明）；律师审定后再提交。
+- [ ] 服务条款：`https://<域名>/legal/terms`，内容见 `deploy/legal/terms.md`；律师审定后再提交。
 - [ ] 授权域名：测试服务器域名，需在 Search Console 验证所有权。
 
 需要有 Google Cloud 项目权限的人执行，结果记进本篇：

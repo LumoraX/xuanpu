@@ -5,6 +5,10 @@
 	# 隐私政策与服务条款（Google 同意屏幕要求公开可访问），页面在 deploy/legal/。
 	handle_path /legal/* {
 		root * /srv/legal
+		# /legal/privacy 等价于 /legal/privacy.md；用纯文本类型让浏览器直接显示而不是下载。
+		try_files {path} {path}.md
+		@md path *.md
+		header @md Content-Type "text/plain; charset=utf-8"
 		file_server
 	}
 
