@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Query, Request, Response
@@ -15,11 +16,15 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 
 from server.api.v2.deps import SESSION_COOKIE, OwnerScope, require_scope
 from server.kernel.commands import CommandBus
-from server.kernel.errors import InvalidRequestError, NotFoundError, RuntimeUnavailableError
+from server.kernel.errors import (
+    InvalidRequestError,
+    NotFoundError,
+    PlatformError,
+    RuntimeUnavailableError,
+)
 from server.kernel.export_runner import ExportRunner
 from server.kernel.models.ports import ModelGateway
 from server.kernel.owner.accounts import OwnerAccounts
-from server.kernel.owner.google import OAuthRejected
 from server.kernel.owner.identity.cookies import check_cookie_request, cookie_values
 from server.kernel.owner.oauth import OwnerOAuth
 
@@ -29,6 +34,8 @@ if TYPE_CHECKING:
     from server.kernel.scope import Scope
 
 __all__ = ["OAUTH_COOKIE", "router"]
+
+_log = logging.getLogger(__name__)
 
 OAUTH_COOKIE = "xp_oauth"
 """第三方登录尝试的 cookie（值是 ``state``，防登录伪造）。"""
@@ -213,14 +220,23 @@ def _oauth_routes(api: APIRouter, composer: Composer) -> None:
     @api.get("/auth/oauth/{provider}/callback")
     async def callback(provider: Provider, request: Request, state: str | None = None,
                        code: str | None = None) -> Response:
-        """成功 302 到 ``return_to``（登录时写会话）；总清 ``xp_oauth``；被拒 401。"""
-        secure = _secure(composer)
+        """成功 302 到 ``return_to``（登录时写会话）；任何结果都清 ``xp_oauth``；出错回标准错误信封。"""
+        # 没配 public_url 时不能登录（503），但也要把可能残留的 xp_oauth 清掉
+        secure = (composer.server.public_url or "").startswith("https://")
         try:
+            _secure(composer)
             done = await oauth().callback(provider, state=state,
                                           cookie_state=_only(request, OAUTH_COOKIE), code=code)
-        except OAuthRejected as e:
+        except PlatformError as e:
+            if e.status >= 500:
+                _log.error("OAuth 回调失败：%s（%s）", e.message, e.code)
             response: Response = JSONResponse(
                 {"error": {"code": e.code, "message": e.message}}, status_code=e.status)
+        except Exception:
+            # 未预料的异常：细节只进日志，与全局处理一样回 500，但也要清 xp_oauth
+            _log.exception("OAuth 回调出现未处理的异常")
+            response = JSONResponse(
+                {"error": {"code": "internal_error", "message": "服务内部错误"}}, status_code=500)
         else:
             response = RedirectResponse(done.return_to, status_code=302,
                                         headers={"Cache-Control": "no-store"})

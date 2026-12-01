@@ -14,15 +14,19 @@ import httpx
 from server.api import create_app
 from server.composition import compose_all
 from server.kernel.config import ServerConfig
+from server.kernel.errors import ConflictError
 from server.kernel.export_runner import ExportRunner
 from server.kernel.models.ports import ModelGateway
 from server.kernel.notify.ports import TransactionalMail
+from server.kernel.owner.oauth import OwnerOAuth
 from server.kernel.owner.ports import OwnerBootstrap
 from tests.fakes.models import ScriptedModel
 from tests.server.owner.conftest import link_token
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
+
+    import pytest
 
     from server.composition import Composer
 
@@ -239,6 +243,27 @@ async def test_oauth_start_and_bad_callback(world: Any) -> None:
         link = await http.get("/v2/auth/oauth/google/start", params={"intent": "link"},
                               follow_redirects=False)
         assert link.status_code == 401
+
+
+async def test_oauth_callback_clears_cookie_on_any_error(
+        world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """回调遇到 OAuthRejected 之外的平台错误（如撞登录方式的 409）也清 xp_oauth，错误体仍是标准信封。"""
+    cfg = make_config(google={"client_id": "gid", "client_secret": "gsecret"})
+    async with site(world, cfg) as s:
+        http = await s.browser()
+        oauth = s.composer.port(OwnerOAuth)
+
+        async def boom(*_: Any, **__: Any) -> Any:
+            """模拟登录方式已被别人占用。"""
+            raise ConflictError("这个登录方式已被占用")
+
+        monkeypatch.setattr(oauth, "callback", boom)
+        r = await http.get("/v2/auth/oauth/google/callback",
+                           params={"state": "x", "code": "y"}, follow_redirects=False)
+        assert r.status_code == 409
+        assert r.json()["error"]["code"] == "conflict"
+        cleared = r.headers["set-cookie"]
+        assert "xp_oauth=" in cleared and "Max-Age=0" in cleared
 
 
 async def test_test_auth_still_works_for_tests(world: Any) -> None:

@@ -393,6 +393,7 @@ class OwnerAccounts:
         """
         d, now = self._dir(), self._clock()
         if m.locked_until is not None and m.locked_until > now:
+            await self._hashing.verify_absent(password)  # 耗时与无此人相近，不借时间差暴露锁定
             raise AuthenticationError(REJECTED)
         if m.password_hash is None:
             await self._hashing.verify_absent(password)

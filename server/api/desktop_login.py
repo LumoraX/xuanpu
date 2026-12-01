@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from server.api.login_http import login_response, read_bounded
 from server.api.v2.owner import _set_session_cookie
+from server.kernel.errors import AuthenticationError
 from server.kernel.owner.accounts import OwnerAccounts
 from server.kernel.owner.identity.cookies import (
     cookie_values,
@@ -187,7 +188,7 @@ def _single(values: list[str]) -> str | None:
 async def v2_session_for(request: Request, legacy_token: str | None) -> SignedIn | None:
     """兑换成功拿到旧会话令牌后，顺带为同一位主人开一条 ``/v2`` 桌面会话。
 
-    第一版没开、没接主人线的服务、没有令牌、没配 ``public_url``、或令牌对不上主人（旧用户还没回填）时返回 None，
+    第一版没开、没接主人线的服务、没有令牌、没配 ``public_url``、令牌对不上主人（旧用户还没回填），或主人不是 active 时返回 None，
     调用方照旧只写旧 cookie。
     """
     composer = getattr(request.app.state, "v2_composer", None)
@@ -201,7 +202,10 @@ async def v2_session_for(request: Request, legacy_token: str | None) -> SignedIn
     owner_id = await ports[LegacySessions].owner_for(legacy_token)
     if owner_id is None:
         return None
-    signed: SignedIn = await ports[OwnerAccounts].start_session(owner_id, client="desktop")
+    try:
+        signed: SignedIn = await ports[OwnerAccounts].start_session(owner_id, client="desktop")
+    except AuthenticationError:
+        return None  # 主人不是 active（注销中等）：不开 /v2 会话，旧 cookie 照给
     return signed
 
 

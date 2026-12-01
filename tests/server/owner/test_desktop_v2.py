@@ -8,6 +8,7 @@ from typing import Any
 from server.api.desktop_login import v2_session_for
 from server.composition import Composer
 from server.kernel.config_sections import V1Config
+from server.kernel.errors import AuthenticationError
 from server.kernel.owner.accounts import OwnerAccounts, SignedIn
 from server.kernel.owner.legacy import LegacySessions
 from server.kernel.scope import OwnerId
@@ -54,3 +55,19 @@ async def test_redeem_also_issues_v2_session() -> None:
     assert await v2_session_for(_request(Composer(V1Config(enabled=True), server=make_config())), "good") is None
     assert await v2_session_for(SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
                                 "good") is None
+
+
+class _InactiveAccounts(_Accounts):
+    """主人在兑换途中变成非 active：开会话时拒绝。"""
+
+    async def start_session(self, owner_id: OwnerId, *, client: str) -> SignedIn:
+        """账号不可用。"""
+        raise AuthenticationError("账号不可用")
+
+
+async def test_redeem_with_inactive_owner_keeps_legacy_only() -> None:
+    """主人不是 active：v2_session_for 回 None（旧 cookie 照给），不抛。"""
+    composer = Composer(V1Config(enabled=True), server=make_config())
+    composer.provide(LegacySessions, _Legacy())
+    composer.provide(OwnerAccounts, _InactiveAccounts())
+    assert await v2_session_for(_request(composer), "good") is None

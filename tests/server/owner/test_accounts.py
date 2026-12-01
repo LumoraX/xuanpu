@@ -166,6 +166,21 @@ async def test_unknown_and_wrong_password_look_the_same(
     assert str(wrong.value) == str(unknown.value) == REJECTED
 
 
+async def test_locked_login_still_spends_a_hash(accounts: AccountsFactory,
+                                                mail: FakeTransactionalMail) -> None:
+    """锁定期内的登录也先算一次摘要（verify_absent），耗时与无此人相近。"""
+    rec = _RecordingHashing()
+    acc = accounts(hashing=rec)  # type: ignore[arg-type]
+    await _registered(acc, mail)
+    for _ in range(5):
+        with pytest.raises(AuthenticationError):
+            await acc.login(EMAIL, "wrong password!!")
+    assert rec.absent_calls == 0
+    with pytest.raises(AuthenticationError):
+        await acc.login(EMAIL, PW)
+    assert rec.absent_calls == 1
+
+
 async def test_signup_policy(accounts: AccountsFactory, mail: FakeTransactionalMail) -> None:
     """closed、invite 不带令牌拒；带设置令牌直接登录，令牌只能用一次。"""
     closed = accounts("closed")
