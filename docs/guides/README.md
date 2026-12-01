@@ -18,6 +18,7 @@
 | 平台管理员 / 试用者 | 在一台 Mac 上用真实模型、Postgres 和飞书登录持续试用（需要 Docker） | [本机开箱](local-trial.md) |
 | 平台管理员 / 运维 | 构建镜像、在 Linux 服务器上用 Docker Compose 部署单实例 | [Docker 部署](docker-deployment.md) |
 | 平台管理员 / 运维 | 在 Google Cloud 上开一台测试服务器：开通、部署、每晚备份、恢复演练（命令尚未在真实项目上执行） | [测试服务器部署](test-server.md) |
+| 平台管理员 / 运维 | 备齐 Google 与飞书的应用验证材料：范围分类、品牌验证、上线状态、CASA、飞书两条路、自托管登记 | [应用验证](app-verification.md) |
 | 员工 / 平台管理员 | 安装 macOS 桌面客户端，或自己构建安装包 | [桌面客户端](desktop-client.md) |
 | 员工 / 应用开发者 | 交办会议与表格、确认行动项、下载成果和补读进展 | [办公交办](work-tasks.md) |
 | 员工 / 试点管理员 | 对管家说话、看匠人交付、回答匠人的问题、停止派工 | [管家](butler.md) |
