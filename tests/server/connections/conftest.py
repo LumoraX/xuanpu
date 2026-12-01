@@ -16,9 +16,14 @@ import pytest
 from plugins.connections._common.oauth import Identity, OAuthApp, TokenSet
 from server.contexts.connections.application.apps import AppResolver
 from server.contexts.connections.application.oauth import OAuthFlow
+from server.contexts.connections.application.settings import ConnectionSettings
 from server.contexts.connections.application.tokens import TokenService
+from server.contexts.connections.forms import command_specs, query_specs
+from server.kernel.commands import InMemoryCommandBus
 from server.kernel.config_sections.connections import ConnectionsSection, OAuthAppSection
 from server.kernel.storage.memory import MemoryStorage
+from tests.fakes.gate import FakeUndo, TableGate
+from tests.fakes.models import FakeBudget
 from tests.fakes.secrets import MemorySecretVault
 
 if TYPE_CHECKING:
@@ -193,3 +198,30 @@ async def world(section: ConnectionsSection) -> World:
 def state_from() -> Any:
     """从授权地址取 ``state`` 的函数。"""
     return state_of
+
+
+@dataclass
+class Env:
+    """在 ``World`` 上再接好设置服务、命令总线、闸门与撤回登记处。"""
+
+    world: World
+    settings: ConnectionSettings
+    gate: TableGate
+    bus: InMemoryCommandBus
+    undo: FakeUndo
+
+
+@pytest.fixture
+async def env(world: World) -> Env:
+    """六条命令与一条查询都登记在 ``InMemoryCommandBus(TableGate(FakeBudget()))`` 上。"""
+    settings = ConnectionSettings(storage=lambda: world.storage, vault=lambda: world.vault,
+                                  tokens=world.tokens, clock=world.clock)
+    gate = TableGate(FakeBudget())
+    bus = InMemoryCommandBus(gate)
+    undo = FakeUndo(world.clock, bus)  # type: ignore[arg-type]
+    for spec in command_specs(flow=lambda: world.flow, settings=lambda: settings,
+                              undo=lambda: undo):
+        bus.register(spec)
+    for query in query_specs(settings=lambda: settings):
+        bus.register_query(query)
+    return Env(world, settings, gate, bus, undo)
