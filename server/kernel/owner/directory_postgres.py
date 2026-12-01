@@ -171,9 +171,12 @@ class PostgresOwnerDirectory:
             f"SELECT 1 FROM {self._t['owners']} WHERE status IN ('active', 'erasing') LIMIT 1")  # noqa: S608
         return found is not None
 
-    async def _drop_rows(self, conn: Connection, owner_id: OwnerId) -> None:
-        """事务内删主人在从表里的全部行。"""
+    async def _drop_rows(self, conn: Connection, owner_id: OwnerId, *,
+                         keep_legacy: bool = False) -> None:
+        """事务内删主人在从表里的行；``keep_legacy`` 时留下旧对应。"""
         for name in _BY_OWNER:
+            if keep_legacy and name == "owner_legacy_links":
+                continue
             await conn.execute(f"DELETE FROM {self._t[name]} WHERE owner_id = $1", owner_id)  # noqa: S608
         await conn.execute(
             f"DELETE FROM {self._t['owner_oauth_attempts']} WHERE link_owner_id = $1",  # noqa: S608
@@ -187,10 +190,10 @@ class PostgresOwnerDirectory:
                                owner_id)
 
     async def tombstone(self, owner_id: OwnerId, erased_at: datetime) -> None:
-        """清空从表，主人行改成墓碑；不存在抛 ``NotFoundError``。"""
+        """清空从表（旧对应留下），主人行改成墓碑；不存在抛 ``NotFoundError``。"""
         async with self._pool.acquire() as conn, conn.transaction():
             await self._require_owner(conn, owner_id)
-            await self._drop_rows(conn, owner_id)
+            await self._drop_rows(conn, owner_id, keep_legacy=True)
             await conn.execute(
                 f"UPDATE {self._t['owners']} SET status = 'erased', created_at = NULL, "  # noqa: S608
                 "erased_at = $2 WHERE owner_id = $1", owner_id, erased_at)

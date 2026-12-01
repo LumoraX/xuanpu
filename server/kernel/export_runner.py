@@ -345,7 +345,19 @@ class ExportRunner:
             except Exception:
                 _log.exception("注销步骤失败 owner=%s step=%s，下一轮重试", owner_id, name)
                 return False
+        if not await self._final_sweep(owner_id, scope):
+            return False
         await self._directory.tombstone(owner_id, self._clock())
+        return True
+
+    async def _final_sweep(self, owner_id: OwnerId, scope: Scope) -> bool:
+        """墓碑前把每个 Exportable 再 erase 一遍（幂等、不记步骤），清掉记录的步骤做完之后才落下的迟到写入。"""
+        for exp in self._erasure_order():
+            try:
+                await exp.erase(scope)
+            except Exception:
+                _log.exception("注销收尾扫失败 owner=%s exportable=%s，下一轮重试", owner_id, exp.name)
+                return False
         return True
 
     @staticmethod

@@ -298,3 +298,32 @@ async def test_legacy_session_rejects_expired_and_inactive_tenant(
     assert await sessions.owner_for(token) is not None
     clock.advance(timedelta(hours=2))
     assert await sessions.owner_for(token) is None
+
+
+async def test_erased_owner_not_resurrected_by_backfill(
+        directory: MemoryOwnerDirectory, control: InMemoryControlPlane,
+        identity: InMemoryIdentityStore, accounts: AccountsFactory,
+        clock: AdjustableClock, storage: MemoryStorage) -> None:
+    """回填建的主人注销后：再回填不新建主人、不导入，旧会话也认不出主人。"""
+    from tests.server.owner.test_export_runner import _runner  # 复用造 runner 的辅助
+
+    (tenant, user), = await _seed(control, identity, {"acme": 1})
+    token = await _login(identity, tenant, user, clock)
+    imp = _Importable()
+    run = _backfill(directory, control, identity, accounts, clock, storage, [imp])
+    assert (await run.run("apply")).created == 1
+    link = await directory.legacy_link(tenant, user)
+    assert link is not None
+    runner, issuer = _runner(storage, directory, control, identity, clock, [])
+    await runner.start_erasure(await issuer.owner(link.owner_id))
+    assert await runner.run_erasure(link.owner_id) is True
+    erased = await directory.get_owner(link.owner_id)
+    assert erased is not None and erased.status == "erased"
+
+    again = await run.run("apply")
+    assert again.created == 0
+    assert len(imp.calls) == 1
+    assert len(await directory.owners_with_status("active")) == 0
+    sessions = LegacySessions(identity=identity, control=control, directory=directory,
+                              cookie_secure=True, clock=clock)
+    assert await sessions.owner_for(token) is None

@@ -2,8 +2,12 @@
 
 **回填**：旧的「租户 → 员工」每人对应一位主人（一人一位主人，不是一个租户一位）。逐租户翻页读全部
 员工，没有对应的就建主人（没有登录方式，资料名字取员工显示名，语言时区取缺省）、记对应，再请各线的
-``LegacyImportable`` 以主人的私人隔间作用域搬旧数据。已有对应的跳过，所以可以反复跑。旧租户本身
+``LegacyImportable`` 以主人的私人隔间作用域搬旧数据。已有对应的跳过，所以可以反复跑；对应指向的主人不是 ``active``（注销中或已注销）的，不建新主人、
+不导入（墓碑保留旧对应正是为此：它只含不透明的 id，删了下一轮回填就会把已注销的人再建出来）。旧租户本身
 只记一条 INFO「组织玄圃候选」，不建隔间。影子租户（id 是主人 id 的形状）不是旧租户，一律跳过。
+
+导入器（``LegacyImportable.import_legacy``）必须**幂等**：成功后才在主人名下写完成记录，导入与记录
+之间崩溃，下一轮回填会把同一个导入器再跑一遍。
 
 **旧会话**：旧登录 cookie 的令牌经旧身份存储认出员工，再经对应认出主人。只读，不碰旧会话的
 ``last_seen_at``。
@@ -212,8 +216,13 @@ class LegacySessions:
         tenant = await resolve(self._control).get_tenant(session.tenant_id)
         if tenant is None or tenant.status != "active":
             return None
-        link = await resolve(self._directory).legacy_link(session.tenant_id, session.user_id)
-        return None if link is None else link.owner_id
+        directory = resolve(self._directory)
+        link = await directory.legacy_link(session.tenant_id, session.user_id)
+        if link is None:
+            return None
+        owner = await directory.get_owner(link.owner_id)
+        # 对应指向的主人不是 active（注销中、已注销）时，旧会话不能再认出主人
+        return link.owner_id if owner is not None and owner.status == "active" else None
 
 
 __all__ = ["BackfillMode", "BackfillReport", "LegacyBackfill", "LegacySessions"]

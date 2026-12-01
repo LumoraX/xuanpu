@@ -63,7 +63,12 @@ class OwnerDirectory(Protocol):
         ...
 
     async def tombstone(self, owner_id: OwnerId, erased_at: datetime) -> None:
-        """删其余六张表的全部行；主人行只留 id、``erased`` 状态与注销时间。
+        """删其余表的全部行，**旧对应（``xp_owner_legacy_links``）除外**。
+
+        主人行只留 id、``erased`` 状态与注销时间。
+        旧对应只含不透明的旧租户 id 与员工 id，不含个人内容，留着它才能让旧数据回填认出
+        「这位员工对应的主人已注销」而不再重建；删了就会在下一轮回填里「复活」。规范层面兼容：
+        墓碑本就只保证个人内容不可恢复。
 
         主人不存在抛 ``NotFoundError``，不凭空造行。
         """

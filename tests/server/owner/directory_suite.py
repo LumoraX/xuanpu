@@ -202,7 +202,7 @@ class DirectoryContract:
         assert await directory.legacy_link("t1", "u2") is None
 
     async def test_erasure_progress_and_tombstone(self, directory: OwnerDirectory) -> None:
-        """注销进度可重复标记；墓碑清掉其余六张表，不碰别人。"""
+        """注销进度可重复标记；墓碑清掉其余表（旧对应除外），不碰别人。"""
         a, b = mk_owner(), mk_owner()
         await directory.create_owner(a, mk_login(a))
         await directory.create_owner(b, mk_login(b, "b@example.com"))
@@ -226,7 +226,9 @@ class DirectoryContract:
         assert await directory.find_login("password", "me@example.com") is None
         assert await directory.sessions(a.owner_id, T0) == []
         assert await directory.session("ha", T0) is None
-        assert await directory.legacy_links(a.owner_id) == []
+        # 旧对应只含不透明的租户与员工 id，墓碑保留它，防止回填把已注销的主人再建出来
+        assert await directory.legacy_links(a.owner_id) == [LegacyLink(a.owner_id, "t1", "u1")]
+        assert await directory.legacy_link("t1", "u1") is not None
         assert await directory.erasure_done(a.owner_id) == frozenset()
         assert await directory.take_token("ta", "reset_password", T0) is None
         assert await directory.get_owner(b.owner_id) == b

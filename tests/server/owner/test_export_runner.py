@@ -16,7 +16,7 @@ from server.kernel.owner.domain import AuthSession, LoginMethod
 from server.kernel.owner.exportable import OwnerExportable
 from server.kernel.owner.profiles import ProfileStore
 from server.kernel.owner.scope_issuer import DirectoryScopeIssuer
-from server.kernel.scope import OwnerId, OwnerInactive
+from server.kernel.scope import OWNER_LABEL, OwnerId, OwnerInactive
 from tests.fakes.export import read_package
 from tests.fakes.secrets import MemorySecretVault
 
@@ -271,18 +271,18 @@ async def test_cross_owner_export_is_404(env_factory: Any, accounts: AccountsFac
 async def test_erasure_calls_each_once_and_tombstones(
         env_factory: Any, directory: MemoryOwnerDirectory,
         control: InMemoryControlPlane) -> None:
-    """各 Exportable 各 erase 一次，目录留墓碑，影子租户没了；重跑不报错。"""
+    """各 Exportable 各 erase 一步加一次收尾扫，目录留墓碑，影子租户没了；重跑不报错。"""
     probes = [RecordingExportable(n) for n in ("a", "b", "c")]
     env: Env = await env_factory(probes)
     assert await control.get_tenant(env.owner_id) is not None
     await env.runner.start_erasure(await env.scope())
     assert await env.runner.run_erasure(env.owner_id) is True
-    assert [p.erased for p in probes] == [1, 1, 1]
+    assert [p.erased for p in probes] == [2, 2, 2]  # 记录的一步 + 墓碑前的收尾扫一遍
     owner = await directory.get_owner(env.owner_id)
     assert owner is not None and owner.status == "erased"
     assert await control.get_tenant(env.owner_id) is None
     assert await env.runner.run_erasure(env.owner_id) is True
-    assert [p.erased for p in probes] == [1, 1, 1]
+    assert [p.erased for p in probes] == [2, 2, 2]
 
 
 async def test_erasure_resumes_after_failure(env_factory: Any,
@@ -298,7 +298,7 @@ async def test_erasure_resumes_after_failure(env_factory: Any,
     with pytest.raises(OwnerInactive):
         await env.issuer.owner(env.owner_id)
     assert await env.runner.run_erasure(env.owner_id) is True
-    assert first.erased == 1 and second.erased == 1
+    assert first.erased == 2 and second.erased == 2  # 失败那步重试，收尾扫各再一次
 
 
 async def test_erasure_calls_legacy_erase(env_factory: Any, directory: MemoryOwnerDirectory,
@@ -340,3 +340,29 @@ async def test_start_erasure_twice_records_one_event(env_factory: Any) -> None:
     await env.runner.start_erasure(scope)
     events = await env.storage.read(scope, after_seq=0, limit=100)  # type: ignore[attr-defined]
     assert [e.type for e in events].count("owner.ErasureStarted") == 1
+
+
+class LateWriter(RecordingExportable):
+    """第一次 erase 时往主人名下写一份文档，模拟「documents 步之后才落下的迟到写入」。"""
+
+    def __init__(self, name: str, storage: MemoryStorage) -> None:
+        """记下往哪个存储写。"""
+        super().__init__(name)
+        self._storage = storage
+
+    async def erase(self, scope: Scope) -> None:
+        """第一次调用写一份迟到的文档。"""
+        if self.erased == 0:
+            async with self._storage.unit_of_work(scope) as uow:
+                await uow.documents.put(
+                    scope, "late", "x", {"v": 1}, label=OWNER_LABEL, expected_version=None)
+        await super().erase(scope)
+
+
+async def test_late_write_swept_before_tombstone(env_factory: Any, storage: MemoryStorage) -> None:
+    """documents 步之后才写下的文档，墓碑前的收尾扫把它清掉。"""
+    core = DocumentExportable(storage, events=storage, inventory=storage)  # type: ignore[arg-type]
+    env: Env = await env_factory([core, LateWriter("late", storage)])
+    await env.runner.start_erasure(await env.scope())
+    assert await env.runner.run_erasure(env.owner_id) is True
+    assert env.owner_id not in [o async for o in storage.owners()]

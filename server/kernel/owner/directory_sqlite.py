@@ -216,9 +216,12 @@ class SqliteOwnerDirectory:
         return r is not None
 
     @staticmethod
-    async def _drop_rows(conn: aiosqlite.Connection, owner_id: OwnerId) -> None:
-        """事务内删主人在从表里的全部行。"""
+    async def _drop_rows(conn: aiosqlite.Connection, owner_id: OwnerId, *,
+                         keep_legacy: bool = False) -> None:
+        """事务内删主人在从表里的行；``keep_legacy`` 时留下旧对应。"""
         for table in _TABLES_BY_OWNER:
+            if keep_legacy and table == "xp_owner_legacy_links":
+                continue
             await conn.execute(f"DELETE FROM {table} WHERE owner_id = ?", (owner_id,))  # noqa: S608
         await conn.execute(
             "DELETE FROM xp_owner_oauth_attempts WHERE link_owner_id = ?", (owner_id,))
@@ -230,10 +233,10 @@ class SqliteOwnerDirectory:
             await conn.execute("DELETE FROM xp_owners WHERE owner_id = ?", (owner_id,))
 
     async def tombstone(self, owner_id: OwnerId, erased_at: datetime) -> None:
-        """清空从表，主人行改成墓碑；不存在抛 ``NotFoundError``。"""
+        """清空从表（旧对应留下），主人行改成墓碑；不存在抛 ``NotFoundError``。"""
         async with self._tx() as conn:
             await self._require_owner(conn, owner_id)
-            await self._drop_rows(conn, owner_id)
+            await self._drop_rows(conn, owner_id, keep_legacy=True)
             await conn.execute(
                 "UPDATE xp_owners SET status = 'erased', created_at = NULL, erased_at = ? "
                 "WHERE owner_id = ?", (_ts(erased_at), owner_id))

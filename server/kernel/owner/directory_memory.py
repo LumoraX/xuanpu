@@ -86,14 +86,15 @@ class MemoryOwnerDirectory:
         async with self._lock:
             return any(o.status in ("active", "erasing") for o in self._owners.values())
 
-    def _drop_rows(self, owner_id: OwnerId) -> None:
-        """删主人在六张从表里的全部行（调用方已持锁）。"""
+    def _drop_rows(self, owner_id: OwnerId, *, keep_legacy: bool = False) -> None:
+        """删主人在从表里的行（调用方已持锁）；``keep_legacy`` 时留下旧对应。"""
         self._logins = {k: v for k, v in self._logins.items() if v.owner_id != owner_id}
         self._sessions = {k: v for k, v in self._sessions.items() if v.owner_id != owner_id}
         self._tokens = {k: v for k, v in self._tokens.items() if v.owner_id != owner_id}
         self._attempts = {k: v for k, v in self._attempts.items()
                           if v.link_owner_id != owner_id}
-        self._legacy = {k: v for k, v in self._legacy.items() if v.owner_id != owner_id}
+        if not keep_legacy:
+            self._legacy = {k: v for k, v in self._legacy.items() if v.owner_id != owner_id}
         self._steps.pop(owner_id, None)
 
     async def delete_owner(self, owner_id: OwnerId) -> None:
@@ -103,10 +104,10 @@ class MemoryOwnerDirectory:
             self._owners.pop(owner_id, None)
 
     async def tombstone(self, owner_id: OwnerId, erased_at: datetime) -> None:
-        """清空从表，主人行改成墓碑；主人不存在抛 ``NotFoundError``。"""
+        """清空从表（旧对应留下），主人行改成墓碑；主人不存在抛 ``NotFoundError``。"""
         async with self._lock:
             self._require_owner(owner_id)
-            self._drop_rows(owner_id)
+            self._drop_rows(owner_id, keep_legacy=True)
             self._owners[owner_id] = Owner(owner_id, "erased", None, erased_at)
 
     async def find_login(self, kind: LoginKind, subject: str) -> LoginMethod | None:
