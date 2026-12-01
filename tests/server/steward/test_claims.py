@@ -43,3 +43,17 @@ def test_whitespace_collapsed_when_matching() -> None:
     r = verify_claims(
         ButlerReply("老张  下周到。", (Claim("老张 下周到", "fact", None),)), known=set())
     assert r.claims[0].kind == "pending" and "（待核实）" in r.text
+
+
+def test_pending_claim_with_terminator_marks_own_sentence() -> None:
+    """主张自带句末标点时，标记插在它自己的标点前，不落到下一句。"""
+    r = verify_claims(
+        ButlerReply("老张下周到。别的事。", (Claim("老张下周到。", "fact", None),)), known=set())
+    assert r.text == "老张下周到（待核实）。别的事。"
+
+
+def test_pending_claim_without_terminator_in_two_sentences() -> None:
+    """主张不带标点时，标记插在它所在句的句末标点前。"""
+    r = verify_claims(
+        ButlerReply("老张下周到。别的事。", (Claim("老张下周到", "fact", None),)), known=set())
+    assert r.text == "老张下周到（待核实）。别的事。"

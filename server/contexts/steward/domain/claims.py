@@ -44,11 +44,17 @@ def _pattern(claim_text: str) -> re.Pattern[str] | None:
     return re.compile(r"\s+".join(re.escape(w) for w in words))
 
 
-def _mark_pending(text: str, end: int) -> str:
-    """在 ``end`` 处那句话的句末标点之前插入待核实标记。"""
+def _mark_pending(text: str, start: int, end: int) -> str:
+    """在主张所在那句话的句末标点之前插入待核实标记。
+
+    主张自己以标点结尾时，标记插在它自己的结尾标点前；否则插在其后第一个句末标点前。
+    """
     pos = end
-    while pos < len(text) and text[pos] not in _SENTENCE_END:
-        pos += 1
+    while pos > start and text[pos - 1] in _SENTENCE_END:
+        pos -= 1
+    if pos == end:
+        while pos < len(text) and text[pos] not in _SENTENCE_END:
+            pos += 1
     if text[:pos].endswith(_PENDING_MARK):
         return text
     return text[:pos] + _PENDING_MARK + text[pos:]
@@ -78,7 +84,7 @@ def verify_claims(reply: ButlerReply, known: Collection[str]) -> ButlerReply:
         if claim.kind == "fact" and (claim.assertion_id is None or claim.assertion_id not in known):
             claim = replace(claim, kind="pending")
         if claim.kind == "pending":
-            text = _mark_pending(text, match.end())
+            text = _mark_pending(text, match.start(), match.end())
         elif claim.kind == "inference":
             text = _mark_inference(text, match.start())
         kept.append(claim)
