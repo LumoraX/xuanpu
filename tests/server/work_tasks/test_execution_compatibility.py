@@ -44,7 +44,7 @@ async def test_legacy_record_terminal_never_restarts_when_r2_enabled(task_env):
     async def forbidden(*args):
         raise AssertionError('旧终态绝不重放')
     registry = TaskRegistry(tasks,SimpleNamespace(run=forbidden),process_owner='new',now=lambda:1002.,
-        durable=DurableExecutionConfig(enabled=True))
+        durable=DurableExecutionConfig(enabled=True, tenant_ids=('acme',)))
     try:
         await registry.open(scan=False)
         await registry.reconcile()

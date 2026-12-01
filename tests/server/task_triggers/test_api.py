@@ -9,7 +9,7 @@ async def test_definition_http_isolation_and_replay(task_api):  # noqa: F811
     api=task_api
     service=api.world.platform.task_definitions
     service.config=service.config.model_copy(update={'enabled':True})
-    service.tasks.durable=service.tasks.durable.model_copy(update={'enabled':True})
+    service.tasks.durable=service.tasks.durable.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:1792587600.
     a,b=api.users['usr_a'],api.users['usr_b']
     source=(await api.client.post('/v1/workspace/files',params={'name':'PRIVATE.txt','request_id':'api-input'},
