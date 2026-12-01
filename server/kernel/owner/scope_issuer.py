@@ -11,7 +11,7 @@ import logging
 from collections import Counter
 from typing import TYPE_CHECKING
 
-from server.composition._parts import Lazy
+from server.kernel.owner.deferred import Deferred, resolve
 from server.kernel.scope import Actor, Compartment, OwnerId, OwnerInactive, Scope
 
 if TYPE_CHECKING:
@@ -28,15 +28,15 @@ ERASURE_ACTOR_ID = "owner.erasure"
 class DirectoryScopeIssuer:
     """``ScopeIssuer`` 的真实现：主人不存在或不是 ``active`` 一律抛 ``OwnerInactive``。"""
 
-    def __init__(self, directory: Lazy[OwnerDirectory] | OwnerDirectory) -> None:
-        """目录可以是组合根的 ``Lazy``（资源打开后才取得到）或现成的对象。"""
+    def __init__(self, directory: Deferred[OwnerDirectory] | OwnerDirectory) -> None:
+        """目录可以是组合根的 ``Deferred``（资源打开后才取得到）或现成的对象。"""
         self._directory = directory
         self._counts: Counter[str] = Counter()
 
     def _dir(self) -> OwnerDirectory:
-        """取目录：``Lazy`` 就现取，否则原样。"""
+        """取目录：``Deferred`` 就现取，否则原样。"""
         d = self._directory
-        return d.get() if isinstance(d, Lazy) else d
+        return resolve(d)
 
     async def _require_active(self, owner_id: OwnerId) -> None:
         """主人不存在或不是 active 就抛 ``OwnerInactive``。"""

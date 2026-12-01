@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from pydantic import BaseModel
 
-from server.composition._parts import Lazy
 from server.kernel.commands import CommandContext, CommandResult, CommandSpec, QuerySpec
 from server.kernel.errors import PlatformError
 from server.kernel.forms import form_from_model
@@ -27,6 +26,7 @@ from server.kernel.owner.command_models import (
     UpdatePreferencesInput,
     UpdateProfileInput,
 )
+from server.kernel.owner.deferred import Deferred, resolve
 from server.kernel.owner.domain import normalize_email
 from server.kernel.owner.session_context import CurrentSession, current_session
 
@@ -100,14 +100,14 @@ def _spec(name: str, model: type[BaseModel], handler: _Handler, zh: str, en: str
         touches=frozenset({"setting"}), undoable=undoable)
 
 
-def _get_undo(undo: Lazy[UndoRegistry] | UndoRegistry) -> UndoRegistry:
-    """取撤回登记处：``Lazy`` 就现取。"""
-    return undo.get() if isinstance(undo, Lazy) else undo
+def _get_undo(undo: Deferred[UndoRegistry] | UndoRegistry) -> UndoRegistry:
+    """取撤回登记处：``Deferred`` 就现取。"""
+    return resolve(undo)
 
 
 def owner_commands(*, accounts: OwnerAccounts, profiles: ProfileStore,
-                   undo: Lazy[UndoRegistry] | UndoRegistry, exports: ExportRequests,
-                   directory: Lazy[OwnerDirectory] | OwnerDirectory,
+                   undo: Deferred[UndoRegistry] | UndoRegistry, exports: ExportRequests,
+                   directory: Deferred[OwnerDirectory] | OwnerDirectory,
                    clock: Callable[[], datetime]) -> tuple[list[CommandSpec], list[QuerySpec]]:
     """造出七条命令与四条查询。"""
     h = _Handlers(accounts, profiles, undo, exports, directory, clock)
@@ -141,8 +141,8 @@ class _Handlers:
     """七条命令的处理函数。"""
 
     def __init__(self, accounts: OwnerAccounts, profiles: ProfileStore,
-                 undo: Lazy[UndoRegistry] | UndoRegistry, exports: ExportRequests,
-                 directory: Lazy[OwnerDirectory] | OwnerDirectory,
+                 undo: Deferred[UndoRegistry] | UndoRegistry, exports: ExportRequests,
+                 directory: Deferred[OwnerDirectory] | OwnerDirectory,
                  clock: Callable[[], datetime]) -> None:
         """记下依赖。"""
         self._accounts = accounts
@@ -243,16 +243,16 @@ class _Handlers:
         return CommandResult(ok=True, data={})
 
 
-def _dir(d: Lazy[OwnerDirectory] | OwnerDirectory) -> OwnerDirectory:
-    """取目录：``Lazy`` 就现取。"""
-    return d.get() if isinstance(d, Lazy) else d
+def _dir(d: Deferred[OwnerDirectory] | OwnerDirectory) -> OwnerDirectory:
+    """取目录：``Deferred`` 就现取。"""
+    return resolve(d)
 
 
 class _Queries:
     """四条只读查询；结果里没有摘要。"""
 
     def __init__(self, profiles: ProfileStore, exports: ExportRequests,
-                 directory: Lazy[OwnerDirectory] | OwnerDirectory,
+                 directory: Deferred[OwnerDirectory] | OwnerDirectory,
                  clock: Callable[[], datetime]) -> None:
         """记下依赖。"""
         self._profiles = profiles

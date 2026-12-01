@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from server.composition._parts import Lazy
 from server.kernel.errors import NotFoundError
+from server.kernel.owner.deferred import Deferred, resolve
 from server.kernel.owner.domain import INVITE_TTL, SETUP_TTL, normalize_email
 
 if TYPE_CHECKING:
@@ -21,15 +21,15 @@ class OwnerBootstrapService:
     """设置链接、找回链接与邀请链接。"""
 
     def __init__(self, accounts: OwnerAccounts,
-                 directory: Lazy[OwnerDirectory] | OwnerDirectory) -> None:
+                 directory: Deferred[OwnerDirectory] | OwnerDirectory) -> None:
         """账号服务签令牌；目录查有没有主人、找登录方式。"""
         self._accounts = accounts
         self._directory = directory
 
     def _dir(self) -> OwnerDirectory:
-        """取目录：``Lazy`` 就现取。"""
+        """取目录：``Deferred`` 就现取。"""
         d = self._directory
-        return d.get() if isinstance(d, Lazy) else d
+        return resolve(d)
 
     async def setup_link(self) -> str | None:
         """首位主人的设置链接（24 小时）；已有主人时回 None。"""

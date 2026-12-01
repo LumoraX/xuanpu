@@ -18,13 +18,13 @@ import json
 import logging
 import zipfile
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import anyio
 from ulid import ULID
 
-from server.composition._parts import Lazy
 from server.kernel.errors import NotFoundError
+from server.kernel.owner.deferred import Deferred, resolve
 from server.kernel.owner.scope_issuer import erasure_scope
 from server.kernel.owner.shadow_tenant import erase_shadow_tenant
 from server.kernel.scope import OWNER_LABEL, OwnerId, OwnerInactive
@@ -114,13 +114,6 @@ class ZipSink:
         return self._buffer.getvalue()
 
 
-def _get[T](dep: Lazy[T] | T) -> T:
-    """取依赖：组合根的 ``Lazy`` 就现取，否则原样。"""
-    if isinstance(dep, Lazy):
-        return cast("T", dep.get())
-    return dep
-
-
 class ExportFailed(Exception):
     """某个 ``Exportable`` 导出失败（内部用：带上名字，由 ``run_export`` 转成文档上的点名）。"""
 
@@ -133,16 +126,16 @@ class ExportFailed(Exception):
 class ExportRunner:
     """导出、注销与过期清理的工作者；实现 ``ExportRequests``。"""
 
-    def __init__(self, *, storage: Lazy[Storage] | Storage,
-                 directory: Lazy[OwnerDirectory] | OwnerDirectory,
-                 issuer: Lazy[ScopeIssuer] | ScopeIssuer,
+    def __init__(self, *, storage: Deferred[Storage] | Storage,
+                 directory: Deferred[OwnerDirectory] | OwnerDirectory,
+                 issuer: Deferred[ScopeIssuer] | ScopeIssuer,
                  exportables: Callable[[], Sequence[Exportable]],
                  legacy: Callable[[], Sequence[LegacyImportable]],
-                 control: Lazy[ControlPlaneStore] | ControlPlaneStore,
-                 identity: Lazy[IdentityStore] | IdentityStore,
+                 control: Deferred[ControlPlaneStore] | ControlPlaneStore,
+                 identity: Deferred[IdentityStore] | IdentityStore,
                  clock: Callable[[], datetime], retention: timedelta,
                  interval: float) -> None:
-        """依赖都经构造函数注入，可以是组合根的 ``Lazy``（用时才取）；``exportables``、``legacy``
+        """依赖都经构造函数注入，可以是组合根的 ``Deferred``（用时才取）；``exportables``、``legacy``
         是取清单的函数（延迟到用时才取）。"""
         self._storage_dep = storage
         self._directory_dep = directory
@@ -160,27 +153,27 @@ class ExportRunner:
     @property
     def _storage(self) -> Storage:
         """核心存储。"""
-        return _get(self._storage_dep)
+        return resolve(self._storage_dep)
 
     @property
     def _directory(self) -> OwnerDirectory:
         """主人目录。"""
-        return _get(self._directory_dep)
+        return resolve(self._directory_dep)
 
     @property
     def _issuer(self) -> ScopeIssuer:
         """作用域签发器。"""
-        return _get(self._issuer_dep)
+        return resolve(self._issuer_dep)
 
     @property
     def _control(self) -> ControlPlaneStore:
         """控制面存储。"""
-        return _get(self._control_dep)
+        return resolve(self._control_dep)
 
     @property
     def _identity(self) -> IdentityStore:
         """旧身份存储。"""
-        return _get(self._identity_dep)
+        return resolve(self._identity_dep)
 
     def wake(self) -> None:
         """叫醒 ``run_forever``：有新的导出或注销要做。"""

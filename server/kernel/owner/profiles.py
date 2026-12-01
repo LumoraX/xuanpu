@@ -11,8 +11,8 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from server.composition._parts import Lazy
 from server.kernel.errors import InvalidRequestError, NotFoundError
+from server.kernel.owner.deferred import Deferred, resolve
 from server.kernel.owner.ports import OwnerProfile
 from server.kernel.scope import OWNER_LABEL
 
@@ -103,14 +103,14 @@ def _apply(profile: OwnerProfile, prefs: Preferences, changes: Mapping[str, Any]
 class ProfileStore:
     """资料文档的存取。"""
 
-    def __init__(self, storage: Lazy[Storage] | Storage) -> None:
-        """存储可以是组合根的 ``Lazy`` 或现成的对象。"""
+    def __init__(self, storage: Deferred[Storage] | Storage) -> None:
+        """存储可以是组合根的 ``Deferred`` 或现成的对象。"""
         self._storage = storage
 
     def _st(self) -> Storage:
-        """取存储：``Lazy`` 就现取。"""
+        """取存储：``Deferred`` 就现取。"""
         s = self._storage
-        return s.get() if isinstance(s, Lazy) else s
+        return resolve(s)
 
     async def _read_doc(self, scope: Scope) -> Document:
         """读资料文档；没有抛 ``NotFoundError``。"""

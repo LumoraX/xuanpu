@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
-from server.composition._parts import Lazy
 from server.kernel.export import LegacyImportable, LegacyLink
+from server.kernel.owner.deferred import Deferred, resolve
 from server.kernel.owner.identity.cookies import login_cookie_name, login_token_hash
 from server.kernel.owner.identity.models import UserQuery, UserRecord
 from server.kernel.owner.profiles import DEFAULT_LOCALE, DEFAULT_TIMEZONE
@@ -67,25 +67,18 @@ class BackfillReport:
     failed: tuple[str, ...] = ()
 
 
-def _get[T](dep: Lazy[T] | T) -> T:
-    """取依赖：组合根的 ``Lazy`` 就现取，否则原样。"""
-    if isinstance(dep, Lazy):
-        return cast("T", dep.get())
-    return dep
-
-
 class LegacyBackfill:
     """把旧的员工一人一位地迁成主人；幂等，失败的导入下次重试。"""
 
-    def __init__(self, *, identity: Lazy[IdentityStore] | IdentityStore,
-                 control: Lazy[ControlPlaneStore] | ControlPlaneStore,
-                 directory: Lazy[OwnerDirectory] | OwnerDirectory,
-                 accounts: Lazy[OwnerAccounts] | OwnerAccounts,
-                 storage: Lazy[Storage] | Storage,
+    def __init__(self, *, identity: Deferred[IdentityStore] | IdentityStore,
+                 control: Deferred[ControlPlaneStore] | ControlPlaneStore,
+                 directory: Deferred[OwnerDirectory] | OwnerDirectory,
+                 accounts: Deferred[OwnerAccounts] | OwnerAccounts,
+                 storage: Deferred[Storage] | Storage,
                  importables: Callable[[], Sequence[LegacyImportable]],
-                 issuer: Lazy[ScopeIssuer] | ScopeIssuer,
+                 issuer: Deferred[ScopeIssuer] | ScopeIssuer,
                  clock: Callable[[], datetime]) -> None:
-        """依赖都可以是组合根的 ``Lazy`` 或现成对象；``importables`` 每次回填时现取。
+        """依赖都可以是组合根的 ``Deferred`` 或现成对象；``importables`` 每次回填时现取。
 
         ``storage`` 用来在主人名下记「某个导入器已完成」。
         """
@@ -98,7 +91,7 @@ class LegacyBackfill:
         out: list[UserRecord] = []
         after: str | None = None
         while True:
-            page = await _get(self._identity).list_users(
+            page = await resolve(self._identity).list_users(
                 tenant_id, UserQuery(after=after, limit=PAGE_SIZE))
             out.extend(page)
             if len(page) < PAGE_SIZE:
@@ -107,7 +100,7 @@ class LegacyBackfill:
 
     async def _legacy_tenants(self) -> list[str]:
         """旧租户的 id（排除主人的影子租户）。"""
-        tenants = await _get(self._control).list_tenants()
+        tenants = await resolve(self._control).list_tenants()
         return [t.tenant_id for t in tenants if not is_owner_id(t.tenant_id)]
 
     async def _create(self, user: UserRecord) -> LegacyLink | None:
@@ -115,13 +108,13 @@ class LegacyBackfill:
 
         记对应失败（含被取消）也丢弃，不留没有对应的孤儿主人，原错照抛。
         """
-        accounts = _get(self._accounts)
+        accounts = resolve(self._accounts)
         owner_id = await accounts.register(
             login=None, display_name=user.display_name, email=None,
             locale=DEFAULT_LOCALE, timezone=DEFAULT_TIMEZONE, method=None)
         link = LegacyLink(owner_id=owner_id, tenant_id=user.tenant_id, user_id=user.user_id)
         try:
-            linked = await _get(self._directory).link_legacy(link, self._clock())
+            linked = await resolve(self._directory).link_legacy(link, self._clock())
         except BaseException:
             await accounts.discard_owner(owner_id)
             raise
@@ -135,18 +128,18 @@ class LegacyBackfill:
         notes: list[str] = []
         failed: list[str] = []
         try:
-            scope = await _get(self._issuer).owner(link.owner_id)
+            scope = await resolve(self._issuer).owner(link.owner_id)
         except OwnerInactive:
             _log.info("主人 %s 不是 active，跳过旧数据导入", link.owner_id)
             return notes, failed
-        documents = _get(self._storage).documents
+        documents = resolve(self._storage).documents
         for importable in self._importables():
             label = f"{link.tenant_id}/{link.user_id}:{importable.name}"
             if await documents.get(scope, IMPORT_COLLECTION, importable.name) is not None:
                 continue
             try:
                 report = await importable.import_legacy(scope, link)
-                async with _get(self._storage).unit_of_work(scope) as uow:
+                async with resolve(self._storage).unit_of_work(scope) as uow:
                     await uow.documents.put(
                         scope, IMPORT_COLLECTION, importable.name,
                         {"imported": report.imported, "skipped": report.skipped,
@@ -168,7 +161,7 @@ class LegacyBackfill:
             _log.info("组织玄圃候选：旧租户 %s", tenant_id)
             for user in await self._users(tenant_id):
                 counts["users"] += 1
-                link = await _get(self._directory).legacy_link(user.tenant_id, user.user_id)
+                link = await resolve(self._directory).legacy_link(user.tenant_id, user.user_id)
                 if link is None:
                     if mode == "dry_run":
                         counts["to_create"] += 1
@@ -181,7 +174,7 @@ class LegacyBackfill:
                     counts["linked"] += 1
                 if link is None:  # 别处抢先记了对应
                     counts["linked"] += 1
-                    link = await _get(self._directory).legacy_link(user.tenant_id, user.user_id)
+                    link = await resolve(self._directory).legacy_link(user.tenant_id, user.user_id)
                 if mode == "apply" and link is not None:
                     notes, bad = await self._import(link)
                     imports.extend(notes)
@@ -194,9 +187,9 @@ class LegacyBackfill:
 class LegacySessions:
     """旧登录会话兼容：旧 cookie 令牌 → 主人。"""
 
-    def __init__(self, *, identity: Lazy[IdentityStore] | IdentityStore,
-                 control: Lazy[ControlPlaneStore] | ControlPlaneStore,
-                 directory: Lazy[OwnerDirectory] | OwnerDirectory,
+    def __init__(self, *, identity: Deferred[IdentityStore] | IdentityStore,
+                 control: Deferred[ControlPlaneStore] | ControlPlaneStore,
+                 directory: Deferred[OwnerDirectory] | OwnerDirectory,
                  cookie_secure: bool, clock: Callable[[], datetime]) -> None:
         """``cookie_secure`` 决定旧 cookie 的名字。"""
         self._identity, self._control, self._directory = identity, control, directory
@@ -208,7 +201,7 @@ class LegacySessions:
 
     async def owner_for(self, token: str) -> OwnerId | None:
         """会话有效、员工与租户都启用、有对应时给出主人；否则 None。只读。"""
-        identity = _get(self._identity)
+        identity = resolve(self._identity)
         session = await identity.get_login_session(
             login_token_hash(token), now=self._clock().timestamp())
         if session is None:
@@ -216,10 +209,10 @@ class LegacySessions:
         user = await identity.get_user(session.tenant_id, session.user_id)
         if user is None or user.status != "active":
             return None
-        tenant = await _get(self._control).get_tenant(session.tenant_id)
+        tenant = await resolve(self._control).get_tenant(session.tenant_id)
         if tenant is None or tenant.status != "active":
             return None
-        link = await _get(self._directory).legacy_link(session.tenant_id, session.user_id)
+        link = await resolve(self._directory).legacy_link(session.tenant_id, session.user_id)
         return None if link is None else link.owner_id
 
 

@@ -25,11 +25,10 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 
 import anyio
 
-from server.composition._parts import Lazy
 from server.kernel.errors import (
     AuthenticationError,
     ConflictError,
@@ -38,6 +37,7 @@ from server.kernel.errors import (
     PermissionDeniedError,
 )
 from server.kernel.owner.account_mail import already_registered_mail, reset_mail, verify_mail
+from server.kernel.owner.deferred import Deferred, resolve
 from server.kernel.owner.directory import LoginTaken
 from server.kernel.owner.domain import (
     RESET_TTL,
@@ -134,25 +134,18 @@ class _Pending:
     timezone: str
 
 
-def _get[T](dep: Lazy[T] | T) -> T:
-    """取依赖：组合根的 ``Lazy`` 就现取，否则原样。"""
-    if isinstance(dep, Lazy):
-        return cast("T", dep.get())
-    return dep
-
-
 class OwnerAccounts:
     """主人的账号服务（见模块说明）。"""
 
-    def __init__(self, *, directory: Lazy[OwnerDirectory] | OwnerDirectory,
-                 storage: Lazy[Storage] | Storage,
-                 control: Lazy[ControlPlaneStore] | ControlPlaneStore,
-                 identity: Lazy[IdentityStore] | IdentityStore,
-                 mail: Lazy[TransactionalMail] | TransactionalMail,
-                 issuer: Lazy[ScopeIssuer] | ScopeIssuer,
+    def __init__(self, *, directory: Deferred[OwnerDirectory] | OwnerDirectory,
+                 storage: Deferred[Storage] | Storage,
+                 control: Deferred[ControlPlaneStore] | ControlPlaneStore,
+                 identity: Deferred[IdentityStore] | IdentityStore,
+                 mail: Deferred[TransactionalMail] | TransactionalMail,
+                 issuer: Deferred[ScopeIssuer] | ScopeIssuer,
                  hashing: PasswordHashing, settings: AccountsSettings,
                  clock: Callable[[], datetime], signup_limit: SlidingWindowLimit) -> None:
-        """依赖都经构造函数注入；带 ``Lazy`` 的在用到时才取。"""
+        """依赖都经构造函数注入；带 ``Deferred`` 的在用到时才取。"""
         self._directory = directory
         self._storage = storage
         self._control = control
@@ -168,7 +161,7 @@ class OwnerAccounts:
 
     def _dir(self) -> OwnerDirectory:
         """主人目录。"""
-        return _get(self._directory)
+        return resolve(self._directory)
 
     def link(self, path: str, token: str) -> str:
         """一次性链接：``{public_url}/{path}#token={token}``。"""
@@ -267,7 +260,7 @@ class OwnerAccounts:
         token = await self.issue_token("verify_email", email=form.email, ttl=VERIFY_TTL,
                                        payload=payload)
         subject, body = verify_mail(self.link("verify-email", token))
-        await _get(self._mail).send(form.email, subject, body, purpose="verify_email")
+        await resolve(self._mail).send(form.email, subject, body, purpose="verify_email")
 
     async def verify_email(self, token: str) -> SignedIn:
         """兑现验证链接：按待注册资料建主人并登录。
@@ -309,7 +302,7 @@ class OwnerAccounts:
             LoginTaken: 登录方式已被别的主人占用（影子租户已删掉）。
         """
         owner_id, now = new_owner_id(), self._clock()
-        await create_shadow_tenant(_get(self._control), owner_id, now=now)
+        await create_shadow_tenant(resolve(self._control), owner_id, now=now)
         first = None if login is None else replace(login, owner_id=owner_id)
         try:
             await self._dir().create_owner(Owner(owner_id, "active", now), first)
@@ -334,8 +327,8 @@ class OwnerAccounts:
         """
         with anyio.CancelScope(shield=True):
             try:
-                scope = await _get(self._issuer).owner(owner_id)
-                storage = _get(self._storage)
+                scope = await resolve(self._issuer).owner(owner_id)
+                storage = resolve(self._storage)
                 doc = await storage.documents.get(scope, PROFILE_COLLECTION, PROFILE_ID)
                 if doc is not None:
                     async with storage.unit_of_work(scope) as uow:
@@ -355,14 +348,14 @@ class OwnerAccounts:
             try:
                 if drop_owner:
                     await self._dir().delete_owner(owner_id)
-                await erase_shadow_tenant(_get(self._control), _get(self._identity), owner_id)
+                await erase_shadow_tenant(resolve(self._control), resolve(self._identity), owner_id)
             except Exception:
                 _log.exception("注册补偿失败：主人 %s 可能残留目录行或影子租户", owner_id)
 
     async def _write_profile(self, profile: OwnerProfile, method: LoginKind | None) -> None:
         """经签发器取主人作用域，一个事务里写资料文档并追加 ``owner.Registered``。"""
-        scope = await _get(self._issuer).owner(profile.owner_id)
-        async with _get(self._storage).unit_of_work(scope) as uow:
+        scope = await resolve(self._issuer).owner(profile.owner_id)
+        async with resolve(self._storage).unit_of_work(scope) as uow:
             await self._profiles.create(uow, scope, profile, Preferences())
             if method is not None:
                 uow.events.append("owner.Registered", {"method": method}, label=OWNER_LABEL)
@@ -481,7 +474,7 @@ class OwnerAccounts:
             token = await self.reset_token(m)
         link = self.link("reset-password", token)
         subject, body = already_registered_mail(link) if notice else reset_mail(link)
-        await _get(self._mail).send(m.subject, subject, body, purpose="reset_password")
+        await resolve(self._mail).send(m.subject, subject, body, purpose="reset_password")
 
     async def reset_password(self, token: str, password: str) -> None:
         """兑现重置链接：写新摘要、清锁定、标邮箱已验证、删该主人全部会话。

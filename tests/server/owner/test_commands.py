@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.composition._parts import Lazy
 from server.kernel.commands import InMemoryCommandBus
 from server.kernel.owner import events  # noqa: F401 —— 导入即登记事件类型
 from server.kernel.owner.commands import owner_commands
+from server.kernel.owner.deferred import Deferred
 from server.kernel.owner.domain import AuthSession, LoginMethod
 from server.kernel.owner.profiles import ProfileStore
 from server.kernel.owner.session_context import CurrentSession, current_session
@@ -57,18 +57,6 @@ class FakeExports:
                  "finished_at": None, "failed_exportable": None}]
 
 
-class _Resolver:
-    """给 ``Lazy`` 用的解析器：永远交回同一个对象。"""
-
-    def __init__(self, obj: object) -> None:
-        """记住对象。"""
-        self._obj = obj
-
-    def resolve(self, port_type: type[Any]) -> object:
-        """交回对象。"""
-        return self._obj
-
-
 @dataclass
 class Env:
     """一位已注册主人与接好的命令总线。"""
@@ -105,7 +93,7 @@ async def env(accounts: AccountsFactory, clock: AdjustableClock,
     undo = FakeUndo(FakeClock(clock.now), bus)
     exports = FakeExports()
     cmds, queries = owner_commands(
-        accounts=acc, profiles=ProfileStore(storage), undo=Lazy(_Resolver(undo), FakeUndo),
+        accounts=acc, profiles=ProfileStore(storage), undo=Deferred(lambda: undo),
         exports=exports, directory=directory, clock=clock)
     for c in cmds:
         bus.register(c)

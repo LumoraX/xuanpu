@@ -19,9 +19,8 @@ from __future__ import annotations
 import hmac
 import secrets
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
-from server.composition._parts import Lazy
 from server.kernel.errors import (
     ConflictError,
     InvalidRequestError,
@@ -29,6 +28,7 @@ from server.kernel.errors import (
     RuntimeUnavailableError,
 )
 from server.kernel.owner.accounts import PLACEHOLDER_OWNER
+from server.kernel.owner.deferred import Deferred, resolve
 from server.kernel.owner.directory import LoginTaken
 from server.kernel.owner.domain import OAUTH_TTL, LoginMethod, OAuthAttempt
 from server.kernel.owner.google import GoogleClient, OAuthRejected  # noqa: TC001
@@ -93,19 +93,12 @@ def safe_return_to(raw: str | None) -> str:
     return raw
 
 
-def _get[T](dep: Lazy[T] | T) -> T:
-    """取依赖：组合根的 ``Lazy`` 就现取，否则原样。"""
-    if isinstance(dep, Lazy):
-        return cast("T", dep.get())
-    return dep
-
-
 class OwnerOAuth:
     """Google 与飞书登录的流程（见模块说明）。"""
 
     def __init__(self, *, accounts: OwnerAccounts,
-                 directory: Lazy[OwnerDirectory] | OwnerDirectory,
-                 issuer: Lazy[ScopeIssuer] | ScopeIssuer, storage: Lazy[Storage] | Storage,
+                 directory: Deferred[OwnerDirectory] | OwnerDirectory,
+                 issuer: Deferred[ScopeIssuer] | ScopeIssuer, storage: Deferred[Storage] | Storage,
                  settings: AccountsSettings, google: GoogleClient | None,
                  feishu: FeishuClient | None, feishu_app: tuple[str, str] | None,
                  clock: Callable[[], datetime]) -> None:
@@ -122,7 +115,7 @@ class OwnerOAuth:
 
     def _dir(self) -> OwnerDirectory:
         """主人目录。"""
-        return _get(self._directory)
+        return resolve(self._directory)
 
     def _redirect_uri(self, provider: OAuthProvider) -> str:
         """回调地址。"""
@@ -229,8 +222,8 @@ class OwnerOAuth:
                 raise LoginTaken("这个登录方式已属于别的账号")
             return OAuthDone(None, attempt.return_to, linked=True)
         await self._dir().add_login(self._method(provider, who, owner_id))
-        scope = await _get(self._issuer).owner(owner_id)
-        async with _get(self._storage).unit_of_work(scope) as uow:
+        scope = await resolve(self._issuer).owner(owner_id)
+        async with resolve(self._storage).unit_of_work(scope) as uow:
             uow.events.append("owner.LoginMethodLinked", {"kind": provider}, label=OWNER_LABEL)
         return OAuthDone(None, attempt.return_to, linked=True)
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from server.composition._parts import Lazy
+from server.kernel.owner.deferred import Deferred, resolve
 
 if TYPE_CHECKING:
     from server.kernel.export import ExportSink
@@ -24,16 +24,16 @@ class OwnerExportable:
 
     name = "owner"
 
-    def __init__(self, directory: Lazy[OwnerDirectory] | OwnerDirectory,
+    def __init__(self, directory: Deferred[OwnerDirectory] | OwnerDirectory,
                  profiles: ProfileStore) -> None:
-        """目录可以是组合根的 ``Lazy``。"""
+        """目录可以是组合根的 ``Deferred``。"""
         self._directory = directory
         self._profiles = profiles
 
     def _dir(self) -> OwnerDirectory:
         """取目录。"""
         d = self._directory
-        return d.get() if isinstance(d, Lazy) else d
+        return resolve(d)
 
     async def export(self, scope: Scope, sink: ExportSink) -> None:
         """写 ``owner/profile``（资料加偏好一行）与 ``owner/login_methods``（每种登录方式一行）。"""

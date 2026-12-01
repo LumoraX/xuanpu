@@ -11,7 +11,7 @@
 - 工作者 ``owner.export``（导出、注销、过期清理），旧数据回填配了才起；
 - Google、飞书的客户端只在配置齐时才造，停机时关掉。
 
-依赖都经 ``require`` 拿延迟取的 ``Lazy``，所以不在乎模块的先后。命令总线由组合根收尾时造（或别的线
+依赖都经 ``require`` 拿延迟取的 ``Lazy``，再包成内核的 ``Deferred``，所以不在乎模块的先后。命令总线由组合根收尾时造（或别的线
 交出），本模块不 ``require`` 它：路由在请求时才从端口里取。
 """
 
@@ -29,6 +29,7 @@ from server.kernel.notify.ports import TransactionalMail
 from server.kernel.owner.accounts import AccountsSettings, OwnerAccounts
 from server.kernel.owner.bootstrap import OwnerBootstrapService
 from server.kernel.owner.commands import owner_commands
+from server.kernel.owner.deferred import Deferred
 from server.kernel.owner.directory import OwnerDirectory
 from server.kernel.owner.directory_opening import open_owner_directory
 from server.kernel.owner.exportable import OwnerExportable
@@ -94,6 +95,12 @@ def _add_backfill(composer: Composer, section: OwnerSection, backfill: LegacyBac
     composer.add_worker("owner.legacy_backfill", run)
 
 
+def _defer[T](composer: Composer, port_type: type[T]) -> Deferred[T]:
+    """把组合根的 ``Lazy`` 端口包成内核自己的 ``Deferred``，内核因此不碰组合根的类型。"""
+    lazy = composer.require(port_type)
+    return Deferred(lazy.get)
+
+
 def compose(composer: Composer) -> None:
     """接上主人线。"""
     section = cast("OwnerSection", composer.config_section("owner"))
@@ -107,10 +114,11 @@ def compose(composer: Composer) -> None:
             yield d
 
     composer.add_resource("owner.directory", open_directory, provides=OwnerDirectory)
-    directory = composer.require(OwnerDirectory)
-    storage, control = composer.require(Storage), composer.require(ControlPlaneStore)
-    identity, mail = composer.require(IdentityStore), composer.require(TransactionalMail)
-    undo, _ = composer.require(UndoRegistry), composer.require(ModelGateway)
+    directory = _defer(composer, OwnerDirectory)
+    storage, control = _defer(composer, Storage), _defer(composer, ControlPlaneStore)
+    identity, mail = _defer(composer, IdentityStore), _defer(composer, TransactionalMail)
+    undo = _defer(composer, UndoRegistry)
+    composer.require(ModelGateway)
 
     issuer = DirectoryScopeIssuer(directory)
     profiles = DocumentOwnerProfiles(storage)
