@@ -110,7 +110,10 @@ async def test_waiting_for_owner_flags() -> None:
     storage = MemoryStorage(clock=lambda: T0)
     await _append(storage, BUTLER, "steward.CommissionBlocked", _blocked(True))
     await _append(storage, BUTLER, "steward.CommissionBlocked", _blocked(False))
-    await _append(storage, BUTLER, "governance.DecisionRequested", {})
+    await _append(
+        storage, BUTLER, "governance.DecisionRequested",
+        {"decision_id": "d1", "kind": "confirm", "summary": "s"},
+    )
     await _append(storage, ARTISAN, "workshop.JobBlocked", {"needs": "n"})
     await _append(storage, ARTISAN, "workshop.JobBlocked", {"needs": ""})
     events = (await _service(storage).stage(A, after_seq=None))["events"]
