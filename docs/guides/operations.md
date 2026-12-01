@@ -316,6 +316,12 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 
 记忆（L7）：记什么、怎么检索、怎么忘。
 
+| 字段 | 缺省 | 含义 |
+| --- | --- | --- |
+| `people_enabled` | `false` | 旧的人物接口 `/v1/people/**`（连同 Google 授权回调 `/v1/people/google/callback` 与事项反查 `/v1/workspace/items/{id}/people`）开不开。关着时这组接口不论登没登录都返回 404，与没挂一样；第一版的人物走记忆账本，旧接口只为过渡期留着。这个开关不依赖 `v1.enabled` |
+| `max_entities` | `10000` | 每位主人最多记多少个实体（人、组织等），至少 1；到上限再建明确报错，不丢弃，忘掉之后腾出名额 |
+| `max_assertions` | `100000` | 每位主人最多记多少条断言，至少 1；到上限再记明确报错，不丢弃，忘掉之后腾出名额 |
+
 #### `v1.steward`
 
 管家（L8）：对话、魂、委托与晨报。

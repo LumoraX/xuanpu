@@ -9,9 +9,12 @@ import httpx
 import pytest
 
 from server.api import create_app
+from server.composition import Composer
 from server.contexts.memory.people.routing import resolve_people
 from server.contexts.steward.assistant.proposals import resolve_native_choice
 from server.contexts.steward.assistant.service import Choice
+from server.kernel.config_sections import V1Config
+from server.kernel.config_sections.memory import MemorySection
 from server.kernel.owner.identity import LoginSession, UserRecord
 from server.kernel.owner.identity.config import IdentityConfig
 from server.kernel.owner.identity.cookies import login_cookie_name, new_login_token
@@ -52,7 +55,9 @@ async def env(world_opener, local_sandboxes):
         )
         users[user_id] = {"Cookie": f"{login_cookie_name(settings.cookie_secure)}={token}"}
         principals[user_id] = Principal(key_id=None, role="member", tenant_id="acme", user_id=user_id)
-    app = create_app(world.platform)
+    app = create_app(
+        world.platform, composer=Composer(V1Config(memory=MemorySection(people_enabled=True)))
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://xuanpu.example.com"
     ) as client:
