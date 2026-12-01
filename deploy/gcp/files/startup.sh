@@ -48,7 +48,7 @@ if [ -x "$BASE/gcp/files/install_units.sh" ] && [ -f "$BASE/docker/.env" ]; then
   . "$BASE/docker/.env"
   set +a
   bucket="$(sed -n 's/^BUCKET=//p' /etc/xuanpu/backup.env)"
-  "$BASE/gcp/files/install_units.sh" "$XUANPU_DOMAIN" "$IMAGE" "$VERSION" "$bucket"
+  "$BASE/gcp/files/install_units.sh" "$XUANPU_DOMAIN" "$IMAGE" "$VERSION" "$bucket" "$XUANPU_BACKUP" "$XUANPU_VM_NAME"
 fi
 
 # 全部做完才写标记；deploy.sh 等这个标记再上传部署包。

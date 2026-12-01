@@ -12,7 +12,7 @@
 | 栈 | `docker/compose.yml`（平台、`postgres:16-bookworm`、迁移任务）叠上 `deploy/gcp/files/compose.gcp.yml`（加 Caddy 自动签 TLS，配置从宿主 `/run/xuanpu/config.json` 挂入） |
 | 密钥 | Secret Manager 五个：`xuanpu-master-key`、`xuanpu-root-key-hash`、`xuanpu-google-client`、`xuanpu-feishu-app`、`xuanpu-smtp`；开机由 `xuanpu-config.service` 渲染进 tmpfs |
 | 入口 | 只开 80、443（虚拟机在专用网络 `xuanpu-net`）；SSH 只经 IAP（来源固定 `35.235.240.0/20`），OS Login |
-| 备份 | 每晚 03:30，`pg_dump` 加数据目录打包，传到 `gs://<项目>-xuanpu-backup/<日期>/`，桶的生命周期 30 天删除 |
+| 备份 | 每晚 03:30，`pg_dump` 加数据目录打包，传到 `gs://<项目>-xuanpu-backup/<虚拟机名>/<日期>/`，桶的生命周期 30 天删除 |
 | 健康 | 可用性检查每 5 分钟打 `https://<域名>/healthz`，失败发邮件 |
 
 虚拟机上的布局：`/opt/xuanpu/docker/`（Compose 项目、`.env`、`secrets/`、`volumes/`）、`/opt/xuanpu/gcp/`（备份与恢复脚本、单元文件）。
@@ -34,7 +34,7 @@ export ALERT_EMAIL=<告警邮箱>
 deploy/gcp/provision.sh
 ```
 
-缺任一必填变量，脚本以退出码 2 退出。`XUANPU_VM_NAME`（缺省 `xuanpu-test`）可以改虚拟机名，用于恢复演练。备份桶的 30 天生命周期每次运行都会重设。可以重复执行：已存在的资源跳过，只会重做授权绑定。脚本建出：专用网络 `xuanpu-net` 与子网（自定义模式；不用 `default` 网络，因为它自带对 0.0.0.0/0 开放 22、3389 与 icmp 的规则，会让「SSH 只经 IAP」落空）、服务账号 `xuanpu-vm`（只在五个密钥上有 `secretAccessor`、在备份桶上有 `objectAdmin`）、备份桶、五个空密钥、静态 IP、两条防火墙规则、虚拟机、邮件通道、可用性检查与告警策略。结尾打印静态 IP。
+缺任一必填变量，脚本以退出码 2 退出。`XUANPU_VM_NAME`（缺省 `xuanpu-test`）可以改虚拟机名，用于恢复演练。`deploy.sh` 认 `XUANPU_BACKUP=off`（缺省 on），关掉这台机器的每晚备份。备份桶的 30 天生命周期每次运行都会重设。可以重复执行：已存在的资源跳过，只会重做授权绑定。脚本建出：专用网络 `xuanpu-net` 与子网（自定义模式；不用 `default` 网络，因为它自带对 0.0.0.0/0 开放 22、3389 与 icmp 的规则，会让「SSH 只经 IAP」落空）、服务账号 `xuanpu-vm`（只在五个密钥上有 `secretAccessor`、在备份桶上有 `objectAdmin`）、备份桶、五个空密钥、静态 IP、两条防火墙规则、虚拟机、邮件通道、可用性检查与告警策略。结尾打印静态 IP。
 
 实际输出（待补）：
 
@@ -52,7 +52,7 @@ printf '%s' "<根凭据的 sha256>" | gcloud secrets versions add xuanpu-root-ke
 gcloud secrets versions add xuanpu-google-client --data-file=google-client.json --project="$GCP_PROJECT"
 ```
 
-主密钥与根凭据摘要必填，缺了配置渲染失败；其余三个没有版本时渲染日志会写明跳过。密钥的值不要放进命令行参数。
+主密钥与根凭据摘要必填，缺了配置渲染失败；一个密钥如果只有被禁用的版本，当作读取失败（配置渲染失败），不当作「没设置」；其余三个没有版本时渲染日志会写明跳过。密钥的值不要放进命令行参数。
 
 实际输出（待补）：
 
@@ -92,7 +92,7 @@ gcloud monitoring uptime list-configs --project="$GCP_PROJECT"
 
 ## 4. 备份
 
-`xuanpu-backup.timer` 每天 03:30 触发 `xuanpu-backup.service`，调用 `backup.sh`：`pg_dump -Fc` 与数据目录打包，传到 `gs://<项目>-xuanpu-backup/<YYYY-MM-DD>/postgres.dump` 与 `data.tar.gz`。手动跑一次：
+`xuanpu-backup.timer` 每天 03:30 触发 `xuanpu-backup.service`，调用 `backup.sh`：`pg_dump -Fc` 与数据目录打包，传到 `gs://<项目>-xuanpu-backup/<虚拟机名>/<YYYY-MM-DD>/postgres.dump` 与 `data.tar.gz`。手动跑一次：
 
 ```bash
 gcloud compute ssh "${XUANPU_VM_NAME:-xuanpu-test}" --tunnel-through-iap --zone=<可用区> \
@@ -111,15 +111,16 @@ gcloud storage ls "gs://${GCP_PROJECT}-xuanpu-backup/"
 在同一项目里再开一台（换名字、换域名，共用同一个备份桶与密钥），得到空库后恢复：
 
 ```bash
-export XUANPU_VM_NAME=xuanpu-restore
+export XUANPU_VM_NAME=xuanpu-drill
+export XUANPU_BACKUP=off   # 演练机不跑每晚备份，免得写进共用的桶
 export XUANPU_DOMAIN=<演练用域名>
 deploy/gcp/provision.sh
 XUANPU_IMAGE=<镜像仓库> deploy/gcp/deploy.sh <版本>
 gcloud compute ssh "$XUANPU_VM_NAME" --tunnel-through-iap --zone=<可用区> \
-  --command='sudo /opt/xuanpu/gcp/restore.sh 2026-11-30'
+  --command='sudo /opt/xuanpu/gcp/restore.sh 2026-11-30 xuanpu-test'
 ```
 
-没有传 `BUCKET` 时，`restore.sh` 读 `/etc/xuanpu/backup.env`（`deploy.sh` 已写入）。演练完 `gcloud compute instances delete "$XUANPU_VM_NAME"` 即可。
+第二个参数是备份来自哪台虚拟机（缺省 `xuanpu-test`）。没有传 `BUCKET` 时，`restore.sh` 读 `/etc/xuanpu/backup.env`（`deploy.sh` 已写入）。演练完 `gcloud compute instances delete "$XUANPU_VM_NAME"` 即可。
 
 脚本下载两个对象，停平台、起数据库、`pg_restore --clean --if-exists`，旧数据目录改名留底后解开备份，`up -d`。验收：主人能用原账号登录，数据在。缺日期、日期格式不对或找不到 `BUCKET` 时脚本以退出码 2 退出；下载下来的备份是空的则中止。
 

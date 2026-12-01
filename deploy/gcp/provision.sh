@@ -14,7 +14,7 @@ GCP_ZONE="${GCP_ZONE:-${GCP_REGION}-b}"
 NAME="${XUANPU_VM_NAME:-xuanpu-test}"
 NETWORK="xuanpu-net"
 SUBNET="xuanpu-subnet"
-if ! [[ "$XUANPU_DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || ! [[ "$NAME" =~ ^[a-z][a-z0-9-]*$ ]]; then
+if ! [[ "$XUANPU_DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || ! [[ "$NAME" =~ ^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$ ]]; then
   log "XUANPU_DOMAIN 或 XUANPU_VM_NAME 含不允许的字符"
   exit 2
 fi

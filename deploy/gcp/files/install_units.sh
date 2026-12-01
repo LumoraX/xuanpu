@@ -3,14 +3,20 @@
 # 用法：install_units.sh <域名> <镜像仓库> <版本> <备份桶>（由 deploy.sh 经 SSH 调用，以 root 运行）。
 set -euo pipefail
 
-if [ "$#" -ne 4 ]; then
-  echo "用法：install_units.sh <域名> <镜像仓库> <版本> <备份桶>" >&2
+if [ "$#" -ne 6 ]; then
+  echo "用法：install_units.sh <域名> <镜像仓库> <版本> <备份桶> <on|off> <虚拟机名>" >&2
   exit 2
 fi
 DOMAIN="$1"
 IMAGE="$2"
 VERSION="$3"
 BUCKET="$4"
+BACKUP="$5"
+VM_NAME="$6"
+if [ "$BACKUP" != on ] && [ "$BACKUP" != off ]; then
+  echo "备份开关只能是 on 或 off" >&2
+  exit 2
+fi
 BASE=/opt/xuanpu
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -26,13 +32,20 @@ VERSION=${VERSION}
 PROXY_NETWORK=xuanpu_proxy
 COMPOSE_FILE=compose.yml:compose.gcp.yml
 XUANPU_DOMAIN=${DOMAIN}
+XUANPU_BACKUP=${BACKUP}
+XUANPU_VM_NAME=${VM_NAME}
 ENV
 install -d -m 0755 /etc/xuanpu
-printf 'BUCKET=%s\n' "$BUCKET" > /etc/xuanpu/backup.env
+printf 'BUCKET=%s\nVM_NAME=%s\n' "$BUCKET" "$VM_NAME" > /etc/xuanpu/backup.env
 
 for unit in xuanpu-config.service xuanpu-backup.service xuanpu-backup.timer; do
   install -m 0644 "$HERE/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
 systemctl enable xuanpu-config.service
-systemctl enable --now xuanpu-backup.timer
+if [ "$BACKUP" = on ]; then
+  systemctl enable --now xuanpu-backup.timer
+else
+  # 演练机不备份：已启用过也要关掉。
+  systemctl disable --now xuanpu-backup.timer
+fi

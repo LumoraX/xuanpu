@@ -216,7 +216,7 @@ def _backup_env(env: dict[str, str], tmp_path: Path) -> dict[str, str]:
     data = tmp_path / 'data'
     data.mkdir()
     (data / 'a.txt').write_text('hello')
-    return {**env, 'BUCKET': 'my-bucket', 'XUANPU_DIR': str(tmp_path), 'XUANPU_DATA_DIR': str(data)}
+    return {**env, 'BUCKET': 'my-bucket', 'VM_NAME': 'xuanpu-test', 'XUANPU_DIR': str(tmp_path), 'XUANPU_DATA_DIR': str(data)}
 
 
 def test_backup_uploads_dated_objects(env: dict[str, str], tmp_path: Path) -> None:
@@ -226,8 +226,8 @@ def test_backup_uploads_dated_objects(env: dict[str, str], tmp_path: Path) -> No
     today = datetime.date.today().isoformat()
     cps = [c for c in _calls(env) if c.startswith('storage cp')]
     assert len(cps) == 2
-    assert any(c.endswith(f'gs://my-bucket/{today}/postgres.dump') for c in cps)
-    assert any(c.endswith(f'gs://my-bucket/{today}/data.tar.gz') for c in cps)
+    assert any(c.endswith(f'gs://my-bucket/xuanpu-test/{today}/postgres.dump') for c in cps)
+    assert any(c.endswith(f'gs://my-bucket/xuanpu-test/{today}/data.tar.gz') for c in cps)
     docker = (Path(env['FAKE_STATE']) / 'docker.log').read_text()
     assert 'pg_dump' in docker and '-Fc' in docker
 
@@ -245,6 +245,7 @@ def test_restore_argument_checks(env: dict[str, str], tmp_path: Path) -> None:
     assert _run(GCP / 'restore.sh', [], benv).returncode == 2
     assert _run(GCP / 'restore.sh', ['2026/11/30'], benv).returncode == 2
     assert _run(GCP / 'restore.sh', ['../etc'], benv).returncode == 2
+    assert _run(GCP / 'restore.sh', ['2026-11-30', 'Bad_Name'], benv).returncode == 2
     no_bucket = {k: v for k, v in benv.items() if k != 'BUCKET'} | {'XUANPU_BACKUP_ENV': str(tmp_path / 'none.env')}
     assert _run(GCP / 'restore.sh', ['2026-11-30'], no_bucket).returncode == 2
     assert _calls(env) == []
@@ -264,8 +265,8 @@ def test_restore_downloads_and_restores(env: dict[str, str], tmp_path: Path) -> 
     result = _run(GCP / 'restore.sh', ['2026-11-30'], benv)
     assert result.returncode == 0, result.stderr
     cps = [c for c in _calls(env) if c.startswith('storage cp')]
-    assert any('gs://my-bucket/2026-11-30/postgres.dump' in c for c in cps)
-    assert any('gs://my-bucket/2026-11-30/data.tar.gz' in c for c in cps)
+    assert any('gs://my-bucket/xuanpu-test/2026-11-30/postgres.dump' in c for c in cps)
+    assert any('gs://my-bucket/xuanpu-test/2026-11-30/data.tar.gz' in c for c in cps)
     docker = (Path(env['FAKE_STATE']) / 'docker.log').read_text()
     assert re.search(r'pg_restore .*--clean --if-exists', docker)
     assert 'up -d' in docker
@@ -434,7 +435,7 @@ def test_restore_reads_bucket_from_env_file(env: dict[str, str], tmp_path: Path)
     del benv['BUCKET']
     (tmp_path / 'backup.env').write_text('BUCKET=from-file\n')
     _run(GCP / 'restore.sh', ['2026-11-30'], benv, {'XUANPU_BACKUP_ENV': str(tmp_path / 'backup.env')})
-    assert any('gs://from-file/2026-11-30/postgres.dump' in c for c in _calls(env))
+    assert any('gs://from-file/xuanpu-test/2026-11-30/postgres.dump' in c for c in _calls(env))
 
 
 def test_render_config_optional_unset_is_skipped(env: dict[str, str], tmp_path: Path) -> None:
@@ -469,3 +470,33 @@ def _render(env: dict[str, str], tmp_path: Path) -> subprocess.CompletedProcess[
     return _run(GCP / 'files/render_config.sh', [], env, {
         'XUANPU_RUN_DIR': str(tmp_path / 'run'), 'XUANPU_PG_PASSWORD_FILE': str(pwfile),
         'XUANPU_ENV_FILE': str(envfile)})
+
+
+def test_restore_takes_source_vm_name(env: dict[str, str], tmp_path: Path) -> None:
+    """第二个参数指定备份来自哪台虚拟机。"""
+    _run(GCP / 'restore.sh', ['2026-11-30', 'xuanpu-prod'], _backup_env(env, tmp_path))
+    assert any('gs://my-bucket/xuanpu-prod/2026-11-30/postgres.dump' in c for c in _calls(env))
+
+
+def test_drill_vm_does_not_back_up(env: dict[str, str]) -> None:
+    """XUANPU_BACKUP=off 传到远端的 install_units.sh；取值非法则退出 2。"""
+    base = {**PROVISION_ENV, 'XUANPU_IMAGE': 'reg.example.com/xuanpu', 'XUANPU_VM_NAME': 'xuanpu-drill'}
+    assert _run(GCP / 'deploy.sh', ['v1'], env, {**base, 'XUANPU_BACKUP': 'off'}).returncode == 0
+    text = '\n'.join(_calls(env))
+    assert "'v1' 'demo-proj-xuanpu-backup' 'off' 'xuanpu-drill'" in text
+    assert _run(GCP / 'deploy.sh', ['v1'], env, {**base, 'XUANPU_BACKUP': 'maybe'}).returncode == 2
+
+
+def test_install_units_backup_switch() -> None:
+    """install_units.sh：on 才启用定时器，off 则关掉；参数个数固定。"""
+    text = (GCP / 'files/install_units.sh').read_text()
+    assert 'systemctl enable --now xuanpu-backup.timer' in text
+    assert 'systemctl disable --now xuanpu-backup.timer' in text
+    assert subprocess.run(['bash', str(GCP / 'files/install_units.sh'), 'a', 'b', 'c', 'd'],
+                          capture_output=True, check=False).returncode == 2
+
+
+def test_vm_name_max_63(env: dict[str, str]) -> None:
+    """虚拟机名超过 63 个字符：退出 2。"""
+    assert _run(GCP / 'provision.sh', [], env, {**PROVISION_ENV, 'XUANPU_VM_NAME': 'a' * 64}).returncode == 2
+    assert _run(GCP / 'provision.sh', [], env, {**PROVISION_ENV, 'XUANPU_VM_NAME': 'a' * 63}).returncode == 0
