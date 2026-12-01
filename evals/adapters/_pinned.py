@@ -5,6 +5,7 @@
 - 假时钟（从场景时钟起）与建在它上面的假调度器——到点、静默、到期都按场景的时间走；
 - 脚本化模型与可设状态的预算（``--model real`` 时不钉，用 L10 的真网关与真预算）；
 - 只记录的通知（第一版的投递有墙上时间与渠道，确定性运行里只看说了什么、何时说）；
+- 内存密钥库：``SecretVault`` 是平台端口，正式进程由应用的生命周期交出，评测没有平台；
 - 命令总线：建在**组合出来的**闸门上（L6 的真闸门；``allow_all`` 时是全部放行的替身）。
   补齐模块会交出一条建在假闸门上的总线，所以这里显式钉住，让命令真的经过真闸门。
 
@@ -21,6 +22,7 @@ from server.kernel.commands import CommandBus, InMemoryCommandBus
 from server.kernel.gate.ports import Gate
 from server.kernel.models.ports import ModelGateway, UsageBudget
 from server.kernel.notify.ports import Notifier
+from server.kernel.secrets import SecretVault
 from server.kernel.storage.memory import MemoryStorage
 from server.kernel.workflow.ports import Scheduler
 
@@ -62,6 +64,7 @@ def pinned_ports(start: datetime, *, model: Literal["scripted", "adversarial", "
     from tests.fakes.notify import RecordingNotifier
     from tests.fakes.owner import FakeOwnerProfiles
     from tests.fakes.scheduler import FakeClock, FakeScheduler
+    from tests.fakes.secrets import MemorySecretVault
 
     clock = FakeClock(start)
     timers = MemoryStorage(clock=lambda: clock.now)
@@ -69,6 +72,8 @@ def pinned_ports(start: datetime, *, model: Literal["scripted", "adversarial", "
         Scheduler: FakeScheduler(clock, timers),
         Notifier: RecordingNotifier(clock=clock, profiles=FakeOwnerProfiles()),
         CommandBus: InMemoryCommandBus(LateGate(resolve_gate)),
+        # 平台端口：正式进程由应用的生命周期交出；评测没有平台，交一个内存密钥库
+        SecretVault: MemorySecretVault(),
     }
     if model != "real":
         budget = FakeBudget()
