@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import secrets
 from dataclasses import dataclass, replace
 from datetime import timedelta
@@ -21,7 +22,7 @@ import anyio
 from plugins.connections._common.oauth import pkce_pair
 from server.contexts.connections.adapters.documents import OWNER_LABEL, ConnectionDocuments
 from server.contexts.connections.application.apps import client_for
-from server.contexts.connections.application.tokens import vault_actor
+from server.contexts.connections.application.tokens import CLEANUP_SECONDS, vault_actor
 from server.contexts.connections.domain.models import Connection, OAuthAttempt
 from server.contexts.connections.domain.rules import (
     CATALOG,
@@ -51,6 +52,7 @@ if TYPE_CHECKING:
     from server.kernel.storage.ports import Storage, UnitOfWork
 
 _DOCS = ConnectionDocuments()
+logger = logging.getLogger(__name__)
 
 
 class AttemptInvalid(InvalidRequestError):  # noqa: N818 —— 名字由计划定
@@ -139,13 +141,14 @@ class OAuthFlow:
         """删掉本主人已过期的尝试与它们的 verifier。"""
         expired = [(a, v) for a, v in await _DOCS.attempts(self._storage().documents, scope)
                    if a.expires_at <= now]
-        if not expired:
-            return
-        async with self._storage().unit_of_work(scope) as uow:
-            for attempt, version in expired:
-                await _DOCS.delete_attempt(uow.documents, scope, attempt.id,
-                                           expected_version=version)
-        for attempt, _ in expired:
+        for attempt, version in expired:
+            try:
+                async with self._storage().unit_of_work(scope) as uow:
+                    await _DOCS.delete_attempt(uow.documents, scope, attempt.id,
+                                               expected_version=version)
+            except (VersionConflict, NotFound):
+                # 并发的另一次 start 或回调已经把它删了：它确实不在了，不该让这次无关的 start 失败
+                pass
             await self._vault().delete(scope.owner_id, attempt_secret_name(attempt.id))
 
     # ---- 回调 ----
@@ -223,8 +226,10 @@ class OAuthFlow:
                 ask = await self._write(uow, scope, conn, version)
         except BaseException:
             if version is None:
-                with anyio.CancelScope(shield=True):
+                with anyio.move_on_after(CLEANUP_SECONDS, shield=True) as cleanup:
                     await self._tokens.forget(scope, conn)
+                if cleanup.cancelled_caught:
+                    logger.warning("新建连接 %s 失败后删令牌超时", conn.id)
             raise
         return Completed(connection_id=conn.id, created=version is None, ask_primary=ask)
 

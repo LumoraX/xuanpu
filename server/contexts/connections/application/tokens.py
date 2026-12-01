@@ -17,13 +17,8 @@ import anyio
 
 from plugins.connections._common.grants import Grant
 from plugins.connections._common.oauth import InvalidGrant
-from server.contexts.connections.adapters.documents import (
-    CONNECTIONS,
-    OWNER_LABEL,
-    ConnectionDocuments,
-)
+from server.contexts.connections.adapters.documents import OWNER_LABEL, ConnectionDocuments
 from server.contexts.connections.application.apps import client_for
-from server.contexts.connections.domain.models import Connection
 from server.contexts.connections.domain.rules import secret_name
 from server.contexts.connections.events import ConnectionNeedsReauth
 from server.kernel.connectors.sources import ReauthRequired, SourceNotConnected
@@ -31,14 +26,14 @@ from server.kernel.errors import InvalidRequestError
 from server.kernel.storage.ports import NotFound, VersionConflict
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from datetime import datetime
 
     from plugins.connections._common.grants import GrantSource
     from plugins.connections._common.oauth import OAuthClient, TokenSet
     from server.contexts.connections.application import Clock, Provider
     from server.contexts.connections.application.apps import AppResolver
-    from server.contexts.connections.domain.models import OAuthProvider
+    from server.contexts.connections.domain.models import Connection, OAuthProvider
     from server.kernel.connectors.sources import SourceKind
     from server.kernel.scope import Scope
     from server.kernel.secrets import SecretVault
@@ -50,6 +45,10 @@ REFRESH_MARGIN = timedelta(seconds=60)
 """离过期不到这么久就算过期，提前刷新。"""
 POLL_SECONDS = 0.05
 """没抢到租约时重读文档的间隔。"""
+SETTLE_TRIES = 5
+"""放租约撞上版本冲突时，在重读的文档上重试的次数上限。"""
+CLEANUP_SECONDS = 5.0
+"""取消或失败后屏蔽取消做清理的时限（秒）。"""
 
 _DOCS = ConnectionDocuments()
 
@@ -192,18 +191,23 @@ class TokenService:
             tokens = await self._call_refresh(scope, conn)
             saved = await self.save(scope, conn, tokens)
         except InvalidGrant:
-            with anyio.CancelScope(shield=True):
+            with anyio.move_on_after(CLEANUP_SECONDS, shield=True) as cleanup:
                 await self._to_needs_reauth(scope, conn.id, release=True)
+            if cleanup.cancelled_caught:
+                logger.warning("把连接 %s 标成要重新授权超时", conn.id)
             raise ReauthRequired(conn.id) from None
         except BaseException:
-            with anyio.CancelScope(shield=True):
-                await self._release(scope, conn, version)
+            with anyio.move_on_after(CLEANUP_SECONDS, shield=True) as cleanup:
+                await self._settle(scope, conn, version, lambda c: c)
+            if cleanup.cancelled_caught:
+                logger.warning("刷新失败后放连接 %s 的租约超时", conn.id)
             raise
-        done = replace(saved, refresh_lease_until=None, last_ok_at=self._clock())
-        async with self._storage().unit_of_work(scope) as uow:
-            await _DOCS.put_connection(uow.documents, scope, done, expected_version=version)
-        return Grant(connection_id=done.id, access_token=tokens.access_token,
-                     owner_ids=done.owner_external_ids, account=done.account)
+        now = self._clock()
+        await self._settle(scope, conn, version, lambda c: replace(
+            c, access_expires_at=saved.access_expires_at, secret_refs=saved.secret_refs,
+            last_ok_at=now))
+        return Grant(connection_id=saved.id, access_token=tokens.access_token,
+                     owner_ids=saved.owner_external_ids, account=saved.account)
 
     async def _call_refresh(self, scope: Scope, conn: Connection) -> TokenSet:
         """取刷新令牌并调对方刷新；没有刷新令牌就只能重新授权（当作 ``InvalidGrant``）。"""
@@ -215,15 +219,30 @@ class TokenService:
         app = await self._apps.app(provider)
         return await client_for(self._clients, provider).refresh(app, refresh_token)
 
-    async def _release(self, scope: Scope, conn: Connection, version: int) -> None:
-        """刷新失败时放掉租约；租约已被接手或连接已删时记一条警告（不掩盖原来的错误）。"""
-        try:
-            async with self._storage().unit_of_work(scope) as uow:
-                await _DOCS.put_connection(uow.documents, scope,
-                                           replace(conn, refresh_lease_until=None),
-                                           expected_version=version)
-        except (VersionConflict, NotFound):
-            logger.warning("放刷新租约时连接 %s 已被改动或删除，租约不再归本次刷新", conn.id)
+    async def _settle(self, scope: Scope, leased: Connection, version: int,
+                      patch: Callable[[Connection], Connection]) -> None:
+        """放掉自己持有的租约，同时把 ``patch`` 的改动写上。
+
+        刷新期间别人改了这条连接（开关能力、标重新授权……）会撞版本：重读，租约还是本次写的那个，
+        就在新文档上重来（有上限）；租约已不归本次（被接手）或连接已删，就不再写，记一条警告。
+        """
+        lease, conn = leased.refresh_lease_until, leased
+        for _ in range(SETTLE_TRIES):
+            try:
+                async with self._storage().unit_of_work(scope) as uow:
+                    await _DOCS.put_connection(
+                        uow.documents, scope, replace(patch(conn), refresh_lease_until=None),
+                        expected_version=version)
+                return
+            except NotFound:
+                break
+            except VersionConflict:
+                found = await _DOCS.connection(self._storage().documents, scope, leased.id)
+                if found is None or found[0].refresh_lease_until != lease:
+                    break
+                conn, version = found
+        logger.warning("放连接 %s 的刷新租约没写成：连接已删、租约已被接手或一直撞版本",
+                       leased.id)
 
     async def mark_needs_reauth(self, scope: Scope, connection_id: str) -> None:
         """一个事务：改 status 并发 ``ConnectionNeedsReauth``；已是 needs_reauth 就不重复发。
@@ -235,16 +254,16 @@ class TokenService:
     async def _to_needs_reauth(self, scope: Scope, cid: str, *, release: bool) -> None:
         """在一个事务里把连接标成 needs_reauth（可同时放租约）并发事件。"""
         async with self._storage().unit_of_work(scope) as uow:
-            doc = await uow.documents.get(scope, CONNECTIONS, cid)
-            if doc is None:
+            found = await _DOCS.connection(uow.documents, scope, cid)
+            if found is None:
                 raise NotFound(f"没有这个连接：{cid}")
-            conn = Connection.from_body(doc.body, id=doc.id)
+            conn, version = found
             if conn.status == "needs_reauth" and not release:
                 return
             new_status: Literal["needs_reauth"] = "needs_reauth"
             changed = replace(conn, status=new_status,
                               refresh_lease_until=None if release else conn.refresh_lease_until)
-            await _DOCS.put_connection(uow.documents, scope, changed, expected_version=doc.version)
+            await _DOCS.put_connection(uow.documents, scope, changed, expected_version=version)
             if conn.status != "needs_reauth":
                 uow.events.append("connections.ConnectionNeedsReauth", ConnectionNeedsReauth(
                     connection_id=cid, provider=conn.provider).model_dump(mode="json"),

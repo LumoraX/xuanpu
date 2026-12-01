@@ -9,7 +9,9 @@ import pytest
 
 from plugins.connections._common.grants import Grant
 from plugins.connections._common.oauth import InvalidGrant
+from server.contexts.connections.adapters.documents import ConnectionDocuments
 from server.contexts.connections.domain.models import Connection
+from server.contexts.connections.domain.rules import with_capability
 from server.kernel.connectors.sources import ReauthRequired, SourceNotConnected
 from server.kernel.errors import SecretMissingError
 from server.kernel.storage.ports import NotFound
@@ -109,6 +111,59 @@ async def test_refresh_failure_releases_lease(world: Any) -> None:
     assert await _status(world, done.connection_id) == ("active", None)
     world.google.refresh_error = None
     assert (await grants(A)).access_token == "google-access-2"
+
+
+async def test_concurrent_edit_during_refresh_keeps_both(world: Any) -> None:
+    """刷新途中别人改了连接文档：刷新照样成功、两边的改动都在、租约放掉，下次不再刷新。"""
+    done = await world.connect(A, "google")
+    world.clock.advance(3600)
+    world.google.refresh_delay = 0.2
+    grants = world.tokens.grant_source("google", "calendar")
+    docs = ConnectionDocuments()
+    got: list[str] = []
+
+    async def take() -> None:
+        """取一次授权（会刷新）。"""
+        got.append((await grants(A)).access_token)
+
+    async def edit() -> None:
+        """刷新途中关掉通讯录（版本号会变）。"""
+        await anyio.sleep(0.05)
+        async with world.storage.unit_of_work(A) as uow:
+            found = await docs.connection(uow.documents, A, done.connection_id)
+            assert found is not None and found[0].refresh_lease_until is not None
+            conn, version = found
+            await docs.put_connection(uow.documents, A, with_capability(conn, "contact", False),
+                                      expected_version=version)
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(take)
+        tg.start_soon(edit)
+    assert got == ["google-access-2"]
+    found = await docs.connection(world.storage.documents, A, done.connection_id)
+    assert found is not None
+    conn = found[0]
+    assert conn.refresh_lease_until is None
+    assert conn.access_expires_at is not None and conn.access_expires_at > world.clock()
+    assert not next(c for c in conn.capabilities if c.kind == "contact").enabled
+    assert (await grants(A)).access_token == "google-access-2"
+    assert world.google.refreshed == 1
+
+
+async def test_cancel_during_refresh_releases_lease(world: Any) -> None:
+    """刷新途中被取消：租约照样放掉，下次能直接再刷新。"""
+    done = await world.connect(A, "google")
+    world.clock.advance(3600)
+    world.google.refresh_delay = 1.0
+    grants = world.tokens.grant_source("google", "calendar")
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(grants, A)
+        await anyio.sleep(0.05)
+        tg.cancel_scope.cancel()
+    assert await _status(world, done.connection_id) == ("active", None)
+    world.google.refresh_delay = 0.0
+    with anyio.fail_after(1):
+        assert (await grants(A)).access_token == "google-access-2"
 
 
 async def test_refresh_rotation_saved(world: Any) -> None:

@@ -26,7 +26,7 @@ class OAuthAppSection(LaneSection):
 class ConnectionsSection(LaneSection):
     """``v1.connections`` 段：回调地址、各家应用、超时、授权尝试与刷新租约的时长。"""
 
-    redirect_base_url: str | None = None
+    redirect_base_url: str | None = Field(default=None, pattern=r"^https?://[^\s/]+\S*$")
     """平台对外的地址，如 ``https://xuanpu.example.com``；回调地址是
     ``{它}/v2/connections/{provider}/callback``。不配就连不了任何一家。"""
     return_path: str = "/more/connections"

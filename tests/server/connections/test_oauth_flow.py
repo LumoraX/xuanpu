@@ -11,8 +11,10 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from pydantic import ValidationError
 
+from server.contexts.connections.adapters.documents import ConnectionDocuments
 from server.contexts.connections.application.apps import AppResolver, ProviderNotConfigured
 from server.contexts.connections.application.oauth import AttemptInvalid, OAuthFlow
+from server.contexts.connections.domain.models import OAuthAttempt
 from server.kernel.config import ServerConfig
 from server.kernel.config_sections.connections import ConnectionsSection, OAuthAppSection
 from server.kernel.errors import InvalidRequestError, SecretMissingError
@@ -63,6 +65,11 @@ def test_config_section_defaults_and_validation() -> None:
         OAuthAppSection(client_id="c", client_secret_ref="Bad_Name")
     with pytest.raises(ValidationError):
         ConnectionsSection(attempt_ttl_seconds=0)
+    for bad in ("xp.test", "ftp://xp.test", "https://", "https://xp test"):
+        with pytest.raises(ValidationError):
+            ConnectionsSection(redirect_base_url=bad)
+    for good in ("https://xp.test", "http://127.0.0.1:8420/", "https://xp.test/base"):
+        assert ConnectionsSection(redirect_base_url=good).redirect_base_url == good
 
 
 async def test_start_builds_pkce_url_and_stores_hash_only(world: Any) -> None:
@@ -177,6 +184,26 @@ async def test_start_sweeps_expired_attempts(world: Any) -> None:
     ids = [d.id for d in (await world.storage.documents.query(A, ATTEMPTS)).items]
     assert _sha(old) not in ids and len(ids) == 1
     assert len(await world.vault.names("own_a")) == 1
+
+
+async def test_sweep_tolerates_concurrent_delete(world: Any,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """清理过期尝试时它已被别人删掉（读完列表、删之前）：这次 start 照常成功。"""
+    old = _query(await world.flow.start(A, "google", None, browser_hash=None))["state"]
+    world.clock.advance(301)
+    stale = await world.storage.documents.get(A, ATTEMPTS, _sha(old))
+    assert stale is not None
+
+    async def racing(self: ConnectionDocuments, docs: Any, scope: Any) -> Any:
+        """先让「别人」删掉它，再把删之前读到的列表交给清理。"""
+        async with world.storage.unit_of_work(A) as uow:
+            await uow.documents.delete(A, ATTEMPTS, stale.id, expected_version=stale.version)
+        return [(OAuthAttempt.from_body(stale.body, id=stale.id), stale.version)]
+
+    monkeypatch.setattr(ConnectionDocuments, "attempts", racing)
+    url = await world.flow.start(A, "google", None, browser_hash=None)
+    assert _query(url)["state"]
+    assert len((await world.storage.documents.query(A, ATTEMPTS)).items) == 1
 
 
 async def test_reconnect_merges_grant_and_reactivates(world: Any) -> None:
