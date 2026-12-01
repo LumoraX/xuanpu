@@ -89,7 +89,8 @@ async def test_label_of_by_prefix(h: Harness) -> None:
     tid = new_id("td")
     ref = "ext:fake.todo:1"
     link = LinkRecord(id=ref, kind="todo", source_id="fake.todo", external_id="1",
-                      matter_id=None, hold_for=None, local_id=tid)
+                      matter_id=None, hold_for=None, local_id=tid, description="",
+                      timezone=None)
     await commit(h.storage, A, puts=[
         Put("todo", tid, _todo(tid).to_body(), OWNER_LABEL, None),
         Put("link", ref, link.to_body(), EXTERNAL_LABEL, None),

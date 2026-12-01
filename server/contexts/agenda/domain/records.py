@@ -211,7 +211,8 @@ class InvitationRecord(_Body):
 class LinkRecord(_Body):
     """写进正本的条目在本地只留的链接；id 就是外部引用 ``ext:<source_id>:<external_id>``。
 
-    ``local_id`` 是它写进正本之前的本地 id（重试成功后旧 id 仍能认出来）。
+    ``local_id`` 是它写进正本之前的本地 id（重试成功后旧 id 仍能认出来）。来源的草稿没有备注
+    与时区字段（见设计稿第 8 节 B5），主人写的描述与日程的时区记在链接上，合并视图里照样给出。
     """
 
     id: str
@@ -221,6 +222,8 @@ class LinkRecord(_Body):
     matter_id: str | None
     hold_for: str | None
     local_id: str | None
+    description: str
+    timezone: str | None
 
 
 # ---- 标识 ----
@@ -303,13 +306,15 @@ _SENSITIVITY_RANK = {"normal": 0, "private": 1, "secret": 2}
 
 
 def weakest_label(labels: Sequence[Label]) -> Label:
-    """几份内容合在一起时的标签：信任取最弱、敏感度取最高、隔间取第一个。
+    """几份内容合在一起时的标签：信任取最弱、敏感度取最高；隔间必须都相同。
 
     Raises:
-        ValueError: ``labels`` 为空。
+        ValueError: ``labels`` 为空，或来自不同隔间（不同隔间的内容不能合成一条记录）。
     """
     if not labels:
         raise ValueError("没有标签可合并")
+    if len({label.compartment for label in labels}) > 1:
+        raise ValueError("标签来自不同隔间，不能合在一起")
     trust = max((label.trust for label in labels), key=_TRUST_RANK.__getitem__)
     sensitivity = max((label.sensitivity for label in labels),
                       key=_SENSITIVITY_RANK.__getitem__)

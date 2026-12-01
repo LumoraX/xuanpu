@@ -4,6 +4,10 @@
 存成 ``Snapshot``（JSON 文本）放进反向命令的入参。恢复时按种类交给各命令模块登记的
 ``Restorer``：本地条目放回同一个 id（已存在就覆盖），外部条目按正本规则重新建（新的外部引用）。
 恢复本身也可撤回：撤回时调对应的删。
+
+恢复会覆盖同一个 id 上已有的条目，所以命令声明 ``change="modify"``：外来内容引出的恢复被闸门按
+R1 拒；撤回由主人本人发起，照常放行。待办与日程的同步字段（在等写进哪一家、失败几次）不信快照，
+按当前正本重新定（见 ``sync.resettle``）。
 """
 
 from __future__ import annotations
@@ -102,7 +106,10 @@ def restored_emit(kind: ItemKind, item_id: str, label: Label) -> Emit:
 async def put_back(ports: AgendaPorts, scope: Scope, kind: Kind, item_id: str,
                    body: dict[str, Any], label: Label, emits: Sequence[Emit], *,
                    extra_puts: Sequence[Put] = ()) -> None:
-    """把正文原样放回同一个 id：不存在就新建，已存在就覆盖（按当前版本）；``extra_puts`` 同一事务。"""
+    """把正文放回同一个 id：不存在就新建，已存在就覆盖（按当前版本）；``extra_puts`` 同一事务。
+
+    覆盖已有条目是修改，所以 ``agenda.restore_item`` 声明 ``change="modify"``（外来内容引出的拒）。
+    """
     existing = await AgendaStore(ports.storage).get(scope, kind, item_id)
     await commit(ports.storage, scope,
                  puts=[Put(kind, item_id, body, label,
@@ -149,8 +156,10 @@ def restore_spec(ports: PortsFn, restorers: Mapping[str, Restorer]) -> CommandSp
                                inverse=done.inverse, payload=done.inverse_payload,
                                summary=f"恢复 {done.ref}")
 
+    # change="modify"：恢复会覆盖同一个 id 上已有的条目，外来内容引出的恢复按 R1 一律拒；
+    # 撤回由主人本人发起，照常放行
     return make_spec("agenda.restore_item", RestoreItem, handle, section="matters",
-                     title=("恢复删掉的条目", "Restore a deleted item"), change="create")
+                     title=("恢复删掉的条目", "Restore a deleted item"), change="modify")
 
 
 __all__ = ["Restored", "Restorer", "RestoreItem", "Snapshot", "put_back", "restore_spec",

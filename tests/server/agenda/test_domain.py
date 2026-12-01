@@ -62,7 +62,7 @@ def _records() -> list[Any]:
         InvitationRecord(new_id("iv"), "评审", ("老张",), T0, T0 + timedelta(hours=1),
                          "周二上午评审，可以吗？", "ev_1", "drafted"),
         LinkRecord(external_ref("fake.calendar", "a:b"), "event", "fake.calendar", "a:b",
-                   "mt_1", None, "ev_1"),
+                   "mt_1", None, "ev_1", "带上合同", "Asia/Shanghai"),
     ]
 
 
@@ -222,13 +222,15 @@ def test_rules_reject() -> None:
 
 
 def test_weakest_label() -> None:
-    """信任取最弱、敏感度取最高、隔间取第一个；空序列报错。"""
+    """信任取最弱、敏感度取最高；隔间不同、空序列都报错。"""
     assert weakest_label([OWNER_LABEL, EXTERNAL_LABEL]) == EXTERNAL_LABEL
     assert weakest_label([OWNER_LABEL]) == OWNER_LABEL
     realm = Compartment("realm", "acme")
-    mixed = weakest_label([Label(realm, "verified", "private"),
-                           Label(Compartment.private(), "inferred", "normal")])
-    assert mixed == Label(realm, "inferred", "private")
+    merged = weakest_label([Label(realm, "verified", "private"),
+                            Label(realm, "inferred", "normal")])
+    assert merged == Label(realm, "inferred", "private")
+    with pytest.raises(ValueError, match="隔间"):
+        weakest_label([Label(realm, "verified"), Label(Compartment.private(), "owner")])
     with pytest.raises(ValueError):
         weakest_label([])
 

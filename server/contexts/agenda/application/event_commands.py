@@ -46,7 +46,12 @@ from server.contexts.agenda.application.restore import (
 )
 from server.contexts.agenda.application.sources import WriteFailure, gateway_for
 from server.contexts.agenda.application.store import Delete, Emit, Put, commit
-from server.contexts.agenda.application.sync import create_or_park, sync_key
+from server.contexts.agenda.application.sync import (
+    create_or_park,
+    link_put,
+    resettle,
+    sync_key,
+)
 from server.contexts.agenda.application.views import (
     conflict_json,
     event_from_external,
@@ -64,7 +69,6 @@ from server.contexts.agenda.domain.records import (
     external_ref,
     new_id,
 )
-from server.contexts.agenda.domain.timing import retry_delay
 from server.contexts.agenda.events import (
     ConflictRef,
     EventCancelled,
@@ -72,6 +76,7 @@ from server.contexts.agenda.events import (
     EventUpdated,
     summary_of,
 )
+from server.kernel.commands import CommandResult
 from server.kernel.connectors.sources import EventPatch
 from server.kernel.errors import NotFoundError
 
@@ -82,7 +87,7 @@ if TYPE_CHECKING:
 
     from server.contexts.agenda.api import Conflict
     from server.contexts.agenda.application.ports import AgendaPorts, PortsFn
-    from server.kernel.commands import CommandContext, CommandResult, CommandSpec
+    from server.kernel.commands import CommandContext, CommandSpec
     from server.kernel.connectors.sources import ExternalEvent
     from server.kernel.scope import Label, Scope
     from server.kernel.storage.ports import Document
@@ -296,6 +301,20 @@ class EventCommands:
             return await self._update_local(scope, target, changes, label_for(ctx))
         return await self._update_remote(scope, target, changes, label_for(ctx))
 
+    async def _draft_refusal(self, scope: Scope, *, title: str, guests: tuple[str, ...],
+                             start: datetime, end: datetime, body: str, hold_event_ref: str,
+                             label: Label) -> CommandResult:
+        """有别人参与：不改，拟一份改期草稿；拒绝的结果也带撤回句柄（撤回即丢弃这份草稿）。"""
+        ports = self._ports()
+        invitation = await draft(ports, scope, title=title, attendees=guests, start=start,
+                                 end=end, body=body, hold_event_ref=hold_event_ref, label=label)
+        handle = await ports.undo.register(scope, command="agenda.discard_invitation",
+                                           inverse={"invitation_id": invitation.id},
+                                           summary="丢弃改期邀请草稿")
+        return CommandResult(ok=False, data={"refused": "others",
+                                             "invitation_id": invitation.id},
+                             undo=handle, reason=_OTHERS)
+
     async def _update_local(self, scope: Scope, target: _Local, changes: dict[str, Any],
                             label: Label) -> CommandResult:
         """改本地日程的文档；改成带了别人就拒绝并拟改期草稿。"""
@@ -304,10 +323,10 @@ class EventCommands:
         check_span(new.start, new.end)
         guests = await self._others(scope, new.attendees)
         if guests:
-            invitation = await draft(ports, scope, title=new.title, attendees=guests,
-                                     start=new.start, end=new.end, body=f"改期：{new.title}",
-                                     hold_event_ref=old.id, label=label)
-            return refused(_OTHERS, refused="others", invitation_id=invitation.id)
+            return await self._draft_refusal(scope, title=new.title, guests=guests,
+                                             start=new.start, end=new.end,
+                                             body=f"改期：{new.title}", hold_event_ref=old.id,
+                                             label=label)
         found = [] if new.all_day else await self._reader.conflicts_with(
             scope, old.id, new.start, new.end)
         await commit(ports.storage, scope,
@@ -323,39 +342,60 @@ class EventCommands:
 
     async def _update_remote(self, scope: Scope, target: _Remote, changes: dict[str, Any],
                              label: Label) -> CommandResult:
-        """改正本那边的日程：只改主人一个人的；有别人就拟改期草稿、不调来源。"""
-        ports, old = self._ports(), target.event
+        """改正本那边的日程：只改主人一个人的（有别人就拟改期草稿、不调来源）；标题与起止写进
+        来源，描述记在本地链接上。"""
+        old = target.event
         start, end = changes.get("start", old.start), changes.get("end", old.end)
         check_span(start, end)
         guests = await self._others(scope, (*old.attendees, *changes.get("attendees", ())))
         if guests:
-            invitation = await draft(ports, scope, title=changes.get("title", old.title),
-                                     attendees=guests, start=start, end=end,
-                                     body=f"改期：{old.title}", hold_event_ref=target.ref,
-                                     label=label)
-            return refused(_OTHERS, refused="others", invitation_id=invitation.id)
+            return await self._draft_refusal(
+                scope, title=changes.get("title", old.title), guests=guests, start=start,
+                end=end, body=f"改期：{old.title}", hold_event_ref=target.ref, label=label)
         if not old.organizer_is_owner:
             return refused("这条日程不是你发起的，第一版不替你改，请在原处改",
                            refused="others")
-        if {"description", "attendees"} & changes.keys():
-            raise AgendaRuleError("外部日程第一版只改标题与起止")
-        patch = EventPatch(title=changes.get("title"), start=changes.get("start"),
-                           end=changes.get("end"))
-        gateway = gateway_for(ports)
-        written = await gateway.write(old.source_id, lambda: gateway.calendar(
-            old.source_id).update_event(scope, old.external_id, patch))
+        if "attendees" in changes:
+            raise AgendaRuleError("外部日程第一版不改参与人")
+        written = await self._write_remote(scope, old, changes)
         if isinstance(written, WriteFailure):
             return unwritable(old.source_id)
+        return await self._after_remote_update(scope, target, written, changes, label)
+
+    async def _write_remote(self, scope: Scope, old: ExternalEvent,
+                            changes: dict[str, Any]) -> ExternalEvent | WriteFailure:
+        """标题与起止写进来源；都没改就不调来源。"""
+        if not {"title", "start", "end"} & changes.keys():
+            return old
+        patch = EventPatch(title=changes.get("title"), start=changes.get("start"),
+                           end=changes.get("end"))
+        gateway = gateway_for(self._ports())
+        return await gateway.write(old.source_id, lambda: gateway.calendar(
+            old.source_id).update_event(scope, old.external_id, patch))
+
+    async def _after_remote_update(self, scope: Scope, target: _Remote, written: ExternalEvent,
+                                   changes: dict[str, Any], label: Label) -> CommandResult:
+        """来源改好之后：链接上记描述、发 ``EventUpdated``、交回撤回到旧值的句柄。"""
+        ports, old = self._ports(), target.event
         found = [] if written.all_day else await self._reader.conflicts_with(
             scope, target.ref, written.start, written.end)
-        await commit(ports.storage, scope, emits=[_scheduled(
+        put = link_put(ref=target.ref, kind="event", source_id=old.source_id,
+                       external_id=old.external_id, link=target.link, changes=changes,
+                       label=label)
+        await commit(ports.storage, scope, puts=[] if put is None else [put], emits=[_scheduled(
             "agenda.EventUpdated", target.ref, written.title, written.start, written.end,
             written.source_id, found, target.label)])
-        inverse = {"event_id": target.ref, **{k: (iso(getattr(old, k)) if k in ("start", "end")
-                                                  else getattr(old, k))
-                                              for k in changes if k in ("title", "start", "end")}}
+        link = target.link if put is None else await ports.storage.documents.get(
+            scope, "agenda.link", target.ref)
+        inverse: dict[str, Any] = {"event_id": target.ref}
+        for k in ("title", "start", "end"):
+            if k in changes:
+                inverse[k] = iso(getattr(old, k)) if k != "title" else old.title
+        if "description" in changes:
+            inverse["description"] = "" if target.link is None \
+                else target.link.body["description"]
         return await with_undo(ports, scope, data={
-            "id": target.ref, "item": event_from_external(written, target.link).as_json(),
+            "id": target.ref, "item": event_from_external(written, link).as_json(),
             "conflicts": [conflict_json(c) for c in found]},
             inverse="agenda.update_event", payload=inverse,
             summary=f"修改日程「{summary_of(written.title)}」")
@@ -436,12 +476,7 @@ async def restore_event(ports: AgendaPorts, scope: Scope, item_id: str, snapshot
                         label: Label) -> Restored:
     """恢复删掉的日程：本地的放回原 id，外部的按正本规则重建；占位日程把草稿改回 drafted。"""
     if snapshot.origin == "local":
-        record = EventRecord.from_body(item_id, snapshot.body)
-        if record.sync == "pending_push":
-            await ports.scheduler.schedule(
-                scope, key=sync_key(item_id), at=ports.clock() + retry_delay(
-                    max(1, record.attempts)), topic="agenda.sync",
-                payload={"kind": "event", "id": item_id})
+        record = await resettle(ports, scope, EventRecord.from_body(item_id, snapshot.body))
         puts, _ = ([], []) if record.hold_for is None else await status_change(
             ports, scope, record.hold_for, "drafted")
         await put_back(ports, scope, "event", item_id, record.to_body(), label,

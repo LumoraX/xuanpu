@@ -196,12 +196,13 @@ class CommitmentCommands:
         if given_.get("counterparty", "") is None:
             given_["counterparty"] = ""
         new = replace(old, **{_FIELDS[k]: v for k, v in given_.items()})
-        if new.status == "open" and {"due_at", "direction"} & given_.keys():
-            await arm(ports, scope, new)
         await commit(ports.storage, scope,
                      puts=[Put("commitment", new.id, new.to_body(), doc.label, doc.version)],
                      emits=[Emit("agenda.CommitmentUpdated",
                                  _payload(CommitmentUpdated, new), doc.label)])
+        if new.status == "open" and {"due_at", "direction"} & given_.keys():
+            # 提交之后再重排：提交失败时定时器仍与文档一致
+            await arm(ports, scope, new)
         inverse: dict[str, Any] = {"commitment_id": old.id}
         for name in given_:
             value = getattr(old, _FIELDS[name])

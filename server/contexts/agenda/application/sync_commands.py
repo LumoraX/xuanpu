@@ -34,8 +34,8 @@ if TYPE_CHECKING:
 class RetrySync(Input):
     """``agenda.retry_sync`` 的入参。"""
 
-    item_id: str = Field(min_length=1, json_schema_extra=text(
-        "没写进去的待办或日程", "Unsynced todo or event", ref="agenda.todo"))
+    item_id: str = Field(min_length=1, max_length=300, json_schema_extra=text(
+        "没写进去的待办或日程（td_ 或 ev_ 开头）", "Unsynced todo or event (td_… or ev_…)"))
 
 
 def spec(ports: PortsFn) -> CommandSpec:

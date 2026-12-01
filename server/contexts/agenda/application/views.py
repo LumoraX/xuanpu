@@ -6,7 +6,8 @@
 - 本地条目的 ``sync`` 取记录的 ``sync``（``local`` 或 ``pending_push``，后者的 ``pending_target``
   写明还没写进哪一家）；
 - 外部条目有链接的是 ``synced``（补上链接里的 ``matter_id``、``hold_for``），没链接的是 ``external``；
-- ``trust`` 取文档标签或来源条目标签的信任。
+- ``trust`` 取文档标签或来源条目标签的信任；
+- 描述（与日程的时区）：本地条目取记录的；外部条目取链接上记的，没链接为空。
 """
 
 from __future__ import annotations
@@ -72,6 +73,7 @@ class EventView:
 
     Attributes:
         ref: 本地 id（``ev_``）或外部引用（``ext:<source_id>:<external_id>``）。
+        description: 主人写的描述；外部条目取链接上记的（来源的草稿没有备注字段）。
         source: 本地条目是记录的 ``source``（如 ``owner``）；外部条目是来源 id。
         source_id: 外部条目的来源 id；本地条目为 None。
         pending_target: ``pending_push`` 时还没写进的那一家；其余为 None。
@@ -94,6 +96,8 @@ class EventView:
     pending_target: str | None
     trust: Trust
     organizer_is_owner: bool
+    description: str
+    timezone: str | None
 
     def to_api(self) -> CalendarEvent:
         """转成 ``AgendaApi`` 的 ``CalendarEvent``：``source`` 外部的取来源 id。"""
@@ -120,6 +124,7 @@ class TodoView:
     pending_target: str | None
     trust: Trust
     assigned_to_owner_only: bool
+    description: str
 
     def to_api(self) -> Todo:
         """转成 ``AgendaApi`` 的 ``Todo``：``source`` 外部的取来源 id。"""
@@ -202,7 +207,8 @@ def event_from_local(doc: Document) -> EventView:
         ref=r.id, title=r.title, start=r.start, end=r.end, all_day=r.all_day, busy=True,
         attendees=r.attendees, source=r.source, source_id=None, matter_id=r.matter_id,
         hold_for=r.hold_for, sync=r.sync, pending_target=_pending_target(r.sync, r.target_source),
-        trust=doc.label.trust, organizer_is_owner=True)
+        trust=doc.label.trust, organizer_is_owner=True, description=r.description,
+        timezone=r.timezone)
 
 
 def event_from_external(event: ExternalEvent, link: Document | None) -> EventView:
@@ -215,7 +221,9 @@ def event_from_external(event: ExternalEvent, link: Document | None) -> EventVie
         matter_id=None if linked is None else linked.matter_id,
         hold_for=None if linked is None else linked.hold_for,
         sync="external" if linked is None else "synced", pending_target=None,
-        trust=event.label.trust, organizer_is_owner=event.organizer_is_owner)
+        trust=event.label.trust, organizer_is_owner=event.organizer_is_owner,
+        description="" if linked is None else linked.description,
+        timezone=None if linked is None else linked.timezone)
 
 
 def todo_from_local(doc: Document) -> TodoView:
@@ -225,7 +233,7 @@ def todo_from_local(doc: Document) -> TodoView:
         ref=r.id, title=r.title, due=r.due_at, status=r.status, matter_id=r.matter_id,
         source=r.source, source_id=None, sync=r.sync,
         pending_target=_pending_target(r.sync, r.target_source), trust=doc.label.trust,
-        assigned_to_owner_only=True)
+        assigned_to_owner_only=True, description=r.description)
 
 
 def todo_from_external(todo: ExternalTodo, link: Document | None) -> TodoView:
@@ -237,7 +245,8 @@ def todo_from_external(todo: ExternalTodo, link: Document | None) -> TodoView:
         matter_id=None if linked is None else linked.matter_id,
         source=todo.source_id, source_id=todo.source_id,
         sync="external" if linked is None else "synced", pending_target=None,
-        trust=todo.label.trust, assigned_to_owner_only=todo.assigned_to_owner_only)
+        trust=todo.label.trust, assigned_to_owner_only=todo.assigned_to_owner_only,
+        description="" if linked is None else linked.description)
 
 
 def todo_view_of(record: TodoRecord, *, ref: str, source_id: str | None,
@@ -249,7 +258,7 @@ def todo_view_of(record: TodoRecord, *, ref: str, source_id: str | None,
         matter_id=record.matter_id, source=source_id or record.source, source_id=source_id,
         sync=sync, pending_target=None if source_id else _pending_target(
             record.sync, record.target_source),
-        trust=trust, assigned_to_owner_only=True)
+        trust=trust, assigned_to_owner_only=True, description=record.description)
 
 
 def event_view_of(record: EventRecord, *, ref: str, source_id: str | None,
@@ -263,7 +272,8 @@ def event_view_of(record: EventRecord, *, ref: str, source_id: str | None,
         source=source_id or record.source, source_id=source_id, matter_id=record.matter_id,
         hold_for=record.hold_for, sync=sync,
         pending_target=None if source_id else _pending_target(record.sync, record.target_source),
-        trust=trust, organizer_is_owner=True)
+        trust=trust, organizer_is_owner=True, description=record.description,
+        timezone=record.timezone)
 
 
 __all__ = [

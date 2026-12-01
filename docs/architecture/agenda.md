@@ -15,12 +15,12 @@
 
 ## 存储
 
-全部是通用文档：`agenda.matter`、`agenda.todo`、`agenda.event`、`agenda.reminder`、`agenda.commitment`、`agenda.invitation`、`agenda.link`。本地 id 是前缀加 ULID（`td_`、`ev_`、`rm_`、`mt_`、`cm_`、`iv_`）；写进外部正本的条目引用是 `ext:<source_id>:<external_id>`，本地只留一份同 id 的链接文档（事项归属、占位草稿、写进去之前的本地 id）。时间一律存 UTC ISO 字符串。每份文档带标签：主人说的 `trust="owner"`，由外来内容引出的新建 `trust="external"`（列表里每条带 `trust`，界面标「来自外部，待核实」）。删除是真删，恢复靠撤回记录里的快照。
+全部是通用文档：`agenda.matter`、`agenda.todo`、`agenda.event`、`agenda.reminder`、`agenda.commitment`、`agenda.invitation`、`agenda.link`。本地 id 是前缀加 ULID（`td_`、`ev_`、`rm_`、`mt_`、`cm_`、`iv_`）；写进外部正本的条目引用是 `ext:<source_id>:<external_id>`，本地只留一份同 id 的链接文档（事项归属、占位草稿、写进去之前的本地 id，以及来源的草稿装不下的描述与日程时区——合并视图里照样给出）。时间一律存 UTC ISO 字符串。每份文档带标签：主人说的 `trust="owner"`，由外来内容引出的新建 `trust="external"`（列表里每条带 `trust`，界面标「来自外部，待核实」）。删除是真删，恢复靠撤回记录里的快照。
 
 ## 以哪一家为准
 
 - 新建待办、日程：`SourceDirectory.primary` 为空只存本地；有正本就限时（`v1.agenda.source_write_timeout_seconds`，缺省 10 秒）写进去，参与人只传主人自己。
-- 写不进去（来源报写失败、要重新授权、超时、已断开）：整份存本地 `sync="pending_push"`，同一事务发 `agenda.SyncFailed`；先排重试定时器 `agenda.sync:<id>`，按 1 分、5 分、30 分、2 时、6 时退避，之后每天一次；提交后经 `Notifier` 告诉主人「先记在玄圃这边了」（`kind="result"`、`proactive=False`，不占每天三次）。到点的重试经命令总线派发 `agenda.retry_sync`（写第三方也过闸、留痕）；写进去后同一事务删本地、存链接、发 `agenda.SyncRecovered`，旧的本地 id 仍认得。重试中途主人改了内容，写进去的是改过的。
+- 写不进去（来源报写失败、要重新授权、超时、已断开）：整份存本地 `sync="pending_push"`，同一事务发 `agenda.SyncFailed`；先排重试定时器 `agenda.sync:<id>`，按 1 分、5 分、30 分、2 时、6 时退避，之后每天一次；提交后经 `Notifier` 告诉主人「先记在玄圃这边了」（`kind="result"`、`proactive=False`，不占每天三次）。到点的重试经命令总线派发 `agenda.retry_sync`（写第三方也过闸、留痕）；写进去后同一事务删本地、存链接、发 `agenda.SyncRecovered`，旧的本地 id 仍认得。重试中途主人改了内容，写进去的是改过的。超时记成 `last_error_code="timeout"`：来源那边可能其实已经建好了，所以每次重试先在正本里按内容找（待办按标题与截止，日程按标题与起止，且还没被别的链接认领），找到就认领、不再新建。重试被闸门拦下时不再自动排，告诉主人去「更多」里手动再写一次。
 - 读：本地文档加每一家已连来源（各限时 `source_read_timeout_seconds`，缺省 3 秒），按引用去重、补上链接里的事项归属；某一家读不到时照样返回其余的，并在 `unavailable_sources` 里写明。
 - 改、删外部条目：外部日程有别的参与人或组织者不是主人、外部待办不只派给主人的，一律不调来源（日程改期时拟一份改期草稿）；写不进去就这次不办，不存本地。
 
@@ -56,6 +56,22 @@
 查询（各栏的 `list_query`）：`agenda.list_todos`、`list_events`、`list_reminders`、`list_matters`、`list_commitments`、`list_invitations`、`today`、`conflicts`、`sync_status`。
 
 `AgendaService` 的写方法经命令总线：主人本人调不传来源；别的执行者调 `create_*`、`set_reminder` 时按标签定来源（含外部内容为 `external_derived`），`update_*`、`complete_todo` 的冻结签名里没有标签，命令总线按含外部内容算，会被闸门拒——带来历的修改直接调命令总线。
+
+## 恢复与闸门
+
+`agenda.restore_item` 会覆盖同一个 id 上已有的条目，所以声明 `change="modify"`：外来内容引出的恢复被闸门按 R1 拒，撤回由主人本人发起照常放行。快照里的同步字段不作数：恢复的本地待办、日程先当只在本地；快照说它在等写进正本、且现在连着正本，就按当前正本重排重试（不是快照里写的那一家）。其余命令里声明 `change="create"` 的都只建新 id（存储按「新建」写，已存在就报版本冲突），不会覆盖已有条目；`agenda.retry_sync` 只把一条本地条目原样写进它在等的正本，内容不变，所以外来内容引出的那条也能到点重试。
+
+## 已知缺口
+
+- 来源协议没有幂等键：写超时之后按内容认领只能防住常见的重复；内容恰好一样的两条、或认领前主人在来源那边改过，仍可能多一份或认错（契约变更请求 B4）。
+- 来源的草稿没有备注与时区字段（B5）：描述与时区只记在玄圃的链接上，飞书、Google 那边看不到。
+- 外部待办的截止清不掉；外部日程只改标题、起止与（玄圃这边的）描述，不改参与人。
+- 改、删外部日程前要在「前一年到后两年」的窗口里按区间找这一条（B1）。
+- 恢复外部条目是在当前正本重建一条（新的外部引用），不是复原原来那条。
+- 提醒到点先送通知再改文档：处理中途失败会重送一次（宁重不漏）。
+- 合并视图每次都去各来源读（每家 3 秒），没有缓存与本地镜像；本地日程先按开始时间从存储取再在内存里过滤，历史很多时会慢。
+- 管家经 `AgendaApi` 改条目会被闸门拒（冻结签名里没有来历，B2）；`create_*` 不给 `label` 时缺省是主人标签。
+- 不核对 `matter_id` 指向的事项是否存在。
 
 ## 测试
 

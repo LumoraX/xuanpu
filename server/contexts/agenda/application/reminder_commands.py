@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import Field
@@ -74,6 +74,15 @@ REMINDER_TOPIC = "agenda.reminder"
 
 LATE_NOTICE_SECONDS = 60
 """迟到超过这么多秒，正文才写「迟了 N 分钟」。"""
+
+PAST_GRACE = timedelta(seconds=60)
+"""设提醒时容许的「刚刚过去」：手填「现在」时晚几秒不算过去。"""
+
+
+def _not_past(ports: AgendaPorts, at: datetime) -> None:
+    """提醒时间不能已经过去（容许 60 秒）。"""
+    if at < ports.clock() - PAST_GRACE:
+        raise AgendaRuleError("提醒时间已经过去了")
 
 Repeat = Literal["once", "daily", "weekly"]
 
@@ -160,6 +169,7 @@ class ReminderCommands:
         """设一条提醒；撤回时取消。"""
         x = as_input(SetReminder, model)
         ports, label = self._ports(), label_for(ctx)
+        _not_past(ports, x.at)
         zone = x.timezone or (await ports.profiles.profile(scope)).timezone
         record = ReminderRecord(id=new_id("rm"), title=x.text, due_at=x.at,
                                 timezone=check_timezone(zone), repeat=x.repeat,
@@ -183,6 +193,10 @@ class ReminderCommands:
         changes = _record_changes(given(x, skip=frozenset({"reminder_id"})))
         new = replace(old, **changes)
         rearm = bool({"due_at", "repeat", "timezone"} & changes.keys())
+        if rearm and old.status == "cancelled":
+            raise AgendaRuleError("这条提醒已经取消了：要恢复请撤回那次取消，或重新设一条")
+        if "due_at" in changes:
+            _not_past(ports, changes["due_at"])
         if rearm:
             new = replace(new, status="scheduled")
         await commit(ports.storage, scope,
@@ -241,7 +255,12 @@ async def on_reminder_timer(ports: AgendaPorts, owner_id: OwnerId, payload: Mapp
         logger.info("提醒到点，但 %s 已不在或不是排着的，跳过", payload["reminder_id"])
         return
     record = ReminderRecord.from_body(doc.id, doc.body)
-    fired_at = record.due_at + timedelta(seconds=late_by_seconds)
+    fired_at = ports.clock()
+    if fired_at < record.due_at:
+        # 定时器比文档里的时间早（改期之后留下的旧定时）：等文档里的那个时间再响
+        logger.info("提醒 %s 的定时早于它现在的时间（迟到 %.0f 秒的旧定时），跳过", record.id,
+                    late_by_seconds)
+        return
     this, upcoming = reminder_after_fire(record.due_at, record.timezone, record.repeat, fired_at)
     late = (fired_at - this).total_seconds()
     body = record.title

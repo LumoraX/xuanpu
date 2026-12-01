@@ -38,14 +38,19 @@ from server.contexts.agenda.application.restore import (
 )
 from server.contexts.agenda.application.sources import WriteFailure, gateway_for
 from server.contexts.agenda.application.store import Delete, Emit, Put, commit
-from server.contexts.agenda.application.sync import create_or_park, sync_key
+from server.contexts.agenda.application.sync import (
+    LINK_FIELDS,
+    create_or_park,
+    link_put,
+    resettle,
+    sync_key,
+)
 from server.contexts.agenda.application.views import (
     todo_from_external,
     todo_view_of,
 )
 from server.contexts.agenda.domain.errors import AgendaRuleError
 from server.contexts.agenda.domain.records import (
-    LinkRecord,
     TodoRecord,
     check_description,
     check_title,
@@ -53,7 +58,6 @@ from server.contexts.agenda.domain.records import (
     new_id,
     require_aware,
 )
-from server.contexts.agenda.domain.timing import retry_delay
 from server.contexts.agenda.events import (
     TodoCompleted,
     TodoCreated,
@@ -229,11 +233,9 @@ class TodoCommands:
 
     async def _update_remote(self, scope: Scope, target: _Remote, changes: dict[str, Any],
                              label: Label) -> CommandResult:
-        """改正本那边的待办：标题、截止写进来源，事项归属记在本地链接上。"""
+        """改正本那边的待办：标题、截止写进来源，事项归属与描述记在本地链接上。"""
         if not target.todo.assigned_to_owner_only:
             return refused(_SHARED, refused="others")
-        if "description" in changes:
-            raise AgendaRuleError("外部待办没有描述可改")
         if "due_at" in changes and changes["due_at"] is None:
             raise AgendaRuleError("外部待办的截止时间第一版清不掉，请在原处改")
         ports, old = self._ports(), target.todo
@@ -253,9 +255,10 @@ class TodoCommands:
         if "due_at" in changes and old.due is not None:
             # 外部待办的截止清不掉：原来没有截止的，撤回时只改回其余字段
             inverse["due"] = iso(old.due)
-        if "matter_id" in changes:
-            inverse["matter_id"] = None if target.link is None \
-                else target.link.body["matter_id"]
+        for name in LINK_FIELDS:
+            if name in changes:
+                inverse[name] = (None if name == "matter_id" else "") if target.link is None \
+                    else target.link.body[name]
         view = todo_from_external(todo, link)
         return await with_undo(ports, scope, data={"id": target.ref, "item": view.as_json()},
                                inverse="agenda.update_todo", payload=inverse,
@@ -263,26 +266,17 @@ class TodoCommands:
 
     async def _relink(self, scope: Scope, target: _Remote, changes: dict[str, Any],
                       label: Label) -> Document | None:
-        """外部待办的事项归属记在链接上（没有链接就建一条）；同一事务发 ``TodoUpdated``。"""
+        """外部待办的事项归属与描述记在链接上（没有链接就建一条）；同一事务发 ``TodoUpdated``。"""
         ports, todo = self._ports(), target.todo
         emit = _emit("agenda.TodoUpdated", target.ref, changes.get("title", todo.title),
                      changes.get("due_at", todo.due), todo.source_id, _remote_label(target))
-        if "matter_id" not in changes:
-            await commit(ports.storage, scope, emits=[emit])
+        put = link_put(ref=target.ref, kind="todo", source_id=todo.source_id,
+                       external_id=todo.external_id, link=target.link, changes=changes,
+                       label=label)
+        await commit(ports.storage, scope, puts=[] if put is None else [put], emits=[emit])
+        if put is None:
             return target.link
-        if target.link is not None:
-            link = LinkRecord.from_body(target.link.id, target.link.body)
-            link_label, version = target.link.label, target.link.version
-        else:
-            link = LinkRecord(id=target.ref, kind="todo", source_id=todo.source_id,
-                              external_id=todo.external_id, matter_id=None, hold_for=None,
-                              local_id=None)
-            link_label, version = label, None
-        link = replace(link, matter_id=changes["matter_id"])
-        await commit(ports.storage, scope,
-                     puts=[Put("link", link.id, link.to_body(), link_label, version)],
-                     emits=[emit])
-        return await ports.storage.documents.get(scope, "agenda.link", link.id)
+        return await ports.storage.documents.get(scope, "agenda.link", target.ref)
 
     # ---- 完成与重开 ----
 
@@ -389,12 +383,7 @@ async def restore_todo(ports: AgendaPorts, scope: Scope, item_id: str, snapshot:
                        label: Label) -> Restored:
     """恢复一条删掉的待办：本地的放回原 id（在等写进正本的接着排重试），外部的按正本规则重建。"""
     if snapshot.origin == "local":
-        record = TodoRecord.from_body(item_id, snapshot.body)
-        if record.sync == "pending_push":
-            await ports.scheduler.schedule(
-                scope, key=sync_key(item_id), at=ports.clock() + retry_delay(
-                    max(1, record.attempts)), topic="agenda.sync",
-                payload={"kind": "todo", "id": item_id})
+        record = await resettle(ports, scope, TodoRecord.from_body(item_id, snapshot.body))
         await put_back(ports, scope, "todo", item_id, record.to_body(), label,
                        [restored_emit("todo", item_id, label)])
         view = todo_view_of(record, ref=item_id, source_id=None, trust=label.trust)

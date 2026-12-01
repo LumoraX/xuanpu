@@ -84,7 +84,7 @@ async def _link(h: Harness, kind: str, source_id: str, external_id: str, *,
     ref = external_ref(source_id, external_id)
     link = LinkRecord(id=ref, kind=kind, source_id=source_id,  # type: ignore[arg-type]
                       external_id=external_id, matter_id=matter_id, hold_for=None,
-                      local_id=local_id)
+                      local_id=local_id, description="", timezone=None)
     return await _put(h, "link", link)
 
 

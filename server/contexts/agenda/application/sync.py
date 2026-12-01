@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from server.contexts.agenda.application.ports import AgendaPorts
     from server.contexts.agenda.application.sources import SourceGateway
     from server.kernel.scope import Label, OwnerId, Scope
+    from server.kernel.storage.ports import Document
 
 logger = logging.getLogger(__name__)
 
@@ -107,10 +108,35 @@ async def _create_external(gateway: SourceGateway, scope: Scope, source_id: str,
 def _link(record: Record, ref: str, source_id: str, external_id: str,
           local_id: str | None) -> LinkRecord:
     """写进正本之后本地留的链接：事项归属、占位草稿，以及原来的本地 id（重试成功时）。"""
-    hold_for = record.hold_for if isinstance(record, EventRecord) else None
+    hold_for, timezone = (record.hold_for, record.timezone) if isinstance(record, EventRecord) \
+        else (None, None)
     return LinkRecord(id=ref, kind=kind_of_record(record), source_id=source_id,
                       external_id=external_id, matter_id=record.matter_id, hold_for=hold_for,
-                      local_id=local_id)
+                      local_id=local_id, description=record.description, timezone=timezone)
+
+
+LINK_FIELDS = ("matter_id", "description")
+"""外部条目上记在本地链接里的字段（来源那边没有这两样）。"""
+
+
+def link_put(*, ref: str, kind: SyncKind, source_id: str, external_id: str,
+             link: Document | None, changes: Mapping[str, Any], label: Label) -> Put | None:
+    """把 ``changes`` 里属于链接的字段（事项归属、描述）写到外部条目的本地链接上；没有链接就
+    建一条（标签用这次的）。``changes`` 里没有这些字段返回 None。"""
+    fields = {k: changes[k] for k in LINK_FIELDS if k in changes}
+    if not fields:
+        return None
+    if link is not None:
+        record = LinkRecord.from_body(link.id, link.body)
+        link_label, version = link.label, link.version
+    else:
+        record = LinkRecord(id=ref, kind=kind, source_id=source_id, external_id=external_id,
+                            matter_id=None, hold_for=None, local_id=None, description="",
+                            timezone=None)
+        link_label, version = label, None
+    if fields.get("description", "") is None:
+        fields["description"] = ""
+    return Put("link", ref, replace(record, **fields).to_body(), link_label, version)
 
 
 async def create_or_park(ports: AgendaPorts, scope: Scope, *, record: Record, label: Label,
@@ -157,10 +183,29 @@ async def park(ports: AgendaPorts, scope: Scope, *, record: Record, label: Label
                  puts=[Put(kind, record.id, parked.to_body(), label, None), *puts],
                  emits=[*events, Emit("agenda.SyncFailed", failed, label)])
     noun = _NOUN[kind]
-    await ports.notifier.notify(scope, Notification(
-        kind="result", urgency="digest", title="先记在玄圃这边了",
-        body=f"这条{noun}暂时写不进 {failure.source_id}，先记在玄圃这边，稍后自动再试。",
-        ref=record.id, proactive=False))
+    try:
+        await ports.notifier.notify(scope, Notification(
+            kind="result", urgency="digest", title="先记在玄圃这边了",
+            body=f"这条{noun}暂时写不进 {failure.source_id}，先记在玄圃这边，稍后自动再试。",
+            ref=record.id, proactive=False))
+    except Exception:
+        # 条目已经记下、重试已经排上：告诉主人没送到不该让这次新建算失败（同步状态里看得到）
+        logger.exception("「先记在玄圃这边了」没送到主人（%s）", record.id)
+
+
+async def resettle[R: (TodoRecord, EventRecord)](ports: AgendaPorts, scope: Scope,
+                                                 record: R) -> R:
+    """恢复本地条目时不信快照里的同步字段：一律先当只在本地；快照说它在等写进正本，且现在连着
+    正本，就按当前正本（不是快照里写的那一家）重新排一次重试。"""
+    clean = replace(record, sync="local", target_source=None, attempts=0, last_error_code=None)
+    if record.sync != "pending_push":
+        return clean
+    kind = kind_of_record(record)
+    primary = await gateway_for(ports).primary(scope, "todo" if kind == "todo" else "calendar")
+    if primary is None:
+        return clean
+    await _rearm(ports, scope, kind, record.id, 1)
+    return replace(clean, sync="pending_push", target_source=primary, attempts=1)
 
 
 def _record_of(kind: SyncKind, item_id: str, body: Mapping[str, Any]) -> Record:
@@ -188,7 +233,7 @@ async def push(ports: AgendaPorts, scope: Scope, kind: SyncKind,
     target = record.target_source
     gateway = gateway_for(ports)
     written = await gateway.write(
-        target, lambda: _create_external(gateway, scope, target, record, doc.label))
+        target, lambda: _landed_or_create(ports, gateway, scope, target, record, doc.label))
     if isinstance(written, WriteFailure):
         await _retry_later(ports, scope, record, doc.version, doc.label, written)
         return written
@@ -200,6 +245,40 @@ async def push(ports: AgendaPorts, scope: Scope, kind: SyncKind,
                  emits=[Emit("agenda.SyncRecovered", recovered, doc.label)])
     await ports.scheduler.cancel(scope, key=sync_key(item_id))
     return ref
+
+
+async def _landed_or_create(ports: AgendaPorts, gateway: SourceGateway, scope: Scope,
+                            target: str, record: Record, label: Label) -> str:
+    """重试前先在正本里找上一次可能已经写进去的那一份，找到就认它，找不到才新建。
+
+    上一次写超时（或回执丢了）时，来源那边可能其实已经建好了；来源协议没有幂等键（见设计稿
+    第 8 节 B4），只能按内容认：待办按（标题，截止），日程按（标题，开始，结束），且这一条还没有
+    被别的链接认领过。
+    """
+    landed = await _find_landed(ports, gateway, scope, target, record)
+    if landed is not None:
+        logger.info("重试前在 %s 找到上次已写进去的 %s，直接认领", target, record.id)
+        return landed
+    return await _create_external(gateway, scope, target, record, label)
+
+
+async def _find_landed(ports: AgendaPorts, gateway: SourceGateway, scope: Scope, target: str,
+                       record: Record) -> str | None:
+    """正本里与这条内容一样、还没被认领的那一份的外部 id；没有返回 None。"""
+    if isinstance(record, TodoRecord):
+        todos = await gateway.todos(target).list_todos(scope, include_done=True)
+        candidates = [t.external_id for t in todos
+                      if t.title == record.title and t.due == record.due_at]
+    else:
+        events = await gateway.calendar(target).list_events(scope, start=record.start,
+                                                            end=record.end)
+        candidates = [e.external_id for e in events if e.title == record.title
+                      and e.start == record.start and e.end == record.end]
+    store = AgendaStore(ports.storage)
+    for external_id in candidates:
+        if await store.get(scope, "link", external_ref(target, external_id)) is None:
+            return external_id
+    return None
 
 
 async def _retry_later(ports: AgendaPorts, scope: Scope, record: Record, version: int,
@@ -241,9 +320,12 @@ async def on_sync_timer(ports: AgendaPorts, owner_id: OwnerId,
         await _rearm(ports, scope, kind, item_id, int(doc.body["attempts"]) + 1)
         return
     if not result.ok and result.decision_id is not None:
-        # 闸门没放行（处理函数没跑，也就没人排下一次）：按当前失败次数再排一次
+        # 闸门没放行：不再自动重试（再排也是同样的判定），告诉主人去「更多」里手动再写一次
         logger.warning("同步重试被闸门拦下（%s）：%s", item_id, result.reason)
-        await _rearm(ports, scope, kind, item_id, int(doc.body["attempts"]))
+        await ports.notifier.notify(scope, Notification(
+            kind="result", urgency="digest", title="自动重试停了",
+            body=f"这条{_NOUN[kind]}自动写进正本被拦下了（{result.reason}），"
+                 "可以在「更多」里手动再写一次。", ref=item_id, proactive=False))
 
 
 async def _rearm(ports: AgendaPorts, scope: Scope, kind: SyncKind, item_id: str,
@@ -255,6 +337,8 @@ async def _rearm(ports: AgendaPorts, scope: Scope, kind: SyncKind, item_id: str,
 
 
 __all__ = [
+    "LINK_FIELDS",
+    "link_put",
     "SYNC_TOPIC",
     "TIMER_ACTOR",
     "Placed",
@@ -264,5 +348,6 @@ __all__ = [
     "on_sync_timer",
     "park",
     "push",
+    "resettle",
     "sync_key",
 ]
