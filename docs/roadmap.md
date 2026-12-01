@@ -67,7 +67,7 @@
   - [L9 匠人](superpowers/specs/2026-11-30-v1-l09-artisans.md)
   - [L10 模型与用量](superpowers/specs/2026-11-30-v1-l10-models-usage.md)（[计划](superpowers/plans/2026-11-30-v1-l10-models-usage.md)）
   - [L11 通知](superpowers/specs/2026-11-30-v1-l11-notify.md)
-  - [L12 界面](superpowers/specs/2026-11-30-v1-l12-web.md)
+  - [L12 界面](superpowers/specs/2026-11-30-v1-l12-web.md)（[计划](superpowers/plans/2026-11-30-v1-l12-web.md)）
   - [L13 度量与评测](superpowers/specs/2026-11-30-v1-l13-evals.md)
   - [L14 底线修复](superpowers/specs/2026-11-30-v1-l14-baseline-fixes.md)（[计划](superpowers/plans/2026-11-30-v1-l14-baseline-fixes.md)）
 
