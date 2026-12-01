@@ -1,0 +1,62 @@
+# 第一版事务
+
+主人自己地盘里的事务：事项、待办、日程、提醒、承诺，外加邀请草稿。设计见 [L4 事务](../superpowers/specs/2026-11-30-v1-l04-agenda.md)，契约见 [W0b 第 7.7 节](../superpowers/specs/2026-11-30-w0-contracts.md#77-各上下文的-apipy)。只在第一版开着（`v1.enabled`）时接上；旧的 `/v1` 工作台、提醒与后台安排（`server/contexts/agenda/{workspace,reminders,task_triggers}`）照常服务旧路径，新路径不用它们。
+
+## 分层
+
+| 位置 | 做什么 |
+| --- | --- |
+| `server/contexts/agenda/domain/` | 纯规则：记录（`records.py`，往返 JSON）、撞车（`conflicts.py`）、时间（`timing.py`：主人当地的一天、同步退避、重复提醒、承诺到点）、参与人（`participants.py`：谁算主人自己） |
+| `server/contexts/agenda/events.py` | 事件类型：`agenda.TodoCreated` 等，载荷只放标识、标题摘要（≤ 80 字）、时间与来源 |
+| `server/contexts/agenda/application/` | 用端口组装：存储助手、来源网关、读模型、命令、查询、到点处理、`AgendaService` |
+| `server/composition/agenda.py` | 交出 `AgendaApi`，登记命令、查询与到点处理器 |
+
+用到的端口：`Storage`、`CommandBus`、`UndoRegistry`、`Scheduler`、`Notifier`、`SourceDirectory`、`OwnerProfiles`、`ScopeIssuer`，经值对象 `AgendaPorts` 交给各处；组合模块在第一次用时才取（命令总线收尾时才造）。
+
+## 存储
+
+全部是通用文档：`agenda.matter`、`agenda.todo`、`agenda.event`、`agenda.reminder`、`agenda.commitment`、`agenda.invitation`、`agenda.link`。本地 id 是前缀加 ULID（`td_`、`ev_`、`rm_`、`mt_`、`cm_`、`iv_`）；写进外部正本的条目引用是 `ext:<source_id>:<external_id>`，本地只留一份同 id 的链接文档（事项归属、占位草稿、写进去之前的本地 id）。时间一律存 UTC ISO 字符串。每份文档带标签：主人说的 `trust="owner"`，由外来内容引出的新建 `trust="external"`（列表里每条带 `trust`，界面标「来自外部，待核实」）。删除是真删，恢复靠撤回记录里的快照。
+
+## 以哪一家为准
+
+- 新建待办、日程：`SourceDirectory.primary` 为空只存本地；有正本就限时（`v1.agenda.source_write_timeout_seconds`，缺省 10 秒）写进去，参与人只传主人自己。
+- 写不进去（来源报写失败、要重新授权、超时、已断开）：整份存本地 `sync="pending_push"`，同一事务发 `agenda.SyncFailed`；先排重试定时器 `agenda.sync:<id>`，按 1 分、5 分、30 分、2 时、6 时退避，之后每天一次；提交后经 `Notifier` 告诉主人「先记在玄圃这边了」（`kind="result"`、`proactive=False`，不占每天三次）。到点的重试经命令总线派发 `agenda.retry_sync`（写第三方也过闸、留痕）；写进去后同一事务删本地、存链接、发 `agenda.SyncRecovered`，旧的本地 id 仍认得。重试中途主人改了内容，写进去的是改过的。
+- 读：本地文档加每一家已连来源（各限时 `source_read_timeout_seconds`，缺省 3 秒），按引用去重、补上链接里的事项归属；某一家读不到时照样返回其余的，并在 `unavailable_sources` 里写明。
+- 改、删外部条目：外部日程有别的参与人或组织者不是主人、外部待办不只派给主人的，一律不调来源（日程改期时拟一份改期草稿）；写不进去就这次不办，不存本地。
+
+## 不动别人
+
+`agenda.create_event` 带了主人以外的参与人（「我」、主人的邮箱与显示名都算主人自己）：不建这条，改建一条只有主人的占位日程「（待约）……」并拟一份邀请草稿，结果里说「邀请拟好了，请你自己发」。删占位日程时草稿一并标为丢弃，恢复占位时草稿改回 `drafted`。
+
+## 撞车
+
+`domain/conflicts.py`：日程按（开始，引用）排序后两两比较，后一条开始早于前一条结束是 `overlap`，否则间隔不足阈值（`v1.agenda.tight_gap_minutes`，缺省 30 分钟，首尾相接也算）是 `tight`，间隔按分钟向下取整。全天的与主人标为空闲的不算。新建、修改日程时，结果的 `data.conflicts` 与 `agenda.EventScheduled/EventUpdated` 带上牵涉这条的撞车（在前后各多一天的合并日程里算）；怎么跟主人说由管家定。
+
+## 到点
+
+到点处理器 `agenda.timers` 订阅 `workflow.TimerFired`，只管三个 topic：
+
+| topic | 做什么 |
+| --- | --- |
+| `agenda.reminder` | 送一条 `kind="reminder"`、`urgency="interrupt"`、`proactive=False` 的通知，迟到超过 60 秒正文写「迟了 N 分钟」；一次性的标 `fired`，重复的按当地墙上时钟排下一次（跨夏令时不变），错过多次只补一次 |
+| `agenda.commitment` | 承诺还开着就发 `agenda.CommitmentDue`（主人答应别人的到期前 24 小时与到期时各一次，别人答应主人的到期时一次）；提醒主人还是跟进由管家定 |
+| `agenda.sync` | 派发 `agenda.retry_sync`（见上） |
+
+## 命令与查询
+
+全部 `OWNER_DOMAIN`，都有表单，成功的新建、修改、删除都交回 30 天的撤回句柄；命令名与入参跟 `AgendaApi` 的方法同名同参（待办截止 `due`，提醒 `at`、`text`；参与人既收逗号分隔的文字也收列表），成功时 `data["id"]` 是条目的引用。
+
+| 栏 | 命令 | 撤回时调 |
+| --- | --- | --- |
+| 待办 | `agenda.create_todo`、`update_todo`、`complete_todo`、`reopen_todo`、`delete_todo`、`retry_sync` | 删 / 旧值 / 重开 / 完成 / `restore_item` / 删 |
+| 日程 | `agenda.create_event`、`update_event`、`delete_event`、`draft_invitation`、`discard_invitation` | 删 / 旧值 / `restore_item` / 丢弃 / `restore_item` |
+| 提醒 | `agenda.set_reminder`、`update_reminder`、`cancel_reminder` | 取消 / 旧值 / `restore_item` |
+| 事项 | `agenda.create_matter`、`update_matter`、`archive_matter`、`record_commitment`、`update_commitment`、`close_commitment`、`delete_commitment`、`restore_item` | 归档 / 旧值 / 回到原状态 / 删 / 旧值 / `restore_item` / `restore_item` / 对应的删 |
+
+查询（各栏的 `list_query`）：`agenda.list_todos`、`list_events`、`list_reminders`、`list_matters`、`list_commitments`、`list_invitations`、`today`、`conflicts`、`sync_status`。
+
+`AgendaService` 的写方法经命令总线：主人本人调不传来源；别的执行者调 `create_*`、`set_reminder` 时按标签定来源（含外部内容为 `external_derived`），`update_*`、`complete_todo` 的冻结签名里没有标签，命令总线按含外部内容算，会被闸门拒——带来历的修改直接调命令总线。
+
+## 测试
+
+`tests/server/agenda/`（夹具 `harness.py`：一整套假端口与假时钟）与 `tests/contracts/test_agenda_real.py`（真实现跑 `AgendaContract`）。
