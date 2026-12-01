@@ -248,11 +248,14 @@ async def test_runner_error_still_replies() -> None:
 
 
 async def test_fake_image_rejected() -> None:
-    """声明 image/png 而数据是文本、9 个文件、空话、空 request_id：都抛 InvalidRequestError。"""
+    """声明 image/png 而数据是文本或 JPEG、9 个文件、空话、空 request_id：都抛 InvalidRequestError。"""
     svc, _, _ = make(FakeRunner())
     fake = UploadedFile("a.png", "image/png", b"this is plain text, not png")
     with pytest.raises(InvalidRequestError):
         await svc.receive(A, request_id="r1", text="看图", files=[fake])
+    jpeg_as_png = UploadedFile("b.png", "image/png", b"\xff\xd8\xff" + b"\x00" * 16)
+    with pytest.raises(InvalidRequestError):
+        await svc.receive(A, request_id="r1b", text="看图", files=[jpeg_as_png])
     nine = [UploadedFile(f"{i}.txt", "text/plain", b"x") for i in range(9)]
     with pytest.raises(InvalidRequestError):
         await svc.receive(A, request_id="r2", text="", files=nine)
@@ -286,3 +289,59 @@ async def test_attachments_stored_and_first_message_hook() -> None:
     assert seen == [A]
     history = await svc.history(A, before=None, limit=10)
     assert [m.role for m in history.items] == ["owner", "butler", "owner", "butler"]
+
+
+async def test_heic_accepted_without_sniffing() -> None:
+    """image/heic 这类魔数表不认识的图片当普通文件收下。"""
+    svc, _, _ = make(FakeRunner())
+    heic = UploadedFile("IMG_0001.HEIC", "image/heic", b"\x00\x00\x00\x18ftypheic" + b"\x00" * 8)
+    async with running(svc):
+        out = await svc.receive(A, request_id="r1", text="", files=[heic])
+    assert out.state == "done"
+    assert out.owner_message.attachments[0].content_type == "image/heic"
+
+
+async def test_cancelled_receive_then_resend_runs_once() -> None:
+    """第一条消息的钩子永远不返回、receive 半路被取消，再重发同一 request_id：只办一次。
+
+    钩子在工作者后台跑，回执照样在窗口内交回；被取消的那一轮已排队，不会被撤下重排。
+    """
+    st = MemoryStorage()
+    docs = StewardDocuments(lambda: st, clock=lambda: T0)
+    hook_entered = anyio.Event()
+
+    async def stuck_hook(scope: Scope) -> None:
+        """进来就挂住。"""
+        hook_entered.set()
+        await anyio.Event().wait()
+
+    gate = anyio.Event()
+    runner = FakeRunner(gate=gate)
+    svc = ConversationService(docs, lambda: runner, blobs=lambda: st, clock=lambda: T0,
+                              ack_window_seconds=0.2, issuer=FakeScopeIssuer,
+                              on_first_message=stuck_hook)
+    async with running(svc):
+        with anyio.move_on_after(0.05):
+            await svc.receive(A, request_id="r1", text="记一下")
+        with anyio.fail_after(1):
+            await hook_entered.wait()
+        start = time.monotonic()
+        again = await svc.receive(A, request_id="r1", text="记一下")
+        assert time.monotonic() - start < 0.45
+        assert again.state == "working"
+        gate.set()
+        await wait_done(docs, "r1")
+    bodies = await all_messages(st)
+    assert runner.calls == ["记一下"]
+    assert sum(1 for b in bodies if b["role"] == "owner") == 1
+    assert sum(1 for b in bodies if b["text"] == WORKING_ACK) == 1
+    assert sum(1 for b in bodies if b["text"] == "回：记一下") == 1
+
+
+async def test_run_restarts_on_same_instance() -> None:
+    """run 被取消后在同一实例上再跑，照常办新的一轮。"""
+    svc, _, _ = make(FakeRunner())
+    async with running(svc):
+        assert (await svc.receive(A, request_id="r1", text="一")).state == "done"
+    async with running(svc):
+        assert (await svc.receive(A, request_id="r2", text="二")).state == "done"

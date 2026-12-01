@@ -66,6 +66,8 @@ MAX_FILES = 8
 MAX_FILE_BYTES = 25 * 1024 * 1024
 # 声明的图片类型的常见别名，核对魔数前先归一
 _IMAGE_ALIASES = {"image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg"}
+# 魔数表认得的图片类型：声明为这几种的必须名副其实
+_SNIFFED_IMAGES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
 
 
 def _new_message_id() -> str:
@@ -80,9 +82,12 @@ def _base_type(content_type: str) -> str:
 
 
 def _check_image(f: UploadedFile) -> None:
-    """声明是图片的文件按魔数核对，认不出或与声明不符抛 InvalidRequestError。"""
+    """声明为 png/jpeg/gif/webp 的文件按魔数核对，认不出或与声明不符抛 InvalidRequestError。
+
+    其余 ``image/*``（heic、svg+xml 等，魔数表不认识）当普通文件收下，不核对。
+    """
     declared = _base_type(f.content_type)
-    if not declared.startswith("image/"):
+    if declared not in _SNIFFED_IMAGES:
         return
     sniffed = sniff_image_media_type(f.data)
     if sniffed != declared:
@@ -122,6 +127,10 @@ class _Turn:
     ack: Message | None = None
     reply: Message | None = None
     aborted: bool = False
+    # 已放进收件箱：从此这一轮归工作者，认领方被取消也不能撤下它
+    queued: bool = False
+    # 这是主人的第一条消息：工作者分派时在后台调 on_first_message
+    first: bool = False
 
     @property
     def key(self) -> tuple[OwnerId, str]:
@@ -157,7 +166,7 @@ class ConversationService:
 
         ``blobs`` 返回存储（存附件、列主人用）；``issuer`` 返回签发器（``recover`` 用它为每位
         主人签系统作用域读库、签主人作用域重跑这一轮）；``monotonic`` 量回执延迟；
-        ``on_first_message`` 在某位主人第一条消息写下后调一次；``lane_idle_seconds`` 是每位主人
+        ``on_first_message`` 在某位主人第一条消息写下后调一次（由 ``run`` 在后台调，不占回执窗口）；``lane_idle_seconds`` 是每位主人
         的队列任务空闲多久退出。
         """
         self._docs = docs
@@ -231,8 +240,10 @@ class ConversationService:
         try:
             await self._claim(turn, text, files)
         except BaseException:
-            self._forget(turn)
-            turn.aborted = True
+            # 已排队的一轮归工作者，不撤；没排队的才撤下，让等着的人或重发重来
+            if not turn.queued:
+                self._forget(turn)
+                turn.aborted = True
             raise
         finally:
             turn.claimed.set()
@@ -262,9 +273,8 @@ class ConversationService:
             await self._adopt(turn, record)
             return
         turn.owner_message = stored
+        turn.first = stored.n == 1
         self._enqueue(turn)
-        if stored.n == 1:
-            await self._first_message(scope)
 
     async def _adopt(self, turn: _Turn, record: RequestRecord) -> None:
         """接手库里已有的请求：办完的取回复；没办完的取回执（若有）并重新排队。"""
@@ -305,7 +315,7 @@ class ConversationService:
                 logger.exception("删不掉用不上的附件 %s，留作孤儿副本", a.id)
 
     async def _first_message(self, scope: Scope) -> None:
-        """主人第一条消息写下后调钩子；钩子出错记日志，不影响这一轮。"""
+        """主人第一条消息写下后调钩子（工作者在后台调，不占回执窗口）；出错记日志。"""
         if self._on_first_message is None:
             return
         try:
@@ -358,14 +368,21 @@ class ConversationService:
     # ---- 工作者 ----
 
     def _enqueue(self, turn: _Turn) -> None:
-        """放进收件箱，由 ``run`` 分到这位主人的队列。"""
+        """放进收件箱，由 ``run`` 分到这位主人的队列；放进去之后这一轮就归工作者。"""
         self._inbox_send.send_nowait(turn)
+        turn.queued = True
 
     async def run(self) -> None:
-        """工作者主循环：从收件箱取一轮，分到这位主人的队列；取消即停。只能有一个在跑。"""
-        async with anyio.create_task_group() as tg:
-            async for turn in self._inbox_recv:
-                self._dispatch(tg, turn)
+        """工作者主循环：从收件箱取一轮，分到这位主人的队列；取消即停。只能有一个在跑。
+
+        停下时清掉各主人的队列登记（队列里没办的轮次已由各队列放回收件箱），同一实例可以再跑。
+        """
+        try:
+            async with anyio.create_task_group() as tg:
+                async for turn in self._inbox_recv:
+                    self._dispatch(tg, turn)
+        finally:
+            self._lanes.clear()
 
     def _dispatch(self, tg: TaskGroup, turn: _Turn) -> None:
         """交给这位主人的队列；没有就起一条。"""
@@ -378,6 +395,10 @@ class ConversationService:
             tg.start_soon(self._lane, owner, lane, name=f"steward-lane-{owner}")
         lane.send.send_nowait(turn)
         lane.wake.set()
+        if turn.first:
+            # 第一条消息的钩子放到后台，慢了也不拖回执与这一轮
+            turn.first = False
+            tg.start_soon(self._first_message, turn.scope, name="steward-first-message")
 
     async def _lane(self, owner: OwnerId, lane: _Lane) -> None:
         """一位主人的队列：按到达顺序一轮一轮办，空闲够久就退出。
@@ -386,18 +407,29 @@ class ConversationService:
         都是同步的，所以超时后唤醒事件没被置位就说明队列确实空着，可以同步撤下退出。
         """
         with lane.send, lane.recv:
-            while True:
-                try:
-                    turn = lane.recv.receive_nowait()
-                except anyio.WouldBlock:
-                    lane.wake = anyio.Event()
-                    with anyio.move_on_after(self._idle):
-                        await lane.wake.wait()
-                    if lane.wake.is_set():
-                        continue
-                    del self._lanes[owner]
-                    return
-                await self._process(turn)
+            try:
+                while True:
+                    try:
+                        turn = lane.recv.receive_nowait()
+                    except anyio.WouldBlock:
+                        lane.wake = anyio.Event()
+                        with anyio.move_on_after(self._idle):
+                            await lane.wake.wait()
+                        if lane.wake.is_set():
+                            continue
+                        del self._lanes[owner]
+                        return
+                    await self._process(turn)
+            finally:
+                self._requeue_leftovers(lane)
+
+    def _requeue_leftovers(self, lane: _Lane) -> None:
+        """队列被取消时，把还没办的轮次按原顺序放回收件箱，等下次 ``run`` 再分。"""
+        while True:
+            try:
+                self._inbox_send.send_nowait(lane.recv.receive_nowait())
+            except anyio.WouldBlock:
+                return
 
     async def _process(self, turn: _Turn) -> None:
         """办一轮并写回复；写不下记日志（请求留着没办完，下次重发或重启补办）。"""
