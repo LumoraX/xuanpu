@@ -166,7 +166,7 @@ test("files from the picker, drag and drop and pasted images go out with the mes
   home.$('[data-role="send"]').click();
   await env.flush();
   const body = posts(home)[0].body;
-  assert.deepEqual(body.getAll("files").map(f => f.name), ["a.txt", "shot.png"]);
+  assert.deepEqual(body.getAll("files[]").map(f => f.name), ["a.txt", "shot.png"]);
   assert.equal(body.get("text"), null, "no text field when only files are sent");
   assert.equal(home.$$(".xv1-composer-file").length, 0, "staged files are cleared after sending");
 });

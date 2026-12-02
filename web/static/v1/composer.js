@@ -43,12 +43,12 @@
     return { accepted: incoming, problem: null };
   }
 
-  /** 一次发送的表单体：request_id、文字、每个文件一个 files 字段。每次尝试新建一份，request_id 不变。 */
+  /** 一次发送的表单体：request_id、文字、每个文件一个 files[] 字段（W0b 第 9 节）。每次尝试新建一份，request_id 不变。 */
   function buildBody(requestId, text, files) {
     const body = new FormData();
     body.append("request_id", requestId);
     if (text) body.append("text", text);
-    for (const file of files) body.append("files", file, file.name);
+    for (const file of files) body.append("files[]", file, file.name);
     return body;
   }
 
