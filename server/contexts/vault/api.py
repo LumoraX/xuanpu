@@ -97,3 +97,11 @@ class VaultArtifacts(Protocol):
     async def info(self, scope: Scope, file_id: str) -> VaultFileInfo:
         """取一个文件的概况（含标签）；已删的也给。"""
         ...
+
+    async def discard_job_artifacts(self, scope: Scope, job_id: str) -> int:
+        """丢掉一件没成（被取消、失败）的派工留下的成果，返回真删的文件数。
+
+        只由这件派工建的文件整个真删（文档、成果记录、全部 blob，发 ``FileChanged(purged)``）；
+        之后又被别人加过版本的文件留着，只删成果记录。没有成果是空操作。
+        """
+        ...

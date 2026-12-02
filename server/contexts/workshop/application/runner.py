@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import functools
 import logging
 from typing import TYPE_CHECKING, Literal
 
@@ -25,7 +27,7 @@ from server.kernel.errors import ConflictError
 from server.kernel.scope import OwnerInactive
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import AsyncIterator, Callable
     from datetime import datetime
 
     from server.contexts.vault.api import VaultApi, VaultArtifacts
@@ -62,6 +64,7 @@ class JobRunner:
         self._tasks: dict[_Key, asyncio.Task[None]] = {}
         self._kicks: set[asyncio.Task[None]] = set()
         self._locks: dict[OwnerId, asyncio.Lock] = {}
+        self._job_locks: dict[_Key, tuple[asyncio.Lock, int]] = {}
         self._stuck: set[_Key] = set()
         """本进程里执行出了意外、又没能写成 failed 的活：不再调度，等重启恢复。"""
         self._active = 0
@@ -108,12 +111,35 @@ class JobRunner:
         task = self._tasks.get((owner_id, job_id))
         if task is not None and not task.done():
             task.cancel()
-            if task is asyncio.current_task():
-                await asyncio.sleep(0)  # 在自己的任务里取消自己：取消就从这里抛出，不再往下写
             done, _ = await asyncio.wait({task}, timeout=_CANCEL_WAIT)
             if not done:
                 logger.error("派工 %s 取消后 %s 秒仍未收尾", job_id, _CANCEL_WAIT)
+        # 兜底：进程死在存完成果、改 accepted 之前，又在恢复前被取消的，成果在这里丢掉
+        scope = await self._issuer.system(owner_id, actor_id=RUNNER_ACTOR)
+        dropped = await self._deps.artifacts.discard_job_artifacts(scope, job_id)
+        if dropped:
+            logger.warning("取消的派工 %s 留有 %s 个成果文件，已丢掉", job_id, dropped)
         self.kick(owner_id)
+
+    @contextlib.asynccontextmanager
+    async def guard(self, owner_id: OwnerId, job_id: JobId) -> AsyncIterator[None]:
+        """这件派工的提交锁：执行的「存成果 → 改 accepted」与取消的「读 → 写 cancelled」互斥。
+
+        只在本进程内有效；别的进程抢先写的终态由版本号兜住（见 ``Execution._commit``）。
+        锁按引用计数登记，没人用了就拿掉，不随派工数增长。
+        """
+        key = (owner_id, job_id)
+        lock, users = self._job_locks.get(key, (asyncio.Lock(), 0))
+        self._job_locks[key] = (lock, users + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            lock, users = self._job_locks[key]
+            if users == 1:
+                del self._job_locks[key]
+            else:
+                self._job_locks[key] = (lock, users - 1)
 
     async def serve(self) -> None:
         """工作者：先恢复，再挂着按 ``kick`` 调度；被取消时关掉全部在跑的活。"""
@@ -198,7 +224,8 @@ class JobRunner:
             found = await _JOBS.get(self._storage.documents, scope, key[1])
             if found is None or found[0].state != "queued":
                 return
-            await Execution(self._deps, scope, found[0], found[1]).run()
+            guard = functools.partial(self.guard, key[0], key[1])
+            await Execution(self._deps, scope, found[0], found[1], guard).run()
         except Exception:
             logger.exception("派工 %s 执行出错且没能写成 failed，等重启恢复", key[1])
             self._stuck.add(key)

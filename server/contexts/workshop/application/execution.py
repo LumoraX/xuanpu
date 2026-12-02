@@ -9,13 +9,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from server.contexts.workshop.adapters.jobs import JobDocuments
 from server.contexts.workshop.application.acceptance import check, parse_manifest
-from server.contexts.workshop.application.ports import JobInput, RunRequest
+from server.contexts.workshop.application.inputs import read, sources
+from server.contexts.workshop.application.ports import RunRequest
 from server.contexts.workshop.domain.job import TERMINAL, redo_after_rejection, transition
 from server.contexts.workshop.domain.kinds import KIND_CONTENT_TYPES
 from server.contexts.workshop.domain.labels import strictest
@@ -36,14 +38,15 @@ from server.kernel.scope import Actor
 from server.kernel.storage.ports import VersionConflict
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Coroutine
+    from contextlib import AbstractAsyncContextManager
     from datetime import datetime
 
     from pydantic import BaseModel
 
     from server.contexts.vault.api import VaultApi, VaultArtifacts
     from server.contexts.workshop.application.acceptance import Delivered
-    from server.contexts.workshop.application.ports import JobExecutor, RunResult
+    from server.contexts.workshop.application.ports import JobExecutor, JobInput, RunResult
     from server.contexts.workshop.domain.job import Job
     from server.kernel.scope import Label, Scope
     from server.kernel.storage.ports import Document, Storage
@@ -80,7 +83,22 @@ class Deps:
     executor: JobExecutor
     clock: Callable[[], datetime]
     max_seconds: float
+    """一次尝试（一次 ``executor.run``）的时限，不是整件派工的。"""
     max_bytes: int
+
+
+async def shielded(work: Coroutine[Any, Any, None]) -> None:
+    """把一段关键的写做完，不让任务取消打断它；做完后再把收到的取消往外抛。"""
+    task = asyncio.ensure_future(work)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():  # 关键段还在写：等它写完（期间再来的取消一并延后）
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait({task})
+        if not task.cancelled() and task.exception() is not None:
+            logger.error("被取消时关键段也出了错", exc_info=task.exception())
+        raise
 
 
 class Gone(Exception):  # noqa: N818 —— 内部信号，不是错误
@@ -144,9 +162,14 @@ def _started(job: Job) -> tuple[str, BaseModel]:
 class Execution:
     """一件派工的一次完整执行（含验收不过后的一次重做）。"""
 
-    def __init__(self, deps: Deps, system: Scope, job: Job, doc: Document) -> None:
-        """``system`` 是调度器的系统作用域；匠人干的事用换成匠人的作用域写。"""
+    def __init__(self, deps: Deps, system: Scope, job: Job, doc: Document,
+                 guard: Callable[[], AbstractAsyncContextManager[None]]) -> None:
+        """``system`` 是调度器的系统作用域；匠人干的事用换成匠人的作用域写。
+
+        ``guard`` 给出这件派工的提交锁（与取消共用，见 ``JobRunner.guard``）。
+        """
         self._d = deps
+        self._guard = guard
         self._system = system
         self._artisan = system.as_actor(Actor("artisan", job.artisan_id))
         self._job = job
@@ -190,14 +213,18 @@ class Execution:
 
     async def _run(self) -> None:
         """主流程：输入 → 机密检查 → running → 干活与验收（至多重做一次）。"""
+        d = self._d
         try:
-            inputs, labels = await self._gather()
+            # 先只看标签：有机密的就一个字节都不读
+            found = await sources(d.storage.documents, d.artifacts, self._system, self._job)
+            labels = tuple(src.label for src in found)
+            if any(label.sensitivity == "secret" for label in labels):
+                await self._fail(self._system, "secret_input")
+                return
+            inputs = await read(d.vault, self._system, found)
         except NotFoundError:
             logger.warning("派工 %s 的输入已不在资料库里", self._job.id)
             await self._fail(self._system, "input_missing")
-            return
-        if any(label.sensitivity == "secret" for label in labels):
-            await self._fail(self._system, "secret_input")
             return
         # 成果标签：输入里最严的，再并上派工自己的标签（派工时按输入算的，带着派工的隔间）
         out_label = strictest((*labels, self._doc.label), compartment=self._doc.label.compartment)
@@ -219,33 +246,13 @@ class Execution:
             if not await self._reject(problems):
                 return
 
-    async def _gather(self) -> tuple[tuple[JobInput, ...], tuple[Label, ...]]:
-        """取主人的输入文件与上游成果（只读副本）及它们的标签；不在了抛 ``NotFoundError``。"""
-        d, scope = self._d, self._system
-        inputs: list[JobInput] = []
-        labels: list[Label] = []
-        for file_id in self._job.inputs:
-            info = await d.artifacts.info(scope, file_id)
-            if info.deleted_at is not None:
-                raise NotFoundError(f"文件 {file_id} 已删除")
-            content = await d.vault.get(scope, file_id)
-            inputs.append(JobInput(content.ref.name, content.ref.content_type, content.data, None))
-            labels.append(info.label)
-        for upstream in self._job.relay_from:
-            found = await _JOBS.get(d.storage.documents, scope, upstream)
-            if found is None:
-                raise NotFoundError(f"上游派工 {upstream} 不在了")
-            for artifact_id in found[0].artifacts:
-                art = await d.artifacts.artifact(scope, artifact_id)
-                content = await d.vault.get(scope, art.file_id, version=art.version)
-                info = await d.artifacts.info(scope, art.file_id)
-                inputs.append(JobInput(art.name, art.content_type, content.data, upstream))
-                labels.append(info.label)
-        return tuple(inputs), tuple(labels)
-
     async def _attempt(self, inputs: tuple[JobInput, ...],
                        labels: tuple[Label, ...]) -> RunResult | None:
-        """调一次执行器（限时）；出错就写 failed 并返回 ``None``。取消照常往外抛。"""
+        """调一次执行器（限时）；出错就写 failed 并返回 ``None``。取消照常往外抛。
+
+        时限 ``max_seconds``（配置 ``max_job_seconds``）按每一次尝试算：验收不过重做的那一次
+        另起一个时限，所以一件派工最长约两倍。
+        """
         job = self._job
         request = RunRequest(job.id, job.attempt, job.artisan_id, job.brief, inputs,
                              job.expected, job.required_sections, job.feedback,
@@ -301,19 +308,41 @@ class Execution:
         return True
 
     async def _accept(self, delivered: tuple[Delivered, ...], label: Label) -> None:
-        """验收通过：确认还没被取消，逐个存成果（匠人作用域），再按版本改 accepted。"""
-        current = await _JOBS.get(self._d.storage.documents, self._system, self._job.id)
-        if current is None or current[1].version != self._doc.version:
-            raise await _moved(self._d, self._system, self._job.id)
-        ids: list[str] = []
+        """验收通过：在这件派工的提交锁里、不受取消打断地存成果并改 accepted。
+
+        同进程的取消也拿这把锁（``WorkshopService.cancel``），所以要么取消在先——这里重读发现
+        已终态，一份成果都不存；要么取消在后——看到 accepted，取消抛 ``ConflictError``。
+        """
+        await shielded(self._commit(delivered, label))
+
+    async def _commit(self, delivered: tuple[Delivered, ...], label: Label) -> None:
+        """提交段：重读确认 → 逐个存成果（匠人作用域）→ 按版本改 accepted。
+
+        任何一步没走完（含别的进程的取消抢先写了终态）都把这件派工已存的成果丢掉再往外抛：
+        不是 accepted 的派工在资料库里不留成果。
+        """
+        async with self._guard():
+            current = await _JOBS.get(self._d.storage.documents, self._system, self._job.id)
+            if current is None or current[1].version != self._doc.version:
+                raise await _moved(self._d, self._system, self._job.id)
+            job = self._job
+            try:
+                ids = [await self._store(item, label) for item in delivered]
+                done = transition(job, "accepted", at=self._d.clock(), artifacts=tuple(ids),
+                                  blocker=None)
+                await self._save(self._artisan, done, ("workshop.JobAccepted", JobAccepted(
+                    job_id=job.id, artifact_ids=ids, checks_passed=_CHECKS)))
+            except BaseException:
+                dropped = await self._d.artifacts.discard_job_artifacts(self._system, job.id)
+                logger.warning("派工 %s 没能改成 accepted，丢掉已存的 %s 个成果文件",
+                               job.id, dropped)
+                raise
+
+    async def _store(self, item: Delivered, label: Label) -> str:
+        """存一份成果，返回成果 id。"""
         job = self._job
-        for item in delivered:
-            info = await self._d.artifacts.store_artifact(
-                self._artisan, item.name, item.data, KIND_CONTENT_TYPES[item.kind], label=label,
-                job_id=job.id, artisan_id=job.artisan_id, commission_id=job.commission_id,
-                matter_id=job.matter_id)
-            ids.append(info.id)
-        done = transition(job, "accepted", at=self._d.clock(), artifacts=tuple(ids),
-                          blocker=None)
-        await self._save(self._artisan, done, ("workshop.JobAccepted", JobAccepted(
-            job_id=job.id, artifact_ids=ids, checks_passed=_CHECKS)))
+        info = await self._d.artifacts.store_artifact(
+            self._artisan, item.name, item.data, KIND_CONTENT_TYPES[item.kind], label=label,
+            job_id=job.id, artisan_id=job.artisan_id, commission_id=job.commission_id,
+            matter_id=job.matter_id)
+        return info.id

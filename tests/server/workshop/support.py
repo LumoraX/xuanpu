@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -169,6 +170,11 @@ class Workshop:
         return JobRunner(self.storage, self.issuer, self.vault, artifacts or self.vault,
                          executor or self.executor, self.clock, **self.limits)
 
+    def other_process(self) -> WorkshopService:
+        """同一存储上另一个进程里的工坊服务（自己的调度器，不共享进程内的锁与任务）。"""
+        return WorkshopService(self.storage, self.vault, self.vault,
+                               StaticRoster(ARTISANS), self.new_runner(), self.clock)
+
     async def job(self, job_id: JobId, scope: Scope = A) -> Job:
         """读派工。"""
         jobs = await self.service.jobs(scope)
@@ -182,10 +188,12 @@ class Workshop:
 def make_workshop(artisans: Sequence[ArtisanInfo] = ARTISANS,
                   executor: ScriptedExecutor | None = None, *, max_parallel: int = 3,
                   max_seconds: float = 5.0, max_bytes: int = 1_000_000,
-                  artifacts: VaultArtifacts | None = None) -> Workshop:
-    """造整套工坊；``artifacts`` 只替换调度器用的成果入口（插钩子用）。"""
-    clock = TickClock()
-    storage = MemoryStorage(clock=clock)
+                  artifacts: VaultArtifacts | None = None,
+                  storage: MemoryStorage | None = None,
+                  clock: TickClock | None = None) -> Workshop:
+    """造整套工坊；``artifacts`` 只替换调度器用的成果入口（插钩子用）；可接在已有存储上。"""
+    clock = clock or TickClock()
+    storage = storage or MemoryStorage(clock=clock)
     vault = VaultService(storage, clock=clock)
     issuer = FakeScopeIssuer()
     executor = executor or ScriptedExecutor()
@@ -194,6 +202,19 @@ def make_workshop(artisans: Sequence[ArtisanInfo] = ARTISANS,
     runner = JobRunner(storage, issuer, vault, artifacts or vault, executor, clock, **limits)
     service = WorkshopService(storage, vault, vault, StaticRoster(artisans), runner, clock)
     return Workshop(storage, vault, issuer, executor, runner, service, clock, limits)
+
+
+def crash_copy(ws: Workshop) -> MemoryStorage:
+    """此刻已提交数据的副本：模拟进程在这一刻被杀，重启后看到的就是它。
+
+    提交段不受任务取消打断，所以「死在提交段中间」没法靠取消任务模拟，只能这样拍快照。
+    （读了内存存储的内部字段，仅测试用。）
+    """
+    copy_ = MemoryStorage(clock=ws.clock)
+    copy_.state = copy.deepcopy(ws.storage.state)
+    copy_._blob_impl._blobs = copy.deepcopy(ws.storage._blob_impl._blobs)
+    copy_.documents = type(ws.storage.documents)(copy_.state)  # type: ignore[call-arg]
+    return copy_
 
 
 @contextlib.asynccontextmanager
@@ -209,9 +230,15 @@ async def serving(runner: JobRunner) -> AsyncIterator[asyncio.Task[None]]:
             await asyncio.wait_for(task, timeout=2)
 
 
+async def idle(runner: JobRunner, scope: Scope = A, timeout: float = 5.0) -> None:
+    """``run_until_idle`` 加超时：出了回归也不会把 CI 挂住。"""
+    await asyncio.wait_for(runner.run_until_idle(scope.owner_id), timeout=timeout)
+
+
 async def until(check: Callable[[], Awaitable[bool]], timeout: float = 2.0) -> None:
     """轮询直到 ``check`` 为真；超时抛 ``TimeoutError``，测试不会挂住。"""
     async def loop() -> None:
+        """一直查到为真。"""
         while not await check():
             await asyncio.sleep(0.005)
 

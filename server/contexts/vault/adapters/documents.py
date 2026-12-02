@@ -106,6 +106,11 @@ class VaultDocuments:
                                  limit=1)
         return ArtifactDoc.from_doc(page.items[0]) if page.items else None
 
+    async def artifacts_of_job(self, store: DocumentStore, scope: Scope,
+                               job_id: str) -> list[Document]:
+        """一件派工的全部成果记录文档。"""
+        return await _all(store, scope, ARTIFACTS, where={"job_id": job_id})
+
     async def artifacts_of_file(self, store: DocumentStore, scope: Scope,
                                 file_id: str) -> list[Document]:
         """一个文件名下的全部成果记录文档。"""

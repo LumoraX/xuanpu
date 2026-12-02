@@ -7,7 +7,16 @@ import pytest
 from server.contexts.workshop.api import JobId, JobSpec
 from server.kernel.errors import ConflictError, InvalidRequestError, NotFoundError
 from server.kernel.scope import Compartment, Label
-from tests.server.workshop.support import PNG, A, B, ScriptedExecutor, deliver, make_workshop, md
+from tests.server.workshop.support import (
+    PNG,
+    A,
+    B,
+    ScriptedExecutor,
+    deliver,
+    idle,
+    make_workshop,
+    md,
+)
 
 
 async def test_dispatch_validates_artisan_expected_inputs_and_relay() -> None:
@@ -76,7 +85,7 @@ async def test_other_owner_cannot_see_or_cancel() -> None:
     with pytest.raises(NotFoundError):
         await ws.service.cancel(B, job)
     assert await ws.service.jobs(B) == []
-    await ws.runner.run_until_idle(B.owner_id)
+    await idle(ws.runner, B)
     assert (await ws.service.status(A, job)).state == "queued"  # 跑 B 不碰 A
-    await ws.runner.run_until_idle(A.owner_id)
+    await idle(ws.runner)
     assert (await ws.service.status(A, job)).state == "accepted"

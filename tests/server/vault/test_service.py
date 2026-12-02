@@ -294,3 +294,39 @@ async def test_restore_version_on_deleted_file_conflicts() -> None:
     await svc.delete(A, ref.id)
     with pytest.raises(ConflictError):
         await svc.restore_version(A, ref.id, 1)
+
+
+async def test_discard_job_artifacts_purges_files_of_that_job() -> None:
+    """丢掉一件派工的成果：它建的文件、成果记录与 blob 全删，发 purged；别的派工不动。"""
+    svc, storage = _make()
+    artisan = A.as_actor(Actor("artisan", "document"))
+    kw: dict[str, Any] = {"label": OWNER_LABEL, "artisan_id": "document", "commission_id": None}
+    a1 = await svc.store_artifact(artisan, "a.md", b"1", "text/markdown", job_id="job_1", **kw)
+    a2 = await svc.store_artifact(artisan, "b.md", b"2", "text/markdown", job_id="job_1", **kw)
+    keep = await svc.store_artifact(artisan, "c.md", b"3", "text/markdown", job_id="job_2", **kw)
+    system = A.as_actor(Actor("system", "workshop.runner"))
+    assert await svc.discard_job_artifacts(system, "job_1") == 2
+    assert [r.id for r in await svc.list(A)] == [keep.file_id]
+    for gone in (a1, a2):
+        with pytest.raises(NotFoundError):
+            await svc.artifact(A, gone.id)
+        with pytest.raises(NotFoundError):
+            await svc.info(A, gone.file_id)
+    assert len(await storage.stored_blobs(A)) == 1
+    purged = await _events_of(storage, "vault.FileChanged")
+    assert sorted(e.payload["file_id"] for e in purged) == sorted([a1.file_id, a2.file_id])
+    assert {e.payload["change"] for e in purged} == {"purged"}
+    assert await svc.discard_job_artifacts(system, "job_1") == 0  # 再丢一次是空操作
+
+
+async def test_discard_job_artifacts_keeps_file_owner_added_to() -> None:
+    """成果文件后来被主人加过版本：文件留着（那是主人的），只删成果记录。"""
+    svc, _ = _make()
+    artisan = A.as_actor(Actor("artisan", "document"))
+    art = await svc.store_artifact(artisan, "a.md", b"1", "text/markdown", label=OWNER_LABEL,
+                                   job_id="job_1", artisan_id="document", commission_id=None)
+    await svc.store(A, "a.md", b"mine", "text/markdown", label=OWNER_LABEL, file_id=art.file_id)
+    assert await svc.discard_job_artifacts(A, "job_1") == 0
+    assert [r.version for r in await svc.versions(A, art.file_id)] == [1, 2]
+    with pytest.raises(NotFoundError):
+        await svc.artifact(A, art.id)

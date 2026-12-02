@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from tests.contracts.workshop_suite import WorkshopContract
-from tests.server.workshop.support import ScriptedExecutor, deliver, make_workshop, md
+from tests.server.workshop.support import ScriptedExecutor, deliver, idle, make_workshop, md
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -28,4 +28,4 @@ class TestWorkshopService(WorkshopContract):
 
     async def finish_job(self, ws: WorkshopApi, scope: Scope, job_id: JobId) -> None:
         """让调度器把这位主人的活跑完。"""
-        await self.env.runner.run_until_idle(scope.owner_id)
+        await idle(self.env.runner, scope)

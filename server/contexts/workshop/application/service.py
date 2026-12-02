@@ -96,22 +96,30 @@ class WorkshopService:
     async def cancel(self, scope: Scope, job_id: JobId) -> None:
         """取消：终态抛 ``ConflictError``；先写 cancelled 并发 ``JobCancelled``，再关任务。"""
         for _ in range(_RETRIES):
-            found = await _JOBS.get(self._storage.documents, scope, job_id)
-            if found is None:
-                raise NotFoundError(f"没有派工 {job_id}")
-            job, doc = found
-            if job.state in TERMINAL:
-                raise ConflictError(f"派工已是「{job.state}」，不能取消")
-            new = transition(job, "cancelled", at=self._clock())
-            try:
-                await _JOBS.write(self._storage, scope, new, label=doc.label,
-                                  expected_version=doc.version,
-                                  event=("workshop.JobCancelled", JobCancelled(job_id=job_id)))
-            except VersionConflict:
-                continue  # 调度器刚改过它：重读再判
-            await self._runner.cancel(scope.owner_id, job_id)
-            return
+            # 与执行的提交段互斥：不会落在「成果已存、还没改 accepted」的中间
+            async with self._runner.guard(scope.owner_id, job_id):
+                written = await self._write_cancelled(scope, job_id)
+            if written:
+                await self._runner.cancel(scope.owner_id, job_id)
+                return
         raise ConflictError(f"派工 {job_id} 正被频繁修改，请重试")
+
+    async def _write_cancelled(self, scope: Scope, job_id: JobId) -> bool:
+        """读派工、写 cancelled 并发 ``JobCancelled``；撞上版本冲突返回 False（调用方重读重试）。"""
+        found = await _JOBS.get(self._storage.documents, scope, job_id)
+        if found is None:
+            raise NotFoundError(f"没有派工 {job_id}")
+        job, doc = found
+        if job.state in TERMINAL:
+            raise ConflictError(f"派工已是「{job.state}」，不能取消")
+        new = transition(job, "cancelled", at=self._clock())
+        try:
+            await _JOBS.write(self._storage, scope, new, label=doc.label,
+                              expected_version=doc.version,
+                              event=("workshop.JobCancelled", JobCancelled(job_id=job_id)))
+        except VersionConflict:
+            return False  # 调度器刚改过它：重读再判
+        return True
 
     async def jobs(self, scope: Scope, *, commission_id: str | None = None,
                    state: JobState | None = None) -> list[Job]:

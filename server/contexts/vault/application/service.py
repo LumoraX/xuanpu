@@ -285,6 +285,25 @@ class VaultService:
         f, doc = await self._load(scope, file_id)
         if f.deleted_at is None or self._clock() < f.deleted_at:
             return False
+        await self._erase(scope, f, doc)
+        return True
+
+    async def discard_job_artifacts(self, scope: Scope, job_id: str) -> int:
+        """丢掉一件没成的派工留下的成果；只由它建的文件整个真删，返回真删的文件数。"""
+        erased = 0
+        for art in await _DOCS.artifacts_of_job(self._storage.documents, scope, job_id):
+            found = await _DOCS.file(self._storage.documents, scope, art.body["file_id"])
+            if found is not None and all(v.job_id == job_id for v in found[0].versions):
+                await self._erase(scope, *found)
+                erased += 1
+                continue
+            async with self._storage.unit_of_work(scope) as uow:  # 文件已是别人的：只删成果记录
+                await _DOCS.delete_artifact(uow, scope, art)
+        return erased
+
+    async def _erase(self, scope: Scope, f: FileDoc, doc: Document) -> None:
+        """真删一个文件：文档、它名下的成果记录与 ``FileChanged(purged)`` 同事务，之后删 blob。"""
+        file_id = f.id
         arts = await _DOCS.artifacts_of_file(self._storage.documents, scope, file_id)
         async with self._storage.unit_of_work(scope) as uow:
             await _DOCS.delete_file(uow, scope, file_id, expected_version=doc.version)
@@ -296,4 +315,3 @@ class VaultService:
                 label=doc.label)
         for v in f.versions:  # 文档先没，再删 blob：中途失败只留孤儿 blob，不留指向空的文档
             await self._storage.blobs.delete(scope, BlobRef(v.blob_key, v.size, v.content_type))
-        return True
