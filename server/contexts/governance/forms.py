@@ -104,7 +104,8 @@ def query_specs(*, gov: Provider[GovernanceService],
         return {
             "records": [{"id": r.id, "at": stamp(r.at),
                          "actor": {"kind": r.actor.kind, "id": r.actor.id},
-                         "action": r.action, "summary": r.summary, "undo_id": r.undo_id}
+                         "action": r.action, "summary": r.summary, "undo_id": r.undo_id,
+                         "verdict": r.verdict}
                         for r in rows],
             "next_after": rows[-1].id if len(rows) == params.limit else None}
 

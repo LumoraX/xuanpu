@@ -138,6 +138,20 @@ async def test_records_query_pages() -> None:
     assert rest["next_after"] is None
 
 
+async def test_records_query_shows_verdict() -> None:
+    """留痕带过闸时的判定：看得出哪次放行、哪次要主人定或被拒（I1：外来内容引出的改动被拒，
+    主人在留痕里要看得到这次拒绝）。"""
+    env = Env()
+    for action in ("mail.send", "notes.edit"):
+        await env.gate.decide(GateRequest(
+            scope=A, effect=EffectClass.OWNER_DOMAIN, action=action, target="self",
+            input_labels=(Label(A.compartment, "owner"),), origin=Origin.OWNER_SAID,
+            summary=action))
+    rows = (await env.bus.query(A, "governance.records", {}))["records"]
+    assert {r["action"]: r["verdict"] for r in rows} == {
+        "mail.send": "confirm", "notes.edit": "allow"}
+
+
 async def test_butler_cannot_resolve_via_bus() -> None:
     """管家起草的拍板被拒：判定仍在等主人定。"""
     env = Env()
