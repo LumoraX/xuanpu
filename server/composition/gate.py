@@ -8,9 +8,9 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 
+from server.composition._clock import clock_of
 from server.contexts.governance import events as _events  # noqa: F401 —— 导入即登记事件类型
 from server.contexts.governance.api import GovernanceApi
 from server.contexts.governance.application.gate_service import GovernedGate
@@ -51,11 +51,6 @@ def _forgotten_event_known() -> bool:
     return True
 
 
-def _now() -> datetime:
-    """带时区的当前时间。"""
-    return datetime.now(UTC)
-
-
 def compose(composer: Composer) -> None:
     """把治理接进组合根。"""
     section = cast("GateSection", composer.config_section("gate"))
@@ -63,9 +58,10 @@ def compose(composer: Composer) -> None:
     issuer = composer.require(ScopeIssuer).get
     scheduler = composer.require(Scheduler).get
     profiles = composer.require(OwnerProfiles).get
-    gate = GovernedGate(storage=storage, budget=composer.require(UsageBudget).get, clock=_now)
+    now = clock_of(composer)
+    gate = GovernedGate(storage=storage, budget=composer.require(UsageBudget).get, clock=now)
     undo = GovernedUndo(storage=storage, bus=lambda: cast("CommandBus", composer.port(CommandBus)),
-                        clock=_now, timeout_seconds=section.undo_timeout_seconds)
+                        clock=now, timeout_seconds=section.undo_timeout_seconds)
     gov = GovernanceService(storage=storage, undo=undo)
     composer.provide(Gate, gate)
     composer.provide(UndoRegistry, undo)
@@ -75,7 +71,7 @@ def compose(composer: Composer) -> None:
     for query in query_specs(gov=lambda: gov, undo=lambda: undo):
         composer.register_query(query)
     sweeper = Sweeper(storage=storage, issuer=issuer, scheduler=scheduler, profiles=profiles,
-                      clock=_now, hour=section.sweep_hour)
+                      clock=now, hour=section.sweep_hour)
     if _forgotten_event_known():
         composer.on_event(FORGOTTEN_EVENT, ForgottenTrail(storage=storage, issuer=issuer),
                           "governance.forgotten")

@@ -20,6 +20,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
+from server.composition._clock import clock_of
 from server.contexts.agenda.api import AgendaApi
 from server.contexts.experience.forms import OverviewParams, StageParams
 from server.contexts.experience.overview.notifications import (
@@ -35,7 +36,6 @@ from server.contexts.steward.commission.application.commands import commission_c
 from server.contexts.steward.commission.application.overdue import OVERDUE_HANDLER, OverdueHandler
 from server.contexts.steward.commission.application.service import CommissionService
 from server.kernel.commands import QuerySpec
-from server.kernel.events.clock import utc_now
 from server.kernel.events.dispatcher import DurableDispatcher
 from server.kernel.events.ports import (
     EventHandlerRegistry,
@@ -55,6 +55,7 @@ from server.kernel.workflow.scheduler import DurableScheduler
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
+    from datetime import datetime
 
     Handler = Callable[["EventEnvelope"], Awaitable[None]]
 
@@ -157,12 +158,13 @@ def compose(composer: Composer) -> None:
     profiles = composer.require(OwnerProfiles)
     undo = composer.require(UndoRegistry)
     scheduler_port = composer.require(Scheduler)
+    now = clock_of(composer)
     holder = _Holder()
     relay = HandlerRelay()
 
     composer.provide(EventHandlerRegistry, relay)
     composer.provide(PresenceTracker,
-                     StreamPresence(now=utc_now, grace_seconds=section.presence_grace_seconds))
+                     StreamPresence(now=now, grace_seconds=section.presence_grace_seconds))
     _add_resources(composer, section, holder, relay, storage, reader, issuer, scheduler_port)
     composer.add_worker("events.dispatcher", lambda: holder.need_dispatcher().run())
     composer.add_worker("workflow.scheduler", lambda: holder.need_scheduler().run())
@@ -172,7 +174,7 @@ def compose(composer: Composer) -> None:
         composer.register_command(spec)
     for query in queries:
         composer.register_query(query)
-    composer.on_event(TIMER_FIRED, _overdue(storage, issuer), OVERDUE_HANDLER)
+    composer.on_event(TIMER_FIRED, _overdue(storage, issuer, now), OVERDUE_HANDLER)
     projection = _notifications(composer, storage, issuer)
     overview = OverviewService(
         agenda=agenda.get, governance=governance.get,
@@ -182,13 +184,13 @@ def compose(composer: Composer) -> None:
     _register_queries(composer, overview, stage)
 
 
-def _overdue(storage: Lazy[Storage],
-             issuer: Lazy[ScopeIssuer]) -> Callable[[EventEnvelope], Awaitable[None]]:
+def _overdue(storage: Lazy[Storage], issuer: Lazy[ScopeIssuer],
+             now: Callable[[], datetime]) -> Callable[[EventEnvelope], Awaitable[None]]:
     """超期处理器：端口在资源打开后才有，所以第一次触发时才造 ``OverdueHandler``。"""
 
     async def handle(envelope: EventEnvelope) -> None:
         """转给（按需造出的）超期处理器。"""
-        await OverdueHandler(storage.get(), issuer.get(), now=utc_now)(envelope)
+        await OverdueHandler(storage.get(), issuer.get(), now=now)(envelope)
 
     return handle
 
@@ -210,13 +212,14 @@ def _add_resources(composer: Composer, section: EventsSection, holder: _Holder,
                    relay: HandlerRelay,
                    storage: Lazy[Storage], reader: Lazy[EventReader],
                    issuer: Lazy[ScopeIssuer], scheduler_port: Lazy[Scheduler]) -> None:
-    """按顺序登记四项资源：分发器、事件流、定时、委托。"""
+    """按顺序登记四项资源：分发器、事件流、定时、委托（都用组合根的 ``WallClock``）。"""
+    now = clock_of(composer)
 
     @asynccontextmanager
     async def dispatcher(_: ServerConfig) -> AsyncIterator[DurableDispatcher]:
         """分发器：只造实例并转交登记（提交提示由工作者 ``run()`` 挂）；退出时再收一次（幂等）。"""
         d = DurableDispatcher(
-            storage.get(), reader.get(), issuer=issuer.get(), now=utc_now,
+            storage.get(), reader.get(), issuer=issuer.get(), now=now,
             page_size=section.dispatcher_page_size, max_parallel=section.dispatcher_max_parallel,
             reconcile_seconds=section.dispatcher_reconcile_seconds,
             tick_seconds=section.scheduler_tick_seconds)
@@ -241,7 +244,7 @@ def _add_resources(composer: Composer, section: EventsSection, holder: _Holder,
     @asynccontextmanager
     async def scheduler(_: ServerConfig) -> AsyncIterator[DurableScheduler]:
         """持久定时：退出时让工作者循环返回。"""
-        s = DurableScheduler(storage.get(), issuer=issuer.get(), now=utc_now,
+        s = DurableScheduler(storage.get(), issuer=issuer.get(), now=now,
                              tick_seconds=section.scheduler_tick_seconds)
         holder.scheduler = s
         try:
@@ -253,7 +256,7 @@ def _add_resources(composer: Composer, section: EventsSection, holder: _Holder,
     @asynccontextmanager
     async def commission(_: ServerConfig) -> AsyncIterator[CommissionService]:
         """委托服务：用已打开的定时登记超期提醒。"""
-        svc = CommissionService(storage.get(), scheduler_port.get(), now=utc_now)
+        svc = CommissionService(storage.get(), scheduler_port.get(), now=now)
         holder.commission = svc
         try:
             yield svc

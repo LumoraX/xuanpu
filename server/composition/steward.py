@@ -16,9 +16,9 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 
+from server.composition._clock import clock_of
 from server.contexts.agenda.api import AgendaApi
 from server.contexts.governance.api import GovernanceApi
 from server.contexts.memory.api import MemoryApi
@@ -62,11 +62,6 @@ logger = logging.getLogger(__name__)
 WORKER = "steward.turns"
 
 
-def _now() -> datetime:
-    """带时区的当前时间。"""
-    return datetime.now(UTC)
-
-
 def _optional_web_search(composer: Composer) -> Callable[[], WebSearch | None]:
     """搜索的延迟取法：用到时才看组合根里有没有；没有交回 None（一轮管家据此说「到外面不可用」）。"""
 
@@ -96,8 +91,9 @@ def compose(composer: Composer) -> None:
     """把管家线接进组合根。"""
     section = cast("StewardSection", composer.config_section("steward"))
     storage = composer.require(Storage).get
-    docs = StewardDocuments(storage, clock=_now)
-    souls = SoulService(docs, clock=_now)
+    now = clock_of(composer)
+    docs = StewardDocuments(storage, clock=now)
+    souls = SoulService(docs, clock=now)
     attention = StoredAttentionBudget(docs, max_surfaced=section.max_surfaced,
                                       dedupe_hours=section.surface_dedupe_hours)
     issuer = composer.require(ScopeIssuer).get
@@ -109,18 +105,18 @@ def compose(composer: Composer) -> None:
     workshop = composer.require(WorkshopApi).get
     followups = FollowUps(docs, commission=commission, agenda=agenda, notifier=notifier,
                           attention=attention, issuer=issuer, profiles=profiles,
-                          section=section, clock=_now)
+                          section=section, clock=now)
     reports = CommissionReports(docs, commission=commission, workshop=workshop, model=model,
-                                notifier=notifier, issuer=issuer, section=section, clock=_now)
+                                notifier=notifier, issuer=issuer, section=section, clock=now)
     brief = BriefService(
         docs, storage=storage, scheduler=composer.require(Scheduler).get, notifier=notifier,
         profiles=profiles, budget=composer.require(UsageBudget).get, model=model,
         agenda=agenda, governance=composer.require(GovernanceApi).get, followups=followups,
-        attention=attention, issuer=issuer, section=section, clock=_now)
+        attention=attention, issuer=issuer, section=section, clock=now)
     runner = _turn_runner(composer, section, docs=docs, souls=souls, attention=attention,
                           followups=followups)
     service = ConversationService(
-        docs, lambda: runner, blobs=storage, clock=_now,
+        docs, lambda: runner, blobs=storage, clock=now,
         ack_window_seconds=section.ack_window_seconds, issuer=issuer,
         on_first_message=brief.ensure_scheduled)
     composer.provide(ConversationApi, service)
@@ -153,14 +149,15 @@ def _turn_runner(composer: Composer, section: StewardSection, *, docs: StewardDo
         workshop=composer.require(WorkshopApi).get, agenda=composer.require(AgendaApi).get,
         memory=memory, web_search=_optional_web_search(composer), attention=attention,
         followups=followups, profiles=composer.require(OwnerProfiles).get, section=section,
-        clock=_now)
+        clock=clock_of(composer))
 
 
 def _register(composer: Composer, *, docs: StewardDocuments, souls: SoulService,
               service: ConversationService) -> None:
     """登记命令（含反向命令）、查询与导出。"""
     undo = composer.require(UndoRegistry).get
-    for spec in command_specs(souls=lambda: souls, docs=lambda: docs, undo=undo, clock=_now):
+    for spec in command_specs(souls=lambda: souls, docs=lambda: docs, undo=undo,
+                              clock=clock_of(composer)):
         composer.register_command(spec)
     for query in query_specs(docs=lambda: docs, conversation=lambda: service,
                              souls=lambda: souls):

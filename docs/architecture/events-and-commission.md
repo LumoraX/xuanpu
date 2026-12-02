@@ -15,7 +15,7 @@
 | 3 | `workflow.scheduler` | `Scheduler` | 持久定时 |
 | 4 | `steward.commission` | `CommissionApi` | 委托服务，用已打开的定时 |
 
-在线状态 `StreamPresence` 是纯内存的，同步交出 `PresenceTracker`。分发器与定时器各有一个常驻工作者（`events.dispatcher`、`workflow.scheduler`）。时钟统一用 `server/kernel/events/clock.py` 的 `utc_now`，落库的时间都是那里的定宽 UTC 写法（`%Y-%m-%dT%H:%M:%S.%fZ`）。
+在线状态 `StreamPresence` 是纯内存的，同步交出 `PresenceTracker`。分发器与定时器各有一个常驻工作者（`events.dispatcher`、`workflow.scheduler`）。时钟取组合根的 `WallClock` 端口（`core` 交出 `server/kernel/events/clock.py` 的 `utc_now`，测试经 `overrides` 换），落库的时间都是那里的定宽 UTC 写法（`%Y-%m-%dT%H:%M:%S.%fZ`）。
 
 **分发的寿命 = 分发器工作者的寿命。** 资源只造分发器并转交登记，不挂提交提示；工作者 `run()` 才挂提示并先对账一遍，所以资源打开到工作者启动之间提交的事件由这次对账补上。停机时组合根先取消工作者，`run()` 退出前（屏蔽外层取消）收掉在送的处理任务，之后才倒序关资源——资源关闭时已没有处理器在跑，不会因为端口先关而把失败退避写进游标。资源关闭时再 `aclose` 一次是幂等的。
 

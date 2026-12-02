@@ -214,7 +214,7 @@ Docker 路径照 `DockerSandboxProvider` 的现有代码写，还没有在真 Do
 
 ## 组合与配置
 
-组合模块 `server/composition/workshop.py` 交出 `WorkshopApi`、`VaultApi`、`VaultArtifacts` 三个端口的外壳（后两个是同一个对象）；真实现在第一次用到时才造，因为存储等资源要等应用打开之后才有。执行器：`overrides` 里交了 `JobExecutor`（测试、评测）就用它，否则按 `server.sandbox` 造 `LocalSandboxProvider` 或 `DockerSandboxProvider`（参数同 `bootstrap`；匠人不开连接器沙盒），接上 `SandboxJobExecutor`。时钟是墙上时间。评测适配器钉了一个不开沙盒、不调模型的 `HeldExecutor`，评测只量派不派、派给谁。配置项见[运维手册 `v1.workshop`](../guides/operations.md#v1workshop)。
+组合模块 `server/composition/workshop.py` 交出 `WorkshopApi`、`VaultApi`、`VaultArtifacts` 三个端口的外壳（后两个是同一个对象）；真实现在第一次用到时才造，因为存储等资源要等应用打开之后才有。执行器：`overrides` 里交了 `JobExecutor`（测试、评测）就用它，否则按 `server.sandbox` 造 `LocalSandboxProvider` 或 `DockerSandboxProvider`（参数同 `bootstrap`；匠人不开连接器沙盒），接上 `SandboxJobExecutor`。时钟取组合根的 `WallClock` 端口（生产是墙上时间；测试可经 `overrides` 换成与假定时器同一只钟）。评测适配器钉了一个不开沙盒、不调模型的 `HeldExecutor`，评测只量派不派、派给谁。配置项见[运维手册 `v1.workshop`](../guides/operations.md#v1workshop)。
 
 ## 已知限制
 

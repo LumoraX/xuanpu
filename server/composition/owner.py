@@ -19,9 +19,10 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import TYPE_CHECKING, cast
 
+from server.composition._clock import clock_of
 from server.kernel.export_runner import ExportRunner
 from server.kernel.gate.ports import UndoRegistry
 from server.kernel.models.ports import ModelGateway
@@ -54,7 +55,8 @@ from server.kernel.storage.controlplane.store import ControlPlaneStore
 from server.kernel.storage.ports import Storage
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Callable
+    from datetime import datetime
 
     from server.composition import Composer
     from server.kernel.config import ServerConfig
@@ -66,18 +68,13 @@ FEISHU_TIMEOUT_SECONDS = 10.0
 """飞书请求的总时限。"""
 
 
-def _now() -> datetime:
-    """当前时间（UTC）：注入给各服务的时钟。"""
-    return datetime.now(UTC)
-
-
-def _clients(section: OwnerSection) -> tuple[GoogleClient | None, FeishuClient | None,
-                                             tuple[str, str] | None]:
+def _clients(section: OwnerSection, now: Callable[[], datetime]
+             ) -> tuple[GoogleClient | None, FeishuClient | None, tuple[str, str] | None]:
     """按配置造第三方登录的客户端；配置不齐的不造。"""
     g, f = section.google, section.feishu
     google = None
     if g.client_id is not None and g.client_secret is not None:
-        google = GoogleClient(g.client_id, g.client_secret.get_secret_value(), clock=_now)
+        google = GoogleClient(g.client_id, g.client_secret.get_secret_value(), clock=now)
     feishu, app = None, None
     if f.app_id is not None and f.app_secret is not None:
         feishu = FeishuClient(f.open_base, f.accounts_base, timeout_seconds=FEISHU_TIMEOUT_SECONDS)
@@ -110,6 +107,7 @@ def _defer[T](composer: Composer, port_type: type[T]) -> Deferred[T]:
 def compose(composer: Composer) -> None:
     """接上主人线。"""
     section = cast("OwnerSection", composer.config_section("owner"))
+    now = clock_of(composer)
     server = composer.server
     composer.migration_set("owner")
 
@@ -132,21 +130,21 @@ def compose(composer: Composer) -> None:
                                 session_ttl=timedelta(days=section.session_ttl_days))
     accounts = OwnerAccounts(
         directory=directory, storage=storage, control=control, identity=identity, mail=mail,
-        issuer=issuer, hashing=PasswordHashing(), settings=settings, clock=_now,
-        signup_limit=SlidingWindowLimit(SIGNUPS_PER_IP_PER_HOUR, timedelta(hours=1), _now),
-        forgot_ip_limit=SlidingWindowLimit(FORGOT_PER_IP_PER_HOUR, timedelta(hours=1), _now),
-        forgot_email_limit=SlidingWindowLimit(FORGOT_PER_EMAIL_PER_HOUR, timedelta(hours=1), _now))
-    google, feishu, feishu_app = _clients(section)
+        issuer=issuer, hashing=PasswordHashing(), settings=settings, clock=now,
+        signup_limit=SlidingWindowLimit(SIGNUPS_PER_IP_PER_HOUR, timedelta(hours=1), now),
+        forgot_ip_limit=SlidingWindowLimit(FORGOT_PER_IP_PER_HOUR, timedelta(hours=1), now),
+        forgot_email_limit=SlidingWindowLimit(FORGOT_PER_EMAIL_PER_HOUR, timedelta(hours=1), now))
+    google, feishu, feishu_app = _clients(section, now)
     oauth = OwnerOAuth(accounts=accounts, directory=directory, issuer=issuer, storage=storage,
                        settings=settings,
-                       google=google, feishu=feishu, feishu_app=feishu_app, clock=_now)
+                       google=google, feishu=feishu, feishu_app=feishu_app, clock=now)
     runner = ExportRunner(
         storage=storage, directory=directory, issuer=issuer, exportables=composer.exportables,
-        legacy=composer.legacy_importables, control=control, identity=identity, clock=_now,
+        legacy=composer.legacy_importables, control=control, identity=identity, clock=now,
         retention=timedelta(days=section.export_retention_days),
         interval=section.worker_interval_seconds)
     legacy = LegacySessions(identity=identity, control=control, directory=directory,
-                            cookie_secure=server.identity.cookie_secure, clock=_now)
+                            cookie_secure=server.identity.cookie_secure, clock=now)
     for port_type, impl in ((ScopeIssuer, issuer), (OwnerProfiles, profiles),
                             (OwnerBootstrap, OwnerBootstrapService(accounts, directory)),
                             (OwnerAccounts, accounts), (OwnerOAuth, oauth),
@@ -154,18 +152,18 @@ def compose(composer: Composer) -> None:
         composer.provide(port_type, impl)
 
     commands, queries = owner_commands(accounts=accounts, profiles=profiles, undo=undo,
-                                       exports=runner, directory=directory, clock=_now)
+                                       exports=runner, directory=directory, clock=now)
     for command in commands:
         composer.register_command(command)
     for query in queries:
         composer.register_query(query)
     composer.register_exportable(OwnerExportable(directory, profiles))
     composer.register_legacy_importable(
-        LegacyIdentityEraser(identity=identity, clock=_now))
+        LegacyIdentityEraser(identity=identity, clock=now))
     composer.add_worker("owner.export", runner.run_forever)
     _add_backfill(composer, section, LegacyBackfill(
         identity=identity, control=control, directory=directory, accounts=accounts,
-        storage=storage, importables=composer.legacy_importables, issuer=issuer, clock=_now))
+        storage=storage, importables=composer.legacy_importables, issuer=issuer, clock=now))
     _close_clients(composer, google, feishu)
 
 
