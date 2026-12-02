@@ -73,6 +73,8 @@ test("(b) an 8 second delay shows only 'sending': no receipt text, no working co
   const working = /在办|办着|处理中|正在办|\bworking on\b|\bon it\b|in progress/i;
   for (const lang of ["zh", "en"]) {
     for (const [key, value] of Object.entries(XV1.locales[lang])) {
+      // 概览「在办」一块的块名是栏目标签，不是回执句子
+      if (key === "overview_in_progress") continue;
       assert.ok(!working.test(value), lang + "." + key + " looks like a 'working' line: " + value);
     }
   }

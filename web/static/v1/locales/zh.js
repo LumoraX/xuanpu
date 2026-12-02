@@ -105,5 +105,23 @@
     remove_file: "去掉 {name}",
     files_too_many: "一次最多带 {max} 个文件。",
     file_too_large: "{name} 超过了 {max}，没有放进来。",
+    // 概览
+    overview_label: "概览",
+    overview_today: "今天",
+    overview_waiting: "等我",
+    overview_in_progress: "在办",
+    overview_notifications: "通知",
+    overview_empty_today: "今天没有安排。",
+    overview_empty_waiting: "没有在等你的事。",
+    overview_empty_in_progress: "眼下没有委托。",
+    overview_empty_notifications: "没有通知。",
+    overview_unavailable: "暂时取不到。",
+    overview_failed: "概览没取到，请重试。",
+    overview_stale: "没刷新成功，下面是之前的内容。",
+    overview_new: "新",
+    overview_urgent: "紧急",
+    overview_decision_gone: "这件事已经不在等你了。",
+    overview_model_key: "管家还不能动脑：还没设模型密钥。",
+    overview_model_key_link: "去设模型密钥",
   };
 })(globalThis);

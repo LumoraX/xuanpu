@@ -105,5 +105,23 @@
     remove_file: "Remove {name}",
     files_too_many: "You can attach at most {max} files at a time.",
     file_too_large: "{name} is over {max} and wasn't added.",
+    // overview
+    overview_label: "Overview",
+    overview_today: "Today",
+    overview_waiting: "Waiting for you",
+    overview_in_progress: "In progress",
+    overview_notifications: "Notifications",
+    overview_empty_today: "Nothing on today.",
+    overview_empty_waiting: "Nothing is waiting for you.",
+    overview_empty_in_progress: "No commissions right now.",
+    overview_empty_notifications: "No notifications.",
+    overview_unavailable: "Temporarily unavailable.",
+    overview_failed: "Couldn't load the overview. Please try again.",
+    overview_stale: "Couldn't refresh. Showing what was here before.",
+    overview_new: "New",
+    overview_urgent: "Urgent",
+    overview_decision_gone: "This is no longer waiting for you.",
+    overview_model_key: "Your butler can't think yet: no model key is set.",
+    overview_model_key_link: "Set a model key",
   };
 })(globalThis);

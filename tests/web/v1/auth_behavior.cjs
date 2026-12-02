@@ -22,6 +22,10 @@ async function boot(url, opts = {}) {
     // 首页对话与事件流（Task 4 起首页挂对话与输入）：空对话、立即结束的流
     "GET /v2/conversation/messages": { messages: [], has_more: false },
     "GET /v2/stream": () => h.text("", { headers: { "content-type": "text/event-stream" } }),
+    // 首页概览（Task 5 起首页挂概览）：四块都空
+    "GET /v2/overview": { today: [], waiting: [], in_progress: [], notifications: [] },
+  // 首页概览（Task 5 起首页挂概览）：四块都空
+  "GET /v2/overview": { today: [], waiting: [], in_progress: [], notifications: [] },
     "GET /v2/me": () => (state.session ? ME : h.apiError(401, "unauthenticated", "not signed in")),
     "POST /v2/auth/login": req => {
       if (req.body.email === ME.email && req.body.password === "right-password") { state.session = true; return { owner_id: ME.owner_id }; }

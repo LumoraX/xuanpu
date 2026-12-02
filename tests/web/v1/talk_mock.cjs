@@ -1,5 +1,5 @@
 // 对话与输入行为测试共用的假对话：照 tests/web/v1/_mock_talk.py 的形状，在假 fetch 上实现
-// POST/GET /v2/conversation/messages、GET /v2/conversation/search、GET /v2/stream，并能像真服务那样稍后补一条回复进流。
+// POST/GET /v2/conversation/messages、GET /v2/conversation/search、GET /v2/stream（外加一份空概览），并能像真服务那样稍后补一条回复进流。
 "use strict";
 const h = require("./harness.cjs");
 
@@ -73,6 +73,8 @@ function createTalk(opts = {}) {
     "POST /v2/conversation/messages": post,
     "GET /v2/conversation/search": search,
     "GET /v2/stream": talk.sse,
+    // 首页概览（Task 5 起首页挂概览）：四块都空；概览测试自己覆盖这条
+    "GET /v2/overview": () => ({ today: [], waiting: [], in_progress: [], notifications: [] }),
   };
   return talk;
 }

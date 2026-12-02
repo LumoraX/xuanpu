@@ -102,7 +102,7 @@ def resolve(state: MockState, request: Request, decision_id: str, approved: bool
     pending = state.data["queries"]["governance.pending_decisions"]["decisions"]
     match = next((d for d in pending if d["decision_id"] == decision_id), None)
     if match is None:
-        raise MockError(404, "not_found", f"decision {decision_id} not found")
+        raise MockError(404, "decision_not_found", f"decision {decision_id} not found")
     pending.remove(match)
     resolution = "approved" if approved else "rejected"
     state.emit("governance.DecisionMade", {"decision_id": decision_id, "resolution": resolution},

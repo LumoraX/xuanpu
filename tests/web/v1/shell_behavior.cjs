@@ -12,6 +12,8 @@ const h = require("./harness.cjs");
 const HOME_ROUTES = {
   "GET /v2/conversation/messages": { messages: [], has_more: false },
   "GET /v2/stream": () => h.text("", { headers: { "content-type": "text/event-stream" } }),
+  // 首页概览（Task 5 起首页挂概览）：四块都空
+  "GET /v2/overview": { today: [], waiting: [], in_progress: [], notifications: [] },
 };
 const ME = {
   owner_id: "owner-1", email: "owner@example.com", display_name: "Owner", locale: "zh-CN", timezone: "Asia/Shanghai",
@@ -80,8 +82,8 @@ test("start picks me.locale over the browser, sets lang, draws the top bar", asy
   assert.ok(badge && badge.hidden, "notification badge placeholder is hidden until overview sets it");
   assert.equal($(env, "#xv1-home").hidden, false);
   assert.equal($(env, "#xv1-page").hidden, true);
-  for (const part of ["stage", "overview"]) assert.equal($(env, "#xv1-" + part).childNodes.length, 0, part);
-  for (const part of ["conversation", "composer"]) assert.ok($(env, "#xv1-" + part).childNodes.length > 0, part + " is mounted");
+  assert.equal($(env, "#xv1-stage").childNodes.length, 0, "stage");
+  for (const part of ["overview", "conversation", "composer"]) assert.ok($(env, "#xv1-" + part).childNodes.length > 0, part + " is mounted");
   assert.deepEqual(env.unmatched, []);
 });
 
@@ -102,7 +104,8 @@ test("requests carry X-Requested-By, Accept-Language and same-origin credentials
   assert.equal(first.headers["accept-language"], "en", "before /v2/me answers, the browser language is used");
   assert.equal(first.credentials, "same-origin");
   assert.deepEqual(await shell.api.get("/v2/overview", { after: 3, q: "a b", skip: null }), { ok: 1 });
-  const [later] = env.callsTo("GET /v2/overview");
+  // 首页概览挂载时自己也取过一次（不带参数）；这里看的是带参数的那次
+  const later = env.callsTo("GET /v2/overview").find(c => c.query.after === "3");
   assert.equal(later.headers["accept-language"], "zh-CN");
   assert.deepEqual(later.query, { after: "3", q: "a b" });
 });

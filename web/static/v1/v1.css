@@ -328,3 +328,30 @@ a:hover { color: var(--xv1-accent); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* ---------- 概览：今天 · 等我 · 在办 · 通知 ---------- */
+.xv1-overview { padding: 12px 16px; }
+.xv1-ov-banner {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-radius: var(--xv1-radius-sm);
+  background: var(--xv1-attention-soft);
+  font-size: 14px;
+}
+.xv1-ov-banner a { color: var(--xv1-attention); text-decoration: underline; }
+.xv1-ov-status-line { margin: 0 0 6px; font-size: 14px; }
+.xv1-ov-blocks { display: grid; gap: 12px; }
+.xv1-ov-head { margin: 0 0 4px; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; color: var(--xv1-ink-soft); }
+.xv1-ov-note { margin: 0; font-size: 13px; }
+.xv1-ov-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.xv1-ov-item { padding: 6px 8px; border-radius: var(--xv1-radius-sm); }
+.xv1-ov-item.is-new { background: var(--xv1-accent-soft); }
+.xv1-ov-item.is-interrupt { background: var(--xv1-attention-soft); border-left: 3px solid var(--xv1-attention); }
+.xv1-ov-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.xv1-ov-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.xv1-ov-time { font-size: 12px; color: var(--xv1-ink-soft); white-space: nowrap; }
+.xv1-ov-tag { font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--xv1-accent); color: var(--xv1-accent-ink); }
+.xv1-ov-tag--urgent { background: var(--xv1-attention); }
+.xv1-ov-actions { display: flex; gap: 8px; margin-top: 6px; }
+.xv1-ov-status { margin: 4px 0 0; font-size: 13px; color: var(--xv1-ink-soft); }
+.xv1-ov-status:empty { display: none; }
