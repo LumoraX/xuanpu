@@ -13,6 +13,7 @@ from server.kernel.errors import (
     ConflictError,
     InvalidRequestError,
     NotFoundError,
+    PlatformError,
 )
 from server.kernel.owner import accounts as accounts_module
 from server.kernel.owner.accounts import REJECTED, SignupClosed
@@ -261,6 +262,28 @@ async def test_forgot_and_reset_kills_sessions(
     clock.advance(timedelta(hours=1))
     with pytest.raises(InvalidRequestError):
         await acc.reset_password(link_token(mail), "yet another secret")
+
+
+async def test_forgot_hides_mail_failure(
+        accounts: AccountsFactory, mail: FakeTransactionalMail,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """重置信发不出去（平台错误，如没配发信）照常返回，认识与不认识的邮箱看不出差别。"""
+    acc = accounts()
+    await _registered(acc, mail)
+
+    class _Down(PlatformError):
+        """发信不可用。"""
+
+        code = "email_not_configured"
+        status = 503
+
+    async def down(*_: object, **__: object) -> None:
+        """总是发不出去。"""
+        raise _Down("没配发信")
+
+    monkeypatch.setattr(mail, "send", down)
+    assert await acc.forgot_password(EMAIL, client_ip=IP) is None
+    assert await acc.forgot_password("nobody@x.com", client_ip=IP) is None
 
 
 async def test_forgot_replaces_older_reset_link(accounts: AccountsFactory,

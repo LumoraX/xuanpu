@@ -13,6 +13,7 @@ from server.kernel.errors import SecretMissingError
 from server.kernel.notify.email import (
     DeliveryError,
     EmailNotConfiguredError,
+    EmailSendFailedError,
     SmtpTransactionalMail,
     SmtpTransport,
     classify,
@@ -158,6 +159,19 @@ async def test_transactional_not_configured_raises() -> None:
     mail = SmtpTransactionalMail(None, from_address="noreply@xuanpu.example")
     with pytest.raises(EmailNotConfiguredError):
         await mail.send("a@example.com", "s", "b", purpose="verify_email")
+
+
+async def test_transactional_send_failure_is_platform_error() -> None:
+    """发信失败：事务邮件抛 EmailSendFailedError（503，保留投递错误），不成 500。"""
+    vault = MemorySecretVault()
+    await vault.put("operator", "smtp-pw", "pw", actor="test")
+    transport = SmtpTransport(SECTION, vault,
+                              send=RecordingSend(aiosmtplib.SMTPServerDisconnected("down")))
+    mail = SmtpTransactionalMail(transport, from_address="noreply@xuanpu.example")
+    with pytest.raises(EmailSendFailedError) as caught:
+        await mail.send("a@example.com", "s", "b", purpose="reset_password")
+    assert caught.value.status == 503
+    assert isinstance(caught.value.__cause__, DeliveryError)
 
 
 def test_section_defaults_and_forbid_extra() -> None:

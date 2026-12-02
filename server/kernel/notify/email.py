@@ -48,6 +48,13 @@ class EmailNotConfiguredError(PlatformError):
     status = 503
 
 
+class EmailSendFailedError(PlatformError):
+    """事务邮件没发出去（SMTP 连不上、拒收等）；``reason`` 是投递错误的短码。"""
+
+    code = "email_send_failed"
+    status = 503
+
+
 class EmailTransport(Protocol):
     """发一封纯文本邮件。"""
 
@@ -167,13 +174,18 @@ class SmtpTransactionalMail:
 
     async def send(self, to: str, subject: str, body: str, *,
                    purpose: Literal["verify_email", "reset_password", "invite"]) -> None:
-        """发一封；收件人不像邮箱抛 ``ValueError``，没配发信抛 ``EmailNotConfiguredError``。"""
+        """发一封；收件人不像邮箱抛 ``ValueError``，没配发信抛 ``EmailNotConfiguredError``，
+        发送失败抛 ``EmailSendFailedError``（503，保留异常链；调用方按平台错误处理，不会成 500）。
+        """
         if "@" not in to.strip("@") or any(c.isspace() for c in to):
             raise ValueError(f"收件人 {to!r} 不像邮箱")
         if self._transport is None:
             raise EmailNotConfiguredError("没有配置发信（v1.notify.smtp），发不了邮件")
-        await self._transport.send(to=to, subject=subject, text=body,
-                                   message_id=message_id(f"{purpose}.{ULID()}", self._from))
+        try:
+            await self._transport.send(to=to, subject=subject, text=body,
+                                       message_id=message_id(f"{purpose}.{ULID()}", self._from))
+        except DeliveryError as exc:
+            raise EmailSendFailedError(f"事务邮件没发出去：{exc.code}") from exc
 
 
 if TYPE_CHECKING:

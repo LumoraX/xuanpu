@@ -35,6 +35,7 @@ from server.kernel.errors import (
     InvalidRequestError,
     NotFoundError,
     PermissionDeniedError,
+    PlatformError,
 )
 from server.kernel.owner.account_mail import already_registered_mail, reset_mail, verify_mail
 from server.kernel.owner.deferred import Deferred, resolve
@@ -473,7 +474,8 @@ class OwnerAccounts:
         """认识的邮箱发重置信；不认识的什么都不做、照常返回（不透露）。
 
         每 IP 每小时 10 次、每邮箱每小时 3 次；超了静默什么都不做（接口照常回 202，不让人探测），
-        只记一条不带邮箱的 INFO 日志；邮箱格式不对同样静默返回。
+        只记一条不带邮箱的 INFO 日志；邮箱格式不对同样静默返回。重置信发不出去（平台错误）也照常返回，
+        只记一条不带邮箱的 WARNING 日志。
         """
         try:
             addr = normalize_email(email)
@@ -488,8 +490,14 @@ class OwnerAccounts:
             _log.info("找回口令请求太频繁，已忽略（client_ip=%s）", client_ip)
             return
         m = await self._dir().find_login("password", addr)
-        if m is not None:
+        if m is None:
+            return
+        try:
             await self._send_reset(m, notice=False)
+        except PlatformError as exc:
+            # 发信失败（没配发信、SMTP 连不上）只记日志、照常返回：否则「认识的邮箱 503、不认识的
+            # 202」就成了探测账号的口子。主人在页面上收不到信，可以再点一次或找运营方。
+            _log.warning("找回口令的重置信没发出去（%s，client_ip=%s）", exc.code, client_ip)
 
     async def reset_token(self, m: LoginMethod) -> str:
         """给这个口令登录方式签一张重置令牌；同一主人旧的重置令牌先删。"""
