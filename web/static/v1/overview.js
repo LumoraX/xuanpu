@@ -245,7 +245,13 @@
       return;
     }
     if (view.disposed || seq !== view.seq) return;
-    if (!data || typeof data !== "object") throw new TypeError("xv1: overview response is not an object");
+    if (!data || typeof data !== "object") {
+      // 形状不对与取不到同样处理：记控制台、显示「没取到」，不当成空的四块。
+      root.console.error("xv1: overview response is not an object", data);
+      view.failed = true;
+      draw(view);
+      return;
+    }
     view.data = data;
     view.failed = false;
     draw(view);

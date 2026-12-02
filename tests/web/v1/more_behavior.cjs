@@ -134,7 +134,7 @@ test("ten sections in order with localized titles; each section holds exactly th
         assert.equal(label.textContent, field.label);
         if (field.kind === "bool") {
           if (field.required) assert.equal(el.type, "checkbox");
-          else assert.deepEqual(el.options.map(o => o.value), ["", "true", "false"]);
+          else assert.deepEqual(Array.from(el.options, o => o.value), ["", "true", "false"]);
           continue;
         }
         const [tag, type] = CONTROL[field.kind];
@@ -143,7 +143,7 @@ test("ten sections in order with localized titles; each section holds exactly th
         if (field.kind === "multiselect") assert.equal(el.multiple, true);
         if (field.kind === "ref") assert.equal(el.getAttribute("data-ref"), field.ref);
         if (field.kind === "select" || field.kind === "multiselect") {
-          const values = el.options.map(o => o.value).filter(v => v !== "");
+          const values = Array.from(el.options, o => o.value).filter(v => v !== "");
           assert.deepEqual(values, field.options);
         }
       }

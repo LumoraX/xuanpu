@@ -237,14 +237,16 @@
   async function search(view, query) {
     const q = query.trim();
     if (!q) { view.resultsBox.hidden = true; return; }
+    // 每次搜索编号；晚到的旧结果不盖掉新的。
+    const seq = view.searchSeq = (view.searchSeq || 0) + 1;
     view.searchStatus.textContent = view.deps.t("loading");
     view.resultsBox.hidden = false;
     try {
       const found = await view.deps.api.get("/v2/conversation/search", { q });
-      if (!view.disposed) drawResults(view, found.messages || []);
+      if (!view.disposed && seq === view.searchSeq) drawResults(view, found.messages || []);
     } catch (err) {
       root.console.error("xv1: search failed", err);
-      if (!view.disposed) view.searchStatus.textContent = view.deps.t("search_failed");
+      if (!view.disposed && seq === view.searchSeq) view.searchStatus.textContent = view.deps.t("search_failed");
     }
   }
 

@@ -86,7 +86,7 @@
       return { empty: !file, value: file };
     }
     if (field.kind === "multiselect") {
-      const chosen = input.selectedOptions.map(o => o.value);
+      const chosen = Array.from(input.selectedOptions, o => o.value);
       return { empty: chosen.length === 0, value: chosen };
     }
     if (field.kind === "bool" && field.required) return { empty: false, value: Boolean(input.checked) };
@@ -158,7 +158,7 @@
       for (const { field, input, error } of entries) {
         error.textContent = "";
         if (field.kind === "file") { input.value = ""; input.files = null; } else if (field.kind === "bool" && field.required) input.checked = false;
-        else if (field.kind === "multiselect") input.options.forEach(o => { o.selected = false; });
+        else if (field.kind === "multiselect") Array.from(input.options).forEach(o => { o.selected = false; });
         else input.value = "";
       }
     }

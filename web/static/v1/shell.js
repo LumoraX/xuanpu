@@ -177,6 +177,7 @@
     if (shell.homeMounted) return;
     shell.homeMounted = true;
     shell.homeHandles = [];
+    let stageMounted = false;
     for (const part of HOME_PARTS) {
       const mod = XV1.home && XV1.home[part];
       if (!mod || typeof mod.mount !== "function") continue;
@@ -184,11 +185,14 @@
       try {
         const handle = mod.mount(mount, shell.deps(route));
         if (handle && typeof handle.unmount === "function") shell.homeHandles.push(handle);
+        if (part === "stage") stageMounted = true;
       } catch (err) {
         root.console.error("xv1: home module failed to mount: " + part, err);
         mount.replaceChildren(el(doc, "p", "xv1-error", XV1.i18n.t("page_load_failed")));
       }
     }
+    // 舞台在时由它定起点再开流；舞台没挂上时这里直接从头开（只会多补发，不会漏）。
+    if (!stageMounted && shell.stream && typeof shell.stream.start === "function") shell.stream.start();
   }
 
   /** 卸下首页模块（会话失效、换了主人时）：有 unmount 的调用它，清空挂载点，下次显示首页时重挂。 */
@@ -278,6 +282,20 @@
     };
   }
 
+  /** 交给模块的依赖：请求客户端、文案、me、语言、跳转、共用事件流、徽标、加载器等。 */
+  function shellDeps(shell, route) {
+    const env = shell.env;
+    return {
+      api: shell.api, t: XV1.i18n.t, me: shell.me, locale: shell.locale, navigate: shell.navigate, route,
+      refresh: path => shell.refresh(path),
+      reloadMe: () => shell.reloadMe(),
+      stream: shell.stream, badge: shell.badge, loader: shell.loader, document: env.document,
+      formatDateTime: iso => XV1.i18n.formatDateTime(iso, shell.me && shell.me.timezone, shell.locale),
+      takeToken: () => takeToken(env),
+      assign: url => env.location.assign(url),
+    };
+  }
+
   /** 建主壳实例：持有 me、语言、请求客户端、加载器与当前页面。 */
   function createShell(env) {
     const shell = {
@@ -307,18 +325,8 @@
         shell.pageHandle = null;
         if (handle && typeof handle.unmount === "function") handle.unmount();
       },
-      /** 交给模块的依赖。 */
-      deps(route) {
-        return {
-          api: shell.api, t: XV1.i18n.t, me: shell.me, locale: shell.locale, navigate: shell.navigate, route,
-          refresh: path => shell.refresh(path),
-          reloadMe: () => shell.reloadMe(),
-          stream: shell.stream, badge: shell.badge, loader: shell.loader, document: env.document,
-          formatDateTime: iso => XV1.i18n.formatDateTime(iso, shell.me && shell.me.timezone, shell.locale),
-          takeToken: () => takeToken(env),
-          assign: url => env.location.assign(url),
-        };
-      },
+      /** 交给模块的依赖（见 shellDeps）。 */
+      deps: route => shellDeps(shell, route),
       /**
        * 重新取 /v2/me、定语言、重画顶栏与当前页（登录成功、改语言后调用），resolve 为新的 me。
        * 给了 path 时先换到该地址且不留历史；给了 path 却仍未登录时原地不动、resolve 为 null。换了主人时先丢掉旧会话。
@@ -369,7 +377,9 @@
   /** 已登录且事件流模块在时建一次事件流（启动时已登录，或登录成功后 refresh 时）。 */
   function ensureStream(shell) {
     if (shell.stream || !shell.me || !XV1.stream || typeof XV1.stream.create !== "function") return;
-    shell.stream = XV1.stream.create({ api: shell.api, fetch: shell.env.fetch, root: shell.env.win });
+    // 不随第一次订阅自动开读：首页的舞台取回 /v2/stage 的 last_seq 后从那里开（seed + start），
+    // 免得每次打开页面都把这位主人的全部历史事件重放给概览、对话与舞台。舞台不在时由 showHome 直接开。
+    shell.stream = XV1.stream.create({ api: shell.api, fetch: shell.env.fetch, root: shell.env.win, autoStart: false });
   }
 
   /** 启动：建请求客户端与加载器，取 /v2/me，画顶栏，按当前地址渲染。 */

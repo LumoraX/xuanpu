@@ -12,17 +12,8 @@
   const KINDS = ["calendar", "todo", "contact"];
   const REASONS = ["expired", "denied", "admin_approval", "failed"];
 
-  /**
-   * 授权地址只认两种：https 的绝对地址，或本站路径（单个 "/" 开头、没有反斜杠）。
-   * 别的（javascript:、http:、//别站）一律不跳。合格时返回原地址，否则 null。
-   */
-  function safeAuthorizeUrl(raw) {
-    if (typeof raw !== "string" || raw === "" || raw.includes("\\")) return null;
-    if (raw.startsWith("/")) return raw.startsWith("//") ? null : raw;
-    let url;
-    try { url = new URL(raw); } catch (err) { return null; }
-    return url.protocol === "https:" ? raw : null;
-  }
+  /** 授权地址的校验与主壳共用一份（XV1.api.safeRedirect）。 */
+  const safeAuthorizeUrl = raw => XV1.api.safeRedirect(raw);
 
   /** 一家连接的名字（Google、飞书、搜索密钥；不认识的原样）。 */
   function providerName(t, provider) {

@@ -122,6 +122,18 @@
     };
   }
 
+  /**
+   * 服务端给的跳转地址（授权页等）只认两种：https 的绝对地址，或本站路径（单个 "/" 开头、没有反斜杠）。
+   * 别的（javascript:、http:、//别站）一律不跳。合格时返回原地址，否则 null。
+   */
+  function safeRedirect(raw) {
+    if (typeof raw !== "string" || raw === "" || raw.includes("\\")) return null;
+    if (raw.startsWith("/")) return raw.startsWith("//") ? null : raw;
+    let url;
+    try { url = new URL(raw); } catch (err) { return null; }
+    return url.protocol === "https:" ? raw : null;
+  }
+
   XV1.ApiError = ApiError;
-  XV1.api = { create, isAuthPath, withQuery, ApiError, REQUESTED_BY };
+  XV1.api = { create, isAuthPath, withQuery, safeRedirect, ApiError, REQUESTED_BY };
 })(globalThis);

@@ -166,6 +166,14 @@ class FakeText extends FakeNode {
 }
 
 /** 元素：属性、类名、dataset、样式、表单值、焦点与滚动、默认动作。 */
+/** HTMLCollection 式的只读集合：length、下标、item(i)、可迭代；故意没有数组方法。 */
+function collection(items) {
+  const out = Object.create({ item(i) { return items[i] || null; }, [Symbol.iterator]() { return items[Symbol.iterator](); } });
+  items.forEach((node, i) => { out[i] = node; });
+  Object.defineProperty(out, "length", { value: items.length });
+  return out;
+}
+
 class FakeElement extends FakeNode {
   constructor(doc, tag) {
     super(doc, 1);
@@ -237,11 +245,14 @@ class FakeElement extends FakeNode {
     this.checked = true;
   }
   /** select 的全部 option 与选中的 option。 */
-  get options() { return this.localName === "select" ? this.querySelectorAll("option") : []; }
+  // 与真浏览器一样给 HTMLCollection 式的集合（有 length、下标、item、可迭代，没有 map/forEach），
+  // 页面脚本必须先 Array.from 再用数组方法。
+  get options() { return collection(this.localName === "select" ? this.querySelectorAll("option") : []); }
   get selectedOptions() {
-    if (this.localName !== "select") return [];
-    if (!this.multiple) { const v = this.value; return this.options.filter(o => o.value === v).slice(0, 1); }
-    return this.options.filter(o => o.selected);
+    if (this.localName !== "select") return collection([]);
+    const all = Array.from(this.options);
+    if (!this.multiple) { const v = this.value; return collection(all.filter(o => o.value === v).slice(0, 1)); }
+    return collection(all.filter(o => o.selected));
   }
   set innerHTML(_) { throw new Error("harness: 第一版不用 innerHTML，请用 createElement/textContent"); }
   get innerHTML() { throw new Error("harness: 第一版不用 innerHTML"); }

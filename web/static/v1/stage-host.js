@@ -332,19 +332,33 @@
     accept(view, envelope.stage, true);
   }
 
+  /**
+   * 共用事件流由舞台定起点：取到 last_seq 时先 seed 再开读（之前的事件已在首批里，不必重放）；
+   * 取不到时照样开读（从流已记住的位置起，只会多补发，不会漏）。流不支持这两个方法时什么也不做。
+   */
+  function startSharedStream(view, lastSeq) {
+    const stream = view.deps.stream;
+    if (!stream) return;
+    if (lastSeq !== null && typeof stream.seed === "function") stream.seed(lastSeq);
+    if (typeof stream.start === "function") stream.start();
+  }
+
   /** 首批：GET /v2/stage；取不到就在角上说明，之后照样接流。 */
   async function loadInitial(view) {
+    let head = null;
     try {
       const body = await view.deps.api.get("/v2/stage");
       if (view.disposed) return;
       for (const event of Array.isArray(body.events) ? body.events : []) accept(view, event, false);
       view.lastSeq = Number(body.last_seq) || 0;
+      head = view.lastSeq;
     } catch (err) {
       if (view.disposed) return;
       root.console.error("xv1: stage could not load /v2/stage", err);
       view.notes.data = view.t("stage_unavailable");
       drawNotes(view);
     }
+    startSharedStream(view, head);
     view.loaded = true;
     const pending = view.pending;
     view.pending = [];

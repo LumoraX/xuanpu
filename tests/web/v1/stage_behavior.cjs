@@ -52,6 +52,15 @@ test("initial batch from GET /v2/stage is cast and settled on the default courty
   assert.equal(scene.calls.filter(c => c[0] === "play").length, 0);
 });
 
+test("the shared stream starts after the stage head: first connection asks after_seq = last_seq, not 0", async () => {
+  const home = await boot();
+  const connects = home.env.callsTo("GET /v2/stream");
+  assert.ok(connects.length >= 1, "the shared stream is started");
+  const head = JSON.parse(require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures", "stage.json"), "utf8")).last_seq;
+  assert.ok(head > 0);
+  assert.equal(String(connects[0].query.after_seq), String(head), "no replay of the owner's whole history");
+});
+
 test("events without event_ref are never drawn and each logs exactly one console.warn", async () => {
   // 时间排在最后，若被收进来就会成为管家此刻的样子
   const bad = { ...MISSING_REF, action: "MISSING-REF-ACTION", actor: { kind: "butler", id: "butler" }, at: "2026-12-01T09:00:00+08:00" };

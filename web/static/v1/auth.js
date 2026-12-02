@@ -182,10 +182,12 @@
   async function startOAuth(ctx, provider, token, error) {
     try {
       const res = await ctx.api.post("/v2/auth/oauth/" + provider + "/start", oauthBody(ctx, token));
-      if (!res || typeof res.location !== "string" || !res.location) {
-        throw new XV1.ApiError(200, "bad_response", "oauth start answered without a location", res);
+      const target = XV1.api.safeRedirect(res && res.location);
+      if (!target) {
+        // 没给地址，或地址不是 https / 本站路径（如 javascript:）：不跳，按坏响应报。
+        throw new XV1.ApiError(200, "bad_response", "oauth start answered without a safe location", res);
       }
-      if (ctx.alive) ctx.deps.assign(res.location);
+      if (ctx.alive) ctx.deps.assign(target);
     } catch (err) {
       const key = knownError(err, OAUTH_ERRORS);
       if (!key) root.console.error("xv1: oauth start failed", err);

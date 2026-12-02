@@ -157,7 +157,13 @@ test("OAuth start failures are explained next to the buttons; unexpected ones go
   $(env, '[data-role="oauth-google"]').click();
   await env.flush();
   assert.equal(error().textContent, L.auth_failed, "an answer without a location is not followed");
-  assert.equal(env.logsAt("error").length, 2);
+  for (const location of ["javascript:alert(1)", "http://evil.example/x", "//evil.example/x"]) {
+    replies.push({ location });
+    $(env, '[data-role="oauth-google"]').click();
+    await env.flush();
+    assert.equal(error().textContent, L.auth_failed, "unsafe location is not followed: " + location);
+  }
+  assert.equal(env.logsAt("error").length, 5);
   assert.deepEqual(env.pageLoads, []);
 });
 
