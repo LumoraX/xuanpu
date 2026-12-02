@@ -329,3 +329,16 @@ approvals:
 #     builtin_plugins:            # 进程内置插件逐个开关，只写要改的键；不认识的 id 拒绝启动
 #       browser-sandbox: false    # 默认关：在服务进程里起浏览器
 #       im-outreach: false        # 默认关：第一版没有真实发送器，打开而没有注入发送器时挂载被拒、启动失败
+
+# 第一版 v1.owner：主人与账号（L1）。回调地址 <public_url>/v2/auth/oauth/{google,feishu}/callback；
+# 不配 public_url 时 /v2 不认登录 cookie。
+# v1:
+#   owner:
+#     signup: invite                    # open | invite | closed
+#     session_ttl_days: 30
+#     google: {client_id: xxx, client_secret: ${GOOGLE_SECRET}}
+#     feishu: {app_id: cli_xxx, app_secret: ${FEISHU_SECRET}, open_base: "https://open.feishu.cn", accounts_base: "https://accounts.feishu.cn"}
+#     accept_legacy_session: false
+#     legacy_backfill: off              # off | dry_run | apply
+#     export_retention_days: 7
+#     worker_interval_seconds: 30
