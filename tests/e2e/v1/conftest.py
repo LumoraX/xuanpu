@@ -4,9 +4,9 @@
 
 1. ``ensure_initialized`` 在临时数据目录里生成单人自托管的 ``config.yaml`` 与根凭据（SQLite 控制面与
    核心存储同一个库、第一版开着、注册关着只认设置令牌）；
-2. 组合全部真组合模块（``compose_all`` 的各步，按文件名顺序），迁移、打开平台、``create_app``，
-   进入应用生命周期（资源打开、补接线、就绪回调、工作者）；
-3. ``restart()`` 退出生命周期、关掉平台，再在**同一个数据目录**上重来一遍。
+2. 组合全部真组合模块（``compose_all`` 的各步，按文件名顺序），先拿单实例锁再迁移（同 ``serve``），
+   锁交给平台、打开平台、``create_app``，进入应用生命周期（资源打开、补接线、就绪回调、工作者）；
+3. ``restart()`` 退出生命周期、关掉平台（锁随平台释放），再在**同一个数据目录**上重拿锁、重来一遍。
 
 主人用设置链接里的令牌经 ``POST /v2/auth/signup`` 注册、经 ``PUT /v2/models/key`` 填模型密钥；连 Google
 前照连接手册的自托管做法配应用（``configure_google_app``：配置里写 client id 与 secret 名、
@@ -46,7 +46,7 @@ from cli.commands._up_init import CONFIG_FILE, DB_FILE, ensure_initialized
 from plugins.connections.google.client import GOOGLE_HOSTS
 from scripts.acceptance import selfhost_up
 from server.api import create_app
-from server.bootstrap import open_platform
+from server.bootstrap import instance_guard, open_platform
 from server.composition import Composer, connections, import_event_modules, lane_modules
 from server.kernel.clock import WallClock
 from server.kernel.config import load_config
@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from server.kernel.config import ServerConfig
+    from server.kernel.runtime.instance_guard import InstanceGuard
     from server.platform import Platform
 
 BASE_URL = "http://127.0.0.1:8420"
@@ -178,22 +179,33 @@ class V1World:
         self.composer = compose_production(config, transport=_routed(self.google),
                                            overrides={ProviderEgress: self.egress,
                                                       WallClock: self.clock})
-        await _up_run._migrate(config, self.composer, lambda _: None)
+        # 同 ``serve``：先拿单实例锁再迁移，锁交给平台，平台关闭时释放
+        guard = instance_guard(config)
+        await guard.acquire()
+        try:
+            await _up_run._migrate(config, self.composer, lambda _: None)
+        except BaseException:
+            await guard.close()
+            raise
         ready, self._stopping = asyncio.Event(), asyncio.Event()
-        self._runner = asyncio.create_task(self._serve(config, ready))
-        # 起不来时任务先结束：把它的异常抛给调用方
+        self._runner = asyncio.create_task(self._serve(config, guard, ready))
+        # 起不来时任务先结束：把它的异常抛给调用方，锁放掉（关闭是幂等的）
         waiter = asyncio.create_task(ready.wait())
         await asyncio.wait({waiter, self._runner}, return_when=asyncio.FIRST_COMPLETED)
         if not ready.is_set():
             waiter.cancel()
-            await self._runner
+            try:
+                await self._runner
+            finally:
+                await guard.close()
             raise AssertionError("应用没起来")
 
-    async def _serve(self, config: ServerConfig, ready: asyncio.Event) -> None:
+    async def _serve(self, config: ServerConfig, guard: InstanceGuard,
+                     ready: asyncio.Event) -> None:
         """打开平台、进入应用生命周期、开 HTTP 客户端，等到 ``stop``；进出都在同一个任务里
         （anyio 的取消域不许跨任务退出，而夹具与用例跑在不同任务里）。"""
         async with AsyncExitStack() as stack:
-            self.platform = await stack.enter_async_context(open_platform(config))
+            self.platform = await stack.enter_async_context(open_platform(config, guard=guard))
             app = create_app(self.platform, composer=self.composer)
             self._app = app
             await stack.enter_async_context(app.router.lifespan_context(app))
