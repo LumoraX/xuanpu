@@ -422,6 +422,23 @@ SQLite 模式的几个边界：
 
 匠人（L9）：文件、成果、并行与接力。
 
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v1.workshop.max_parallel_jobs` | `3` | 同一主人同时在跑的派工上限，1–16；多出来的排队，前面有一件结束才开始 |
+| `v1.workshop.max_job_seconds` | `900` | 一次尝试（匠人干一遍）最长多少秒，大于 0；超时关沙盒、派工 `failed(timeout)`。验收不过重做的那一次另起时限，所以一件派工最长约两倍 |
+| `v1.workshop.purge_after_days` | `30` | 资料库里删掉的文件保留多少天，至少 1；期间可撤回（`vault.undelete_file`），到期由定时真删（文档、成果记录与全部版本的字节） |
+| `v1.workshop.sandbox_python` | `python3` | 沙盒里跑技能脚本的解释器。本机后端写宿主上的解释器（建议写绝对路径）；Docker 后端写镜像里的解释器 |
+| `v1.workshop.extra_readable_roots` | 空 | 沙盒里额外可读的目录。**本机后端必须把解释器与技能脚本依赖（`python-docx`、`openpyxl`、`matplotlib` 等）所在的目录列进来**，否则脚本起不来：Python 虚拟环境要列虚拟环境目录（`sys.prefix`）与它背后的解释器安装目录（`sys.base_prefix`）。Docker 后端按原路径只读挂载进容器。列进来的目录对所有匠人可读，只放解释器与依赖 |
+| `v1.workshop.workspace_dir` | 空（`<data_dir>/workshop`） | 各派工工作区的根目录，下面是 `<owner_id>/<job_id>-<attempt>/`；每次尝试结束（成败、取消）都整个删掉 |
+| `v1.workshop.artisans_dir` | 空（仓库里的 `plugins/artisans`） | 匠人包目录，每个子目录一位匠人；有一个包不合规，名册整体报错 |
+| `v1.workshop.max_output_bytes` | `20971520`（20 MiB） | 一次交付的字节上限：每个成果文件不超过它（验收），清单加全部成果的导出总量也不超过它；至少 1 |
+
+**沙盒后端。** 匠人用 `server.sandbox` 选的后端，断网、只读包目录与 `extra_readable_roots`、只写自己的工作区。生产用 `docker`：输入只读挂载。`local`（seatbelt / bubblewrap）没有只读挂载，输入复制进工作区并改成只读权限，但沙盒里的进程能把权限改回去（只影响这次工作区的副本，不碰资料库），也不限内存与 CPU，**隔离弱于 rootless 容器**，只适合开发与单人自托管。沙盒后端不可用时派工 `failed(sandbox_unavailable)`，不会退回无隔离执行。
+
+**沙盒镜像要带的东西**（`docker` 后端的 `server.sandbox.image`；本机后端则是 `extra_readable_roots` 里那套 Python）：Python 3.12、`python-docx`、`openpyxl`、`matplotlib`（版本与 `pyproject.toml` 一致），以及一套开源中文字体（如 Noto Sans CJK），否则图表里的中文是方框。默认的 `python:3.12-slim` 不带这些；镜像归 L2（设计稿第 8 节请求 5）。Docker 下的匠人执行还没有在真 Docker 上跑过。
+
+设计与行为见[匠人与资料库](../architecture/artisans.md)。
+
 #### `v1.usage`
 
 模型与用量（L10）：主人自己的模型密钥、计量与上限。

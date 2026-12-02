@@ -16,14 +16,14 @@ class WorkshopSection(LaneSection):
     """``v1.workshop`` 段：匠人（L9）：文件、成果、并行与接力。
 
     Attributes:
-        max_parallel_jobs: 同时在跑的活儿上限。
-        max_job_seconds: 单个活儿最长跑多少秒，超时即失败。
-        purge_after_days: 终态工作区保留天数，到期清理。
+        max_parallel_jobs: 同一主人同时在跑的派工上限。
+        max_job_seconds: 一次尝试最长跑多少秒，超时即失败（重做那次另起时限）。
+        purge_after_days: 资料库里删掉的文件保留天数（可撤回），到期真删。
         sandbox_python: 沙盒里跑技能脚本的解释器。
         extra_readable_roots: 本机后端额外可读的目录（放解释器与依赖）。
         workspace_dir: 工作区根目录；缺省由组合层取 ``<data_dir>/workshop``。
         artisans_dir: 匠人定义目录；缺省由组合层取仓库里的 ``plugins/artisans``。
-        max_output_bytes: 单个成果文件大小上限（字节）。
+        max_output_bytes: 一次交付的字节上限：每个成果文件与导出总量都不超过它。
     """
 
     max_parallel_jobs: int = Field(default=3, ge=1, le=16)
