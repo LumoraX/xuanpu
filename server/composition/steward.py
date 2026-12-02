@@ -6,6 +6,7 @@
 ``StewardExportable``、工作者 ``steward.turns``、就绪回调（补办没办完的对话、给每位主人排晨报）与
 事件处理器。配置取 ``composer.config_section("steward")``。
 
+- ``SourceDirectory``（L5）是必需端口：一轮管家经它读主人的邮箱（``read_mail``，第 2 波 I1）。
 - ``WebSearch`` 不 ``require``：用到时才看组合根里有没有，没有就是「到外面不可用」（契约变更请求 3）。
 - 资料库（``VaultApi``）与工坊（``WorkshopApi``，L9）是必需端口（``require``，第 2 波 I1 起）：
   L9 已并进主干，组合根里没有它们就在 ``compose_all`` 收尾时报缺，不再等用到时才发现。
@@ -40,7 +41,7 @@ from server.contexts.steward.forms import command_specs, query_specs
 from server.contexts.vault.api import VaultApi
 from server.contexts.workshop.api import WorkshopApi
 from server.kernel.commands import CommandBus
-from server.kernel.connectors.sources import WebSearch
+from server.kernel.connectors.sources import SourceDirectory, WebSearch
 from server.kernel.events.registry import UnknownEventType, registered
 from server.kernel.gate.ports import UndoRegistry
 from server.kernel.models.ports import ModelGateway, UsageBudget
@@ -149,7 +150,7 @@ def _turn_runner(composer: Composer, section: StewardSection, *, docs: StewardDo
         workshop=composer.require(WorkshopApi).get, agenda=composer.require(AgendaApi).get,
         memory=memory, web_search=_optional_web_search(composer), attention=attention,
         followups=followups, profiles=composer.require(OwnerProfiles).get, section=section,
-        clock=clock_of(composer))
+        clock=clock_of(composer), sources=composer.require(SourceDirectory).get)
 
 
 def _register(composer: Composer, *, docs: StewardDocuments, souls: SoulService,

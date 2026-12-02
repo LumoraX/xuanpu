@@ -28,6 +28,7 @@ from server.contexts.steward.application.external import (
     ExternalParser,
     external_label,
 )
+from server.contexts.steward.application.mail import MailReading
 from server.contexts.steward.application.planner import (
     PlannerLoop,
     PlannerResult,
@@ -70,7 +71,7 @@ if TYPE_CHECKING:
     from server.contexts.steward.domain.soul import ButlerProfile
     from server.contexts.workshop.api import WorkshopApi
     from server.kernel.config_sections.steward import StewardSection
-    from server.kernel.connectors.sources import WebSearch
+    from server.kernel.connectors.sources import SourceDirectory, WebSearch
     from server.kernel.models.ports import ModelGateway
     from server.kernel.owner.ports import OwnerProfiles
     from server.kernel.scope import Label, Scope
@@ -107,9 +108,11 @@ class TurnRunner:
                  memory: Callable[[], MemoryApi], web_search: Callable[[], WebSearch | None],
                  attention: AttentionBudget, followups: FollowUpSource,
                  profiles: Callable[[], OwnerProfiles],
-                 section: StewardSection, clock: Callable[[], datetime]) -> None:
+                 section: StewardSection, clock: Callable[[], datetime],
+                 sources: Callable[[], SourceDirectory | None] | None = None) -> None:
         """注入各端口（延迟取的用函数）与配置段；``agenda``、``web_search``、``profiles`` 给撞车、
-        搜索与「今天」用，``attention``、``followups`` 给禀报与先放放用。"""
+        搜索与「今天」用，``attention``、``followups`` 给禀报与先放放用；``sources`` 给读主人
+        邮箱的 ``read_mail``（不给就没有这个工具）。"""
         self._docs = docs
         self._souls = souls
         self._memory = memory
@@ -124,7 +127,8 @@ class TurnRunner:
         self._tools = TurnTools(
             docs=docs, filing=filing, actions=actions, catalog=catalog,
             parser=ExternalParser(model, tier=section.model_tier), commission=commission,
-            workshop=workshop, checks=self._checks)
+            workshop=workshop, checks=self._checks,
+            mail=None if sources is None else MailReading(sources))
 
     async def run(self, scope: Scope, message: Message) -> TurnOutcome:
         """办这一轮。"""

@@ -31,6 +31,7 @@ from server.contexts.steward.application.planner import (
     PROPOSE_PROFILE,
     PROPOSE_SOUL,
     READ_EXTERNAL,
+    READ_MAIL,
     REPLY,
     SEARCH_CONVERSATION,
     UNDERSTAND,
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
     from server.contexts.steward.application.acting import ButlerActions, ToolCatalog
     from server.contexts.steward.application.external import ExternalParser
     from server.contexts.steward.application.filing import Filing
+    from server.contexts.steward.application.mail import MailReading
     from server.contexts.steward.application.planner import ToolCall
     from server.contexts.steward.application.progress import TurnProgress
     from server.contexts.steward.application.turn_checks import TurnChecks
@@ -164,8 +166,10 @@ class TurnTools:
     def __init__(self, *, docs: StewardDocuments, filing: Filing, actions: ButlerActions,
                  catalog: ToolCatalog, parser: ExternalParser,
                  commission: Callable[[], CommissionApi],
-                 workshop: Callable[[], WorkshopApi], checks: TurnChecks) -> None:
-        """注入文档读写、归位、派命令的入口、命令目录、解析器、委托、工坊与随动作的检查。"""
+                 workshop: Callable[[], WorkshopApi], checks: TurnChecks,
+                 mail: MailReading | None = None) -> None:
+        """注入文档读写、归位、派命令的入口、命令目录、解析器、委托、工坊与随动作的检查；
+        ``mail`` 给读主人邮箱的 ``read_mail``（没有就不给这个工具）。"""
         self._docs = docs
         self._filing = filing
         self._actions = actions
@@ -174,6 +178,7 @@ class TurnTools:
         self._commission = commission
         self._workshop = workshop
         self._checks = checks
+        self._mail = mail
 
     # ---- 每轮给哪些工具 ----
 
@@ -188,6 +193,8 @@ class TurnTools:
         names = [REPLY, READ_EXTERNAL, SEARCH_CONVERSATION, FOLLOW_UP_LATER]
         if state.commission_id is not None:
             names.append(DISPATCH_ARTISAN)
+        if self._mail is not None and self._mail.available():
+            names.append(READ_MAIL)
         if not state.tainted:
             names.extend((PROPOSE_SOUL, PROPOSE_PROFILE))
         if needs:
@@ -288,6 +295,8 @@ class TurnTools:
             PROPOSE_PROFILE: self._propose_profile,
             WEB_SEARCH: self._checks.web_search,
         }
+        if self._mail is not None:
+            handlers[READ_MAIL] = self._mail.read
         handler = handlers.get(call.name, self._command)
         return await handler(state, call)
 
