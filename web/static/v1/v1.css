@@ -239,6 +239,74 @@ a:hover { color: var(--xv1-accent); }
   color: var(--xv1-ink-soft);
 }
 
+/* ---------- 对话：顶部搜索、向上翻页、消息气泡与卡片 ---------- */
+.xv1-conversation:not(:empty) { padding: 16px; }
+.xv1-composer:not(:empty) { padding: 12px; }
+.xv1-convo-head {
+  position: sticky; top: -16px; z-index: 1;
+  margin: -16px -16px 8px; padding: 12px 16px 8px;
+  background: var(--xv1-surface); border-bottom: 1px solid var(--xv1-line);
+}
+.xv1-convo-search { display: flex; gap: 8px; }
+.xv1-convo-search .xv1-input { flex: 1; min-width: 0; }
+.xv1-convo-results { margin-top: 8px; max-height: 40vh; overflow: auto; }
+.xv1-convo-results-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.xv1-convo-results-status { margin: 0; font-size: 13px; }
+.xv1-convo-results-list { list-style: none; margin: 4px 0 0; padding: 0; }
+.xv1-convo-result {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%;
+  text-align: left; border-color: transparent; background: transparent; padding: 6px 8px;
+}
+.xv1-convo-result:hover { background: var(--xv1-accent-soft); }
+.xv1-convo-result-time { font-size: 12px; color: var(--xv1-ink-soft); }
+.xv1-convo-result-text { overflow-wrap: anywhere; }
+.xv1-convo-top { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 28px; }
+.xv1-convo-top-status { margin: 0; font-size: 13px; }
+.xv1-messages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.xv1-messages--pending:empty { display: none; }
+.xv1-messages--pending { margin-top: 12px; }
+.xv1-msg { display: flex; flex-direction: column; align-items: flex-start; max-width: 100%; }
+.xv1-msg--owner { align-items: flex-end; }
+.xv1-msg-bubble {
+  max-width: min(88%, 640px); padding: 8px 12px; border-radius: var(--xv1-radius);
+  background: var(--xv1-surface-2); overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.xv1-msg--owner .xv1-msg-bubble { background: var(--xv1-accent-soft); }
+.xv1-msg.is-found .xv1-msg-bubble { box-shadow: 0 0 0 2px var(--xv1-accent); }
+.xv1-msg-text { margin: 0; }
+.xv1-msg-time, .xv1-msg-status { font-size: 12px; color: var(--xv1-ink-soft); margin: 2px 4px 0; }
+.xv1-msg.is-failed .xv1-msg-status { color: var(--xv1-attention); }
+.xv1-msg-files { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.xv1-msg-files a { text-decoration: underline; }
+.xv1-msg-card {
+  margin-top: 8px; padding: 10px 12px; border-radius: var(--xv1-radius-sm);
+  background: var(--xv1-surface); border: 1px solid var(--xv1-line); white-space: normal;
+}
+.xv1-msg-card--decision { border-color: var(--xv1-attention); }
+.xv1-msg-card-label { margin: 0 0 4px; font-size: 12px; color: var(--xv1-ink-soft); letter-spacing: 0.04em; }
+.xv1-msg-card-title { margin: 0 0 8px; font-weight: 500; }
+.xv1-msg-card-meta { margin: 0 0 8px; font-size: 13px; color: var(--xv1-ink-soft); }
+.xv1-msg-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.xv1-msg-card-artifact { margin-top: 6px; }
+.xv1-msg-card-file { color: var(--xv1-accent); text-decoration: underline; }
+.xv1-msg-card-status { margin: 6px 0 0; font-size: 13px; }
+.xv1-msg-card-status:empty { display: none; }
+
+/* ---------- 输入：待发文件、附件、文本框、发送；拖进来时描边 ---------- */
+.xv1-composer.is-dragging { box-shadow: 0 0 0 2px var(--xv1-accent); }
+.xv1-composer-form { display: flex; flex-direction: column; gap: 8px; }
+.xv1-composer-row { display: flex; align-items: flex-end; gap: 8px; }
+.xv1-composer-input { flex: 1; min-width: 0; min-height: 40px; max-height: 30vh; resize: none; }
+.xv1-composer-send { min-height: 40px; }
+.xv1-composer-attach { min-height: 40px; }
+.xv1-composer-files { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.xv1-composer-file {
+  display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; max-width: 100%;
+  border-radius: 999px; background: var(--xv1-surface-2); font-size: 13px;
+}
+.xv1-composer-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.xv1-composer-note { margin: 0; font-size: 13px; }
+
 /* ---------- 窄屏：上下堆叠，16px 边距，不横向滚动 ---------- */
 @media (max-width: 900px) {
   :root { --xv1-gutter: 16px; --xv1-gap: 12px; }

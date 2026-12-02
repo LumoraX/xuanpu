@@ -8,6 +8,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const h = require("./harness.cjs");
 
+// 首页对话与事件流（Task 4 起首页挂对话与输入）：空对话、立即结束的流
+const HOME_ROUTES = {
+  "GET /v2/conversation/messages": { messages: [], has_more: false },
+  "GET /v2/stream": () => h.text("", { headers: { "content-type": "text/event-stream" } }),
+};
 const ME = {
   owner_id: "owner-1", email: "owner@example.com", display_name: "Owner", locale: "zh-CN", timezone: "Asia/Shanghai",
   model_configured: true, login_methods: ["email"], preferences: { skin: "courtyard", tianyan: false },
@@ -15,7 +20,7 @@ const ME = {
 
 /** 建环境、装 index.html 骨架、跑首屏脚本。 */
 function boot(opts = {}) {
-  const env = h.createEnv({ routes: { "GET /v2/me": () => ME }, ...opts });
+  const env = h.createEnv({ ...opts, routes: { ...HOME_ROUTES, "GET /v2/me": () => ME, ...(opts.routes || {}) } });
   envs.push(env);
   env.loadPage("v1/index.html");
   env.run(h.coreScripts());
@@ -75,7 +80,8 @@ test("start picks me.locale over the browser, sets lang, draws the top bar", asy
   assert.ok(badge && badge.hidden, "notification badge placeholder is hidden until overview sets it");
   assert.equal($(env, "#xv1-home").hidden, false);
   assert.equal($(env, "#xv1-page").hidden, true);
-  for (const part of ["stage", "overview", "conversation", "composer"]) assert.equal($(env, "#xv1-" + part).childNodes.length, 0, part);
+  for (const part of ["stage", "overview"]) assert.equal($(env, "#xv1-" + part).childNodes.length, 0, part);
+  for (const part of ["conversation", "composer"]) assert.ok($(env, "#xv1-" + part).childNodes.length > 0, part + " is mounted");
   assert.deepEqual(env.unmatched, []);
 });
 
@@ -224,7 +230,7 @@ test("embedded in a frame: refuse to render and make no request", async () => {
 });
 
 test("autostart on DOMContentLoaded in a real page load", async () => {
-  const env = h.createEnv({ routes: { "GET /v2/me": () => ME } });
+  const env = h.createEnv({ routes: { ...HOME_ROUTES, "GET /v2/me": () => ME } });
   env.loadPage("v1/index.html");
   env.document.readyState = "loading";
   env.run(h.coreScripts());
