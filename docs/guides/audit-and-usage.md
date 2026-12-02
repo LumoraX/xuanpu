@@ -77,7 +77,7 @@ Python SDK 的 `AuditRecord.data` 在本接口返回中为 `None`；分页游标
 | `tenant_status_changed` | 停用或启用租户 | `status` |
 | `tenant_quota_changed` | 修改租户配额（平台管理员） | `before`、`after`：改之前与改之后的 `max_active_sessions`、`max_daily_tokens`、`max_concurrent_turns`（`null` 是不限） |
 | `api_key_issued` | 签发 API key | `key_id`、`name`、`role`、`act_as_users`（是否授予代员工调用的能力） |
-| `act_as_used` | 代员工调用成功（系统 key 带 `X-Xuanpu-Act-As`）。目前只是留痕，不拦截；防冒充靠契约变更请求 1（只有平台管理员能授予代调用能力） | `key_id`、`user_id`、`key_role` |
+| `act_as_used` | 代员工调用成功（系统 key 带 `X-Xuanpu-Act-As`）。代调用能力只有平台管理员能授予（租户管理员签发时被拒） | `key_id`、`user_id`、`key_role` |
 | `act_as_refused` | 代员工调用被拒 | `key_id`、请求里的员工 id |
 | `api_key_revoked` | 吊销 API key | `key_id` |
 | `secret_written` | 写入或覆盖密钥 | `name`（只有名字） |

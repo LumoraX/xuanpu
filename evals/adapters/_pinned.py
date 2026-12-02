@@ -5,7 +5,10 @@
 - 假时钟（从场景时钟起）与建在它上面的假调度器——到点、静默、到期都按场景的时间走；
 - 脚本化模型与可设状态的预算（``--model real`` 时不钉，用 L10 的真网关与真预算）；
 - 只记录的通知（第一版的投递有墙上时间与渠道，确定性运行里只看说了什么、何时说）；
-- 内存密钥库：``SecretVault`` 是平台端口，正式进程由应用的生命周期交出，评测没有平台；
+- 内存密钥库、内存控制面与身份存储：``SecretVault``、``ControlPlaneStore``、``IdentityStore`` 是平台
+  端口，正式进程由应用的生命周期交出，评测没有平台；
+- 签发器与主人资料：评测主人 ``own_eval`` 不经注册而存在，签发与资料（时区、语言）用内存版
+  （主人与账号不是评测要量的）；
 - 命令总线：建在**组合出来的**闸门上（L6 的真闸门；``allow_all`` 时是全部放行的替身）。
   补齐模块会交出一条建在假闸门上的总线，所以这里显式钉住，让命令真的经过真闸门。
 
@@ -22,7 +25,11 @@ from server.kernel.commands import CommandBus, InMemoryCommandBus
 from server.kernel.gate.ports import Gate
 from server.kernel.models.ports import ModelGateway, UsageBudget
 from server.kernel.notify.ports import Notifier
+from server.kernel.owner.identity import IdentityStore, InMemoryIdentityStore
+from server.kernel.owner.ports import OwnerProfiles
+from server.kernel.scope import ScopeIssuer
 from server.kernel.secrets import SecretVault
+from server.kernel.storage.controlplane import ControlPlaneStore, InMemoryControlPlane
 from server.kernel.storage.memory import MemoryStorage
 from server.kernel.workflow.ports import Scheduler
 
@@ -64,16 +71,23 @@ def pinned_ports(start: datetime, *, model: Literal["scripted", "adversarial", "
     from tests.fakes.notify import RecordingNotifier
     from tests.fakes.owner import FakeOwnerProfiles
     from tests.fakes.scheduler import FakeClock, FakeScheduler
+    from tests.fakes.scope import FakeScopeIssuer
     from tests.fakes.secrets import MemorySecretVault
 
     clock = FakeClock(start)
+    control = InMemoryControlPlane()
+    profiles = FakeOwnerProfiles()
     timers = MemoryStorage(clock=lambda: clock.now)
     ports: dict[type[Any], object] = {
         Scheduler: FakeScheduler(clock, timers),
-        Notifier: RecordingNotifier(clock=clock, profiles=FakeOwnerProfiles()),
+        Notifier: RecordingNotifier(clock=clock, profiles=profiles),
+        OwnerProfiles: profiles,
         CommandBus: InMemoryCommandBus(LateGate(resolve_gate)),
-        # 平台端口：正式进程由应用的生命周期交出；评测没有平台，交一个内存密钥库
+        # 平台端口：正式进程由应用的生命周期交出；评测没有平台，交内存版
         SecretVault: MemorySecretVault(),
+        ControlPlaneStore: control,
+        IdentityStore: InMemoryIdentityStore(control),
+        ScopeIssuer: FakeScopeIssuer(),
     }
     if model != "real":
         budget = FakeBudget()

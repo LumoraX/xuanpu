@@ -1,7 +1,7 @@
 """代员工调用的防冒充：被代出来的调用者有标记、每次使用都留痕，租户管理员不能自授代调用能力。
 
-第三条用例复现冒充漏洞；修复在 ``server/platform.py::issue_key``（不归 L1），走契约变更请求 1，
-合并时落地后去掉 ``xfail`` 标记。
+最后一条用例原是冒充漏洞的复现；修复在 ``server/platform.py::issue_key``（契约变更请求 1，
+已在主干落地）：代员工调用只能由平台运营方授予。
 """
 
 from __future__ import annotations
@@ -88,15 +88,10 @@ async def test_delegated_marker(ident: Any) -> None:
     assert Principal(role="tenant_member", tenant_id="acme", key_id="k", user_id=None).delegated is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="等契约变更请求 1 在合并时落到 server/platform.py",
-)
 async def test_tenant_admin_cannot_grant_act_as(ident: Any) -> None:
     """复现冒充：租户管理员给自己签代调用 key，再以成员身份读成员的私人会话历史。
 
-    期望签发这一步就被拒；今天签发成功、冒充成功，用例在冒充成立时失败。
+    签发这一步就被拒；若签发成功、冒充成立，用例失败。
     私人内容用成员自己建的会话里的审计正文：管理员本身读它是 404，冒充后却读得到。
     """
     member = await ident.user()
