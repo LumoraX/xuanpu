@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import DocumentStore, Storage, UnitOfWork
 
-__all__ = ["MAX_MERGE_HOPS", "SELF_NAME", "Entities", "new_entity_id"]
+__all__ = ["MAX_MERGE_HOPS", "SELF_NAME", "Entities", "names_of", "new_entity_id"]
 
 SELF_NAME = "我"
 """主人自己那个实体的名字。"""
@@ -84,7 +84,7 @@ def _check_new(kind: str, matter_ref: str | None, entity_id: str | None) -> None
         raise InvalidRequestError("实体 id 不能为空")
 
 
-def _names_of(e: EntityRecord) -> set[str]:
+def names_of(e: EntityRecord) -> set[str]:
     """实体规范化后的名字与别名。"""
     return {normalize(e.name), *(normalize(a) for a in e.aliases)}
 
@@ -219,7 +219,7 @@ class Entities:
         if kind is not None:
             where["kind"] = kind
         rows = await self._docs.all_entities(store, scope, where=where, order_by="created_at")
-        return [e for e, _ in rows if key in _names_of(e)]
+        return [e for e, _ in rows if key in names_of(e)]
 
     async def find(self, scope: Scope, *, kind: str | None = None, q: str | None = None,
                    limit: int = 20) -> list[EntityRecord]:
