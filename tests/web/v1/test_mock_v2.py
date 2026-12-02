@@ -110,7 +110,7 @@ async def _stream(client: httpx.AsyncClient, url: str, **headers: str) -> list[d
 def test_mock_covers_every_v2_path(app: Starlette) -> None:
     """W0b 第 9 节表里的每一条「方法 路径」假服务都有，少一条即失败。"""
     contract = _contract_paths()
-    assert len(contract) >= 40, contract  # 抽取本身出错时别让用例空过
+    assert len(contract) >= 47, sorted(contract)  # 第 9 节冻结时共 47 条；抽少了别让用例空过
     missing = contract - _mock_paths(app)
     assert not missing, sorted(missing)
 
@@ -305,6 +305,10 @@ async def test_settings_endpoints(client: httpx.AsyncClient) -> None:
     assert negative.status_code == 422
     cap = (await client.put("/v2/usage/cap", json={"amount": 30, "unit": "usd"})).json()
     assert cap["cap"]["amount"] == "30" and cap["undo"]
+    removed = (await client.put("/v2/usage/cap", json={"amount": None})).json()
+    assert removed["cap"] == {"amount": None, "unit": None, "near_ratio": None}
+    assert (await client.get("/v2/usage")).json()["cap"] is None
+    assert "cost" not in (await client.get("/v2/usage", params={"month": "2026-01"})).json()["totals"]
     bad = await client.put("/v2/models/key", json={"provider": "openai", "api_key": "nope"})
     assert bad.status_code == 422 and bad.json()["error"]["code"] == "key_invalid"
     secret = "sk-test-0123456789abcd"

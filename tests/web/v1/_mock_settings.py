@@ -72,7 +72,7 @@ async def put_profile(request: Request) -> Response:
 
 def _zero_month(base: dict[str, Any], month: str) -> dict[str, Any]:
     """没有用量的月份：形状同夹具，数都是零。"""
-    empty = {"input_tokens": 0, "output_tokens": 0, "calls": 0, "cost_estimate": "0", "cost": "0"}
+    empty = {"input_tokens": 0, "output_tokens": 0, "calls": 0, "cost_estimate": "0"}
     return {**base, "month": month, "state": "normal", "totals": dict(empty),
             "by_purpose": {key: dict(empty) for key in base["by_purpose"]},
             "search": {"calls": 0, "cost_estimate": "0"}, "by_day": [], "priced": True}
@@ -123,7 +123,9 @@ async def put_cap(request: Request) -> Response:
     old = copy.deepcopy(usage)
     usage["cap"] = _cap(await json_object(request), old["cap"])
     undo = _undo_of(request, "usage cap", "usage", old)
-    return JSONResponse({"cap": usage["cap"], "undo": undo})
+    # 与真服务（``usage.set_cap`` 的 ``_cap_data``）一致：去掉上限时 cap 是三个字段都为 null 的对象
+    cap = usage["cap"] or {"amount": None, "unit": None, "near_ratio": None}
+    return JSONResponse({"cap": cap, "undo": undo})
 
 
 def _provider_info(body: dict[str, Any], api_key: str) -> dict[str, Any]:

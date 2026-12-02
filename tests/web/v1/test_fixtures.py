@@ -208,7 +208,11 @@ def test_account_and_settings_shapes() -> None:
                                      "supports_web_search", "key_hint", "base_url_host"}
     usage = load("usage")
     assert {"month", "timezone", "state", "cap", "totals", "by_purpose"} <= set(usage)
-    assert {"input_tokens", "output_tokens", "calls", "cost"} <= set(usage["totals"])
+    # 照真服务 ``server/kernel/models/usage.py`` 的 ``_totals_view``：金额字段叫 cost_estimate
+    bucket_keys = {"input_tokens", "output_tokens", "calls", "cost_estimate"}
+    assert set(usage["totals"]) == bucket_keys
+    assert all(set(b) == bucket_keys for b in usage["by_purpose"].values())
+    assert all(set(d) == {"date"} | bucket_keys for d in usage["by_day"])
     notifications = load("notifications")
     assert set(notifications) == {"notifications", "settings", "remaining_today",
                                   "email_available"}
