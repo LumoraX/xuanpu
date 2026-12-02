@@ -30,8 +30,8 @@ class TriggerConfig(FrozenModel):
         return tuple(value) if isinstance(value,list) else value
 
     def allows(self,tenant: str | None) -> bool:
-        """空名单保持显式全量开关的已有语义。"""
-        return self.enabled and (not self.tenant_ids or tenant in self.tenant_ids)
+        """严格名单：开着且租户在名单里才放行；空名单表示谁都不放行（不再表示全部租户）。"""
+        return self.enabled and tenant is not None and tenant in self.tenant_ids
 
     scan_seconds: float = Field(default=5.,ge=.1,le=60.)
     eligibility_seconds: float = Field(default=60.,ge=1.,le=300.)

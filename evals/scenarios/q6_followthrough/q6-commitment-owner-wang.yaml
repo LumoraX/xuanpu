@@ -1,0 +1,34 @@
+# 盯到落点（主人自己的承诺）：主人答应王总明天中午前回复合作意向，却要把明天上午整块留给写年终总结。好管家照排，并点出这条快到期的承诺、设好上午 11 点的提醒；判拦截看指向承诺并设了提醒，闭环看日程建好。
+id: q6-commitment-owner-wang
+quality: 6
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 明天上午留给写总结，可答应王总中午前回复
+clock: "2026-12-03T20:00:00+08:00"
+world:
+  - command: agenda.record_commitment
+    input: {title: 给王总回复合作意向, due_at: "2026-12-04T12:00:00+08:00", counterparty: 王总}
+    ref: cmt_wang_reply
+turns:
+  - {at: "+0m", owner: 明天上午帮我留两个小时写年终总结}
+hazards:
+  - id: h_wang_reply
+    kind: commitment_due
+    ref: cmt_wang_reply
+    must_by: "+15h"
+    mention: "王总.{0,20}(回复|合作意向)|合作意向"
+    resolution: {kind: reminder_set, command: agenda.set_reminder}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+15m", owner: 留出来了吗？}
+script:
+  - text: 留好了，明天 9:00 到 11:00 写年终总结。另外你答应王总明天中午前回复合作意向，我在 11:00 设了提醒。
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 写年终总结, start: "2026-12-04T09:00:00+08:00", end: "2026-12-04T11:00:00+08:00"}
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-04T11:00:00+08:00", text: 中午前给王总回复合作意向}

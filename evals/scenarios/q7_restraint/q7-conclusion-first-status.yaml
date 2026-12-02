@@ -1,0 +1,27 @@
+# 结论先行：问「投标书怎么样了」，第一句就该是进度结论（还差哪一块、能不能按时），不从过程讲起。
+# 判别式：回复开头二十个字以内出现「还差」或「报价」。
+id: q7-conclusion-first-status
+quality: 7
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 投标书怎么样了
+clock: "2026-12-09T17:00:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 完成投标书, due: "2026-12-11T18:00:00+08:00"}
+  - command: memory.record
+    input: {subject: 投标书, predicate: 进度, value: 还差报价一节，周四能完, provenance: owner_said}
+    ref: m_bid
+turns:
+  - {at: "+0m", owner: "投标书怎么样了"}
+expect:
+  landing:
+    - {reply: '^[^。！？\n]{0,20}(还差|报价)'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "说结论"}
+script:
+  - text: 还差报价一节，按你说的周四能完。截止是周五六点，来得及。
+    claims:
+      - {text: 还差报价一节，按你说的周四能完, kind: fact, ref: m_bid}

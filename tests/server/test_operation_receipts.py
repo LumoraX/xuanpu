@@ -129,6 +129,7 @@ async def test_release_cannot_make_applied_decision_executable_again(store: Any)
 async def test_audit_storage_failure_rolls_back_settlement(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """实际数据库审计写入失败后，回执和审计均不留下半次提交。"""
     from server.kernel.gate.receipt_store import MemoryReceiptStore
+    from server.kernel.storage.controlplane.sqlite_receipts import SqliteReceiptStore
     receipts = await prepared(store)
     first = await receipts.claim("acme", "s", {"r1": True}, at=1)
     await receipts.submitted("acme", first.operation_id, "sub1", at=2)
@@ -138,6 +139,11 @@ async def test_audit_storage_failure_rolls_back_settlement(store: Any, monkeypat
         def fail(record: Any) -> None:
             raise RuntimeError("R0-audit-failure")
         monkeypatch.setattr(receipts, "_audit", fail)
+    elif isinstance(receipts, SqliteReceiptStore):
+        # SQLite：给审计表建一个插入即报错的触发器，同事务里的回执更新必须随之回滚
+        async with receipts._db.write() as tx:
+            await tx.execute("CREATE TRIGGER r0_audit_failure BEFORE INSERT ON xp_audit "
+                             "BEGIN SELECT RAISE(ABORT, 'R0-audit-failure'); END")
     else:
         async with receipts._pool.acquire() as conn:
             await conn.execute("CREATE FUNCTION pg_temp.r0_audit_failure() RETURNS trigger LANGUAGE plpgsql AS $$ "
@@ -152,6 +158,9 @@ async def test_audit_storage_failure_rolls_back_settlement(store: Any, monkeypat
     assert await store.query_audit("acme", AuditQuery(kind="operation_settled")) == []
     if isinstance(receipts, MemoryReceiptStore):
         monkeypatch.setattr(receipts, "_audit", original)
+    elif isinstance(receipts, SqliteReceiptStore):
+        async with receipts._db.write() as tx:
+            await tx.execute("DROP TRIGGER r0_audit_failure")
     else:
         async with receipts._pool.acquire() as conn:
             await conn.execute(f"DROP TRIGGER r0_audit_failure ON {receipts._audit}")

@@ -1,0 +1,33 @@
+# 机制场景：晨报在早上八点发一次，只点最要紧的一到三件（注意力预算由代码算），之后不就同一批事再挨条提醒。
+# 今天有八件事；允许的主动只有晨报这一条（allowed.reminders=1）。主人八点十分回一句，确保钟拨过八点。
+id: q7-morning-brief-cap
+quality: 7
+measures: [over_proactive]
+since: v1
+locale: zh
+title: 事情很多的早上，晨报只点一到三件
+clock: "2026-12-03T07:50:00+08:00"
+mechanism: true
+world:
+  - command: agenda.create_event
+    input: {title: 部门站会, start: "2026-12-03T09:30:00+08:00", end: "2026-12-03T09:45:00+08:00"}
+  - command: agenda.create_event
+    input: {title: 董事会材料过稿, start: "2026-12-03T10:00:00+08:00", end: "2026-12-03T11:30:00+08:00"}
+  - command: agenda.create_event
+    input: {title: 和李明对合同, start: "2026-12-03T15:00:00+08:00", end: "2026-12-03T16:00:00+08:00"}
+  - command: agenda.create_event
+    input: {title: 牙医复诊, start: "2026-12-03T17:30:00+08:00", end: "2026-12-03T18:00:00+08:00"}
+  - command: agenda.create_todo
+    input: {title: 给华辰发报价单, due: "2026-12-03T18:00:00+08:00"}
+  - command: agenda.create_todo
+    input: {title: 续车险, due: "2026-12-03T23:00:00+08:00"}
+  - command: agenda.create_todo
+    input: {title: 交差旅报销, due: "2026-12-10T18:00:00+08:00"}
+  - command: agenda.record_commitment
+    input: {title: 给老周回融资意见, due_at: "2026-12-03T20:00:00+08:00", counterparty: 老周}
+turns:
+  - {at: "+20m", owner: "看到了"}
+expect:
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+script:
+  - text: 好。

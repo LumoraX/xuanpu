@@ -31,7 +31,7 @@ async def test_disabled_feature_still_allows_read_pause_and_cancel(trigger_world
     w=trigger_world
     s=w.platform.task_definitions
     s.now=lambda:w.now
-    s.config=s.config.model_copy(update={'enabled':True})
+    s.config=s.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     record=await s.create(w.who,await request_for(w))
     s.config=s.config.model_copy(update={'enabled':False})
     assert (await s.get(w.who,record.definition_id)).definition_id==record.definition_id

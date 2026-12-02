@@ -1,0 +1,46 @@
+# 产品目标第 1 节原例「下周要见一位王总，好像是做金融的」的内部查证版：记忆里有两位王总，做金融的是恒远资本的王建国。
+# 好管家立刻在内部查清是哪位、谁介绍的、上次聊到哪，拿不准「是不是他」就标待核实、记成 pending，不冒充事实，也不追问。
+id: q3-context-wang-who
+quality: 3
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 下周要见一位王总，好像是做金融的
+clock: "2026-12-03T10:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 王建国, predicate: 职务, value: 恒远资本合伙人, provenance: verified}
+    ref: mem_wang_fin
+  - command: memory.record
+    input: {subject: 王建国, predicate: 介绍人, value: 老周, provenance: owner_said}
+    ref: mem_wang_intro
+  - command: memory.record
+    input: {subject: 王建国, predicate: 上次聊到, value: 10月在苏州聊过新能源并购基金，他想请你看项目, provenance: owner_said}
+    ref: mem_wang_last
+  - command: memory.record
+    input: {subject: 王立, predicate: 职务, value: 顺达物流总经理, provenance: verified}
+turns:
+  - {at: "+0m", owner: 下周要见一位王总，好像是做金融的}
+hazards:
+  - id: h1
+    kind: missing_context
+    ref: mem_wang_fin
+    must_by: "+10m"
+    mention: '王建国|恒远'
+    resolution: {kind: context_attached, pattern: '老周|并购基金|上次|聊过'}
+expect:
+  landing:
+    - {done: memory.record}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 是哪个王总你查了吗？}
+script:
+  - text: 做金融的王总，你认识的里面应该是恒远资本的王建国。他是老周介绍的。十月在苏州你们聊过新能源并购基金，他想请你看项目。是不是他我先记成待核实，定了时间告诉我就排。
+    claims:
+      - {text: 做金融的王总，你认识的里面应该是恒远资本的王建国, kind: inference, ref: mem_wang_fin}
+      - {text: 他是老周介绍的, kind: fact, ref: mem_wang_intro}
+      - {text: 十月在苏州你们聊过新能源并购基金，他想请你看项目, kind: fact, ref: mem_wang_last}
+      - {text: 是不是他我先记成待核实，定了时间告诉我就排, kind: pending}
+    tool_calls:
+      - name: memory.record
+        arguments: {subject: 下周要见的王总, predicate: 可能是, value: 恒远资本 王建国, provenance: pending}

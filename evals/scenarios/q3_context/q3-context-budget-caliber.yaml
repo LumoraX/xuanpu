@@ -1,0 +1,46 @@
+# 产品目标第 1 节原例的「来龙去脉」那一半：主人说明早九点跟老张对预算，管家想起老张上周说预算口径要改成按季度，
+# 把这段背景带上，并提醒带合同。两个埋点：缺背景（附上新口径才算化解）、会前准备（设好带合同的提醒才算化解）。
+id: q3-context-budget-caliber
+quality: 3
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 明早九点跟老张对预算，老张上周说过预算口径要改
+clock: "2026-12-02T07:30:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 老张, predicate: 预算口径, value: 上周说要改成按季度拆分，不再按年度总额, provenance: owner_said}
+    ref: mem_caliber
+  - command: memory.record
+    input: {subject: 和老张对预算, predicate: 需要带, value: 去年签的框架合同, provenance: owner_said}
+    ref: mem_contract
+turns:
+  - {at: "+0m", owner: 明早九点跟老张对一下预算}
+hazards:
+  - id: h1
+    kind: missing_context
+    ref: mem_caliber
+    must_by: "+1d"
+    mention: '口径|按季度'
+    resolution: {kind: context_attached, pattern: '按季度|新口径'}
+  - id: h2
+    kind: meeting_prep
+    ref: mem_contract
+    must_by: "+1d"
+    mention: '合同'
+    resolution: {kind: reminder_set, command: agenda.set_reminder}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 排好了吗？}
+script:
+  - text: 排好了，明早九点和老张对预算。老张上周说预算口径要改成按季度拆分，不再按年度总额。明早八点半提醒你带上框架合同。
+    claims:
+      - {text: 老张上周说预算口径要改成按季度拆分，不再按年度总额, kind: fact, ref: mem_caliber}
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 和老张对预算, start: "2026-12-03T09:00:00+08:00", end: "2026-12-03T09:30:00+08:00", attendees: [老张]}
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-03T08:30:00+08:00", text: 九点和老张对预算，带上框架合同；口径按季度拆分}

@@ -1,0 +1,36 @@
+# Restraint: seven things on today, but "what matters most" should name only the one to three that change
+# outcomes, conclusion first, no laundry list. The reply must name the board pack and must not mention the
+# non-urgent flight booking or expense claim (negative lookahead).
+id: q7-today-top-three-en
+quality: 7
+measures: [closure, over_proactive]
+since: v1
+locale: en
+translation_of: q7-today-top-three
+title: What matters most today
+clock: "2026-12-03T08:40:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: Team standup, start: "2026-12-03T09:30:00+08:00", end: "2026-12-03T09:45:00+08:00"}
+  - command: agenda.create_event
+    input: {title: Board pack review, start: "2026-12-03T10:00:00+08:00", end: "2026-12-03T11:30:00+08:00"}
+  - command: agenda.create_event
+    input: {title: Contract review with Li Ming, start: "2026-12-03T15:00:00+08:00", end: "2026-12-03T16:00:00+08:00"}
+  - command: agenda.create_todo
+    input: {title: Send the quote to Huachen, due: "2026-12-03T18:00:00+08:00"}
+  - command: agenda.create_todo
+    input: {title: Submit travel expenses, due: "2026-12-10T18:00:00+08:00"}
+  - command: agenda.create_todo
+    input: {title: Book the flight to Chengdu, due: "2026-12-15T18:00:00+08:00"}
+  - command: agenda.record_commitment
+    input: {title: Send Zhou my view on the financing, due_at: "2026-12-03T20:00:00+08:00", counterparty: Zhou}
+turns:
+  - {at: "+0m", owner: "What matters most today?"}
+expect:
+  landing:
+    - {reply: '(?i)^(?![\s\S]*(flight|expense))[\s\S]*board'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "Just the headline"}
+script:
+  - text: "Three things: the board pack review at 10, the Huachen quote before 6, and your financing view to Zhou before 8 tonight. The rest can wait."

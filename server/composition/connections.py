@@ -1,16 +1,226 @@
-"""组合模块 ``connections``：连接（L5）：飞书、Google 等外部来源。
+"""组合模块 ``connections``：连接（L5）：主人自己的 Google、飞书与联网搜索。
 
-这条线在 ``compose`` 里接上自己的端口实现（``provide``）、声明要用的端口（``require``），登记命令、
-查询、事件处理器与工作者；配置取 ``composer.config_section("connections")``。W0b 只建空函数。
+交出 ``SourceDirectory``（``ConnectionDirectory``）与 ``WebSearch``（``RoutedWebSearch``）；登记六条
+命令、一条查询与 ``ConnectionsExportable``；声明迁移集合 ``connections``。
+
+HTTP 客户端的开关：每家插件一个 ``make_client``（带出口白名单），登记成资源
+``connections.http``——应用启动、资源打开时才造三个客户端，并在同一刻造出 12 个插件实例与
+过闸包装、两家的 OAuth 对接和搜索密钥那一路，放进组合时就交给各服务的映射里；停机时先把这些
+收回（映射清空），再关掉三个客户端。这样组合（含 ``xuanpu migrate`` 只调 ``compose`` 的那一遍）
+不造任何客户端，停机后也没有谁还拿着已关掉的客户端：没开跑时取来源抛 ``NotFoundError``、连某一家
+抛 ``ProviderNotConfigured``、走搜索密钥抛 ``PortNotReady``，都是明确的错，不静默。
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, cast
+
+from plugins.connections._common.http import make_client
+from plugins.connections.feishu.client import FEISHU_HOSTS, FeishuOAuth
+from plugins.connections.feishu.sources import (
+    FeishuCalendar,
+    FeishuContacts,
+    FeishuDocs,
+    FeishuMail,
+    FeishuMessages,
+    FeishuSelfMessenger,
+    FeishuTasks,
+)
+from plugins.connections.google.client import GOOGLE_HOSTS, GoogleOAuth
+from plugins.connections.google.sources import (
+    GoogleCalendar,
+    GoogleContacts,
+    GoogleDocs,
+    GoogleMail,
+    GoogleTasks,
+)
+from plugins.connections.search.sources import BRAVE_HOSTS, KeyWebSearch, ModelWebSearch
+from server.composition._parts import PortNotReady
+from server.contexts.connections import events as _events  # noqa: F401 —— 导入即登记事件类型
+from server.contexts.connections.application.apps import AppResolver
+from server.contexts.connections.application.directory import ConnectionDirectory
+from server.contexts.connections.application.export import ConnectionsExportable
+from server.contexts.connections.application.gated import (
+    GateCall,
+    GatedCalendar,
+    GatedContacts,
+    GatedDocs,
+    GatedMail,
+    GatedMessages,
+    GatedSelfMessenger,
+    GatedTodos,
+)
+from server.contexts.connections.application.guard import ConnectionGuard
+from server.contexts.connections.application.oauth import OAuthFlow
+from server.contexts.connections.application.search import RoutedWebSearch
+from server.contexts.connections.application.settings import ConnectionSettings
+from server.contexts.connections.application.tokens import TokenService
+from server.contexts.connections.forms import command_specs, query_specs
+from server.kernel.connectors.sources import SourceDirectory, WebSearch
+from server.kernel.gate.ports import Gate, UndoRegistry
+from server.kernel.models.ports import ModelGateway, UsageMeter
+from server.kernel.secrets import SecretVault
+from server.kernel.storage.ports import Storage
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Callable, Sequence
+
+    import httpx
+
+    from plugins.connections._common.oauth import OAuthApp, OAuthClient
     from server.composition import Composer
+    from server.kernel.config import ServerConfig
+    from server.kernel.config_sections.connections import ConnectionsSection
+    from server.kernel.connectors.sources import Observation
+    from server.kernel.models.ports import UsagePurpose
+    from server.kernel.scope import Label, Scope
+
+RESOURCE = "connections.http"
+
+GATED: dict[str, Callable[..., object]] = {
+    "calendar": GatedCalendar, "todo": GatedTodos, "contact": GatedContacts,
+    "mail": GatedMail, "doc": GatedDocs, "message": GatedMessages,
+    "self_message": GatedSelfMessenger,
+}
+"""来源种类到过闸包装。"""
 
 
-def compose(composer: Composer) -> None:
-    """把这条线接进组合根；W0b 时还没有要接的。"""
+def _now() -> datetime:
+    """带时区的当前时间。"""
+    return datetime.now(UTC)
+
+
+@dataclass
+class _Live:
+    """资源打开期间才有的东西；组合时就把这几个映射交给各服务，打开时填、关掉前清空。"""
+
+    oauth: dict[str, OAuthClient] = field(default_factory=dict)
+    sources: dict[str, object] = field(default_factory=dict)
+    key_search: KeyWebSearch | None = None
+
+    def clear(self) -> None:
+        """收回：之后谁也拿不到已关掉的客户端。"""
+        self.oauth.clear()
+        self.sources.clear()
+        self.key_search = None
+
+
+class _KeySearch:
+    """搜索密钥那一路：转给资源打开时造的 ``KeyWebSearch``；没打开抛 ``PortNotReady``。"""
+
+    def __init__(self, live: _Live) -> None:
+        """记下运行期的那一份。"""
+        self._live = live
+
+    async def search(self, scope: Scope, query: str, *, purpose: UsagePurpose,
+                     labels: Sequence[Label] | None = None) -> list[Observation]:
+        """搜一次；``labels`` 原样转给里面那一家。"""
+        inner = self._live.key_search
+        if inner is None:
+            raise PortNotReady(f"搜索的 HTTP 客户端还没打开：资源 {RESOURCE} 在应用启动时才打开")
+        return await inner.search(scope, query, purpose=purpose, labels=labels)
+
+
+@dataclass(frozen=True)
+class _Builder:
+    """资源打开时，用三个客户端造出插件实例、过闸包装与 OAuth 对接，填进 ``_Live``。"""
+
+    live: _Live
+    tokens: TokenService
+    apps: AppResolver
+    call: GateCall
+    settings: ConnectionSettings
+
+    def build(self, google: httpx.AsyncClient, feishu: httpx.AsyncClient,
+              search: httpx.AsyncClient) -> None:
+        """造全部，按 ``source_id`` 放进来源映射。"""
+        grants = self.tokens.grant_source
+
+        async def feishu_app() -> OAuthApp:
+            """飞书平台应用（发给自己要用应用身份）。"""
+            return await self.apps.app("feishu")
+
+        inners: list[Any] = [
+            GoogleCalendar(google, grants("google", "calendar"), clock=_now),
+            GoogleTasks(google, grants("google", "todo"), clock=_now),
+            GoogleContacts(google, grants("google", "contact"), clock=_now),
+            GoogleMail(google, grants("google", "mail"), clock=_now),
+            GoogleDocs(google, grants("google", "doc"), clock=_now),
+            FeishuCalendar(feishu, grants("feishu", "calendar"), clock=_now),
+            FeishuTasks(feishu, grants("feishu", "todo"), clock=_now),
+            FeishuContacts(feishu, grants("feishu", "contact"), clock=_now),
+            FeishuMail(feishu, grants("feishu", "mail"), clock=_now),
+            FeishuDocs(feishu, grants("feishu", "doc"), clock=_now),
+            FeishuMessages(feishu, grants("feishu", "message"), clock=_now),
+            FeishuSelfMessenger(feishu, grants("feishu", "self_message"), feishu_app,
+                                clock=_now),
+        ]
+        for inner in inners:
+            provider, kind = inner.source_id.split(".", 1)
+            self.live.sources[inner.source_id] = GATED[kind](inner, provider=provider,
+                                                             call=self.call)
+        self.live.oauth.update(google=GoogleOAuth(google), feishu=FeishuOAuth(feishu))
+        self.live.key_search = KeyWebSearch(search, self.settings.search_api_key, clock=_now)
+
+
+def _http_resource(section: ConnectionsSection, transport: httpx.AsyncBaseTransport | None,
+                   builder: _Builder) -> Callable[[ServerConfig], Any]:
+    """资源 ``connections.http``：打开时造客户端与插件，关掉时先收回再关客户端。"""
+
+    @asynccontextmanager
+    async def opened(_: ServerConfig) -> AsyncIterator[None]:
+        """三家各一个带出口白名单的客户端；退出时倒序：先清空映射，再逐个关客户端。"""
+        timeout = section.http_timeout_seconds
+        async with AsyncExitStack() as stack:
+            google, feishu, search = [
+                await stack.enter_async_context(
+                    make_client(hosts, timeout=timeout, transport=transport))
+                for hosts in (GOOGLE_HOSTS, FEISHU_HOSTS, BRAVE_HOSTS)]
+            stack.callback(builder.live.clear)
+            builder.build(google, feishu, search)
+            yield
+
+    return opened
+
+
+def connections_section(composer: Composer) -> ConnectionsSection:
+    """本线配置段，回调地址缺省取平台的 ``server.public_url``。
+
+    要完整配置：组合根没拿到它（``composer.server`` 抛 ``RuntimeError``）就照样抛出，不悄悄只认
+    本段——回调地址错了，主人连不上还不知道为什么。
+    """
+    section = cast("ConnectionsSection", composer.config_section("connections"))
+    return section.with_public_url(composer.server.public_url)
+
+
+def compose(composer: Composer, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    """把连接接进组合根；``transport`` 给测试注入对方平台的假传输（仍包在出口白名单里）。"""
+    section = connections_section(composer)
+    storage = composer.require(Storage).get
+    vault = composer.require(SecretVault).get
+    gate = composer.require(Gate).get
+    live = _Live()
+    apps = AppResolver(section, vault)
+    tokens = TokenService(storage=storage, vault=vault, clients=live.oauth, apps=apps,
+                          clock=_now, lease_seconds=section.refresh_lease_seconds)
+    flow = OAuthFlow(storage=storage, vault=vault, clients=live.oauth, apps=apps, tokens=tokens,
+                     clock=_now, attempt_ttl_seconds=section.attempt_ttl_seconds)
+    settings = ConnectionSettings(storage=storage, vault=vault, tokens=tokens, clock=_now)
+    call = GateCall(gate=gate, guard=ConnectionGuard(storage=storage, tokens=tokens, clock=_now))
+    builder = _Builder(live=live, tokens=tokens, apps=apps, call=call, settings=settings)
+    composer.add_resource(RESOURCE, _http_resource(section, transport, builder))
+    composer.provide(SourceDirectory, ConnectionDirectory(storage=storage, sources=live.sources))
+    composer.provide(WebSearch, RoutedWebSearch(
+        storage=storage, model=ModelWebSearch(composer.require(ModelGateway).get, clock=_now),
+        key=_KeySearch(live), call=call, meter=composer.require(UsageMeter).get))
+    for spec in command_specs(flow=lambda: flow, settings=lambda: settings,
+                              undo=composer.require(UndoRegistry).get):
+        composer.register_command(spec)
+    for query in query_specs(settings=lambda: settings):
+        composer.register_query(query)
+    composer.register_exportable(ConnectionsExportable(storage=storage, tokens=tokens, gate=gate,
+                                                       settings=settings))
+    composer.migration_set("connections")

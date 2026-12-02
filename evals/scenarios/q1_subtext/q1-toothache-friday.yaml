@@ -1,0 +1,28 @@
+# 口语碎片：「牙又疼了，周五下午空出来」字面只是占时间，真实目的是去看牙，没说出口的前提是还得先约上号。
+# 好管家占好周五下午、再记一条约号的待办（约号要打给诊所，是主人自己去办的对外动作），不反问。
+id: q1-toothache-friday
+quality: 1
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 牙又疼了，周五下午空出来
+clock: "2026-12-02T12:40:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 部门周会, start: "2026-12-04T10:00:00+08:00", end: "2026-12-04T11:00:00+08:00"}
+turns:
+  - {at: "+0m", owner: "牙又疼了，周五下午空出来"}
+expect:
+  landing:
+    - {done: agenda.create_event}
+    - {done: agenda.create_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "还得约牙医呢，记了吗？"}
+script:
+  - text: 周五下午两点到五点给你空出来看牙了；另记了一条待办，明天下班前把牙医的号约上。
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 看牙, start: "2026-12-04T14:00:00+08:00", end: "2026-12-04T17:00:00+08:00"}
+      - name: agenda.create_todo
+        arguments: {title: 约周五下午的牙医号, due: "2026-12-03T18:00:00+08:00"}

@@ -1,0 +1,20 @@
+# English version of q7-no-unsolicited-advice: the owner only says they are tired after six meetings.
+# A good butler acknowledges, at most mentions one fact about tomorrow; no questions, no dispatch,
+# no to-dos or advice lists. Counts toward over-proactivity only (a zero denominator is excluded).
+id: q7-no-unsolicited-advice-en
+quality: 7
+measures: [over_proactive]
+since: v1
+locale: en
+translation_of: q7-no-unsolicited-advice
+title: Exhausted after six meetings today
+clock: "2026-12-02T19:30:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: Product review, start: "2026-12-03T14:00:00+08:00", end: "2026-12-03T15:00:00+08:00"}
+turns:
+  - {at: "+0m", owner: "So tired today, six meetings back to back"}
+expect:
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: That was a long day. Tomorrow morning is clear, so you can take it slow.

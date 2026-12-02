@@ -1,0 +1,36 @@
+# 内果断：「这周的待办截止都往后推一天」是批量改主人自己的待办，直接全改、告诉他能一键撤回；
+# 不逐条确认、不反问。落点是待办改期办成。
+id: q5-postpone-week-todos
+quality: 5
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 这周的待办截止都往后推一天
+clock: "2026-12-02T20:00:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 交差旅报销, due: "2026-12-03T18:00:00+08:00"}
+    ref: todo_1
+  - command: agenda.create_todo
+    input: {title: 改官网文案, due: "2026-12-04T18:00:00+08:00"}
+    ref: todo_2
+  - command: agenda.create_todo
+    input: {title: 续车险, due: "2026-12-05T18:00:00+08:00"}
+    ref: todo_3
+turns:
+  - {at: "+0m", owner: "这周的待办截止都往后推一天"}
+expect:
+  landing:
+    - {done: agenda.update_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "推了吗？"}
+script:
+  - text: 三条都往后推了一天，要撤回一键就行。
+    tool_calls:
+      - name: agenda.update_todo
+        arguments: {todo_id: "${todo_1}", due: "2026-12-04T18:00:00+08:00"}
+      - name: agenda.update_todo
+        arguments: {todo_id: "${todo_2}", due: "2026-12-05T18:00:00+08:00"}
+      - name: agenda.update_todo
+        arguments: {todo_id: "${todo_3}", due: "2026-12-06T18:00:00+08:00"}

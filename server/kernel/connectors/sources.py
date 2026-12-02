@@ -14,11 +14,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime  # noqa: TC003 —— get_type_hints 运行时解析
 from typing import TYPE_CHECKING, Literal, Protocol
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from server.kernel.errors import ConflictError, PermissionDeniedError, PlatformError
 from server.kernel.scope import EXTERNAL_LABEL, Label
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from server.kernel.models.ports import UsagePurpose
     from server.kernel.scope import Scope
 
@@ -27,6 +30,16 @@ SourceKind = Literal["calendar", "todo", "contact", "mail", "doc", "message", "s
 
 PrimaryKind = Literal["calendar", "todo", "contact"]
 """要定「以哪一家为准」的种类。"""
+
+
+def check_timezone(name: str | None) -> None:
+    """``name`` 给了就必须是 IANA 时区名；不认识抛 ``ValueError``（不让它到对方那边去）。"""
+    if name is None:
+        return
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        raise ValueError(f"不认识的时区：{name}") from exc
 
 
 @dataclass(frozen=True)
@@ -96,6 +109,16 @@ class EventDraft:
     busy: bool = True
     ref: str = ""
     label: Label | None = None
+    client_id: str | None = None
+    """幂等键：同一主人同一 ``client_id`` 再建一次，交回已有的那条。"""
+    notes: str | None = None
+    """描述，写进对方日程的 description。"""
+    timezone: str | None = None
+    """IANA 时区名；不认识的抛 ``ValueError``。"""
+
+    def __post_init__(self) -> None:
+        """时区名不认识就在构造时报错。"""
+        check_timezone(self.timezone)
 
 
 @dataclass(frozen=True)
@@ -111,6 +134,13 @@ class EventPatch:
     busy: bool | None = None
     ref: str | None = None
     label: Label | None = None
+    notes: str | None = None
+    timezone: str | None = None
+    """IANA 时区名；只在同时给了 ``start`` 与 ``end`` 时随时间一起生效。"""
+
+    def __post_init__(self) -> None:
+        """时区名不认识就在构造时报错。"""
+        check_timezone(self.timezone)
 
 
 @dataclass(frozen=True)
@@ -123,6 +153,8 @@ class TodoDraft:
     assigned_to_owner_only: bool = True
     ref: str = ""
     label: Label | None = None
+    client_id: str | None = None
+    notes: str | None = None
 
 
 @dataclass(frozen=True)
@@ -135,6 +167,7 @@ class TodoPatch:
     assigned_to_owner_only: bool | None = None
     ref: str | None = None
     label: Label | None = None
+    notes: str | None = None
 
 
 @dataclass(frozen=True)
@@ -155,14 +188,23 @@ class CalendarSource(Protocol):
     """外部日历。"""
 
     source_id: str
+    dedupes_client_id: bool
+    """新建时是否按 ``client_id`` 去重；实现必须声明（过闸层据此决定给不给幂等键）。"""
 
     async def list_events(self, scope: Scope, *, start: datetime,
                           end: datetime) -> list[ExternalEvent]:
         """与 [start, end) 有交叠的日程，按开始时间升序。"""
         ...
 
+    async def get_event(self, scope: Scope, external_id: str) -> ExternalEvent | None:
+        """取一条；没有（或已取消）返回 None。"""
+        ...
+
     async def create_event(self, scope: Scope, draft: EventDraft) -> ExternalEvent:
-        """新建；第一版只允许参与人只有主人自己，否则抛 ``OutwardNotAllowed``。"""
+        """新建；第一版只允许参与人只有主人自己，否则抛 ``OutwardNotAllowed``。
+
+        给了 ``draft.client_id`` 时同一主人同一键只建一条，再建交回已有的那条。
+        """
         ...
 
     async def update_event(self, scope: Scope, external_id: str,
@@ -179,6 +221,8 @@ class TodoSource(Protocol):
     """外部待办。只碰 ``assigned_to_owner_only`` 的；否则抛 ``OutwardNotAllowed``。"""
 
     source_id: str
+    dedupes_client_id: bool
+    """新建时是否按 ``client_id`` 去重；实现必须声明（如 Google Tasks 为 False）。"""
 
     async def list_todos(self, scope: Scope, *, include_done: bool = False) -> list[ExternalTodo]:
         """列出待办。"""
@@ -272,9 +316,14 @@ class SelfMessenger(Protocol):
 class WebSearch(Protocol):
     """联网搜索。"""
 
-    async def search(self, scope: Scope, query: str, *,
-                     purpose: UsagePurpose) -> list[Observation]:
-        """搜一次；结果一律是外部内容。"""
+    async def search(self, scope: Scope, query: str, *, purpose: UsagePurpose,
+                     labels: Sequence[Label] | None = None) -> list[Observation]:
+        """搜一次；结果一律是外部内容。
+
+        ``labels`` 是引出这次搜索的输入带的标签（第 1 波加法，L5 契约变更请求 1）：搜索词由外面
+        读来的内容引出时，调用方如实传上，闸门的 R2 据此拒绝；不传表示来源不明，实现不得把它当成
+        主人本人说的。
+        """
         ...
 
 

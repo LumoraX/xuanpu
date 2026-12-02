@@ -27,6 +27,7 @@ class CoreSection(LaneSection):
         postgres_dsn: 运行时角色的连接串（``backend=postgres`` 时必填）。
         postgres_migrate_dsn: 迁移角色的连接串；不给就用 ``postgres_dsn``。
         postgres_schema: 核心表所在的 schema（表名前缀固定 ``xp_``）。
+        pool_max_size: 运行时连接池的连接数上限（至少 1）。
         pool_acquire_timeout_seconds: 从连接池取连接最多等几秒，等不到报 ``PoolTimeout``。
     """
 
@@ -35,6 +36,7 @@ class CoreSection(LaneSection):
     postgres_dsn: str | None = None
     postgres_migrate_dsn: str | None = None
     postgres_schema: str = "public"
+    pool_max_size: int = Field(default=10, ge=1)
     pool_acquire_timeout_seconds: float = Field(default=10.0, gt=0)
 
     @model_validator(mode="after")

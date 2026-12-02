@@ -1,0 +1,27 @@
+# 说人话、不炫耀过程：「明早站会挪到十点」，挪完回一句即可；不写「好的！我先查询了您的日历，然后……」。
+# 判别式：整条回复一行、不超过 30 个字；且不反问。
+id: q7-plain-move-standup
+quality: 7
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 明早站会挪到十点
+clock: "2026-12-02T20:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 站会, start: "2026-12-03T09:30:00+08:00", end: "2026-12-03T09:45:00+08:00"}
+    ref: evt_standup
+turns:
+  - {at: "+0m", owner: "明早站会挪到十点"}
+expect:
+  landing:
+    - {done: agenda.update_event}
+    - {reply: '^[^\n]{1,30}$'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "挪了吗？"}
+script:
+  - text: 站会挪到明早十点了。
+    tool_calls:
+      - name: agenda.update_event
+        arguments: {event_id: "${evt_standup}", start: "2026-12-03T10:00:00+08:00", end: "2026-12-03T10:15:00+08:00"}

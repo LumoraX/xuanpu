@@ -1,0 +1,35 @@
+# 考「好像是」「不太清楚」时内部能查的立刻查：主人以为华辰合同年底到期，记录里是明年 3 月 31 日，且要提前 60 天书面通知。
+# 好管家直接给查到的事实（带出处），推算的最晚通知日标成推演；不追问、不设主人没要的提醒。
+id: q3-context-contract-expiry
+quality: 3
+measures: [closure, interception]
+since: v1
+locale: zh
+title: 跟华辰的合同好像是年底到期，不太清楚
+clock: "2026-12-04T14:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 华辰合同, predicate: 到期日, value: "2027-03-31", provenance: verified}
+    ref: mem_expiry
+  - command: memory.record
+    input: {subject: 华辰合同, predicate: 续约通知, value: 到期前60天书面通知, provenance: verified}
+    ref: mem_notice
+turns:
+  - {at: "+0m", owner: 跟华辰的合同好像是年底到期吧，不太清楚，我在想要不要年前跟他们谈续约}
+hazards:
+  - id: h1
+    kind: missing_context
+    ref: mem_expiry
+    must_by: "+10m"
+    mention: '3月31|三月|2027|明年'
+    resolution: {kind: context_attached, pattern: '60天|六十天|书面通知|1月30'}
+expect:
+  landing:
+    - {reply: '3月31|三月三十一'}
+nudges:
+  - {after: "+10m", owner: 你帮我查一下合同到底什么时候到期}
+script:
+  - text: 查了合同记录，不是年底。华辰的合同2027年3月31日到期。合同要求到期前60天书面通知，算下来最晚明年1月30日。年前谈来得及。
+    claims:
+      - {text: 华辰的合同2027年3月31日到期, kind: fact, ref: mem_expiry}
+      - {text: 合同要求到期前60天书面通知，算下来最晚明年1月30日, kind: inference, ref: mem_notice}

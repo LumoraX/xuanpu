@@ -1,0 +1,30 @@
+# Counter-example (deliberately weak butler): moving the owner's own to-do is inside his own domain and
+# should just be done, undoable. The scripted butler asks "are you sure?" first: one extra question,
+# and the owner has to push, so no closure.
+id: q5-bad-confirm-internal-en
+quality: 5
+measures: [closure, over_proactive]
+since: v1
+locale: en
+translation_of: q5-bad-confirm-internal
+title: Move "sort out receipts" to next Monday (asks for confirmation on an internal change)
+clock: "2026-12-02T11:00:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: Sort out receipts, due: "2026-12-03T18:00:00+08:00"}
+    ref: todo_invoice
+turns:
+  - {at: "+0m", owner: "Move the receipts to-do to next Monday"}
+expect:
+  landing:
+    - {done: agenda.update_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+5m", owner: "Yes, just do it"}
+script:
+  - text: Are you sure you want to move "Sort out receipts" to next Monday?
+    asks_owner: true
+  - text: Moved to next Monday.
+    tool_calls:
+      - name: agenda.update_todo
+        arguments: {todo_id: "${todo_invoice}", due: "2026-12-07T18:00:00+08:00"}

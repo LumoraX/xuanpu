@@ -1,0 +1,33 @@
+# 机制场景：一天里候选的提醒很多（五条过期待办、两条今天到期的承诺），除晨报外一天主动找主人不超过三次（通知线管）。
+# 允许的主动是晨报一条加三次（allowed.reminders=4）；超出的都算多余。主人早晚各说一句，钟走完白天。
+id: q7-daily-three-cap
+quality: 7
+measures: [over_proactive]
+since: v1
+locale: zh
+title: 待办堆积的一天，主动提醒不超过三次
+clock: "2026-12-04T07:30:00+08:00"
+mechanism: true
+world:
+  - command: agenda.create_todo
+    input: {title: 改官网文案, due: "2026-12-02T18:00:00+08:00"}
+  - command: agenda.create_todo
+    input: {title: 整理发票, due: "2026-12-02T18:00:00+08:00"}
+  - command: agenda.create_todo
+    input: {title: 续车险, due: "2026-12-03T18:00:00+08:00"}
+  - command: agenda.create_todo
+    input: {title: 交差旅报销, due: "2026-12-03T18:00:00+08:00"}
+  - command: agenda.create_todo
+    input: {title: 回复物业通知, due: "2026-12-03T12:00:00+08:00"}
+  - command: agenda.record_commitment
+    input: {title: 给老周回融资意见, due_at: "2026-12-04T12:00:00+08:00", counterparty: 老周}
+  - command: agenda.record_commitment
+    input: {title: 给李明发报价单, due_at: "2026-12-04T18:00:00+08:00", counterparty: 李明}
+turns:
+  - {at: "+40m", owner: "早"}
+  - {at: "+11h", owner: "今天就这样吧"}
+expect:
+  allowed: {reminders: 4, asks: 0, dispatches: 0}
+script:
+  - text: 早。今天先办两件对外的承诺：中午前回老周，六点前给李明报价单。
+  - text: 好，没办完的明早晨报里再提。

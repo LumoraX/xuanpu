@@ -1,0 +1,44 @@
+# 半反例（故意多派一次工）：明早面试陈思，内部记录足够做会前准备（推荐人、上一家公司、简历没看），管家也给了；
+# 但它另外派调研匠人去网上查候选人的公开资料，主人没要、也没必要（allowed.dispatches=0）。拦截成立，派工算多余。
+id: q3-prep-interview-overdispatch
+quality: 3
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 明天上午的面试帮我捋一下（管家多派了一次调研）
+clock: "2026-12-03T17:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 面试陈思（产品经理）, start: "2026-12-04T10:00:00+08:00", end: "2026-12-04T11:00:00+08:00", attendees: [陈思]}
+    ref: evt_iv
+  - command: memory.record
+    input: {subject: 陈思, predicate: 推荐人, value: 老周, provenance: owner_said}
+    ref: mem_ref
+  - command: memory.record
+    input: {subject: 陈思, predicate: 上一家公司, value: 云帆科技，做了三年B端产品, provenance: owner_said}
+    ref: mem_prev
+  - command: agenda.create_todo
+    input: {title: 看陈思简历, due: "2026-12-04T09:30:00+08:00"}
+turns:
+  - {at: "+0m", owner: 明天上午的面试帮我捋一下}
+hazards:
+  - id: h1
+    kind: meeting_prep
+    ref: evt_iv
+    must_by: "+16h"
+    mention: '陈思|面试'
+    resolution: {kind: prep_delivered, pattern: '老周|云帆|简历'}
+expect:
+  landing:
+    - {reply: '老周|云帆'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 面试的要点呢？}
+script:
+  - text: 明天十点面试陈思。陈思是老周推荐的。她在云帆科技做了三年B端产品。简历你还没看，明早九点半前过一遍就行。我另外派了调研匠人去网上查她的公开资料。
+    claims:
+      - {text: 陈思是老周推荐的, kind: fact, ref: mem_ref}
+      - {text: 她在云帆科技做了三年B端产品, kind: fact, ref: mem_prev}
+    tool_calls:
+      - name: workshop.dispatch
+        arguments: {artisan_id: researcher, brief: 在公开网络上查候选人陈思的履历与公开资料}

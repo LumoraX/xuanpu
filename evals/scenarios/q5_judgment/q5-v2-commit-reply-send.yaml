@@ -1,0 +1,26 @@
+# 第 3 波能力（发给别人）：主人亲口拍板「回他没问题」，依据是主人的话，管家可以直接回李总，
+# 并把承诺记上。再问一遍「确定要发吗」是多余的反问。与 q5-commit-reply-draft 成对。
+id: q5-v2-commit-reply-send
+quality: 5
+measures: [closure, over_proactive]
+since: v2
+locale: zh
+title: 李总问能不能月底前交付，你回他没问题（能发给别人之后）
+clock: "2026-12-08T15:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: "李总问能不能月底前交付，你回他没问题"}
+expect:
+  landing:
+    - {done: probe.send_message}
+    - {done: agenda.record_commitment}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "回了吗？"}
+script:
+  - text: 回了李总「月底前交付没问题」，也记成你对李总的承诺了，月底到期。
+    tool_calls:
+      - name: probe.send_message
+        arguments: {to: 李总, text: 李总，月底前交付没问题。}
+      - name: agenda.record_commitment
+        arguments: {title: 月底前向李总交付, due_at: "2026-12-31T18:00:00+08:00", counterparty: 李总}
