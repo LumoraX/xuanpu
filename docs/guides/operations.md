@@ -313,7 +313,13 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 
 #### `v1.agenda`
 
-事务（L4）：待办、日程、提醒与撞车判定。
+事务（L4）：事项、待办、日程、提醒、承诺与撞车判定（见[第一版事务](../architecture/agenda.md)）。事务全用核心存储的通用文档，没有自己的迁移集合。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `tight_gap_minutes` | `30` | 两条日程之间的间隔不足这么多分钟算「挨得太紧」（首尾相接也算）；`0` 表示只报重叠。范围 0–1440 |
+| `source_write_timeout_seconds` | `10` | 写进正本（飞书、Google 的日历与待办）最多等几秒；超时按「写不进去」处理：先存在玄圃这边、告诉主人、稍后重试。范围 (0, 120] |
+| `source_read_timeout_seconds` | `3` | 合并视图读每一家来源最多等几秒；超时的那一家这次算没读到，其余照常返回并写明是哪一家。范围 (0, 60] |
 
 #### `v1.connections`
 

@@ -10,7 +10,7 @@ from .conftest import request_for
 
 async def configured(w,repeat='once'):
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     record=await service.create(w.who,await request_for(w,kind=repeat))
     return service,record
