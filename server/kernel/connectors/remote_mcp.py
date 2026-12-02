@@ -31,6 +31,7 @@ from server.kernel.connectors.mcp_connectors import (
     truncate,
     unexpected_failure,
 )
+from server.kernel.connectors.package_secrets import package_secret
 from server.kernel.errors import PackageInvalidError, PlatformError
 from server.kernel.redaction import head, redact
 
@@ -188,7 +189,7 @@ class RemoteRun:
         if self.auth is None:
             return text
         try:
-            secret = await self.vault.get(self.tenant_id, self.auth.secret)
+            secret = await package_secret(self.vault, self.tenant_id, self.auth.secret)
         except PlatformError as exc:
             logger.warning(
                 "连接器 %s 要按值脱敏时密钥已取不到（%s）：这段文本整段不记", self.name, exc.code

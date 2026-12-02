@@ -9,6 +9,7 @@ from jsonschema import Draft202012Validator
 
 from server.kernel.audit import digest_arguments
 from server.kernel.connectors.http_api import HttpApiClient, resolve_base_url
+from server.kernel.connectors.package_secrets import package_secret
 from server.kernel.errors import InvalidRequestError, PermissionDeniedError
 from spec import load_openapi
 
@@ -71,7 +72,7 @@ class ManualConnectorService:
         assert spec.context_audience is not None
         bound_signer.require_audience(base_url, spec.context_audience)
         assert spec.auth is not None
-        await self._vault.get(tenant, spec.auth.secret)
+        await package_secret(self._vault, tenant, spec.auth.secret)
         audit = {'package': package, 'package_version': resolved.record.version,
                  'package_digest': resolved.record.digest, 'connector': connector, 'operation': operation,
                  'arguments_digest': digest_arguments(arguments), 'call_id': call_id,
