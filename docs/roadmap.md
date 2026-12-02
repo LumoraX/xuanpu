@@ -71,6 +71,31 @@
 - 第一版第 2 波：
   - I1 端到端接线与开关（[执行计划 Task 2.1](superpowers/plans/2026-11-30-v1-execution.md#task-21-i1-端到端接线与开关)）（[计划](superpowers/plans/2026-12-02-v1-i1-integration.md)）
 
+#### 第一版之后的转交项（I1 记下，2026-12-02）
+
+第 1 波各线提出、I1 没在第一版里做的，按归属记在这里；做完一项就删一项。
+
+| 归属 | 事项 | 出处 |
+| --- | --- | --- |
+| L1 / L12 | 皮肤自己的设置 `skin_prefs` 进主人偏好（现存本机 `localStorage` 的 `xv1.stage.skin_prefs`，换设备不跟着走） | [L12 设计稿第 8 节](superpowers/specs/2026-11-30-v1-l12-web.md) |
+| L12 | 业务包里皮肤的命名规则 | 同上 |
+| L12 / W0b | 表单字段「清空」的约定（区分不改与清空） | 同上 |
+| L1 / L12 | 公布允许的登录主机（桌面端与网页按它校验登录跳转） | 同上 |
+| L9 / L2-b | 沙盒派工超时要杀整个进程树 | [L9 设计稿第 8 节](superpowers/specs/2026-11-30-v1-l09-artisans.md) |
+| L9 / L2-b | 沙盒供给方收 `unreadable_roots` | 同上 |
+| L2 / L9 | 生产 Docker 镜像与真 Docker 用例（本机与 CI 现跳过） | 同上 |
+| L9 / L2-b | 输入文件只读挂载进沙盒 | 同上 |
+| W0b / L9 | 对象存储 `BlobStore` 的按前缀列举 | 同上 |
+| W0b / L1 | `ScopeIssuer.system` 带隔间 | 同上 |
+| L14 | 第 1 节 #9：旧 `work_tasks/tools.py` 进程内文件工具的符号链接竞态 | [第 1 节](#1-先修底线) |
+| L14 | 造匠 `forge` 的 `op=publish`（M3） | [L14 设计稿](superpowers/specs/2026-11-30-v1-l14-baseline-fixes.md) |
+| L7 | 两个过长的解析函数拆小（超出函数 80 行的约束） | [L7 设计稿](superpowers/specs/2026-11-30-v1-l07-memory.md) |
+| I2 | 飞书写日程、待办按 `client_id` 去重的幂等，在真飞书上核实 | [L5 设计稿](superpowers/specs/2026-11-30-v1-l05-connections.md) |
+| L8 / L13 | 评测里给真管家一轮塞外来内容的进程内入口（现 18 个注入场景只在替身上跑）；能建「认识期已过」的主人（现每条回复都带一句认识的问题，过度主动度偏高）；管家自己把委托标成卡住；评测的工作者能把派工做完（3 个场景） | [评测](architecture/evals.md) |
+| L8 | 旧管家 `butler/service.py` 的飞书、企业微信入口在开关开着时仍接旧租户的消息（主人进不去 `/v1`）；`reply_window_seconds` 与旧代码在第 4 波下线 | [管家下线清单](architecture/butler.md) |
+| L2 | `v1.core.sqlite_path` 指到数据目录外的同一文件时，两个数据目录各拿各的锁，挡不住 | [运维手册](guides/operations.md) |
+| L1 / L9 | 注销后对象存储里留一个以主人 id 命名的空目录 | [账号](architecture/accounts.md) |
+
 界面一侧贯穿各阶段，以 Web 为先：四样画面对所有人打开前，先把普通视图里的「宽屏 DAG 编排看板」移进天眼（[0039](decisions/0039-four-surfaces-and-stage.md)）。
 
 ## 4. 已经写好、可以接着用的
