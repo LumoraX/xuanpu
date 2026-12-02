@@ -247,3 +247,17 @@ def _pw(email: str) -> LoginMethod:
 async def _owner_count(directory: MemoryOwnerDirectory) -> int:
     """目录里的主人数。"""
     return len(directory._owners)  # noqa: SLF001
+
+
+async def test_link_refused_when_owner_not_active(make_rig,  # noqa: ANN001
+                                                  directory: MemoryOwnerDirectory) -> None:
+    """发起挂上之后主人进了注销：回调不挂，401，目录里没有新登录方式。"""
+    rig = make_rig()
+    me = await rig.accounts.register(
+        login=_pw("a@x.com"), display_name="我", email="a@x.com", locale="zh-CN",
+        timezone="Asia/Shanghai", method="password")
+    started = await rig.begin(intent="link", link_owner_id=me)
+    await directory.set_status(me, "erasing")
+    with pytest.raises(OAuthRejected):
+        await rig.finish(started)
+    assert {x.kind for x in await directory.logins(me)} == {"password"}

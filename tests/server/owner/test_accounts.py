@@ -595,3 +595,76 @@ async def test_forgot_limited_per_ip(accounts: AccountsFactory, mail: FakeTransa
     assert len(mail.sent) == sent
     await acc.forgot_password(EMAIL, client_ip="198.51.100.1")
     assert len(mail.sent) == sent + 1
+
+
+async def test_forgot_with_malformed_email_is_silent(accounts: AccountsFactory,
+                                                     mail: FakeTransactionalMail) -> None:
+    """邮箱形状不对也照常返回、不发信：接口对任何输入都是 202，不透露邮箱规则以外的任何事。"""
+    acc = accounts()
+    for bad in ("not-an-email", "", "a" * 300 + "@x.com"):
+        assert await acc.forgot_password(bad, client_ip=IP) is None
+    assert mail.sent == []
+
+
+async def test_verify_email_rechecks_signup_policy(
+        accounts: AccountsFactory, mail: FakeTransactionalMail,
+        directory: MemoryOwnerDirectory) -> None:
+    """发信后策略改成不收：兑现时令牌作废、不建主人、403 ``signup_closed``。"""
+    assert await accounts("open").signup(email=EMAIL, password=PW, client_ip=IP) is None
+    token = link_token(mail)
+    for policy in ("closed", "invite"):
+        with pytest.raises(SignupClosed):
+            await accounts(policy).verify_email(token)  # type: ignore[arg-type]
+        # 第一次就把令牌吃掉了：换回 open 也兑现不了
+        with pytest.raises(InvalidRequestError):
+            await accounts("open").verify_email(token)
+        assert await directory.has_owner() is False
+        await accounts("open").signup(email=EMAIL, password=PW, client_ip=f"10.1.1.{len(policy)}")
+        token = link_token(mail)
+
+
+async def test_setup_token_restored_on_unexpected_register_error(
+        accounts: AccountsFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """注册抛了 ``LoginTaken`` 以外的错：令牌放回去再抛，修好后还能兑现。"""
+    acc = accounts("closed")
+    token = await acc.issue_token("setup", ttl=SETUP_TTL)
+    real = acc._register_password  # noqa: SLF001
+
+    async def boom(form: object) -> OwnerId:
+        """第一次注册失败。"""
+        raise RuntimeError("目录挂了")
+
+    monkeypatch.setattr(acc, "_register_password", boom)
+    with pytest.raises(RuntimeError):
+        await acc.signup(email=EMAIL, password=PW, setup_token=token, client_ip=IP)
+    monkeypatch.setattr(acc, "_register_password", real)
+    done = await acc.signup(email=EMAIL, password=PW, setup_token=token, client_ip=IP)
+    assert done is not None and done.created is True
+
+
+async def test_setup_token_restored_on_cancel(
+        accounts: AccountsFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """注册中途被取消：令牌也放回去（屏蔽取消地放），之后还能兑现。"""
+    acc = accounts("closed")
+    token = await acc.issue_token("setup", ttl=SETUP_TTL)
+    real = acc._register_password  # noqa: SLF001
+    started = anyio.Event()
+
+    async def hang(form: object) -> OwnerId:
+        """挂住等被取消。"""
+        started.set()
+        await anyio.sleep_forever()
+        raise AssertionError("不会走到这里")
+
+    monkeypatch.setattr(acc, "_register_password", hang)
+    async with anyio.create_task_group() as tg:
+        async def run() -> None:
+            """带令牌注册。"""
+            await acc.signup(email=EMAIL, password=PW, setup_token=token, client_ip=IP)
+
+        tg.start_soon(run)
+        await started.wait()
+        tg.cancel_scope.cancel()
+    monkeypatch.setattr(acc, "_register_password", real)
+    done = await acc.signup(email=EMAIL, password=PW, setup_token=token, client_ip=IP)
+    assert done is not None

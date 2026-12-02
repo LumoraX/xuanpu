@@ -216,6 +216,10 @@ class OwnerOAuth:
         owner_id = attempt.link_owner_id
         if owner_id is None:
             raise OAuthRejected("登录请求无效，请重新开始")
+        owner = await self._dir().get_owner(owner_id)
+        if owner is None or owner.status != "active":
+            # 发起之后主人进了注销（或被删）：不再往他名下挂登录方式
+            raise OAuthRejected("账号不可用，请重新登录")
         existing = await self._dir().find_login(provider, who.subject)
         if existing is not None:
             if existing.owner_id != owner_id:

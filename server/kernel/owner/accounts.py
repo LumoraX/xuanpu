@@ -38,7 +38,6 @@ from server.kernel.errors import (
 )
 from server.kernel.owner.account_mail import already_registered_mail, reset_mail, verify_mail
 from server.kernel.owner.deferred import Deferred, resolve
-from server.kernel.owner.directory import LoginTaken
 from server.kernel.owner.domain import (
     RESET_TTL,
     TOUCH_INTERVAL,
@@ -209,15 +208,26 @@ class OwnerAccounts:
         return _Pending(addr, await self._hashing.hash(password), name, loc, tz)
 
     async def _signup_with_token(self, raw: str, form: _Pending) -> SignedIn:
-        """兑现设置或邀请令牌，直接建主人并登录；邮箱已被占用时令牌放回去再抛。"""
+        """兑现设置或邀请令牌，直接建主人并登录；注册没成（任何错、含取消）就把令牌放回去再抛。"""
         t = await self._redeem_signup_token(raw, form.email)
         try:
             owner_id = await self._register_password(form)
-        except LoginTaken:
-            # 令牌没用掉：放回去，换个邮箱还能用
-            await self._dir().put_token(t)
+        except BaseException:
+            # 令牌没用掉（邮箱被占、目录挂了、被取消……）：放回去，修好或换个邮箱还能用
+            await self._restore_token(t)
             raise
         return await self._open_session(owner_id, "web", created=True)
+
+    async def _restore_token(self, t: OneTimeToken) -> None:
+        """把兑现掉却没用上的令牌放回去。
+
+        屏蔽取消，免得被取消时令牌丢了；放回失败只记日志（不带令牌），由调用方抛原来的错。
+        """
+        with anyio.CancelScope(shield=True):
+            try:
+                await self._dir().put_token(t)
+            except Exception:
+                _log.exception("放回开通令牌失败：令牌用途 %s", t.purpose)
 
     async def _redeem_signup_token(self, raw: str, email: str) -> OneTimeToken:
         """按令牌原文兑现开通令牌。"""
@@ -272,11 +282,15 @@ class OwnerAccounts:
 
         Raises:
             InvalidRequestError: 链接无效、过期或已用过。
+            SignupClosed: 发信之后注册策略改成了不收（令牌已作废，不建主人）。
             LoginTaken: 这个邮箱在此期间已被别的注册占了。
         """
         t = await self._dir().take_token(login_token_hash(token), "verify_email", self._clock())
         if t is None or t.email is None:
             raise InvalidRequestError(LINK_INVALID)
+        if self._settings.signup != "open":
+            # 兑现时再核一次策略：令牌已吃掉、不放回，策略收紧后旧链接不再能建主人
+            raise SignupClosed("现在不开放注册，需要邀请链接")
         p = t.payload
         try:
             form = _Pending(t.email, p["password_hash"], p["display_name"], p["locale"],
@@ -459,9 +473,14 @@ class OwnerAccounts:
         """认识的邮箱发重置信；不认识的什么都不做、照常返回（不透露）。
 
         每 IP 每小时 10 次、每邮箱每小时 3 次；超了静默什么都不做（接口照常回 202，不让人探测），
-        只记一条不带邮箱的 INFO 日志。
+        只记一条不带邮箱的 INFO 日志；邮箱格式不对同样静默返回。
         """
-        addr = normalize_email(email)
+        try:
+            addr = normalize_email(email)
+        except InvalidRequestError:
+            # 邮箱形状不对也照常返回：接口对任何输入都回 202，不让人借错误探测
+            _log.info("找回口令请求的邮箱格式不对，已忽略（client_ip=%s）", client_ip)
+            return
         try:
             self._forgot_ip_limit.hit(client_ip)
             self._forgot_email_limit.hit(addr)
