@@ -1,0 +1,104 @@
+// 请求：同源、带 X-Requested-By 与 Accept-Language；JSON 与 FormData 两种体；错误信封转 ApiError；401 转登录（登录、注册页除外）。
+(function (root) {
+  "use strict";
+  const XV1 = root.XV1 = root.XV1 || {};
+  // 这些页面本身就是登录入口：401 在这里是正常结果，不再跳转
+  const AUTH_PATHS = ["/login", "/signup"];
+
+  /** 接口错误：HTTP 状态、错误码与说明（取自 {"error": {code, message}} 信封）。 */
+  class ApiError extends Error {
+    constructor(status, code, message, body) {
+      super(message);
+      this.name = "ApiError";
+      this.status = status;
+      this.code = code;
+      this.body = body === undefined ? null : body;
+    }
+  }
+
+  /** 当前路径是不是登录、注册页。 */
+  function isAuthPath(pathname) {
+    return AUTH_PATHS.includes(String(pathname || "").replace(/\/+$/, "") || "/");
+  }
+
+  /** 拼查询串：null / undefined 的参数不发，数组逐项重复。 */
+  function withQuery(path, query) {
+    if (!query) return path;
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value === null || value === undefined) continue;
+      if (Array.isArray(value)) value.forEach(v => params.append(key, String(v)));
+      else params.append(key, String(value));
+    }
+    const text = params.toString();
+    return text ? path + (path.includes("?") ? "&" : "?") + text : path;
+  }
+
+  /** 读成功响应：无体给 null，JSON 解析，其余给文本。 */
+  async function readOk(res) {
+    if (res.status === 204 || res.status === 205) return null;
+    const type = res.headers.get("content-type") || "";
+    if (type.includes("json")) return res.json();
+    const text = await res.text();
+    return text === "" ? null : text;
+  }
+
+  /** 把失败响应变成 ApiError：有信封用信封，没有就用 http_<状态码> 与原文。 */
+  async function toError(res) {
+    const type = res.headers.get("content-type") || "";
+    if (type.includes("json")) {
+      const body = await res.json();
+      const err = body && body.error;
+      if (err && typeof err.code === "string") return new ApiError(res.status, err.code, String(err.message || err.code), body);
+      return new ApiError(res.status, "http_" + res.status, res.statusText || "HTTP " + res.status, body);
+    }
+    const text = await res.text();
+    return new ApiError(res.status, "http_" + res.status, text || res.statusText || "HTTP " + res.status, text);
+  }
+
+  /**
+   * 建一个请求客户端。opts：fetch（必填）、locale（"zh"/"en" 或返回它的函数）、onUnauthorized（401 时调用）、
+   * location（判断是否在登录页，缺省取全局）。返回 {get, post, put, patch, del, form, raw}。
+   */
+  function create(opts) {
+    if (!opts || typeof opts.fetch !== "function") throw new Error("api: fetch is required");
+    const currentLocale = typeof opts.locale === "function" ? opts.locale : () => opts.locale || "en";
+    const location = opts.location || root.location;
+
+    /** 发一次请求，返回原生 Response（已检查状态）。 */
+    async function raw(method, path, options) {
+      const o = options || {};
+      const headers = { "X-Requested-By": "xuanpu-web", "Accept-Language": XV1.i18n.tag(currentLocale()), ...(o.headers || {}) };
+      const init = { method, headers, credentials: "same-origin" };
+      if (o.signal) init.signal = o.signal;
+      if (o.body !== undefined && o.body !== null) {
+        if (typeof FormData !== "undefined" && o.body instanceof FormData) init.body = o.body;
+        else { init.body = JSON.stringify(o.body); headers["Content-Type"] = "application/json"; }
+      }
+      if (!headers.Accept && !headers.accept) headers.Accept = "application/json";
+      const res = await opts.fetch(withQuery(path, o.query), init);
+      if (res.ok) return res;
+      if (res.status === 401 && opts.onUnauthorized && !isAuthPath(location && location.pathname)) opts.onUnauthorized();
+      throw await toError(res);
+    }
+
+    /** 发请求并读出结果。 */
+    async function call(method, path, options) {
+      return readOk(await raw(method, path, options));
+    }
+
+    return {
+      raw,
+      get: (path, query, o) => call("GET", path, { ...(o || {}), query }),
+      post: (path, body, o) => call("POST", path, { ...(o || {}), body }),
+      put: (path, body, o) => call("PUT", path, { ...(o || {}), body }),
+      patch: (path, body, o) => call("PATCH", path, { ...(o || {}), body }),
+      del: (path, o) => call("DELETE", path, o || {}),
+      /** 提交 FormData（multipart，由浏览器写 boundary）；o.method 缺省 POST。 */
+      form: (path, formData, o) => call((o && o.method) || "POST", path, { ...(o || {}), body: formData }),
+    };
+  }
+
+  XV1.ApiError = ApiError;
+  XV1.api = { create, isAuthPath, withQuery, ApiError };
+})(globalThis);
