@@ -129,13 +129,15 @@ class _CrashAfterStore(StoreHook):
 
 
 async def test_restart_after_artifacts_stored_no_duplicate_versions() -> None:
-    """存完成果、改 accepted 前死掉；重启跑完后成果不重复、版本只有 1。"""
+    """存完成果、改 accepted 前死掉；恢复先丢掉第 1 次存下的成果，重做后版本只有 1、是第 2 次的字节。"""
     hook = _CrashAfterStore()
-    first = hooked(hook)
+    first = hooked(hook, deliver(("周报.md", "md", md("摘要", "第一次"))))
     job = await first.service.dispatch(A, JobSpec("document", "x"))
     await idle(first.runner)
     assert hook.snapshot is not None
-    ws = make_workshop(executor=ScriptedExecutor(MD), storage=hook.snapshot, clock=first.clock)
+    second = md("摘要", "第二次")
+    ws = make_workshop(executor=ScriptedExecutor(deliver(("周报.md", "md", second))),
+                       storage=hook.snapshot, clock=first.clock)
     assert await _state(ws, job) == "accepting"
     await ws.runner.recover_all()
     await idle(ws.runner)
@@ -144,6 +146,44 @@ async def test_restart_after_artifacts_stored_no_duplicate_versions() -> None:
     [ref] = await ws.vault.list(A)
     assert ref.version == 1
     assert (await ws.vault.artifact(A, status.artifact_ids[0])).file_id == ref.id
+    assert (await ws.vault.get(A, ref.id)).data == second
+
+
+async def test_restart_with_different_names_leaves_no_orphans() -> None:
+    """死在提交段中间，第 2 次交的成果名与第 1 次不同：第 1 次的成果在恢复时丢掉，不留孤儿。"""
+    hook = _CrashAfterStore()
+    first = hooked(hook, deliver(("初稿.md", "md", md("摘要"))))
+    job = await first.service.dispatch(A, JobSpec("document", "x"))
+    await idle(first.runner)
+    assert hook.snapshot is not None
+    ws = make_workshop(executor=ScriptedExecutor(deliver(("定稿.md", "md", md("摘要")))),
+                       storage=hook.snapshot, clock=first.clock)
+    await ws.runner.recover_all()
+    await idle(ws.runner)
+    status = await ws.service.status(A, job)
+    assert status.state == "accepted"
+    [ref] = await ws.vault.list(A)
+    assert ref.name == "定稿.md"
+    assert (await ws.vault.artifact(A, status.artifact_ids[0])).file_id == ref.id
+
+
+async def test_restart_discard_failure_leaves_job_for_next_recovery(
+        caplog: pytest.LogCaptureFixture) -> None:
+    """恢复时丢上次的成果失败：不重排（免得存回旧字节），记日志，派工留在原状态。"""
+    hook = _CrashAfterStore()
+    first = hooked(hook)
+    job = await first.service.dispatch(A, JobSpec("document", "x"))
+    await idle(first.runner)
+    assert hook.snapshot is not None
+    broken = StoreHook(discard_error=RuntimeError("丢弃坏了"))
+    ws = make_workshop(executor=ScriptedExecutor(MD), artifacts=broken,  # type: ignore[arg-type]
+                       storage=hook.snapshot, clock=first.clock)
+    broken.ws = ws
+    with caplog.at_level(logging.ERROR):
+        await ws.runner.recover_all()
+        await idle(ws.runner)
+    assert (await ws.job(job)).state == "accepting"
+    assert any("这次不重排" in r.getMessage() for r in caplog.records)
 
 
 async def test_accepted_write_landed_but_errored_keeps_artifacts(
@@ -166,6 +206,40 @@ async def test_accepted_write_landed_but_errored_keeps_artifacts(
     [aid] = status.artifact_ids
     art = await ws.vault.artifact(A, aid)
     assert [r.id for r in await ws.vault.list(A)] == [art.file_id]
+
+
+async def test_accepted_write_errored_and_reread_failed_keeps_artifacts(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """改 accepted 的写落了库但抛错，重读也失败：不知道落没落，不丢成果（留给清扫）。"""
+    real_write, real_get = JobDocuments.write, JobDocuments.get
+    broken = {"get": False}
+
+    async def flaky_write(self: JobDocuments, *args: object, **kw: object) -> object:
+        """accepted 那次写落库后抛错，紧接着的一次重读也坏掉。"""
+        doc = await real_write(self, *args, **kw)  # type: ignore[arg-type]
+        if args[2].state == "accepted":  # type: ignore[attr-defined]
+            broken["get"] = True
+            raise OSError("提交后连接断了")
+        return doc
+
+    async def flaky_get(self: JobDocuments, *args: object, **kw: object) -> object:
+        """坏掉时只坏一次。"""
+        if broken["get"]:
+            broken["get"] = False
+            raise OSError("重读也断了")
+        return await real_get(self, *args, **kw)  # type: ignore[arg-type]
+    monkeypatch.setattr(JobDocuments, "write", flaky_write)
+    monkeypatch.setattr(JobDocuments, "get", flaky_get)
+    ws = make_workshop(executor=ScriptedExecutor(MD))
+    job = await ws.service.dispatch(A, JobSpec("document", "x"))
+    with caplog.at_level(logging.ERROR):
+        await idle(ws.runner)
+    status = await ws.service.status(A, job)
+    assert status.state == "accepted"
+    [aid] = status.artifact_ids
+    art = await ws.vault.artifact(A, aid)
+    assert [r.id for r in await ws.vault.list(A)] == [art.file_id]
+    assert any("重读派工" in r.getMessage() for r in caplog.records)
 
 
 async def test_commit_timeout_discards_and_fails(monkeypatch: pytest.MonkeyPatch) -> None:

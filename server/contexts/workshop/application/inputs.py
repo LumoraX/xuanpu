@@ -23,8 +23,8 @@ class Source:
     """一份输入的出处：资料库里的哪个文件（哪一版）、来自哪件上游、标签。"""
 
     file_id: str
-    version: int | None
-    """``None`` 表示取最新版（主人的文件）；上游成果钉在交付时的那一版。"""
+    version: int
+    """钉住的版本：主人的文件取查标签时的最新版，上游成果取交付时的那一版。"""
     name: str | None
     """上游成果用成果名；主人的文件取那一版自己的名字。"""
     relay_from: str | None
@@ -33,13 +33,16 @@ class Source:
 
 async def sources(store: DocumentStore, artifacts: VaultArtifacts, scope: Scope,
                   job: Job) -> list[Source]:
-    """列出派工的全部输入及标签，不读内容；文件已删或上游不在了抛 ``NotFoundError``。"""
+    """列出派工的全部输入及标签，不读内容；文件已删或上游不在了抛 ``NotFoundError``。
+
+    主人的文件钉在查标签时看到的那一版：之后再加的版本（标签可能更严）不会混进来。
+    """
     out: list[Source] = []
     for file_id in job.inputs:
         info = await artifacts.info(scope, file_id)
         if info.deleted_at is not None:
             raise NotFoundError(f"文件 {file_id} 已删除")
-        out.append(Source(file_id, None, None, None, info.label))
+        out.append(Source(file_id, info.ref.version, None, None, info.label))
     for upstream in job.relay_from:
         found = await _JOBS.get(store, scope, upstream)
         if found is None:

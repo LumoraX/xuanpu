@@ -3,7 +3,7 @@
 每个包根有两份文件：``xuanpu.yaml`` 是规范清单（严格模型，经 ``spec.validate_package``
 校验），``artisan.yaml`` 是本线自己的名片（名字、专长、收什么、交什么、入口技能），不进规范。
 包是一方数据，不经发布与对象存储，所以 ``package`` 直接把目录包成 ``ResolvedPackage``，
-登记记录里的指纹是目录内容的 sha256。坏包一律抛 ``PackageInvalidError``，不跳过。
+登记记录里的指纹是目录内容的 sha256。匠人一律断网，清单打开沙盒网络的算坏包。坏包一律抛 ``PackageInvalidError``，不跳过。
 """
 
 from __future__ import annotations
@@ -112,6 +112,8 @@ def _load_package(directory: Path) -> _Loaded:
     if not report.ok or report.manifest is None:
         raise PackageInvalidError(f"匠人包 {artisan_id!r} 不符合规范", report.errors)
     manifest = report.manifest
+    if manifest.spec.policy.sandbox.network:
+        raise PackageInvalidError(f"匠人包 {artisan_id!r} 打开了沙盒网络：匠人一律断网")
     card = _read_card(directory)
     if card.id != artisan_id:
         raise PackageInvalidError(f"匠人包 {artisan_id!r} 的 {CARD_FILENAME} 里 id 是 {card.id!r}")

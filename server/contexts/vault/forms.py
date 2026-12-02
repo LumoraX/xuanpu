@@ -14,6 +14,7 @@ from pydantic.config import JsonDict  # noqa: TC002 —— 注解里用
 
 from server.contexts.vault.domain.files import strictest
 from server.kernel.commands import CommandResult, CommandSpec, QuerySpec
+from server.kernel.errors import InvalidRequestError
 from server.kernel.forms import form_from_model
 from server.kernel.gate.ports import EffectClass
 from server.kernel.scope import Label
@@ -31,7 +32,15 @@ if TYPE_CHECKING:
 __all__ = ["command_specs", "query_specs"]
 
 SECTION = "files"
+UPLOADS_PREFIX = "uploads/"
+"""经 ``/v2`` 上传的文件在主人 ``BlobStore`` 里的 key 前缀（与 HTTP 层的约定一致）。"""
 LIST_QUERY = "vault.files"
+
+
+def _is_upload_key(key: str) -> bool:
+    """key 在 ``uploads/`` 下，且没有空段、``.``、``..`` 段。"""
+    return key.startswith(UPLOADS_PREFIX) and all(
+        part not in ("", ".", "..") for part in key.split("/"))
 
 
 def _label(zh: str, en: str) -> JsonDict:
@@ -114,7 +123,12 @@ class _Handlers:
         return CommandResult(ok=True, data=data, undo=handle)
 
     async def _read_upload(self, scope: Scope, ref: BlobRef) -> bytes:
-        """读出 uploads/ 里的字节。"""
+        """读出 uploads/ 里的字节；不是上传区的 key 一律拒绝（之后会删它，不能删到别的对象）。
+
+        HTTP 层已经挡过一次；命令也可能不经 HTTP 进来（对话、组合层），这里再守一道。
+        """
+        if not _is_upload_key(ref.key):
+            raise InvalidRequestError(f"文件引用只能指向上传的文件（{UPLOADS_PREFIX}…）")
         return await self._storage().blobs.get(scope, ref)
 
     async def upload(self, scope: Scope, payload: BaseModel,

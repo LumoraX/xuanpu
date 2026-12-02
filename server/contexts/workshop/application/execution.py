@@ -327,17 +327,20 @@ class Execution:
         """提交段（限时 ``COMMIT_SECONDS``）：重读确认 → 逐个存成果（匠人作用域）→ 按版本改 accepted。
 
         出错时（含超时、别的进程的取消抢先写了终态）先重读：其实已经 accepted（写落了库、
-        只是回执丢了）就当成功；否则丢掉这件派工已存的成果，再把原来的异常抛出去——
-        不是 accepted 的派工在资料库里不留成果。
+        只是回执丢了）就当成功；确定没落就丢掉这件派工已存的成果，再把原来的异常抛出去——
+        不是 accepted 的派工在资料库里不留成果。重读也失败就是「不知道」：不丢（可能已经
+        accepted），原异常照抛，孤儿留给重启清扫（它只碰 cancelled / failed 的派工）。
         """
         async with self._guard():
             try:
                 async with asyncio.timeout(COMMIT_SECONDS):
                     await self._commit_steps(delivered, label)
             except BaseException:
-                if await self._landed():
+                landed = await self._landed()
+                if landed is True:
                     return
-                await self._discard()
+                if landed is False:
+                    await self._discard()
                 raise
 
     async def _commit_steps(self, delivered: tuple[Delivered, ...], label: Label) -> None:
@@ -352,13 +355,13 @@ class Execution:
         await self._save(self._artisan, done, ("workshop.JobAccepted", JobAccepted(
             job_id=job.id, artifact_ids=ids, checks_passed=_CHECKS)))
 
-    async def _landed(self) -> bool:
-        """提交段报错后重读：已是 accepted 就说明写其实落了库。读也失败就当没落（记日志）。"""
+    async def _landed(self) -> bool | None:
+        """提交段报错后重读：accepted 交 True，确定不是交 False；读也失败交 None（不知道，记日志）。"""
         try:
             found = await _JOBS.get(self._d.storage.documents, self._system, self._job.id)
         except Exception:
-            logger.exception("提交段出错后重读派工 %s 也失败", self._job.id)
-            return False
+            logger.exception("提交段出错后重读派工 %s 也失败，不知道落没落，不丢成果", self._job.id)
+            return None
         if found is None or found[0].state != "accepted":
             return False
         logger.warning("派工 %s 改 accepted 时报错，但重读看到已落库，按成功处理", self._job.id)

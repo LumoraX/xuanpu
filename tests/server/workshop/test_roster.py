@@ -113,3 +113,13 @@ def test_missing_root(tmp_path: Path) -> None:
     """名册目录不存在时报错。"""
     with pytest.raises(NotFoundError):
         PackageRoster(tmp_path / "nope").artisans()
+
+
+def test_network_enabled_package_rejected(tmp_path: Path) -> None:
+    """清单打开了沙盒网络：匠人一律断网，这个包不合规。"""
+    shutil.copytree(ARTISANS / "sheet", tmp_path / "sheet")
+    path = tmp_path / "sheet" / "xuanpu.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace("network: false", "network: true"),
+                    encoding="utf-8")
+    with pytest.raises(PackageInvalidError, match="网络"):
+        PackageRoster(tmp_path).artisans()

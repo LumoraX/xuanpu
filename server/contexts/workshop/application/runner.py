@@ -259,7 +259,19 @@ class JobRunner:
             self._stuck.add(key)
 
     async def _requeue(self, scope: Scope, job: Job, doc: Document) -> None:
-        """把一件干到一半的活重排；已被别人改过就不动它。"""
+        """把一件干到一半的活重排；已被别人改过就不动它。
+
+        重排前先丢掉上次尝试已存下的成果（进程可能死在提交段中间）：不丢的话，同名成果存回的是
+        上次的字节（与这次验收过的不同），不同名的成了孤儿。丢也失败就不重排、记日志，
+        派工留在原状态，下次启动恢复时再丢再排。
+        """
+        try:
+            dropped = await self._deps.artifacts.discard_job_artifacts(scope, job.id)
+        except Exception:
+            logger.exception("恢复派工 %s 时丢弃上次的成果失败，这次不重排，等下次恢复", job.id)
+            return
+        if dropped:
+            logger.warning("恢复派工 %s：丢掉上次尝试存下的 %s 个成果文件", job.id, dropped)
         try:
             await save(self._deps, scope, doc, requeue_after_crash(job, at=self._deps.clock()))
         except Gone:

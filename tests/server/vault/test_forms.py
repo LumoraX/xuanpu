@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.kernel.errors import NotFoundError
+from server.kernel.errors import InvalidRequestError, NotFoundError
 from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL
 from server.kernel.storage.ports import BlobRef, NotFound
 from tests.server.vault._env import A, B, Env
@@ -87,6 +87,21 @@ async def test_replace_keeps_name_and_undo_restores() -> None:
     assert (await env.vault.get(A, fid)).data == b"hello"
     with pytest.raises(NotFound):
         await env.storage.blobs.get(A, ref)
+
+
+@pytest.mark.parametrize("key", ["exports/own_a.zip", "vault/file_x/1-y", "uploads/../vault/x"])
+async def test_upload_and_replace_refuse_non_upload_blobs(key: str) -> None:
+    """上传与替换只收 uploads/ 下的 blob：别的 key 一律拒绝，也不删那份 blob。"""
+    env = Env()
+    fid = (await env.upload(name="a.txt")).data["file_id"]
+    other = await env.storage.blobs.put(A, key, b"not mine", content_type="text/plain",
+                                        label=OWNER_LABEL)
+    for command, payload in (("vault.upload_file", {"file": other, "name": "b.txt"}),
+                             ("vault.replace_file", {"file_id": fid, "file": other})):
+        with pytest.raises(InvalidRequestError):
+            await env.bus.dispatch(A, command, payload)
+    assert await env.storage.blobs.get(A, other) == b"not mine"
+    assert [(f["name"], f["version"]) for f in await _files(env)] == [("a.txt", 1)]
 
 
 async def test_external_replace_denied_but_new_upload_allowed() -> None:
