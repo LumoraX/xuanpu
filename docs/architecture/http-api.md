@@ -1297,6 +1297,18 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 
 四条接口都只经命令总线办事（`governance.pending_decisions`、`governance.resolve_decision`、`governance.records`、`governance.undo`），权限、闸门、留痕在总线里。
 
+### 连接（L5）
+
+主人自己的 Google、飞书与联网搜索。五条接口只经命令总线办事（`connections.*` 命令与 `connections.list` 查询），权限、闸门、留痕都在总线里；怎么设计的见[连接架构](connections.md#第一版主人自己的连接v2)。没有这一家或不是自己的连接 404（`not_found`）；平台没配这一家 409（`provider_not_configured`）。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/connections` | 总览，不含任何密钥：`{"connections": [{"id", "provider", "account", "status", "connected_at", "last_ok_at", "capabilities": [{"kind", "reads", "writes", "enabled", "granted"}]}], "primary": {"calendar": id\|null, "todo": id\|null, "contact": id\|null}, "search": {"enabled", "provider", "key_connection_id"}}`。`provider` 是 `google`、`feishu`、`search-key`；`status` 是 `ok` 或 `needs_reauth`；搜索的 `provider` 是 `search-model` 或 `search-key`；`primary` 为 null 表示用玄圃自己的一份 |
+| `POST /v2/connections/{provider}/start` | 开始连一家。`provider` 是 `google` 或 `feishu`：请求体可省，或 `{"capabilities": ["mail", …] \| null}`（要加的能力；不给用默认或已授权的，别的字段 400）；响应是 `CommandResult`，办成时 `data.authorize_url` 是要把浏览器带去的授权地址，同时写 Cookie `xp_conn_nonce`（HttpOnly、`SameSite=Lax`、`Path=/v2/connections`，回调地址是 `https` 时带 `Secure`，有效期同授权尝试）。`search-model`：请求体空，把搜索切到模型自带的并打开，响应是搜索设置 `{"enabled", "provider", "key_connection_id"}`。`search-key`：请求体 `{"api_key": "<非空字符串>"}`，建搜索密钥连接并把搜索切过去，响应同上，密钥只进保管库。别的 `provider` 404，请求体不合法 400（`invalid_request`） |
+| `GET /v2/connections/{provider}/callback?code=&state=&error=` | 对方授权后把浏览器跳回这里，只认 `google`、`feishu`（别的 404）。一律 **303** 跳到 `return_path`（缺省 `/more/connections`），并清掉 Cookie `xp_conn_nonce`；查询串是 `status=connected&connection=<连接 id>`（同一类已有别家当正本时再加 `&ask_primary=calendar,todo`，让界面问主人以哪家为准），或 `status=error&reason=<原因>`，原因是 `expired`（尝试过期、用过、不是这位主人或这个浏览器，或授权码已失效）、`denied`（主人在对方那里点了拒绝）、`admin_approval`（对方要组织管理员先批准）、`failed`（缺 `code`/`state`、闸门没放行、对方不可用、平台没配好）。带 `error` 回来时，这次授权尝试当场作废（之后同一个 `state` 再回来也是 `expired`）。授权码与 `state` 不写日志：`xuanpu serve` 的访问日志把这条路径的查询串抹成 `?…` |
+| `DELETE /v2/connections/{connection_id}` | 断开：对方能撤销的撤销（Google），删本地全部密钥；响应是 `CommandResult`，`data` 为 `{"provider", "revoked", "notice"?}`，飞书没有撤销接口，`revoked` 为 false 且 `notice` 提醒主人到飞书里自己移除授权；不是自己的 404 |
+| `PUT /v2/connections/primary` | 定某一类以哪个连接为准。请求体 `{"kind": "calendar"\|"todo"\|"contact", "connection_id": "<连接 id>"\|null}`，两个字段都必填（`null` 表示用玄圃自己的一份），别的字段或类型不对 400；响应是 `CommandResult`（`undo` 里有撤回凭据），`data` 为 `{"kind", "connection_id", "previous"}`；连接不是自己的 404 |
+
 ### 「更多」的手动兜底（命令总线）
 
 | 方法与路径 | 说明 |

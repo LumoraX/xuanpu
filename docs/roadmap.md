@@ -58,7 +58,7 @@
   - [L2 单人存储与部署](superpowers/specs/2026-11-30-v1-l02-selfhost-deploy.md)（[计划](superpowers/plans/2026-11-30-v1-l02-selfhost-deploy.md)）
   - [L3 事件骨干与委托](superpowers/specs/2026-11-30-v1-l03-events-commission.md)（[计划](superpowers/plans/2026-11-30-v1-l03-events-commission.md)）
   - [L4 事务](superpowers/specs/2026-11-30-v1-l04-agenda.md)（[计划](superpowers/plans/2026-11-30-v1-l04-agenda.md)）
-  - [L5 连接](superpowers/specs/2026-11-30-v1-l05-connections.md)
+  - [L5 连接](superpowers/specs/2026-11-30-v1-l05-connections.md)（[计划](superpowers/plans/2026-11-30-v1-l05-connections.md)）
   - [L6 闸门与撤回](superpowers/specs/2026-11-30-v1-l06-gate-undo.md)（[计划](superpowers/plans/2026-11-30-v1-l06-gate-undo.md)）
   - [L7 记忆](superpowers/specs/2026-11-30-v1-l07-memory.md)
   - [L8 管家](superpowers/specs/2026-11-30-v1-l08-steward.md)

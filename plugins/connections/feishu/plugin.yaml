@@ -1,0 +1,18 @@
+# 飞书连接插件的清单：域名只给主人看；真正的出口白名单写死在 client.py 的 FEISHU_HOSTS。
+kind: connection
+id: feishu
+name: 飞书
+permissions:
+  network:
+    - open.feishu.cn
+    - accounts.feishu.cn
+labels:
+  trust: external
+capabilities:
+  - calendar
+  - todo
+  - contact
+  - mail
+  - doc
+  - message
+  - self_message
