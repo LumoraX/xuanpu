@@ -380,7 +380,20 @@ SQLite 模式的几个边界：
 
 #### `v1.connections`
 
-连接（L5）：飞书、Google 等外部来源，选正本。
+连接（L5）：主人自己的 Google、飞书与联网搜索，选正本。不写这一段也能启动；没配哪一家，连那一家时返回 409（`provider_not_configured`）。怎么在对方平台登记应用、权限与限制见[连接使用手册](connections.md)。
+
+| 字段 | 缺省 | 含义 |
+| --- | --- | --- |
+| `redirect_base_url` | `public_url` | 平台对外的地址，如 `https://xuanpu.example.com`；回调地址是 `<redirect_base_url>/v2/connections/{google\|feishu}/callback`，要原样登记到对方平台。不写用顶层的 `public_url`，两个都没有就连不了任何一家；是 `https://` 时授权用的 Cookie 带 `Secure` |
+| `return_path` | `/more/connections` | 回调办完后浏览器跳回的界面路径，查询串带结果 |
+| `app_secrets_tenant` | `platform` | 平台应用 secret 存在保管库的哪个租户下；自托管只有一位主人时可填主人的 owner_id，用 `PUT /v1/secrets/<名字>` 写入（名字不要以 `conn-` 开头） |
+| `google` | 无 | Google 应用：`client_id`（Google 的 client id）与 `client_secret_ref`（secret 在保管库里的密钥名，须符合密钥名规则）；不配就连不了 Google |
+| `feishu` | 无 | 飞书应用：`client_id`（飞书的 app id）与 `client_secret_ref`；不配就连不了飞书 |
+| `http_timeout_seconds` | `15.0` | 调对方接口的超时（秒） |
+| `attempt_ttl_seconds` | `300` | 一次授权尝试的有效期（秒），过期的回调一律作废 |
+| `refresh_lease_seconds` | `20.0` | 刷新令牌的租约时长（秒）：同一连接同时只有一个刷新，别的调用最多等这么久再用新令牌 |
+
+`client_id` 与 `client_secret_ref` 是 `google`、`feishu` 两小段里各自的键，写法见 `examples/xuanpu.yaml`。应用 secret 放进 `app_secrets_tenant` 租户下，配置里只写它的名字。
 
 #### `v1.gate`
 

@@ -313,7 +313,19 @@ approvals:
 #     tight_gap_minutes: 30              # 两条日程间隔不足这么多分钟算挨得太紧；0 只报重叠
 #     source_write_timeout_seconds: 10   # 写进正本（飞书、Google）最多等几秒，超时先存在玄圃这边
 #     source_read_timeout_seconds: 3     # 合并视图读每一家来源最多等几秒，超时的那一家这次算没读到
-#   connections: {}        # 连接
+#   connections:           # 连接（主人自己的 Google、飞书）；不写 google/feishu 就连不了那一家
+#     redirect_base_url: https://xuanpu.example.com  # 不写用 public_url；回调地址是 <它>/v2/connections/{google|feishu}/callback
+#     return_path: /more/connections                 # 回调办完后浏览器跳回的界面路径
+#     app_secrets_tenant: platform                   # 应用 secret 存在保管库的哪个租户下
+#     google:                                        # Google Cloud 里登记的 OAuth 应用
+#       client_id: 1234567890-abc.apps.googleusercontent.com
+#       client_secret_ref: google-client-secret      # 保管库里的密钥名，明文不进配置
+#     feishu:                                        # 飞书开放平台里的自建应用
+#       client_id: cli_a1b2c3d4e5
+#       client_secret_ref: feishu-app-secret
+#     http_timeout_seconds: 15.0                     # 调对方接口的超时（秒）
+#     attempt_ttl_seconds: 300                       # 一次授权尝试的有效期（秒）
+#     refresh_lease_seconds: 20.0                    # 刷新令牌的租约时长（秒）：同一连接同时只有一个刷新
 #   gate:                  # 闸门与撤回
 #     sweep_hour: 3        # 每天清理过期撤回快照的钟点（主人当地时间，0-23）
 #     undo_timeout_seconds: 30.0  # 撤回时反向命令的超时（秒）

@@ -23,3 +23,57 @@
 持久化由同一控制面池的租户短事务提供；供应商HTTP、token更新和模型调用均在事务外。密文采用独立表并复用既有加密保管库。安装与委托默认关闭，现有R2任务的connection_refs默认空，旧记录可读。
 
 每次供应商派发及结果交付前核对当前员工角色、代员工key和固定授权引用；目录的每批读取也遵守同一检查。OAuth完成在租户锁内复核安装版本，并原子提交外部身份与登录会话。在途撤权的后台任务清理执行资源并进入需要重新授权的阻塞状态，清除旧工具批准；未知写入及用户取消仍按原规则优先收尾。
+
+## 第一版：主人自己的连接（v2）
+
+第一版（`v1.enabled` 打开时）主人自己连 Google、飞书与联网搜索，不经任何管理员接口；上面的企业只读连接（`/v1`）照旧工作，第 4 波并入组织一侧。设计依据见 [L5 设计稿](../superpowers/specs/2026-11-30-v1-l05-connections.md)，HTTP 接口见 [HTTP 接口：连接（L5）](http-api.md#连接l5)，配置见[运维手册 `v1.connections`](../guides/operations.md#v1connections)，使用见[连接使用手册](../guides/connections.md)。
+
+### 代码在哪
+
+| 位置 | 做什么 |
+| --- | --- |
+| `plugins/connections/_common/` | 插件共用件：出口白名单传输 `AllowlistTransport`、按次注入的授权 `Grant`、`call_with_grant`（令牌被拒刷新重试一次，仍被拒抛 `ReauthRequired`）、状态码到端口异常的映射、PKCE、按字截断 |
+| `plugins/connections/google/`、`feishu/` | 每家的 OAuth 对接与来源端口实现（日历、待办、通讯录、邮件、文档；飞书另有消息与发给自己）；`plugin.yaml` 列出对方域名给主人看，真正的白名单写死在 `client.py` |
+| `plugins/connections/search/` | 模型自带搜索（`ModelGateway` 的 `web_search`）与另接一家（Brave，主人自己的密钥） |
+| `server/contexts/connections/domain/` | 连接、能力、正本、搜索设置、授权尝试（纯 Python） |
+| `server/contexts/connections/application/` | `oauth.py` 授权流程、`tokens.py` 令牌保管与单飞刷新、`gated.py` 过闸包装、`directory.py` 来源目录、`search.py` 搜索路由、`settings.py` 设置命令、`export.py` 导出与注销、`apps.py` 平台应用凭据 |
+| `server/contexts/connections/adapters/documents.py` | 四类文档：`connections.connection`、`connections.primary`、`connections.search`、`connections.oauth_attempt` |
+| `server/composition/connections.py` | 组合根接线：交出 `SourceDirectory`（`ConnectionDirectory`）与 `WebSearch`（`RoutedWebSearch`），登记六条命令、一条查询与导出；每家一个 `httpx.AsyncClient`，随资源打开、停机时关掉 |
+| `server/api/v2/connections.py` | `/v2/connections` 五条接口，只经命令总线 |
+
+插件包只 import 标准库、`httpx`、`plugins.connections.*` 与 `server.kernel` 里的端口与错误类型，不碰保管库、不缓存令牌、不起子进程、不用对方官方 SDK（`tests/plugins/connections/test_boundaries.py` 守着）。第一版作为一方代码在内核进程里跑，第 4 波 M2 挪出（见[产品差距](../product-gap.md)）。
+
+### 授权与令牌
+
+- `connections.connect` 造一次性授权尝试：`state` 只存哈希，PKCE 的 `code_verifier` 进保管库，尝试绑定主人与浏览器 Cookie `xp_conn_nonce` 的哈希，过期时长 `attempt_ttl_seconds`。回调经 `connections.complete` 核对三者，取出即删；重放、过期、换主人、换浏览器一律 `oauth_attempt_invalid`，对方的换令牌接口零次调用。
+- 回调地址是 `<redirect_base_url>/v2/connections/{provider}/callback`，`redirect_base_url` 不写时取平台的 `server.public_url`；只从配置来，不看请求的 Host 头。
+- 访问令牌、刷新令牌、搜索密钥只进 `SecretVault`（租户传主人 id），密钥名 `conn-<连接 id 去掉 con_ 前缀、小写>-access|refresh|apikey`，文档里只存名字。插件每次调用时由上下文交给它当下的令牌。
+- 刷新用连接文档上的租约（`refresh_lease_until` + 版本号比较交换）做单飞：同一连接同时只有一次刷新，别的调用等新令牌。对方回 `invalid_grant` → 连接标 `needs_reauth`、发 `connections.ConnectionNeedsReauth`、调用方收到 `ReauthRequired`，不返回空。
+- 断开：Google 调撤销接口，飞书没有撤销接口（回 `revoked=false` 并提醒主人去飞书移除）；本地密钥一律删光。撤销失败不挡断开。`erase` 同样撤销并删光本主人的密钥与文档。
+- 访问日志：`xuanpu serve` 的 `CallbackQueryFilter` 把 `/v2/connections/*/callback` 的查询串抹成 `?…`，授权码与 `state` 不进日志。
+
+### 过闸与留痕
+
+`gated.py` 把每个插件端口包一层：`Gate.decide` → 调插件 → `Gate.record`。
+
+| 调用 | `effect` | `action` |
+| --- | --- | --- |
+| 读日历、待办、通讯录、邮件、文档、消息 | `READ_EXTERNAL` | `connections.<provider>.<kind>.<op>` |
+| 写主人自己的日历、待办 | `OWNER_DOMAIN` | 同上 |
+| 发给主人自己 | `OUTWARD`（`target="self"`） | `connections.feishu.self_message.send` |
+| 搜索 | `SEARCH` | `connections.search.<model\|key>.query` |
+
+- 来源：执行者是主人本人 → `OWNER_SAID`；否则按草稿或补丁的标签，没有标签按外部内容算（宁可多拒）；标签里有外部内容 → `EXTERNAL_DERIVED`。
+- 摘要只写「读你的 Google 日历（12 月 1 日到 7 日）」这一级，不含外部原文与描述。
+- 结果：成功 `done`；写遇超时、5xx、发出后断线、2xx 却读不懂响应记 `unknown`（`UncertainWriteFailed`），不自动重发；写带 `idempotency_key` 让闸门的 R0 挡住同一次重发。新建带 `client_id` 且这家支持去重（Google 日历用自定义事件 id，飞书日历 `idempotency_key`、飞书任务 `client_token`）时不给闸门幂等键，重试由对方去重；Google Tasks 不支持去重。读失败记 `failed`。
+- 写的硬规则在插件里由代码判定：只建主人一人的日程（Google `sendUpdates=none`，飞书不带参与人），改、删前先读回确认只有主人；待办只碰只属于主人的；发给自己的收件人取连接里主人自己的 `open_id`，端口没有收件人参数。违反抛 `OutwardNotAllowed`，零次写请求。
+
+### 来源目录、正本与搜索
+
+- 来源 id 固定为 `<provider>.<kind>`（如 `google.calendar`、`feishu.self_message`）。`ConnectionDirectory.get(id)` 返回过闸包装后的对象，每次调用按 `scope` 找这位主人的连接；`sources(scope, kind)` 列出这一类全部打开着的来源；`primary(scope, kind)` 返回这一类的正本或 `None`（用玄圃自己的一份）。
+- 第一个连上、带某类能力的连接自动成为那一类的正本；第二家连上时回调带 `ask_primary` 让界面问主人。断开正本那一家或关掉它那一类能力时，正本换成另一家或 `None`，并发 `connections.PrimaryChanged`。
+- 搜索设置没有文档时等于「模型自带搜索，打开」。关掉后 `WebSearch.search` 抛 `SearchUnavailable("off")`；模型不带搜索抛 `model_lacks_search`；选了 `search-key` 走 Brave。
+
+### 命令、查询与事件
+
+命令 `connections.connect`、`complete`、`disconnect`、`set_capability`、`set_primary`、`set_search` 都有表单、声明 `effect=OWNER_DOMAIN`，在「更多」里能做完；改正本、开关能力、搜索设置带撤回。`connect`、`complete`、`disconnect` 声明 `touches={"grant","setting"}`，其余三条声明 `touches={"setting"}`：带外部内容标签的调用被闸门拒绝，外部内容改不了连接。查询 `connections.list` 返回不含任何密钥的总览。事件：`ConnectionAdded`、`ConnectionRemoved`、`ConnectionNeedsReauth`、`CapabilityToggled`、`PrimaryChanged`、`SearchChanged`（载荷不含令牌与外部原文）。
