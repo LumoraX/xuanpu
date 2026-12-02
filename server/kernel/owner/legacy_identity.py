@@ -52,7 +52,8 @@ class LegacyIdentityEraser:
         identity = resolve(self._identity)
         tenant_id, user_id = link.tenant_id, link.user_id
         at = self._clock().timestamp()
-        # 员工行只会停用、不会被删，所以先查再改不会撞上并发删除；不在就没有可停用、可洗名的
+        # 员工行会被整租户注销（erase_tenant）删掉：先查，不在就没有可停用、可洗名的；查与改之间
+        # 恰好被删时洗名报 NotFoundError 往上抛（这次注销算没办完，重跑时走「不在」这一支）
         if await identity.get_user(tenant_id, user_id) is not None:
             await identity.set_user_status(tenant_id, user_id, "disabled", reason="admin", at=at)
             await identity.update_user_profile(tenant_id, user_id, display_name=ERASED_NAME,
@@ -60,5 +61,6 @@ class LegacyIdentityEraser:
         await identity.delete_user_login_sessions(tenant_id, user_id)
         await identity.erase_user_identities(tenant_id, user_id)
         await identity.credentials.erase_credential(tenant_id, user_id)
+
 
 __all__ = ["ERASED_NAME", "LegacyIdentityEraser"]

@@ -51,7 +51,7 @@ from server.contexts.workshop.api import JobSpec
 from server.kernel.connectors.sources import Observation
 from server.kernel.errors import PlatformError
 from server.kernel.models.ports import BudgetExceeded, ModelNotConfigured
-from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL
+from server.kernel.scope import Label
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -69,7 +69,7 @@ if TYPE_CHECKING:
     from server.contexts.steward.domain.messages import Card, Message
     from server.contexts.workshop.api import WorkshopApi
     from server.kernel.commands import CommandResult
-    from server.kernel.scope import Label, Scope
+    from server.kernel.scope import Scope, Trust
 
 _log = logging.getLogger(__name__)
 
@@ -113,10 +113,17 @@ class TurnState:
         """本轮是否碰过外来内容：读过外来内容，或开轮之后又有外来的东西进了账本。"""
         return self.read_external or self.ledger.count() > self.ledger_baseline
 
+    def label(self, trust: Trust) -> Label:
+        """本隔间里这个可信度的标签（不在私人隔间时也落在本隔间，免得被隔间核对拒）。"""
+        return Label(self.scope.compartment, trust)
+
     def labels(self, *extra: Label) -> tuple[Label, ...]:
-        """本轮动手的标签：主人原话、用到的外来值的标签；碰过外来内容时再加外部（去重）。"""
-        tail = (EXTERNAL_LABEL,) if self.tainted else ()
-        return tuple(dict.fromkeys((OWNER_LABEL, *extra, *tail)))
+        """本轮动手的标签：主人原话、用到的外来值的标签；碰过外来内容时再加外部（去重）。
+
+        都按本轮的隔间造。
+        """
+        tail = (self.label("external"),) if self.tainted else ()
+        return tuple(dict.fromkeys((self.label("owner"), *extra, *tail)))
 
     @property
     def butler_scope(self) -> Scope:
@@ -378,7 +385,7 @@ class TurnTools:
         if state.job_id is not None:
             return f"这件委托本轮已经派出去了（{state.job_id}），不再重复派。"
         # 交代里抄了外来句柄：句柄背后的值不随交代走，但交代可能复述了外面的话，按外部标
-        extra = (EXTERNAL_LABEL,) if _EXT_HANDLE.search(args.brief) else ()
+        extra = (state.label("external"),) if _EXT_HANDLE.search(args.brief) else ()
         job_id = await self._workshop().dispatch(state.butler_scope, JobSpec(
             artisan_id=args.artisan_id, brief=args.brief, commission_id=state.commission_id,
             matter_id=state.matter_id, labels=state.labels(*extra)))

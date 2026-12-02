@@ -6,9 +6,10 @@ import json
 
 from server.contexts.memory.api import AssertionDraft
 from server.contexts.steward.application.planner import DISPATCH_ARTISAN, READ_EXTERNAL, REPLY
+from server.contexts.steward.domain.messages import Message
 from server.contexts.workshop.adapters.jobs import JobDocuments
 from server.contexts.workshop.api import JobId
-from server.kernel.scope import EXTERNAL_LABEL
+from server.kernel.scope import EXTERNAL_LABEL, Compartment, Label, Scope
 from tests.fakes.models import reply
 from tests.fakes.workshop import FakeWorkshop
 from tests.server.steward.harness import model_reply, tool_call
@@ -94,3 +95,27 @@ async def test_external_brief_job_labelled_external_in_real_workshop() -> None:
     [job] = await workshop.jobs(A, commission_id=opened[0].id)  # type: ignore[attr-defined]
     found = await _JOBS.get(workshop._storage.documents, A, job.id)  # type: ignore[attr-defined]
     assert found is not None and found[1].label.trust == "external"
+
+
+async def test_dispatch_from_realm_compartment() -> None:
+    """在非私人隔间里交代：本轮标签按本隔间造，真工坊的隔间核对放行，派工落在这个隔间。"""
+    realm = Scope(A.owner_id, Compartment(kind="realm", realm_id="rlm_family"), A.actor)
+    workshop = _real_workshop()
+    r = rig(workshop=workshop)
+    msg = await r.docs.append_message(realm, Message(
+        id="msg_realm_1", role="owner", text="帮我整理家里的账", at=r.w.clock.now,
+        attachments=(), commission_ids=(), cards=(), label=Label(realm.compartment, "owner"),
+        n=0))
+    r.w.model.script = [
+        model_reply(understand(literal="帮我整理家里的账", goal="整理家里的账",
+                               is_commission=True)),
+        model_reply(tool_call(DISPATCH_ARTISAN, artisan_id=SHEET.id, brief="整理家里的账")),
+        model_reply(tool_call(REPLY, text="交给表格匠人了。", claims=[])),
+    ]
+    await r.runner.run(realm, msg)
+    opened = await r.w.commission.open_commissions(realm)
+    assert len(opened) == 1 and opened[0].state == "dispatched", opened
+    job_id = opened[0].last_step.ref if opened[0].last_step else None
+    assert job_id is not None
+    status = await workshop.status(realm, JobId(job_id))  # type: ignore[attr-defined]
+    assert status.state == "queued"
