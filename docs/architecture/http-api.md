@@ -1317,3 +1317,13 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 **`Idempotency-Key` 的语义**：它只原样进 `GateRequest.idempotency_key`，闸门只按判定表 R0 用它——同一个键上一次的结果不明（`unknown`）、还在等主人看时，这一次拒绝。接口与命令总线**不对已完成的命令去重**：同一个键再发一次、上一次已经办成，命令会再执行一次（第一版没有回放上一次响应的存储）。要「不重复执行」的命令，由处理函数自己按 `CommandContext.idempotency_key` 判断。
 
 入参不合法、被闸门拦下或停在闸门前时 `ok` 为 `false`，`reason` 是给主人看的一句话（不回显入参），过了闸门判定的带 `decision_id`。没办成时这次上传的文件一律删掉——包括停在闸门前等主人定的：第一版没有「批准后接着执行原请求」的路径，主人批准后要重新提交。权限、闸门、留痕都在命令总线的 `dispatch` 里做一次，接口只做翻译。
+
+### 管家记了什么（记忆）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/memory?subject=&q=&limit=&include_inactive=` | 找断言：`{"assertions": [...]}`，出处可信的在前。`subject` 是实体 id（或 `self`），列出这个人或事的全部在用断言；`q` 按值或主语的名字、别名检索（两个字的名字也认，如 `老张`），不能是空白；两者可以同时给；`limit` 1–200，默认 20；`include_inactive=true` 时连同撤回了的（`state: "retracted"`）与被改掉的旧修订（每个旧修订一条，`state: "corrected"`，`id` 仍是断言 id、`revision_id` 是那次修订）一起返回。参数不合法 400（`invalid_request`）；别的主人的实体 id 查不到东西（空列表），不报错 |
+| `PATCH /v2/memory/{id}` | 改一条，请求体三选一：`{"value": "新值"}` 改正（新修订，断言 id 不变），`{"state": "verified"}` 证实一条待核实或推演的，`{"state": "retracted"}` 撤回（不再算数，修订都留着）。`value` 与 `state` 都给、都不给、多带字段、类型不对、`state` 不是这两个值一律 400（`invalid_request`）。响应是 `CommandResult`，三种都带 `undo`（30 天内可撤回）；新值超过 2000 字等入参不合法时 `ok` 为 `false`、`reason` 说明原因 |
+| `DELETE /v2/memory/{id}` | 忘掉一条：断言、它的全部修订、检索条目一起删干净，相关的撤回快照随后丢弃，只经治理留一条「删过一条记忆」（不含值、谓词与主语名）。响应是 `CommandResult`，`undo` 为 `null`（不能撤回） |
+
+`PATCH` 与 `DELETE` 的 `{id}` 是断言 id（`asr_…`）；没有、已经忘掉或属于别的主人的一律 404（`not_found`）。三条接口都只经命令总线办事：`GET` 是查询 `memory.find`（`q` 交给它的 `text`，只把给了的参数交过去），`PATCH` 按请求体是命令 `memory.correct {assertion_id, new_value}`、`memory.confirm {assertion_id}` 或 `memory.retract {assertion_id}`，`DELETE` 是命令 `memory.forget {assertion_id}`；权限、闸门、撤回、留痕在总线与命令里，与「更多」里人与关系一栏是同一套。每条断言的字段见 `server/contexts/memory/forms.py` 的 `assertion_json`：`id`、`subject`、`predicate`、`predicate_text`、`value`、`provenance`、`source_kind`、`source_ref`、`confidence`、`recorded_at`、`state`、`revision_id`、`label{trust, sensitivity}`、`valid_from`、`valid_to`、`applies_to`。
