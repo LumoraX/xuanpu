@@ -14,6 +14,7 @@ from server.kernel.errors import PermissionDeniedError
 from server.kernel.owner.identity import new_user_id
 from server.kernel.owner.identity.service import IdentityService
 from server.kernel.owner.tenancy import Principal, system_principal
+from server.kernel.storage.controlplane.models import AuditRecord
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -88,15 +89,33 @@ async def test_delegated_marker(ident: Any) -> None:
 
 
 @pytest.mark.xfail(
-    strict=True, reason="等契约变更请求 1 在合并时落到 server/platform.py"
+    strict=True,
+    raises=pytest.fail.Exception,
+    reason="等契约变更请求 1 在合并时落到 server/platform.py",
 )
 async def test_tenant_admin_cannot_grant_act_as(ident: Any) -> None:
-    """复现冒充：租户管理员给自己签代调用 key，再以成员身份读成员的 ``/v1/me``。
+    """复现冒充：租户管理员给自己签代调用 key，再以成员身份读成员的私人会话历史。
 
     期望签发这一步就被拒；今天签发成功、冒充成功，用例在冒充成立时失败。
+    私人内容用成员自己建的会话里的审计正文：管理员本身读它是 404，冒充后却读得到。
     """
     member = await ident.user()
     platform = ident.world.platform
+    await ident.world.publish()
+    own = {**ident.cookie(await ident.login(member)), "X-Requested-By": "xuanpu"}
+    created = await ident.http.post(
+        "/v1/sessions", headers=own, json={"package": "support-desk"}
+    )
+    assert created.status_code == 201, created.text
+    session = created.json()["session_id"]
+    await platform.store.append_audit(
+        [
+            AuditRecord(
+                "acme", "engine", "turn_text", 1, "engine", session_id=session,
+                user_id=member.user_id, data={"text": "PRIVATE-act-as"},
+            )
+        ]
+    )
     try:
         issued = await platform.issue_key(
             ident.world.admin, tenant_id=None, name="grab", role="tenant_admin", act_as_users=True
@@ -104,8 +123,9 @@ async def test_tenant_admin_cannot_grant_act_as(ident: Any) -> None:
     except PermissionDeniedError as error:
         assert "代员工调用只能由平台运营方授予" in str(error)
         return
-    me = await ident.http.get(
-        "/v1/me", headers={**_bearer(issued.key), "X-Xuanpu-Act-As": member.user_id}
+    history = await ident.http.get(
+        f"/v1/sessions/{session}/history",
+        headers={**_bearer(issued.key), "X-Xuanpu-Act-As": member.user_id},
     )
-    assert me.json()["user_id"] == member.user_id  # 冒充确实成立
-    pytest.fail("租户管理员给自己签出了代员工调用的 key，并以成员身份读到了 /v1/me")
+    assert history.status_code == 200 and "PRIVATE-act-as" in history.text  # 冒充确实成立
+    pytest.fail("租户管理员给自己签出了代员工调用的 key，并以成员身份读到了成员的私人会话内容")
