@@ -1,0 +1,261 @@
+"""假服务：「我」里的设置——魂、管家名字、用量与上限、模型密钥、通知设置，以及文件与成果。
+
+模型密钥只留提示（``sk-…末四位``），原文不进任何状态与响应。
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from decimal import Decimal, InvalidOperation
+from typing import TYPE_CHECKING, Any
+from urllib.parse import quote, urlsplit
+
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from tests.web.v1._mock_state import MockError, json_object, mock_of
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
+
+MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+DAILY_LIMIT_MAX = 10
+DEFAULT_MODELS = {"fast": "gpt-4.1-mini", "balanced": "gpt-4.1", "deep": "o3"}
+
+
+def _undo_of(request: Request, summary: str, key: str, old: Any) -> dict[str, str]:
+    """登记一个把 ``data[key]`` 恢复成 ``old`` 的撤回句柄。"""
+    state = mock_of(request)
+    return state.new_undo(summary, lambda: state.data.__setitem__(key, old))
+
+
+async def get_soul(request: Request) -> Response:
+    """当前的魂。"""
+    state = mock_of(request)
+    state.me(request)
+    return JSONResponse(state.data["soul"])
+
+
+async def put_soul(request: Request) -> Response:
+    """改魂：文字不能空；版本加一，带撤回。"""
+    state = mock_of(request)
+    state.me(request)
+    text = (await json_object(request)).get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise MockError(422, "invalid_soul", "text is required")
+    old = state.data["soul"]
+    state.data["soul"] = {"text": text, "version": old["version"] + 1, "is_default": False}
+    undo = _undo_of(request, "soul", "soul", old)
+    return JSONResponse({**state.data["soul"], "undo": undo})
+
+
+async def get_profile(request: Request) -> Response:
+    """管家的名字与对外名义。"""
+    state = mock_of(request)
+    state.me(request)
+    return JSONResponse(state.data["profile"])
+
+
+async def put_profile(request: Request) -> Response:
+    """改名字与对外名义：两样都要非空字符串。"""
+    state = mock_of(request)
+    state.me(request)
+    body = await json_object(request)
+    for key in ("name", "public_name"):
+        if not isinstance(body.get(key), str) or not body[key].strip():
+            raise MockError(422, "invalid_profile", f"{key} is required")
+    state.data["profile"] = {"name": body["name"], "public_name": body["public_name"]}
+    return JSONResponse(state.data["profile"])
+
+
+def _zero_month(base: dict[str, Any], month: str) -> dict[str, Any]:
+    """没有用量的月份：形状同夹具，数都是零。"""
+    empty = {"input_tokens": 0, "output_tokens": 0, "calls": 0, "cost_estimate": "0", "cost": "0"}
+    return {**base, "month": month, "state": "normal", "totals": dict(empty),
+            "by_purpose": {key: dict(empty) for key in base["by_purpose"]},
+            "search": {"calls": 0, "cost_estimate": "0"}, "by_day": [], "priced": True}
+
+
+async def get_usage(request: Request) -> Response:
+    """一个月的用量；月份格式不对 400。"""
+    state = mock_of(request)
+    state.me(request)
+    usage = state.data["usage"]
+    month = request.query_params.get("month") or usage["month"]
+    if not MONTH.fullmatch(month):
+        raise MockError(400, "invalid_request", "month must be YYYY-MM")
+    return JSONResponse(usage if month == usage["month"] else _zero_month(usage, month))
+
+
+def _decimal(value: Any, name: str) -> Decimal:
+    """把数字（或数字字符串）转成 Decimal；不是数字 422。"""
+    if isinstance(value, bool):
+        raise MockError(422, "invalid_cap", f"{name} must be a number")
+    try:
+        return Decimal(str(value))
+    except InvalidOperation as exc:
+        raise MockError(422, "invalid_cap", f"{name} must be a number") from exc
+
+
+def _cap(body: dict[str, Any], old: dict[str, Any] | None) -> dict[str, Any] | None:
+    """校验上限请求体，交回新上限（``amount`` 为 null 即去掉）；不合法 422。"""
+    if "amount" not in body:
+        raise MockError(400, "invalid_request", "amount is required; send null to remove")
+    if set(body) - {"amount", "unit", "near_ratio"}:
+        raise MockError(400, "invalid_request", "unknown fields")
+    if body["amount"] is None:
+        return None
+    amount = _decimal(body["amount"], "amount")
+    unit = body.get("unit", "usd")
+    ratio = _decimal(body.get("near_ratio", old["near_ratio"] if old else "0.8"), "near_ratio")
+    if amount <= 0 or unit not in ("usd", "tokens") or not Decimal(0) < ratio < Decimal(1):
+        raise MockError(422, "invalid_cap", "amount > 0, unit usd|tokens, 0 < near_ratio < 1")
+    return {"amount": format(amount, "f"), "unit": unit, "near_ratio": format(ratio, "f")}
+
+
+async def put_cap(request: Request) -> Response:
+    """设、改或去掉月上限，带撤回。"""
+    state = mock_of(request)
+    state.me(request)
+    usage = state.data["usage"]
+    old = copy.deepcopy(usage)
+    usage["cap"] = _cap(await json_object(request), old["cap"])
+    undo = _undo_of(request, "usage cap", "usage", old)
+    return JSONResponse({"cap": usage["cap"], "undo": undo})
+
+
+def _provider_info(body: dict[str, Any], api_key: str) -> dict[str, Any]:
+    """由请求体造 ``ProviderInfo``（只留密钥提示）。"""
+    provider = body["provider"]
+    base_url = body.get("base_url")
+    models = {**DEFAULT_MODELS, **{k: v for k, v in (body.get("models") or {}).items() if v}}
+    return {"configured": True, "provider": provider,
+            "display_name": "OpenAI" if provider == "openai" else "OpenAI compatible",
+            "models": models, "supports_web_search": provider == "openai",
+            "key_hint": f"sk-…{api_key[-4:]}",
+            "base_url_host": urlsplit(base_url).hostname if base_url else None}
+
+
+async def put_key(request: Request) -> Response:
+    """设模型密钥：``sk-`` 开头且够长才算有效，否则 422 ``key_invalid``；响应不含密钥。"""
+    state = mock_of(request)
+    me = state.me(request)
+    body = await json_object(request)
+    if body.get("provider") not in ("openai", "openai_compatible"):
+        raise MockError(400, "invalid_request", "provider must be openai or openai_compatible")
+    api_key = body.get("api_key")
+    if not isinstance(api_key, str) or not api_key:
+        raise MockError(422, "key_required", "api_key is required")
+    if not api_key.startswith("sk-") or len(api_key) < 12:
+        raise MockError(422, "key_invalid", "the key was rejected by the provider")
+    old_provider, old_flag = state.data["provider"], me["model_configured"]
+    state.data["provider"] = _provider_info(body, api_key)
+    me["model_configured"] = True
+
+    def revert() -> None:
+        """撤回：恢复原来的配置与开关。"""
+        state.data["provider"] = old_provider
+        me["model_configured"] = old_flag
+
+    undo = state.new_undo("model key", revert)
+    return JSONResponse({**state.data["provider"], "undo": undo})
+
+
+async def get_provider(request: Request) -> Response:
+    """当前模型配置摘要。"""
+    state = mock_of(request)
+    state.me(request)
+    return JSONResponse(state.data["provider"])
+
+
+async def list_notifications(request: Request) -> Response:
+    """通知：新的在前；``after`` 是上一页最后一条的编号；``unread=true`` 只要未读。"""
+    state = mock_of(request)
+    state.me(request)
+    body = state.data["notifications"]
+    rows = list(body["notifications"])
+    if request.query_params.get("unread") == "true":
+        rows = [row for row in rows if not row["read"]]
+    after = request.query_params.get("after")
+    if after:
+        index = next((i for i, row in enumerate(rows) if row["id"] == after), None)
+        if index is None:
+            raise MockError(404, "not_found", f"notification {after} not found")
+        rows = rows[index + 1:]
+    limit = request.query_params.get("limit", "50")
+    if not limit.isdigit() or int(limit) < 1:
+        raise MockError(400, "invalid_request", "limit must be a positive integer")
+    return JSONResponse({**body, "notifications": rows[:int(limit)]})
+
+
+async def get_notify_settings(request: Request) -> Response:
+    """通知设置。"""
+    state = mock_of(request)
+    state.me(request)
+    return JSONResponse(state.data["notifications"]["settings"])
+
+
+async def put_notify_settings(request: Request) -> Response:
+    """改通知设置（可只给一部分）：时间要 ``HH:MM``，每日次数 0 到 10。"""
+    state = mock_of(request)
+    state.me(request)
+    body = await json_object(request)
+    settings = state.data["notifications"]["settings"]
+    if set(body) - set(settings):
+        raise MockError(422, "invalid_settings", "unknown fields")
+    for key in ("brief_local_time", "quiet_start", "quiet_end"):
+        if key in body and not (isinstance(body[key], str) and CLOCK.fullmatch(body[key])):
+            raise MockError(422, "invalid_settings", f"{key} must be HH:MM")
+    limit = body.get("daily_limit", settings["daily_limit"])
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= DAILY_LIMIT_MAX:
+        raise MockError(422, "invalid_settings", "daily_limit must be 0..10")
+    settings.update(body)
+    return JSONResponse(settings)
+
+
+async def get_file(request: Request) -> Response:
+    """文件字节：``version`` 不给取最新；没有 404。"""
+    state = mock_of(request)
+    state.me(request)
+    entry = state.files.get(request.path_params["file_id"])
+    if entry is None:
+        raise MockError(404, "not_found", "file not found")
+    versions = entry["versions"]
+    version = request.query_params.get("version") or max(versions, key=int)
+    if version not in versions:
+        raise MockError(404, "not_found", f"version {version} not found")
+    disposition = f"attachment; filename*=UTF-8''{quote(entry['name'])}"
+    return Response(versions[version], media_type=entry["content_type"],
+                    headers={"Content-Disposition": disposition})
+
+
+async def get_artifact(request: Request) -> Response:
+    """一件成果的描述；没有 404。"""
+    state = mock_of(request)
+    state.me(request)
+    artifact_id = request.path_params["artifact_id"]
+    for artifact in state.data["artifacts"]["artifacts"]:
+        if artifact["id"] == artifact_id:
+            return JSONResponse(artifact)
+    raise MockError(404, "not_found", f"artifact {artifact_id} not found")
+
+
+def routes() -> list[Route]:
+    """这一组的路由。"""
+    return [
+        Route("/v2/soul", get_soul, methods=["GET"]),
+        Route("/v2/soul", put_soul, methods=["PUT"]),
+        Route("/v2/butler/profile", get_profile, methods=["GET"]),
+        Route("/v2/butler/profile", put_profile, methods=["PUT"]),
+        Route("/v2/usage", get_usage, methods=["GET"]),
+        Route("/v2/usage/cap", put_cap, methods=["PUT"]),
+        Route("/v2/models/key", put_key, methods=["PUT"]),
+        Route("/v2/models/provider", get_provider, methods=["GET"]),
+        Route("/v2/notifications", list_notifications, methods=["GET"]),
+        Route("/v2/notifications/settings", get_notify_settings, methods=["GET"]),
+        Route("/v2/notifications/settings", put_notify_settings, methods=["PUT"]),
+        Route("/v2/files/{file_id}", get_file, methods=["GET"]),
+        Route("/v2/artifacts/{artifact_id}", get_artifact, methods=["GET"]),
+    ]

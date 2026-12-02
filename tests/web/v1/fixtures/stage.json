@@ -1,0 +1,14 @@
+{
+  "events": [
+    {"actor": {"kind": "butler", "id": "butler"}, "action": "接下了一件委托", "commission_id": "c-101", "at": "2026-12-01T08:00:10+08:00", "event_ref": "evt-001", "waiting_for_owner": false},
+    {"actor": {"kind": "butler", "id": "butler"}, "action": "派出去了", "commission_id": "c-101", "at": "2026-12-01T08:00:30+08:00", "event_ref": "evt-002", "waiting_for_owner": false},
+    {"actor": {"kind": "artisan", "id": "artisan-planner"}, "action": "开工", "commission_id": "c-101", "at": "2026-12-01T08:01:00+08:00", "event_ref": "evt-003", "waiting_for_owner": false},
+    {"actor": {"kind": "artisan", "id": "artisan-writer"}, "action": "开工", "commission_id": "c-101", "at": "2026-12-01T08:20:00+08:00", "event_ref": "evt-004", "waiting_for_owner": false},
+    {"actor": {"kind": "artisan", "id": "artisan-writer"}, "action": "交了成果", "commission_id": "c-101", "at": "2026-12-01T08:29:00+08:00", "event_ref": "evt-005", "waiting_for_owner": false},
+    {"actor": {"kind": "butler", "id": "butler"}, "action": "验收了成果", "commission_id": "c-101", "at": "2026-12-01T08:29:40+08:00", "event_ref": "evt-006", "waiting_for_owner": false},
+    {"actor": {"kind": "butler", "id": "butler"}, "action": "办完收口", "commission_id": "c-101", "at": "2026-12-01T08:30:05+08:00", "event_ref": "evt-008", "waiting_for_owner": false},
+    {"actor": {"kind": "butler", "id": "butler"}, "action": "接下了一件委托", "commission_id": "c-102", "at": "2026-12-01T08:38:00+08:00", "event_ref": "evt-009", "waiting_for_owner": false},
+    {"actor": {"kind": "butler", "id": "butler"}, "action": "等你定", "commission_id": "c-102", "at": "2026-12-01T08:40:00+08:00", "event_ref": "evt-010", "waiting_for_owner": true}
+  ],
+  "last_seq": 12
+}

@@ -1,0 +1,19 @@
+{
+  "month": "2026-12",
+  "timezone": "Asia/Shanghai",
+  "state": "near_cap",
+  "cap": {"amount": "20", "unit": "usd", "near_ratio": "0.8"},
+  "totals": {"input_tokens": 812340, "output_tokens": 96410, "calls": 412, "cost_estimate": "16.42", "cost": "16.42"},
+  "by_purpose": {
+    "owner_task": {"input_tokens": 520110, "output_tokens": 61200, "calls": 238, "cost_estimate": "10.35", "cost": "10.35"},
+    "proactive": {"input_tokens": 120400, "output_tokens": 14100, "calls": 62, "cost_estimate": "2.41", "cost": "2.41"},
+    "verification": {"input_tokens": 60230, "output_tokens": 5110, "calls": 41, "cost_estimate": "1.12", "cost": "1.12"},
+    "artisan": {"input_tokens": 108600, "output_tokens": 15600, "calls": 66, "cost_estimate": "2.47", "cost": "2.47"},
+    "onboarding": {"input_tokens": 3000, "output_tokens": 400, "calls": 5, "cost_estimate": "0.07", "cost": "0.07"}
+  },
+  "search": {"calls": 37, "cost_estimate": "0.37"},
+  "by_day": [
+    {"date": "2026-12-01", "input_tokens": 812340, "output_tokens": 96410, "calls": 412, "cost_estimate": "16.42", "cost": "16.42"}
+  ],
+  "priced": true
+}

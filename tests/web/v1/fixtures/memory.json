@@ -1,0 +1,8 @@
+{
+  "assertions": [
+    {"id": "as-1", "subject": "owner", "predicate": "出行偏好", "value": "坐高铁选靠窗座位", "provenance": "conversation:m-early-01", "state": "verified", "recorded_at": "2026-06-01T09:02:00+08:00"},
+    {"id": "as-2", "subject": "王老师", "predicate": "关系", "value": "研究生导师，常请林舟去讲座", "provenance": "conversation:m-recent-04", "state": "unverified", "recorded_at": "2026-12-01T08:40:00+08:00"},
+    {"id": "as-3", "subject": "owner", "predicate": "饮食", "value": "不吃香菜", "provenance": "conversation:m-early-03", "state": "verified", "recorded_at": "2026-06-03T12:10:00+08:00"},
+    {"id": "as-4", "subject": "妈妈", "predicate": "习惯", "value": "每周日晚上七点半等电话", "provenance": "owner:manual", "state": "verified", "recorded_at": "2026-07-12T20:00:00+08:00"}
+  ]
+}

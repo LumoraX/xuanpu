@@ -1,0 +1,8 @@
+{
+  "connections": [
+    {"id": "conn-g1", "provider": "google", "account": "lin.zhou@gmail.com", "state": "active", "can_read": ["calendar", "contacts", "email"], "can_do": ["calendar.write"]},
+    {"id": "conn-f1", "provider": "feishu", "account": "林舟 · 星河设计", "state": "needs_reauth", "can_read": ["calendar", "todos"], "can_do": []}
+  ],
+  "primary": {"calendar": "conn-g1", "todos": null, "contacts": "conn-g1"},
+  "search": {"mode": "model", "enabled": true}
+}

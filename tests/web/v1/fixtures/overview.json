@@ -1,0 +1,20 @@
+{
+  "today": [
+    {"id": "event:cal-31", "kind": "event", "title": "和陈总的季度复盘", "due_at": "2026-12-01T14:00:00+08:00", "ref": "cal-31"},
+    {"id": "reminder:rem-7", "kind": "reminder", "title": "给妈妈打电话", "due_at": "2026-12-01T19:30:00+08:00", "ref": "rem-7"},
+    {"id": "todo:todo-12", "kind": "todo", "title": "交物业费", "due_at": "2026-12-01T23:59:00+08:00", "ref": "todo-12"}
+  ],
+  "waiting": [
+    {"id": "decision:dec-201", "kind": "decision", "title": "以你的名义回复王老师：接受下周四下午的讲座邀请", "due_at": "2026-12-01T08:40:00+08:00", "ref": "dec-201"},
+    {"id": "decision:dec-202", "kind": "decision", "title": "续订云盘年费 238 元", "due_at": "2026-11-30T21:10:00+08:00", "ref": "dec-202"},
+    {"id": "commission_blocked:c-103", "kind": "commission_blocked", "title": "给车做年检：需要你拍一张行驶证照片", "ref": "c-103"}
+  ],
+  "in_progress": [
+    {"id": "commission:c-102", "kind": "commission", "title": "给王老师回复下周讲座的邀请", "ref": "c-102"},
+    {"id": "commission:c-104", "kind": "commission", "title": "比较三家宽带套餐的价格和合约期", "due_at": "2026-12-02T18:00:00+08:00", "ref": "c-104"}
+  ],
+  "notifications": [
+    {"id": "notification:ntf-401", "kind": "decision.interrupt", "title": "王老师的讲座邀请要你今天定", "ref": "dec-201"},
+    {"id": "notification:ntf-402", "kind": "brief.digest", "title": "晨报：今天有 3 件事", "ref": "m-recent-05"}
+  ]
+}
