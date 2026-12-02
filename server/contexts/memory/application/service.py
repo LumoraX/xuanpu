@@ -1,7 +1,8 @@
 """``MemoryApi`` 的真实现：把实体服务与断言账本合成记忆的公开入口。
 
 别的上下文只经 ``server/contexts/memory/api.py`` 的协议用它；命令层与导入经 ``entities_svc``、
-``ledger`` 两个属性用到协议以外的操作（改实体、证实、撤回、恢复修订、设偏好）。
+``ledger``、``lifecycle``、``imports`` 四个属性用到协议以外的操作（改实体、证实、撤回、恢复修订、
+设偏好、合并与忘掉实体、导入）。
 """
 
 from __future__ import annotations
@@ -10,28 +11,52 @@ from typing import TYPE_CHECKING
 
 from server.contexts.memory.application import Limits
 from server.contexts.memory.application.entities import Entities
+from server.contexts.memory.application.imports import Imports
 from server.contexts.memory.application.ledger import Ledger
+from server.contexts.memory.application.lifecycle import EntityLifecycle
 from server.contexts.memory.domain.model import to_api_entity
 
 if TYPE_CHECKING:
     from server.contexts.memory.api import Assertion, AssertionDraft, Entity, SubjectRef
     from server.contexts.memory.application import Clock, Provider
+    from server.contexts.vault.api import VaultApi
+    from server.kernel.connectors.sources import SourceDirectory
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Storage
 
 __all__ = ["MemoryService"]
 
 
+def _missing[T](port: str) -> Provider[T]:
+    """没接上的端口：用到时明说缺什么（只跑记忆契约的测试不接资料库与来源）。"""
+
+    def get() -> T:
+        """抛 ``RuntimeError``，不悄悄当作空。"""
+        raise RuntimeError(f"记忆没接上{port}，用不了导入")
+
+    return get
+
+
 class MemoryService:
     """记忆的公开入口（实现 ``MemoryApi``）。"""
 
     def __init__(self, *, storage: Provider[Storage], clock: Clock,
-                 limits: Limits | None = None) -> None:
-        """注入存储（延迟取）、时钟与每位主人的上限（缺省设计稿 5.9 的上限）。"""
-        self._limits = limits if limits is not None else Limits()
-        self.entities_svc = Entities(storage=storage, clock=clock, limits=self._limits)
-        self.ledger = Ledger(storage=storage, clock=clock, limits=self._limits,
+                 limits: Limits | None = None, vault: Provider[VaultApi] | None = None,
+                 sources: Provider[SourceDirectory] | None = None) -> None:
+        """注入存储（延迟取）、时钟、每位主人的上限（缺省设计稿 5.9 的上限）、资料库与来源目录。
+
+        资料库与来源目录只有导入要用；没给时导入抛 ``RuntimeError`` 说明缺哪个。
+        """
+        limits = limits if limits is not None else Limits()
+        self.entities_svc = Entities(storage=storage, clock=clock, limits=limits)
+        self.ledger = Ledger(storage=storage, clock=clock, limits=limits,
                              entities=self.entities_svc)
+        self.lifecycle = EntityLifecycle(storage=storage, clock=clock, limits=limits,
+                                         entities=self.entities_svc, ledger=self.ledger)
+        self.imports = Imports(
+            storage=storage, clock=clock, limits=limits, entities=self.entities_svc,
+            ledger=self.ledger, vault=vault if vault is not None else _missing("资料库"),
+            sources=sources if sources is not None else _missing("来源目录"))
 
     async def record(self, scope: Scope, draft: AssertionDraft) -> Assertion:
         """记下一条断言（出处规则见 ``domain/provenance.py``）。"""
