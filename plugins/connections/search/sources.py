@@ -12,12 +12,12 @@ from server.kernel.connectors.sources import SearchUnavailable
 from server.kernel.models.ports import ModelNotConfigured, ModelRequest, WebSearchUnsupported
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Sequence
     from datetime import datetime
 
     from server.kernel.connectors.sources import Observation
     from server.kernel.models.ports import ModelGateway, UsagePurpose
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
 
 BRAVE_HOSTS = frozenset({"api.search.brave.com"})
 BRAVE_URL = "https://api.search.brave.com/res/v1/web/search"
@@ -35,9 +35,13 @@ class ModelWebSearch:
         self._gateway = gateway
         self._clock = clock
 
-    async def search(self, scope: Scope, query: str, *,
-                     purpose: UsagePurpose) -> list[Observation]:
-        """搜一次：先看服务商配了没有、支不支持，再请模型联网回答。"""
+    async def search(self, scope: Scope, query: str, *, purpose: UsagePurpose,
+                     labels: Sequence[Label] | None = None) -> list[Observation]:
+        """搜一次：先看服务商配了没有、支不支持，再请模型联网回答。
+
+        ``labels`` 由外层的路由实现交给闸门判定，到这里已经放行，本层不再用它。
+        """
+        del labels
         gateway = self._gateway()
         info = await gateway.provider(scope)
         if not info.configured:
@@ -70,9 +74,10 @@ class KeyWebSearch:
         self._api_key = api_key
         self._clock = clock
 
-    async def search(self, scope: Scope, query: str, *,
-                     purpose: UsagePurpose) -> list[Observation]:
-        """搜一次；异常信息里不带密钥。"""
+    async def search(self, scope: Scope, query: str, *, purpose: UsagePurpose,
+                     labels: Sequence[Label] | None = None) -> list[Observation]:
+        """搜一次；异常信息里不带密钥。``labels`` 已由外层的路由实现交给闸门，本层不用。"""
+        del labels
         key = await self._api_key(scope)
         try:
             resp = await self._http.get(BRAVE_URL, params={"q": query, "count": BRAVE_COUNT},
