@@ -34,7 +34,7 @@ from server.contexts.connections.domain.rules import (
     primaries_after_connect,
 )
 from server.contexts.connections.events import ConnectionAdded, PrimaryChanged
-from server.kernel.errors import InvalidRequestError, SecretMissingError
+from server.kernel.errors import ConflictError, InvalidRequestError, SecretMissingError
 from server.kernel.storage.ports import NotFound, VersionConflict
 
 if TYPE_CHECKING:
@@ -57,6 +57,10 @@ logger = logging.getLogger(__name__)
 
 CODE_REJECTED = "授权码已失效或已用过，请重新连接"
 """对方拒绝换令牌（``invalid_grant``）时给主人看的话；不带对方的原话。"""
+DISCONNECTED_DURING = "授权期间这个连接被断开了，请重新连接"
+"""重新授权与断开撞在一起时给主人看的话。"""
+TXN_TRIES = 3
+"""写连接撞版本冲突时重读重来的次数上限。"""
 
 
 class AttemptInvalid(InvalidRequestError):  # noqa: N818 —— 名字由计划定
@@ -152,7 +156,7 @@ class OAuthFlow:
                                                expected_version=version)
             except (VersionConflict, NotFound):
                 # 并发的另一次 start 或回调已经把它删了：它确实不在了，不该让这次无关的 start 失败
-                pass
+                logger.debug("过期的授权尝试已被并发删掉，跳过")
             await self._vault().delete(scope.owner_id, attempt_secret_name(attempt.id))
 
     # ---- 回调 ----
@@ -178,8 +182,21 @@ class OAuthFlow:
         except InvalidGrant:
             # 对方说授权码失效或用过了：与尝试无效同一个处理（请主人重连），不带对方原话
             raise AttemptInvalid(CODE_REJECTED) from None
-        identity = await client.identity(tokens.access_token)
+        try:
+            identity = await client.identity(tokens.access_token)
+        except BaseException:
+            # 令牌换来了却认不出是谁：留不下，向对方撤销，不让那边留着一份没人管的授权
+            with anyio.move_on_after(CLEANUP_SECONDS, shield=True):
+                await self._tokens.discard(scope, provider, tokens)
+            raise
         return await self._connect(scope, provider, frozenset(attempt.kinds), tokens, identity)
+
+    async def abandon(self, scope: Scope, state: str) -> bool:
+        """对方回调带着 ``error``（主人拒绝、要管理员批准……）：把这次尝试与 verifier 取出删掉。
+
+        不换令牌、不出网；返回有没有这次尝试。没被回调的尝试过期后由下一次 ``start`` 清掉。
+        """
+        return await self._take(scope, attempt_id_of(state)) is not None
 
     async def _take(self, scope: Scope, attempt_id: str) -> tuple[OAuthAttempt, str] | None:
         """取出即删：读尝试与 verifier，把两者都删掉；没有（或被并发的回调先取走）返回 None。"""
@@ -215,33 +232,68 @@ class OAuthFlow:
     async def _connect(self, scope: Scope, provider: OAuthProvider,
                        kinds: frozenset[CapabilityKind], tokens: TokenSet,
                        identity: Identity) -> Completed:
-        """令牌进保管库，再在一个事务里写连接、正本与事件；新建失败时删掉刚写的令牌。"""
-        found = await _DOCS.by_provider(self._storage().documents, scope, provider)
+        """令牌进保管库，再在一个事务里写连接、占位、正本与事件；撞版本就重读重来（有上限）。
+
+        新建这一次没写成：删掉按新 id 写的令牌，重读——并发的另一个回调先建好了，就合并进它。
+        合并进已有连接这一次没写成，而重读发现它已被断开（标了 ``revoked``、删了或换了一个）：
+        刚写的令牌撤销并删掉，抛 ``AttemptInvalid``，请主人重新连接。
+        """
+        target: tuple[str, str] | None = None
+        for _ in range(TXN_TRIES):
+            found = await _DOCS.by_provider(self._storage().documents, scope, provider)
+            if target is not None and _gone_since(target, found):
+                await self._abandon_tokens(scope, provider, target[0], tokens)
+                raise AttemptInvalid(DISCONNECTED_DURING)
+            conn, version = self._planned(found, provider, kinds, tokens, identity)
+            conn = await self._tokens.save(scope, conn, tokens)
+            try:
+                async with self._storage().unit_of_work(scope) as uow:
+                    ask = await self._write(uow, scope, conn, version)
+            except (VersionConflict, NotFound):
+                if version is None:
+                    await self._forget_shielded(scope, conn)
+                else:
+                    target = (conn.id, found[0].status if found else "active")
+                continue
+            except BaseException:
+                if version is None:
+                    await self._forget_shielded(scope, conn)
+                raise
+            return Completed(connection_id=conn.id, created=version is None, ask_primary=ask)
+        raise ConflictError("连接一直在被别处改动，请稍后重新连接")
+
+    def _planned(self, found: tuple[Connection, int] | None, provider: OAuthProvider,
+                 kinds: frozenset[CapabilityKind], tokens: TokenSet,
+                 identity: Identity) -> tuple[Connection, int | None]:
+        """这一次要写的连接与版本：没有就新建（新 id），有就合并授权。"""
         now = self._clock()
         if found is None:
-            conn = Connection(
+            return Connection(
                 id=new_connection_id(), provider=provider, account=identity.account,
                 owner_external_ids=identity.owner_ids, status="active",
                 capabilities=capabilities_for(provider, granted=kinds, enabled=kinds),
-                granted_scopes=tokens.scopes, secret_refs=(), connected_at=now, last_ok_at=now)
-            version: int | None = None
-        else:
-            existing, version = found
-            conn = replace(merge_grant(existing, kinds=kinds, scopes=tokens.scopes),
-                           account=identity.account, owner_external_ids=identity.owner_ids,
-                           last_ok_at=now, refresh_lease_until=None)
-        conn = await self._tokens.save(scope, conn, tokens)
-        try:
-            async with self._storage().unit_of_work(scope) as uow:
-                ask = await self._write(uow, scope, conn, version)
-        except BaseException:
-            if version is None:
-                with anyio.move_on_after(CLEANUP_SECONDS, shield=True) as cleanup:
-                    await self._tokens.forget(scope, conn)
-                if cleanup.cancelled_caught:
-                    logger.warning("新建连接 %s 失败后删令牌超时", conn.id)
-            raise
-        return Completed(connection_id=conn.id, created=version is None, ask_primary=ask)
+                granted_scopes=tokens.scopes, secret_refs=(), connected_at=now,
+                last_ok_at=now), None
+        existing, version = found
+        return replace(merge_grant(existing, kinds=kinds, scopes=tokens.scopes),
+                       account=identity.account, owner_external_ids=identity.owner_ids,
+                       last_ok_at=now, refresh_lease_until=None), version
+
+    async def _forget_shielded(self, scope: Scope, conn: Connection) -> None:
+        """屏蔽取消删掉这个连接名下刚写的令牌。"""
+        with anyio.move_on_after(CLEANUP_SECONDS, shield=True) as cleanup:
+            await self._tokens.forget(scope, conn)
+        if cleanup.cancelled_caught:
+            logger.warning("新建连接 %s 没写成后删令牌超时", conn.id)
+
+    async def _abandon_tokens(self, scope: Scope, provider: OAuthProvider, cid: str,
+                              tokens: TokenSet) -> None:
+        """连接在授权期间被断开：屏蔽取消，撤销刚换来的令牌并删掉按它的 id 写的密钥。"""
+        with anyio.move_on_after(CLEANUP_SECONDS, shield=True) as cleanup:
+            await self._tokens.discard(scope, provider, tokens)
+            await self._tokens.forget_ids(scope, cid)
+        if cleanup.cancelled_caught:
+            logger.warning("连接 %s 授权期间被断开，收拾令牌超时", cid)
 
     async def _write(self, uow: UnitOfWork, scope: Scope, conn: Connection,
                      version: int | None) -> tuple[PrimaryKind, ...]:
@@ -252,6 +304,7 @@ class OAuthFlow:
         """
         await _DOCS.put_connection(uow.documents, scope, conn, expected_version=version)
         if version is None:
+            await self._claim_slot(uow, scope, conn)
             uow.events.append("connections.ConnectionAdded", ConnectionAdded(
                 connection_id=conn.id, provider=conn.provider).model_dump(mode="json"),
                 label=OWNER_LABEL)
@@ -264,3 +317,27 @@ class OAuthFlow:
                 kind=kind, connection_id=conn.id, previous=None).model_dump(mode="json"),
                 label=OWNER_LABEL)
         return ask
+
+    @staticmethod
+    async def _claim_slot(uow: UnitOfWork, scope: Scope, conn: Connection) -> None:
+        """事务里占下这家的占位：没有就新建（并发的另一次新建会撞 ``VersionConflict``）；
+        占着的连接已经不在了（遗留的占位）就改成这一个；还在就抛 ``VersionConflict``，回去合并。
+        """
+        found = await _DOCS.slot(uow.documents, scope, conn.provider)
+        if found is None:
+            await _DOCS.put_slot(uow.documents, scope, conn.provider, conn.id,
+                                 expected_version=None)
+            return
+        holder, version = found
+        if await _DOCS.connection(uow.documents, scope, holder) is not None:
+            raise VersionConflict(f"{conn.provider} 已经有连接了")
+        await _DOCS.put_slot(uow.documents, scope, conn.provider, conn.id,
+                             expected_version=version)
+
+
+def _gone_since(target: tuple[str, str], found: tuple[Connection, int] | None) -> bool:
+    """上一次要合并进的连接是不是在这期间被断开了：删了、换了一个，或新标成 ``revoked``。"""
+    cid, status = target
+    if found is None or found[0].id != cid:
+        return True
+    return found[0].status == "revoked" and status != "revoked"

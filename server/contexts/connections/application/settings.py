@@ -1,8 +1,9 @@
 """连接设置：总览、能力开关、正本选择、搜索设置与断开。
 
 所有改动都在一个事务里同时落文档与事件；令牌与密钥只在保管库里，总览与事件里没有密钥名、
-令牌或 API 密钥。断开时先撤销对方那边的授权（出网错误不挡断开，如实记 ``revoked=False``），
-再删本地密钥，最后一个事务里删连接文档、顺位正本并发事件。
+令牌或 API 密钥。断开时先把连接标成 ``revoked``（挡住并发的刷新与重新授权留下新令牌），再撤销
+对方那边的授权（出网错误不挡断开，如实记 ``revoked=False``），再删本地密钥，最后一个事务里删
+连接文档、顺位正本并发事件。
 """
 
 from __future__ import annotations
@@ -324,6 +325,7 @@ class ConnectionSettings:
             granted_scopes=(), secret_refs=(secret_name(key_id, "apikey"),),
             connected_at=self._clock(), last_ok_at=None)
         await _DOCS.put_connection(uow.documents, scope, conn, expected_version=None)
+        await _DOCS.put_slot(uow.documents, scope, "search-key", key_id, expected_version=None)
         uow.events.append("connections.ConnectionAdded", ConnectionAdded(
             connection_id=key_id, provider="search-key").model_dump(mode="json"),
             label=OWNER_LABEL)
@@ -333,22 +335,21 @@ class ConnectionSettings:
     async def disconnect(self, scope: Scope, connection_id: str) -> Disconnected:
         """断开一个连接。
 
-        先撤销对方那边的授权：对方或网络的错（``PlatformError``）不挡断开，记 ``revoked=False``；
-        程序错误照常上抛。再删本地密钥，最后一个事务里删连接文档、顺位正本、必要时让搜索回到
-        模型自带，并发事件。连接不存在抛 ``NotFoundError``。
+        先在一个事务里把连接标成 ``revoked``：之后正在进行的刷新、重新授权看到这个状态（或文档已没了）
+        就不再把新令牌留下，自己删掉并撤销。再撤销对方那边的授权：对方或网络的错（``PlatformError``）
+        不挡断开，记 ``revoked=False``；程序错误照常上抛。然后删本地全部密钥，最后一个事务里删连接
+        文档与这家的占位、顺位正本、必要时让搜索回到模型自带，并发事件。连接不存在抛 ``NotFoundError``。
         """
-        found = await _DOCS.connection(self._storage().documents, scope, connection_id)
-        if found is None:
-            raise NotFoundError(f"没有这个连接：{connection_id}")
-        conn, _ = found
+        conn = await self._mark_revoked(scope, connection_id)
         revoked = await self._revoke(scope, conn)
-        await self._tokens.forget(scope, conn)
+        await self._tokens.forget_all(scope, conn)
 
         async def body(uow: UnitOfWork) -> None:
-            """删连接、顺位正本、搜索回退，并发事件。"""
+            """删连接与占位、顺位正本、搜索回退，并发事件。"""
             current, version = await self._need(uow, scope, connection_id)
             await _DOCS.delete_connection(uow.documents, scope, connection_id,
                                           expected_version=version)
+            await _DOCS.release_slot(uow.documents, scope, current.provider, connection_id)
             rest = [c for c in await _DOCS.connections(uow.documents, scope)
                     if c.id != connection_id]
             await self._reassign_primaries(uow, scope, connection_id, rest)
@@ -359,6 +360,18 @@ class ConnectionSettings:
                 revoked=revoked).model_dump(mode="json"), label=OWNER_LABEL)
         await self._txn(scope, body)
         return Disconnected(provider=conn.provider, revoked=revoked)
+
+    async def _mark_revoked(self, scope: Scope, connection_id: str) -> Connection:
+        """事务里把连接标成 ``revoked``（已是就不动），返回标好的连接；没有抛 ``NotFoundError``。"""
+        async def body(uow: UnitOfWork) -> Connection:
+            """读、标、写。"""
+            current, version = await self._need(uow, scope, connection_id)
+            if current.status == "revoked":
+                return current
+            marked = replace(current, status="revoked")
+            await _DOCS.put_connection(uow.documents, scope, marked, expected_version=version)
+            return marked
+        return await self._txn(scope, body)
 
     async def _revoke(self, scope: Scope, conn: Connection) -> bool:
         """撤销对方那边的授权；搜索密钥没有；对方或网络的错记警告并算没撤掉。"""

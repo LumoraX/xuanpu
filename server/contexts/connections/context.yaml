@@ -24,4 +24,5 @@ collections:
   - connections.primary
   - connections.search
   - connections.oauth_attempt
+  - connections.slot
 migration_set: connections

@@ -37,19 +37,22 @@
 | `plugins/connections/search/` | 模型自带搜索（`ModelGateway` 的 `web_search`）与另接一家（Brave，主人自己的密钥） |
 | `server/contexts/connections/domain/` | 连接、能力、正本、搜索设置、授权尝试（纯 Python） |
 | `server/contexts/connections/application/` | `oauth.py` 授权流程、`tokens.py` 令牌保管与单飞刷新、`gated.py` 过闸包装、`directory.py` 来源目录、`search.py` 搜索路由、`settings.py` 设置命令、`export.py` 导出与注销、`apps.py` 平台应用凭据 |
-| `server/contexts/connections/adapters/documents.py` | 四类文档：`connections.connection`、`connections.primary`、`connections.search`、`connections.oauth_attempt` |
+| `server/contexts/connections/adapters/documents.py` | 五类文档：`connections.connection`、`connections.primary`、`connections.search`、`connections.oauth_attempt`，以及每家一个的占位 `connections.slot`（id 是来源名，新建连接时同一事务以「必须不存在」写入，保证一位主人每家最多一个连接，两个同时到的回调后到的那个合并进先建好的） |
 | `server/composition/connections.py` | 组合根接线：交出 `SourceDirectory`（`ConnectionDirectory`）与 `WebSearch`（`RoutedWebSearch`），登记六条命令、一条查询与导出；每家一个 `httpx.AsyncClient`，随资源打开、停机时关掉 |
 | `server/api/v2/connections.py` | `/v2/connections` 五条接口，只经命令总线 |
 
-插件包只 import 标准库、`httpx`、`plugins.connections.*` 与 `server.kernel` 里的端口与错误类型，不碰保管库、不缓存令牌、不起子进程、不用对方官方 SDK（`tests/plugins/connections/test_boundaries.py` 守着）。第一版作为一方代码在内核进程里跑，第 4 波 M2 挪出（见[产品差距](../product-gap.md)）。
+每家一个 `httpx.AsyncClient`、所有主人共用，所以客户端不存对方种下的 Cookie。插件包只 import 标准库、`httpx`、`plugins.connections.*` 与 `server.kernel` 里的端口与错误类型，不碰保管库、不缓存令牌、不起子进程、不用对方官方 SDK（`tests/plugins/connections/test_boundaries.py` 守着）。第一版作为一方代码在内核进程里跑，第 4 波 M2 挪出（见[产品差距](../product-gap.md)）。
 
 ### 授权与令牌
 
 - `connections.connect` 造一次性授权尝试：`state` 只存哈希，PKCE 的 `code_verifier` 进保管库，尝试绑定主人与浏览器 Cookie `xp_conn_nonce` 的哈希，过期时长 `attempt_ttl_seconds`。回调经 `connections.complete` 核对三者，取出即删；重放、过期、换主人、换浏览器一律 `oauth_attempt_invalid`，对方的换令牌接口零次调用。
+- 对方回调带着 `error`（主人拒绝、要管理员批准）时，回调经 `connections.complete`（带 `error`）把这次尝试与校验串当场作废，不换令牌；从没回调的尝试过期后由这位主人下一次发起连接时清掉。
+- 换来令牌后认不出是谁（对方的用户信息接口失败）：这份令牌向对方撤销，不建连接。
 - 回调地址是 `<redirect_base_url>/v2/connections/{provider}/callback`，`redirect_base_url` 不写时取平台的 `server.public_url`；只从配置来，不看请求的 Host 头。
 - 访问令牌、刷新令牌、搜索密钥只进 `SecretVault`（租户传主人 id），密钥名 `conn-<连接 id 去掉 con_ 前缀、小写>-access|refresh|apikey`，文档里只存名字。插件每次调用时由上下文交给它当下的令牌。
 - 刷新用连接文档上的租约（`refresh_lease_until` + 版本号比较交换）做单飞：同一连接同时只有一次刷新，别的调用等新令牌。对方回 `invalid_grant` → 连接标 `needs_reauth`、发 `connections.ConnectionNeedsReauth`、调用方收到 `ReauthRequired`，不返回空。
-- 断开：Google 调撤销接口，飞书没有撤销接口（回 `revoked=false` 并提醒主人去飞书移除）；本地密钥一律删光。撤销失败不挡断开。`erase` 同样撤销并删光本主人的密钥与文档。
+- 断开：先在一个事务里把连接标成 `revoked`，再撤销对方的授权（Google 调撤销接口；飞书没有，回 `revoked=false` 并提醒主人去飞书移除），按名字规则删光本地密钥，最后删连接文档与占位。撤销失败不挡断开。正在进行的刷新或重新授权看到 `revoked` 或文档已删，就不留下刚换来的令牌：向对方撤销、自己删掉，刷新抛 `SourceNotConnected`，重新授权回 `oauth_attempt_invalid`（请主人重连）。重新授权写连接撞上别处的改动会重读重写，不白花一次性的授权码。
+- `erase` 同样撤销并删光本主人的密钥与文档；对方没撤成（含飞书没有撤销接口）的留痕记 `failed`。
 - 访问日志：`xuanpu serve` 的 `CallbackQueryFilter` 把 `/v2/connections/*/callback` 的查询串抹成 `?…`，授权码与 `state` 不进日志。
 
 ### 过闸与留痕
@@ -66,6 +69,7 @@
 - 来源：执行者是主人本人 → `OWNER_SAID`；否则按草稿或补丁的标签，没有标签按外部内容算（宁可多拒）；标签里有外部内容 → `EXTERNAL_DERIVED`。
 - 摘要只写「读你的 Google 日历（12 月 1 日到 7 日）」这一级，不含外部原文与描述。
 - 结果：成功 `done`；写遇超时、5xx、发出后断线、2xx 却读不懂响应记 `unknown`（`UncertainWriteFailed`），不自动重发；写带 `idempotency_key` 让闸门的 R0 挡住同一次重发。新建带 `client_id` 且这家支持去重（Google 日历用自定义事件 id，飞书日历 `idempotency_key`、飞书任务 `client_token`）时不给闸门幂等键，重试由对方去重；Google Tasks 不支持去重。读失败记 `failed`。
+- 改日程只给时间时，全天还是全天、时区沿用对方那条原来的；只给「全天」或「时区」而不给开始与结束的补丁直接拒绝（`ValueError`），不悄悄丢掉主人填的字段。
 - 写的硬规则在插件里由代码判定：只建主人一人的日程（Google `sendUpdates=none`，飞书不带参与人），改、删前先读回确认只有主人；待办只碰只属于主人的；发给自己的收件人取连接里主人自己的 `open_id`，端口没有收件人参数。违反抛 `OutwardNotAllowed`，零次写请求。
 
 ### 来源目录、正本与搜索

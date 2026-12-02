@@ -22,7 +22,7 @@ from server.contexts.connections.application.apps import client_for
 from server.contexts.connections.domain.rules import secret_name
 from server.contexts.connections.events import ConnectionNeedsReauth
 from server.kernel.connectors.sources import ReauthRequired, SourceNotConnected
-from server.kernel.errors import InvalidRequestError
+from server.kernel.errors import InvalidRequestError, PlatformError
 from server.kernel.storage.ports import NotFound, VersionConflict
 
 if TYPE_CHECKING:
@@ -49,6 +49,11 @@ SETTLE_TRIES = 5
 """放租约撞上版本冲突时，在重读的文档上重试的次数上限。"""
 CLEANUP_SECONDS = 5.0
 """取消或失败后屏蔽取消做清理的时限（秒）。"""
+SECRET_KINDS: tuple[Literal["access", "refresh", "apikey"], ...] = ("access", "refresh", "apikey")
+"""一个连接可能有的密钥种类。"""
+
+Settled = Literal["landed", "gone", "lost"]
+"""放租约的结果：写上了、连接已删或正在断开、没写成。"""
 
 _DOCS = ConnectionDocuments()
 
@@ -180,15 +185,21 @@ class TokenService:
                                                          expected_version=version)
             except VersionConflict:
                 continue  # 别人先抢到了租约：回去重读
-            return await self._refresh_holding(scope, leased, version)
+            return await self._refresh_holding(scope, leased, version, kind)
 
-    async def _refresh_holding(self, scope: Scope, conn: Connection, version: int) -> Grant:
+    async def _refresh_holding(self, scope: Scope, conn: Connection, version: int,
+                               kind: SourceKind) -> Grant:
         """持着租约刷新。
 
         成功放租约并更新过期时间；``InvalidGrant`` 转 needs_reauth；其余失败放租约后原样上抛。
+        刷新期间连接被断开（标了 ``revoked`` 或文档已删）：新令牌不留，撤销并删掉，抛
+        ``SourceNotConnected``。
         """
         try:
             tokens = await self._call_refresh(scope, conn)
+            if not await self._live(scope, conn.id):
+                await self._drop_new(scope, conn, tokens)
+                raise SourceNotConnected(kind)
             saved = await self.save(scope, conn, tokens)
         except InvalidGrant:
             with anyio.move_on_after(CLEANUP_SECONDS, shield=True) as cleanup:
@@ -203,9 +214,13 @@ class TokenService:
                 logger.warning("刷新失败后放连接 %s 的租约超时", conn.id)
             raise
         now = self._clock()
-        await self._settle(scope, conn, version, lambda c: replace(
+        landed = await self._settle(scope, conn, version, lambda c: replace(
             c, access_expires_at=saved.access_expires_at, secret_refs=saved.secret_refs,
             last_ok_at=now))
+        if landed == "gone":
+            # 保存之后才发现连接被断开：断开删密钥可能早于我们写入，自己收拾
+            await self._drop_new(scope, conn, tokens)
+            raise SourceNotConnected(kind)
         return Grant(connection_id=saved.id, access_token=tokens.access_token,
                      owner_ids=saved.owner_external_ids, account=saved.account)
 
@@ -219,30 +234,48 @@ class TokenService:
         app = await self._apps.app(provider)
         return await client_for(self._clients, provider).refresh(app, refresh_token)
 
+    async def _live(self, scope: Scope, cid: str) -> bool:
+        """连接还在且没在断开（不是 ``revoked``）。"""
+        found = await _DOCS.connection(self._storage().documents, scope, cid)
+        return found is not None and found[0].status != "revoked"
+
+    async def _drop_new(self, scope: Scope, conn: Connection, tokens: TokenSet) -> None:
+        """连接已断开时收拾刚换来的令牌：屏蔽取消，向对方撤销（尽力），删掉本连接名下的密钥。"""
+        with anyio.move_on_after(CLEANUP_SECONDS, shield=True) as cleanup:
+            await self.discard(scope, oauth_provider(conn), tokens)
+            await self.forget_all(scope, conn)
+        if cleanup.cancelled_caught:
+            logger.warning("连接 %s 断开后收拾新令牌超时", conn.id)
+
     async def _settle(self, scope: Scope, leased: Connection, version: int,
-                      patch: Callable[[Connection], Connection]) -> None:
+                      patch: Callable[[Connection], Connection]) -> Settled:
         """放掉自己持有的租约，同时把 ``patch`` 的改动写上。
 
         刷新期间别人改了这条连接（开关能力、标重新授权……）会撞版本：重读，租约还是本次写的那个，
-        就在新文档上重来（有上限）；租约已不归本次（被接手）或连接已删，就不再写，记一条警告。
+        就在新文档上重来（有上限）。返回 ``landed``（写上了）、``gone``（连接已删或正在断开，
+        不再写）或 ``lost``（租约已被接手或一直撞版本，记一条警告）。
         """
         lease, conn = leased.refresh_lease_until, leased
         for _ in range(SETTLE_TRIES):
+            if conn.status == "revoked":
+                return "gone"
             try:
                 async with self._storage().unit_of_work(scope) as uow:
                     await _DOCS.put_connection(
                         uow.documents, scope, replace(patch(conn), refresh_lease_until=None),
                         expected_version=version)
-                return
+                return "landed"
             except NotFound:
-                break
+                return "gone"
             except VersionConflict:
                 found = await _DOCS.connection(self._storage().documents, scope, leased.id)
-                if found is None or found[0].refresh_lease_until != lease:
+                if found is None:
+                    return "gone"
+                if found[0].refresh_lease_until != lease and found[0].status != "revoked":
                     break
                 conn, version = found
-        logger.warning("放连接 %s 的刷新租约没写成：连接已删、租约已被接手或一直撞版本",
-                       leased.id)
+        logger.warning("放连接 %s 的刷新租约没写成：租约已被接手或一直撞版本", leased.id)
+        return "lost"
 
     async def mark_needs_reauth(self, scope: Scope, connection_id: str) -> None:
         """一个事务：改 status 并发 ``ConnectionNeedsReauth``；已是 needs_reauth 就不重复发。
@@ -252,13 +285,13 @@ class TokenService:
         await self._to_needs_reauth(scope, connection_id, release=False)
 
     async def _to_needs_reauth(self, scope: Scope, cid: str, *, release: bool) -> None:
-        """在一个事务里把连接标成 needs_reauth（可同时放租约）并发事件。"""
+        """在一个事务里把连接标成 needs_reauth（可同时放租约）并发事件；正在断开的不动。"""
         async with self._storage().unit_of_work(scope) as uow:
             found = await _DOCS.connection(uow.documents, scope, cid)
             if found is None:
                 raise NotFound(f"没有这个连接：{cid}")
             conn, version = found
-            if conn.status == "needs_reauth" and not release:
+            if conn.status == "revoked" or (conn.status == "needs_reauth" and not release):
                 return
             new_status: Literal["needs_reauth"] = "needs_reauth"
             changed = replace(conn, status=new_status,
@@ -288,4 +321,29 @@ class TokenService:
         vault = self._vault()
         for name in conn.secret_refs:
             await vault.delete(scope.owner_id, name)
+
+    async def forget_all(self, scope: Scope, conn: Connection) -> None:
+        """删掉这个连接可能有的全部密钥（访问、刷新、API 密钥），不只看文档里记着的名字。
+
+        断开与并发的刷新交错时，文档里的名字可能还没记上刚写进保管库的令牌；按名字规则全删。
+        """
+        await self.forget_ids(scope, conn.id)
+
+    async def forget_ids(self, scope: Scope, cid: str) -> None:
+        """按名字规则删掉连接 ``cid`` 可能有的全部密钥。"""
+        vault = self._vault()
+        for kind in SECRET_KINDS:
+            await vault.delete(scope.owner_id, secret_name(cid, kind))
+
+    async def discard(self, scope: Scope, provider: OAuthProvider, tokens: TokenSet) -> None:
+        """向对方撤销一份手里的令牌（有刷新令牌撤它，否则撤访问令牌）；对方或网络的错只记警告。
+
+        用于令牌换来了却留不下的情形（连接已断开、认不出身份）：不让对方那边留着一份没人管的授权。
+        """
+        token = tokens.refresh_token or tokens.access_token
+        try:
+            app = await self._apps.app(provider)
+            await client_for(self._clients, provider).revoke(app, token)
+        except PlatformError as exc:
+            logger.warning("撤销留不下的 %s 令牌没成功（%s）", provider, type(exc).__name__)
 

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from plugins.connections._common.errors import WriteConflict, parse_written
+from plugins.connections._common.text import check_patch_times
 from plugins.connections.google.client import GoogleApi
 from plugins.connections.google.mapping import event_from_google
 from server.kernel.connectors.sources import OutwardNotAllowed, SourceWriteFailed, check_timezone
@@ -60,6 +61,15 @@ def _time_body(start: datetime, end: datetime, all_day: bool,
     first = start.date()
     last = max(end.date(), first + timedelta(days=1))
     return {"start": {"date": first.isoformat()}, "end": {"date": last.isoformat()}}
+
+
+def _patched_times(start_at: datetime, end_at: datetime, patch: EventPatch,
+                   item: dict[str, Any]) -> dict[str, Any]:
+    """补丁里的新时间；没给全天、时区的，沿用对方那条原来的（不把全天日程悄悄改成定时的）。"""
+    start = item.get("start") or {}
+    all_day = patch.all_day if patch.all_day is not None else "date" in start
+    timezone = patch.timezone if patch.timezone is not None else start.get("timeZone")
+    return _time_body(start_at, end_at, all_day, timezone)
 
 
 def _only_owner(emails: Sequence[str], owner_ids: Sequence[str]) -> bool:
@@ -151,20 +161,21 @@ class GoogleCalendar:
         return event_from_google(item, source_id=self.source_id, owner_ids=grant.owner_ids)
 
     async def _owned(self, session: GoogleSession,
-                     external_id: str) -> tuple[str, Sequence[str]]:
-        """先读回这条，确认是主人一个人的；返回它的地址与主人身份。"""
+                     external_id: str) -> tuple[str, Sequence[str], dict[str, Any]]:
+        """先读回这条，确认是主人一个人的；返回它的地址、主人身份与读回的原样。"""
         grant = await session.grant()
         url = f"{EVENTS_URL}/{quote(external_id, safe='')}"
         item = (await session.request("GET", url)).json()
         if not _is_owner_only_item(item, grant.owner_ids):
             raise OutwardNotAllowed("这条日程有别人参与或不是主人组织的，要主人自己来")
-        return url, grant.owner_ids
+        return url, grant.owner_ids, item
 
     async def update_event(self, scope: Scope, external_id: str,
                            patch: EventPatch) -> ExternalEvent:
         """改；只改主人一个人的日程，补丁里带非主人参与人也拒。"""
+        check_patch_times(patch.start, patch.end, patch.all_day, patch.timezone)
         session = self._api.session(scope)
-        url, owner_ids = await self._owned(session, external_id)
+        url, owner_ids, item = await self._owned(session, external_id)
         if patch.attendees is not None and not _only_owner(patch.attendees, owner_ids):
             raise OutwardNotAllowed("第一版不替主人把别人加进日程")
         body: dict[str, Any] = {}
@@ -175,9 +186,7 @@ class GoogleCalendar:
         if patch.notes is not None:
             body["description"] = patch.notes
         if patch.start is not None and patch.end is not None:
-            body.update(_time_body(patch.start, patch.end, bool(patch.all_day), patch.timezone))
-        elif patch.start is not None or patch.end is not None:
-            raise ValueError("改时间要同时给开始与结束")
+            body.update(_patched_times(patch.start, patch.end, patch, item))
         resp = await session.request("PATCH", url, write=True, params=_NO_NOTIFY, body=body)
         return parse_written(lambda: event_from_google(
             resp.json(), source_id=self.source_id, owner_ids=owner_ids))
@@ -185,5 +194,5 @@ class GoogleCalendar:
     async def delete_event(self, scope: Scope, external_id: str) -> None:
         """删；只删主人一个人的日程。"""
         session = self._api.session(scope)
-        url, _ = await self._owned(session, external_id)
+        url, _, _ = await self._owned(session, external_id)
         await session.request("DELETE", url, write=True, params=_NO_NOTIFY)

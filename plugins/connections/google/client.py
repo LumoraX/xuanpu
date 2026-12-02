@@ -96,7 +96,11 @@ class GoogleOAuth:
         except httpx.TransportError as exc:
             raise SourceUnavailable("连不上 Google", retryable=True) from exc
         raise_for_status(resp, write=False)
-        email = resp.json().get("email")
+        try:
+            body = resp.json()
+        except ValueError as exc:
+            raise SourceUnavailable("Google 的用户信息格式不对", retryable=False) from exc
+        email = body.get("email") if isinstance(body, dict) else None
         if not isinstance(email, str) or not email:
             raise SourceUnavailable("Google 没有返回邮箱", retryable=False)
         return Identity(account=email, owner_ids=(email.lower(),))

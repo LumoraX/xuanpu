@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import anyio
 
@@ -17,6 +17,7 @@ from server.contexts.connections.adapters.documents import (
     CONNECTIONS,
     PRIMARY,
     SEARCH,
+    SLOTS,
     ConnectionDocuments,
 )
 from server.contexts.connections.domain.rules import has_oauth_tokens
@@ -37,7 +38,7 @@ if TYPE_CHECKING:
 _DOCS = ConnectionDocuments()
 logger = logging.getLogger(__name__)
 
-_COLLECTIONS = (CONNECTIONS, PRIMARY, SEARCH, ATTEMPTS)
+_COLLECTIONS = (CONNECTIONS, PRIMARY, SEARCH, ATTEMPTS, SLOTS)
 _PAGE = 200
 
 
@@ -76,7 +77,8 @@ class ConnectionsExportable:
         """一个连接：过闸、撤销、记结果。
 
         闸门不放行就不向对方撤销（本地数据照删，这是注销的底线，不让闸门拦住主人带走自己的
-        数据），记一条警告；对方或网络的错记 ``failed`` 后继续；程序错误记 ``unknown`` 后上抛。
+        数据），记一条警告；对方或网络的错、对方没撤成（含飞书没有撤销接口）记 ``failed`` 后继续；
+        程序错误记 ``unknown`` 后上抛。
         """
         gate = self._gate()
         decision = await gate.decide(GateRequest(
@@ -89,7 +91,7 @@ class ConnectionsExportable:
                            decision.verdict)
             return
         try:
-            await self._tokens.revoke(scope, conn)
+            revoked = await self._tokens.revoke(scope, conn)
         except PlatformError as exc:
             logger.warning("注销时撤销 %s 的授权没成功（%s）", conn.provider, type(exc).__name__)
             await gate.record(scope, decision.decision_id, outcome="failed", receipt_ref=None)
@@ -99,10 +101,14 @@ class ConnectionsExportable:
                 await gate.record(scope, decision.decision_id, outcome="unknown",
                                   receipt_ref=None)
             raise
-        await gate.record(scope, decision.decision_id, outcome="done", receipt_ref=None)
+        # 对方没有撤销接口（飞书）或拒绝了撤销：没撤成就如实记 failed，不冒充办成
+        outcome: Literal["done", "failed"] = "done" if revoked else "failed"
+        if not revoked:
+            logger.warning("注销时 %s 的授权没有在对方那边撤掉，只删本地", conn.provider)
+        await gate.record(scope, decision.decision_id, outcome=outcome, receipt_ref=None)
 
     async def _erase_documents(self, scope: Scope) -> None:
-        """一个事务删四个集合的全部文档。"""
+        """一个事务删五个集合的全部文档。"""
         store = self._storage()
         async with store.unit_of_work(scope) as uow:
             for collection in _COLLECTIONS:

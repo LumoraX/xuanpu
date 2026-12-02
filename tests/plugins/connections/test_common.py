@@ -238,3 +238,20 @@ def test_secrets_not_in_repr() -> None:
     text = repr(grant) + repr(app) + repr(tokens)
     for secret in ("tok-secret-1", "app-secret-2", "tok-secret-3", "refresh-secret-4"):
         assert secret not in text
+
+
+async def test_client_keeps_no_cookies() -> None:
+    """共用客户端不存对方种下的 Cookie，下一次请求不带。"""
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """第一次种 Cookie，之后记下请求带没带。"""
+        seen.append(request.headers.get("cookie"))
+        return httpx.Response(200, headers={"set-cookie": "sid=owner-a; Path=/; Secure"})
+
+    async with make_client(frozenset({"api.example.com"}), timeout=5,
+                           transport=httpx.MockTransport(handler)) as client:
+        await client.get("https://api.example.com/a")
+        await client.get("https://api.example.com/b")
+        assert len(client.cookies) == 0
+    assert seen == [None, None]

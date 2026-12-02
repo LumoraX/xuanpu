@@ -122,11 +122,24 @@ async def start_search(bus: CommandBus, scope: Scope, provider: str,
     return result_json(await bus.dispatch(scope, "connections.set_search", command))
 
 
+async def _abandon(bus: CommandBus, scope: Scope, provider: str, *, state: str,
+                   error: str) -> None:
+    """对方回了 ``error``：经命令总线把这次授权尝试作废（不换令牌）；办不成只记类型，照常跳回。"""
+    try:
+        await bus.dispatch(scope, "connections.complete", {
+            "provider": provider, "code": "", "state": state, "error": error[:200]})
+    except PlatformError as exc:
+        logger.warning("%s 的授权尝试没作废成（%s），过期后由下一次发起清掉", provider,
+                       type(exc).__name__)
+
+
 async def complete_callback(bus: CommandBus, scope: Scope, provider: str, *, code: str | None,
                             state: str | None, error: str | None,
                             nonce: str | None) -> dict[str, str]:
     """回调要办的事，交回跳回界面的查询串；任何 ``PlatformError`` 都落成「没连上」，不变 500。"""
     if error is not None:
+        if state:
+            await _abandon(bus, scope, provider, state=state, error=error)
         return {"status": "error", "reason": error_reason(error)}
     if not code or not state:
         return {"status": "error", "reason": "failed"}

@@ -657,3 +657,22 @@ async def test_malformed_2xx_write_is_uncertain() -> None:
     with pytest.raises(SourceWriteFailed) as todo:
         await t.source.create_todo(A, TodoDraft("买菜"))
     assert is_uncertain(todo.value)
+
+
+async def test_patch_times_keeps_all_day_and_zone() -> None:
+    """只改时间：全天的还是全天，定时的沿用原来的时区（不悄悄变成 UTC）；只给时区不给时间就拒。"""
+    h = _CalHarness()
+    holiday = h.env.fake.put_event("ou_a", title="休假", start=T0, end=T0 + HOUR, all_day=True)
+    await h.source.update_event(A, holiday["event_id"], EventPatch(
+        start=T0 + 48 * HOUR, end=T0 + 72 * HOUR))
+    patches = [r for r in h.env.fake.requests if r.method == "PATCH"]
+    assert "date" in json.loads(patches[-1].content)["start_time"]
+    meeting = h.env.fake.put_event("ou_a", title="会", start=T0, end=T0 + HOUR)
+    meeting["start_time"]["timezone"] = "Asia/Shanghai"
+    await h.source.update_event(A, meeting["event_id"], EventPatch(start=T0, end=T0 + HOUR))
+    patches = [r for r in h.env.fake.requests if r.method == "PATCH"]
+    assert json.loads(patches[-1].content)["start_time"]["timezone"] == "Asia/Shanghai"
+    before = len(h.env.fake.writes())
+    with pytest.raises(ValueError):
+        await h.source.update_event(A, meeting["event_id"], EventPatch(timezone="Asia/Tokyo"))
+    assert len(h.env.fake.writes()) == before

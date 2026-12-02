@@ -10,6 +10,7 @@ from server.contexts.connections.adapters.documents import (
     CONNECTIONS,
     PRIMARY,
     SEARCH,
+    SLOTS,
 )
 from server.contexts.connections.application.export import ConnectionsExportable
 from server.kernel.gate.ports import Origin
@@ -57,12 +58,12 @@ async def test_export_has_no_tokens(env: Env) -> None:
 
 
 async def test_erase_zero_docs_and_secrets_revoke_each_once(env: Env) -> None:
-    """验收 14：A 注销后四个集合零文档、A 名下零 conn- 密钥、Google 撤销 1 次、B 原样。"""
+    """验收 14：A 注销后五个集合零文档、A 名下零 conn- 密钥、Google 撤销 1 次、B 原样。"""
     await _populate(env)
     w = env.world
     b_before = (await env.settings.overview(B), await w.vault.names("own_b"))
     await _exportable(env).erase(A)
-    for collection in (CONNECTIONS, PRIMARY, SEARCH, ATTEMPTS):
+    for collection in (CONNECTIONS, PRIMARY, SEARCH, ATTEMPTS, SLOTS):
         assert (await w.storage.documents.query(A, collection)).items == []
     assert [n for n in await w.vault.names("own_a") if n.startswith("conn-")] == []
     assert len(w.google.revoked) == 1  # B 的没撤

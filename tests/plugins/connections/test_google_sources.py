@@ -518,3 +518,32 @@ async def test_dropped_connection_after_send_is_uncertain() -> None:
     with pytest.raises(SourceWriteFailed) as info:
         await h.source.create_event(A, EventDraft("会", T0, T0 + HOUR))
     assert is_uncertain(info.value)
+
+
+def _last_patch(h: _CalHarness) -> dict[str, object]:
+    """最后一次发到对方的 PATCH 请求体。"""
+    patches = [r for r in h.env.fake.requests if r.method == "PATCH"]
+    body: dict[str, object] = json.loads(patches[-1].content)
+    return body
+
+
+async def test_patch_times_keeps_all_day_and_zone() -> None:
+    """只改时间：全天的还是全天，定时的沿用原来的时区；只给全天或时区不给时间就拒，零次写。"""
+    h = _CalHarness()
+    holiday = h.env.fake.put_event("a@x.com", {
+        "summary": "休假", "start": {"date": "2026-12-02"}, "end": {"date": "2026-12-03"}})
+    await h.source.update_event(A, holiday["id"], EventPatch(
+        start=datetime(2026, 12, 4, tzinfo=UTC), end=datetime(2026, 12, 5, tzinfo=UTC)))
+    assert _last_patch(h)["start"] == {"date": "2026-12-04"}
+    meeting = h.env.fake.put_event("a@x.com", {
+        "summary": "会", "start": {"dateTime": "2026-12-02T09:00:00+08:00",
+                                  "timeZone": "Asia/Shanghai"},
+        "end": {"dateTime": "2026-12-02T10:00:00+08:00", "timeZone": "Asia/Shanghai"}})
+    await h.source.update_event(A, meeting["id"], EventPatch(start=T0, end=T0 + HOUR))
+    assert _last_patch(h)["start"] == {"dateTime": T0.isoformat(), "timeZone": "Asia/Shanghai"}
+    before = len(h.env.fake.writes())
+    for patch in (EventPatch(all_day=True), EventPatch(timezone="Asia/Tokyo"),
+                  EventPatch(start=T0)):
+        with pytest.raises(ValueError):
+            await h.source.update_event(A, meeting["id"], patch)
+    assert len(h.env.fake.writes()) == before

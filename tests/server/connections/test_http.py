@@ -10,6 +10,7 @@ import httpx
 
 from server.api import create_app
 from server.api.v2.connections import NONCE_COOKIE
+from tests.fakes.scope import scope_for
 from tests.server.connections.conftest import compose_v2, state_of
 
 if TYPE_CHECKING:
@@ -234,3 +235,22 @@ async def test_callback_platform_error_redirects_and_clears_cookie(rig: Rig) -> 
     assert _landing(back) == {"status": ["error"], "reason": ["failed"]}
     assert NONCE_COOKIE not in rig.http.cookies
     assert (await _list(rig, A))["connections"] == []
+
+
+async def test_callback_error_consumes_attempt(rig: Rig) -> None:
+    """对方回了 ``error``：这次尝试与它的校验串当场作废，之后拿同一个 state 带授权码回来也不换令牌。"""
+    started = await rig.http.post("/v2/connections/google/start", headers=A)
+    state = state_of(started.json()["data"]["authorize_url"])
+    assert (await rig.storage.documents.query(
+        scope_for("own_a"), "connections.oauth_attempt")).items
+    back = await rig.http.get("/v2/connections/google/callback", headers=A,
+                              params={"error": "access_denied", "state": state})
+    assert _landing(back) == {"status": ["error"], "reason": ["denied"]}
+    assert (await rig.storage.documents.query(
+        scope_for("own_a"), "connections.oauth_attempt")).items == []
+    assert [n for n in await rig.vault.names("own_a") if n.startswith("conn-att-")] == []
+    again = await rig.http.get("/v2/connections/google/callback", headers=A,
+                               params={"code": "code-late-zq8", "state": state})
+    assert _landing(again) == {"status": ["error"], "reason": ["expired"]}
+    assert _exchanges(rig) == 0
+

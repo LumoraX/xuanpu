@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+from http.cookiejar import CookieJar, DefaultCookiePolicy
+from typing import TYPE_CHECKING
+
 import httpx
 
 from server.kernel.errors import PermissionDeniedError
+
+if TYPE_CHECKING:
+    from http.cookiejar import Cookie
+    from urllib.request import Request
 
 
 class EgressBlocked(PermissionDeniedError):
@@ -34,8 +41,24 @@ class AllowlistTransport(httpx.AsyncBaseTransport):
         await self._inner.aclose()
 
 
+class _RefuseAllCookies(DefaultCookiePolicy):
+    """一个 Cookie 都不收：客户端被所有主人共用，对方种的 Cookie 不能带到别的主人的请求上。"""
+
+    def set_ok(self, cookie: Cookie, request: Request) -> bool:
+        """一律不存。"""
+        return False
+
+
+def no_cookie_jar() -> CookieJar:
+    """不存任何 Cookie 的罐子。"""
+    return CookieJar(policy=_RefuseAllCookies())
+
+
 def make_client(hosts: frozenset[str], *, timeout: float,
                 transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
-    """造带出口白名单的客户端；不跟随重定向（跳到白名单外也会被拒，这里直接不跟）。"""
+    """造带出口白名单的客户端；不跟随重定向（跳到白名单外也会被拒，这里直接不跟）。
+
+    客户端每家一个、所有主人共用，所以不存对方种下的 Cookie，免得一位主人的会话串到另一位身上。
+    """
     return httpx.AsyncClient(transport=AllowlistTransport(hosts, transport), timeout=timeout,
-                             follow_redirects=False)
+                             follow_redirects=False, cookies=no_cookie_jar())

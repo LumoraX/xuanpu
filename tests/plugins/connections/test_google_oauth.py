@@ -114,3 +114,12 @@ async def test_exchange_timeout_is_uncertain_but_refresh_timeout_is_not() -> Non
     with pytest.raises(SourceUnavailable) as info2:
         await oauth.refresh(APP, "rt")
     assert not info2.value.uncertain
+
+
+@pytest.mark.parametrize("body", [b"not json", b"[1, 2]", b'{"sub": "1"}'])
+async def test_identity_bad_body_is_unavailable(body: bytes) -> None:
+    """用户信息不是 JSON、不是对象、缺邮箱：都按对方不可用报，不漏出别的异常。"""
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, content=body))
+    oauth = GoogleOAuth(make_client(GOOGLE_HOSTS, timeout=5, transport=transport))
+    with pytest.raises(SourceUnavailable):
+        await oauth.identity("tok")

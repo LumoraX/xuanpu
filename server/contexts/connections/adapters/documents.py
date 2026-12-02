@@ -1,4 +1,8 @@
-"""连接文档的读写：连接、正本、搜索设置、授权尝试四个集合；写只经调用方给的事务。"""
+"""连接文档的读写：连接、正本、搜索设置、授权尝试、每家占位五个集合；写只经调用方给的事务。
+
+占位（``connections.slot``，id 是来源名）保证一位主人每家最多一个连接：新建连接时同一个事务里以
+``expected_version=None`` 写占位，两个并发的回调只有一个写得进去。
+"""
 
 from __future__ import annotations
 
@@ -17,13 +21,14 @@ if TYPE_CHECKING:
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Document, DocumentStore
 
-__all__ = ["ATTEMPTS", "ATTEMPT_LABEL", "CONNECTIONS", "OWNER_LABEL", "PRIMARY", "SEARCH",
+__all__ = ["ATTEMPTS", "ATTEMPT_LABEL", "CONNECTIONS", "OWNER_LABEL", "PRIMARY", "SEARCH", "SLOTS",
            "ConnectionDocuments"]
 
 CONNECTIONS = "connections.connection"
 PRIMARY = "connections.primary"
 SEARCH = "connections.search"
 ATTEMPTS = "connections.oauth_attempt"
+SLOTS = "connections.slot"
 
 PRIMARY_ID = "primary"
 SEARCH_ID = "search"
@@ -48,7 +53,7 @@ async def _all(store: DocumentStore, scope: Scope, collection: str, *,
 
 
 class ConnectionDocuments:
-    """连接上下文四个集合的读写（无状态）。"""
+    """连接上下文五个集合的读写（无状态）。"""
 
     async def connection(self, docs: DocumentStore, scope: Scope,
                          cid: str) -> tuple[Connection, int] | None:
@@ -130,3 +135,22 @@ class ConnectionDocuments:
         """全部授权尝试（连版本），按 ``created_at`` 升序。"""
         found = await _all(docs, scope, ATTEMPTS, order_by="created_at")
         return [(OAuthAttempt.from_body(d.body, id=d.id), d.version) for d in found]
+
+    async def slot(self, docs: DocumentStore, scope: Scope,
+                   provider: Provider) -> tuple[str, int] | None:
+        """这家的占位：占着它的连接 id 与版本；没有返回 None。"""
+        doc = await docs.get(scope, SLOTS, provider)
+        return None if doc is None else (str(doc.body["connection_id"]), doc.version)
+
+    async def put_slot(self, docs: DocumentStore, scope: Scope, provider: Provider, cid: str, *,
+                       expected_version: int | None) -> None:
+        """占下（``None`` 表示新建，已有就撞 ``VersionConflict``）或按版本改占位。"""
+        await docs.put(scope, SLOTS, provider, {"connection_id": cid}, label=OWNER_LABEL,
+                       expected_version=expected_version)
+
+    async def release_slot(self, docs: DocumentStore, scope: Scope, provider: Provider,
+                           cid: str) -> None:
+        """这家的占位还是这个连接的就删掉；没有或已归别的连接不动。"""
+        found = await self.slot(docs, scope, provider)
+        if found is not None and found[0] == cid:
+            await docs.delete(scope, SLOTS, provider, expected_version=found[1])

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from plugins.connections._common.errors import SourceUnavailable, parse_written
+from plugins.connections._common.text import check_patch_times
 from plugins.connections.feishu.client import FeishuApi
 from plugins.connections.feishu.mapping import attendee_ids, event_from_feishu
 from server.kernel.connectors.sources import OutwardNotAllowed, check_timezone
@@ -53,6 +54,15 @@ def _time_body(start: datetime, end: datetime, all_day: bool,
     zone = timezone or "UTC"
     return {"start_time": {"timestamp": str(int(start.timestamp())), "timezone": zone},
             "end_time": {"timestamp": str(int(end.timestamp())), "timezone": zone}}
+
+
+def _patched_times(start_at: datetime, end_at: datetime, patch: EventPatch,
+                   item: dict[str, Any]) -> dict[str, Any]:
+    """补丁里的新时间；没给全天、时区的，沿用对方那条原来的（不把全天改成定时、不把时区改成 UTC）。"""
+    start = item.get("start_time") or {}
+    all_day = patch.all_day if patch.all_day is not None else "date" in start
+    timezone = patch.timezone if patch.timezone is not None else start.get("timezone")
+    return _time_body(start_at, end_at, all_day, timezone)
 
 
 def _only_owner(ids: Sequence[str], owner_ids: Sequence[str]) -> bool:
@@ -140,8 +150,8 @@ class FeishuCalendar:
                                  attendees=attendees)
 
     async def _owned(self, session: FeishuSession,
-                     external_id: str) -> tuple[str, str, tuple[str, ...]]:
-        """先读回这条，确认是主人组织、参与人只有主人；返回主日历 id、它的路径与参与人。"""
+                     external_id: str) -> tuple[str, str, tuple[str, ...], dict[str, Any]]:
+        """先读回这条，确认是主人组织、参与人只有主人；返回主日历 id、路径、参与人与读回的原样。"""
         grant = await session.grant()
         cid = await self._calendar_id(session)
         eid = quote(external_id, safe="")
@@ -151,16 +161,17 @@ class FeishuCalendar:
         if item.get("organizer_calendar_id") != cid or not _only_owner(attendees,
                                                                        grant.owner_ids):
             raise OutwardNotAllowed("这条日程有别人参与或不是主人组织的，要主人自己来")
-        return cid, path, attendees
+        return cid, path, attendees, item
 
     async def update_event(self, scope: Scope, external_id: str,
                            patch: EventPatch) -> ExternalEvent:
         """改；只改主人一个人的日程，补丁里带非主人参与人也拒。"""
+        check_patch_times(patch.start, patch.end, patch.all_day, patch.timezone)
         session = self._api.session(scope)
         grant = await session.grant()
         if patch.attendees is not None and not _only_owner(patch.attendees, grant.owner_ids):
             raise OutwardNotAllowed("第一版不替主人把别人加进日程")
-        cid, path, attendees = await self._owned(session, external_id)
+        cid, path, attendees, item = await self._owned(session, external_id)
         body: dict[str, Any] = {}
         if patch.title is not None:
             body["summary"] = patch.title
@@ -169,9 +180,7 @@ class FeishuCalendar:
         if patch.notes is not None:
             body["description"] = patch.notes
         if patch.start is not None and patch.end is not None:
-            body.update(_time_body(patch.start, patch.end, bool(patch.all_day), patch.timezone))
-        elif patch.start is not None or patch.end is not None:
-            raise ValueError("改时间要同时给开始与结束")
+            body.update(_patched_times(patch.start, patch.end, patch, item))
         data = await session.request("PATCH", path, write=True, params=_NO_NOTIFY, body=body)
         return parse_written(lambda: event_from_feishu(
             data["event"], source_id=self.source_id, calendar_id=cid, attendees=attendees))
@@ -179,5 +188,5 @@ class FeishuCalendar:
     async def delete_event(self, scope: Scope, external_id: str) -> None:
         """删；只删主人一个人的日程。"""
         session = self._api.session(scope)
-        _, path, _ = await self._owned(session, external_id)
+        _, path, _, _ = await self._owned(session, external_id)
         await session.request("DELETE", path, write=True, params=_NO_NOTIFY)
