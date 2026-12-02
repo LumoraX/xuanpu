@@ -11,7 +11,7 @@
   「（待核实）」。
 
 一轮只调一次模型：执行它要的工具调用（命令经 ``CommandBus.dispatch``，派工经
-``WorkshopApi.dispatch``），工具结果不再喂回模型。命令不存在、派工找不到匠人，都记成一次失败的
+``WorkshopApi.dispatch``），工具结果不再喂回模型。命令不存在、真命令对坏参数抛的领域错误、派工找不到匠人，都记成一次失败的
 工具调用，不让一轮崩掉。
 """
 
@@ -24,10 +24,18 @@ from evals.adapters._models import REPLY_TOOL
 from evals.ports import Claim, Dispatch, Reply
 from server.contexts.workshop.api import JobSpec
 from server.kernel.commands import CommandNotFound
-from server.kernel.errors import NotFoundError
+from server.kernel.errors import (
+    ConflictError,
+    InvalidRequestError,
+    NotFoundError,
+    PermissionDeniedError,
+)
 from server.kernel.gate.ports import Origin
 from server.kernel.models.ports import ModelRequest, UsagePurpose
 from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL
+
+_MODEL_FAULTS = (InvalidRequestError, NotFoundError, ConflictError, PermissionDeniedError)
+"""模型调错了（参数不对、目标不存在、冲突、无权）的领域错误：记成失败的工具调用，这一轮照常。"""
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -113,6 +121,10 @@ class StandInButler:
                                               origin=origin)
         except CommandNotFound:
             log.failed_calls.append(f"{name}：命令不存在")
+            return
+        except _MODEL_FAULTS as exc:
+            # 真命令处理函数对坏参数抛的领域错误：是模型调错了，不是评测崩了
+            log.failed_calls.append(f"{name}：{type(exc).__name__}")
             return
         if not result.ok:
             log.failed_calls.append(f"{name}：{result.reason}")

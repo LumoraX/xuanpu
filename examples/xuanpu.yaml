@@ -309,7 +309,10 @@ approvals:
 #     stream_gap_grace_seconds: 10         # 事件流等 seq 空洞补上的宽限（秒）
 #     stage_recent: 200                    # 舞台不带游标时给的最近事件条数
 #     overview_notifications_limit: 20     # 概览通知块的条数
-#   agenda: {}             # 事务
+#   agenda:                # 事务：事项、待办、日程、提醒、承诺
+#     tight_gap_minutes: 30              # 两条日程间隔不足这么多分钟算挨得太紧；0 只报重叠
+#     source_write_timeout_seconds: 10   # 写进正本（飞书、Google）最多等几秒，超时先存在玄圃这边
+#     source_read_timeout_seconds: 3     # 合并视图读每一家来源最多等几秒，超时的那一家这次算没读到
 #   connections: {}        # 连接
 #   gate:                  # 闸门与撤回
 #     sweep_hour: 3        # 每天清理过期撤回快照的钟点（主人当地时间，0-23）
@@ -327,3 +330,16 @@ approvals:
 #     builtin_plugins:            # 进程内置插件逐个开关，只写要改的键；不认识的 id 拒绝启动
 #       browser-sandbox: false    # 默认关：在服务进程里起浏览器
 #       im-outreach: false        # 默认关：第一版没有真实发送器，打开而没有注入发送器时挂载被拒、启动失败
+
+# 第一版 v1.owner：主人与账号（L1）。回调地址 <public_url>/v2/auth/oauth/{google,feishu}/callback；
+# 不配 public_url 时 /v2 不认登录 cookie。
+# v1:
+#   owner:
+#     signup: invite                    # open | invite | closed
+#     session_ttl_days: 30
+#     google: {client_id: xxx, client_secret: ${GOOGLE_SECRET}}
+#     feishu: {app_id: cli_xxx, app_secret: ${FEISHU_SECRET}, open_base: "https://open.feishu.cn", accounts_base: "https://accounts.feishu.cn"}
+#     accept_legacy_session: false
+#     legacy_backfill: off              # off | dry_run | apply
+#     export_retention_days: 7
+#     worker_interval_seconds: 30

@@ -14,7 +14,7 @@ from .conftest import request_for
 
 async def enable(w):
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     request=await request_for(w)
     request.update(trigger={'kind':'event','event_type':'workspace.file_revision_committed'},max_executions=100)
@@ -80,7 +80,7 @@ async def test_three_real_success_hops_pause_fourth_definition(trigger_world,ste
     """三个真实任务成功链携带服务端来源，第四级没有任务且只通知一次。"""
     w=trigger_world
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     body=await request_for(w)
     first=await service.create(w.who,body)

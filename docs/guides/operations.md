@@ -309,6 +309,28 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 
 主人与账号（L1）：注册、登录、邮箱验证与找回口令、导出与注销。
 
+| 字段 | 默认 | 含义 |
+| --- | --- | --- |
+| `signup` | `invite` | 注册策略。`open`：谁都能注册；`invite`：必须带邀请或设置令牌；`closed`：不开放自助注册，只收运维打出的设置令牌与邀请令牌（没有令牌回 `403 signup_closed`；`open` 时带了令牌也认） |
+| `session_ttl_days` | `30` | 登录会话有效天数，1–365，不滑动 |
+| `google.client_id` / `google.client_secret` | 空 | Google OAuth 应用；两个要么都给要么都不给，都不给即不开 Google 登录。`client_secret` 是密文字段 |
+| `feishu.app_id` / `feishu.app_secret` | 空 | 飞书应用，成对出现；`app_secret` 是密文字段 |
+| `feishu.open_base` / `feishu.accounts_base` | `https://open.feishu.cn` / `https://accounts.feishu.cn` | 飞书接口地址，私有化部署时改 |
+| `accept_legacy_session` | `false` | 为真时 `/v2` 也认旧 `/v1` 的登录 cookie（经旧员工与主人的对应认出主人，只读） |
+| `legacy_backfill` | `off` | 旧数据回填：`off` 不做；`dry_run` 只报告（日志一条，含旧员工数、已有对应、待建、失败）；`apply` 真做。幂等，可反复跑 |
+| `export_retention_days` | `7` | 导出包保留天数，到期后删包、文档标 `expired` |
+| `worker_interval_seconds` | `30` | 导出、注销、过期清理工作者的轮询间隔（秒） |
+
+**回调地址。** 在 Google 与飞书的应用后台登记 `<public_url>/v2/auth/oauth/google/callback` 与 `<public_url>/v2/auth/oauth/feishu/callback`。**必须配置 `server.public_url`**：没配时 `/v2` 不认 `xp_session` cookie，所有要写 cookie 的接口（注册、登录、验证、OAuth）回 `503`「没有配置 public_url」。`public_url` 是 https 时 cookie 带 Secure。
+
+**限速。** 注册按 IP 每小时至多 10 次；找回口令按 IP 每小时至多 10 次、按邮箱每小时至多 3 次（超了接口照常回 `202`，只是不发信）。这些限速都在**进程内存里**，每个进程各算各的，重启即清零；按**直连的客户端地址**算，注册与找回口令的限速都取 `request.client.host`：放在反向代理后面时，要让 uvicorn 信任代理并还原真实客户端地址（启动参数 `--proxy-headers`，并把 `--forwarded-allow-ips` 设成代理的地址，只信自己的代理，不要设成 `*`），否则所有人共用代理那一个地址，很快互相限死，多实例部署时上限按实例数放大。
+
+**首位主人、找回与邀请链接。** 都由 `OwnerBootstrapService` 在本机进程里打出，不开 HTTP：`setup_link()`（已有主人时返回 `None`；24 小时）、`reset_link(email)`（1 小时）、`invite_link(email=None)`（7 天，用一次；给了邮箱只有该邮箱能用）。链接形如 `<public_url>/setup#token=…`，令牌在片段里。命令行入口（`xuanpu up`）归 L2，本线不提供。验证邮件 24 小时有效；发信走 `TransactionalMail` 端口（SMTP 由 L11 提供）。
+
+**迁移与权限。** 迁移集合 `owner`（七张表：`xp_owners`、`xp_owner_logins`、`xp_owner_sessions`、`xp_owner_tokens`、`xp_owner_oauth_attempts`、`xp_owner_legacy_links`、`xp_owner_erasure_progress`），随 `xuanpu migrate` 迁。Postgres 运行角色需要这些表的 DML 权限；`v1.core` 一节里的默认权限语句已覆盖新建的表，不用另授权。
+
+**工作者。** `owner.export`：导出、注销（断点续删）、过期清理；`owner.legacy_backfill`：只在 `legacy_backfill` 不是 `off` 时起，跑一遍就结束。
+
 #### `v1.selfhost`
 
 单人存储与部署（L2）：SQLite 后端、本机开通与找回链接。
@@ -348,7 +370,13 @@ SQLite 模式的几个边界：
 
 #### `v1.agenda`
 
-事务（L4）：待办、日程、提醒与撞车判定。
+事务（L4）：事项、待办、日程、提醒、承诺与撞车判定（见[第一版事务](../architecture/agenda.md)）。事务全用核心存储的通用文档，没有自己的迁移集合。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `tight_gap_minutes` | `30` | 两条日程之间的间隔不足这么多分钟算「挨得太紧」（首尾相接也算）；`0` 表示只报重叠。范围 0–1440 |
+| `source_write_timeout_seconds` | `10` | 写进正本（飞书、Google 的日历与待办）最多等几秒；超时按「写不进去」处理：先存在玄圃这边、告诉主人、稍后重试。范围 (0, 120] |
+| `source_read_timeout_seconds` | `3` | 合并视图读每一家来源最多等几秒；超时的那一家这次算没读到，其余照常返回并写明是哪一家。范围 (0, 60] |
 
 #### `v1.connections`
 

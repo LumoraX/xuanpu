@@ -96,7 +96,7 @@ Authorization: Bearer xp_7a1c03d2e9f4_…
 X-Xuanpu-Act-As: usr_5f0c1b2e7d9a4c3b8e6f1a20
 ```
 
-- 只有签发时带 `"act_as_users": true` 的 API key 能这么用（见 [API key](#api-key)）。
+- 只有签发时带 `"act_as_users": true` 的 API key 能这么用（见 [API key](#api-key)）。代调用今天只有审计（`act_as_used`、`act_as_refused`），`Principal.delegated` 没有任何拦截逻辑读它；防冒充靠契约变更请求 1（只有平台管理员能授予、租户管理员授予的 key 吊销），由协调者在合并时落到平台一侧，落地前租户管理员仍能给自己签代调用 key。
 - **生效角色取 key 的角色与员工角色中较低的那个**：管理员的 key 代普通成员调用，只有成员的权限；成员的 key 代管理员调用，也只有成员的权限。
 - 审计里 `actor` 同时写出 key 和员工；与会话无关的操作 `user_id` 是这名员工，会话里的记录 `user_id` 是会话的主人（见[审计](#审计)）。
 
@@ -1338,3 +1338,26 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `GET /v2/stage?after_seq=` | 舞台事件：`{"events": [...], "last_seq": n}`，`events` 按 seq 升序，每条 `{actor: {kind, id}, action, commission_id, at, event_ref, waiting_for_owner}`，`action` 是主人语言的一句话。不带 `after_seq`（或给空值）给最近 `v1.events.stage_recent` 条；带了给它之后的全部。`last_seq` 是读取时的日志头，下次从它起读。`after_seq` 不是合法整数 400 |
 
 三条接口都要登录：没有登录（测试时没带 `X-Test-Owner`）401（`unauthenticated`）；`v1.enabled` 关着时 404。三条都只看调用者自己的事件。机制见[事件骨干与委托](events-and-commission.md)。
+
+## 第一版 /v2：主人与账号
+
+代码 `server/api/v2/owner.py`。所有请求体拒绝多余字段（`400`）。要写 cookie 的接口在没配 `public_url` 时回 `503`。错误体同[错误](#错误)一节。登录成功的响应体都是 `{"owner_id": "own_…"}`，带 `Cache-Control: no-store`，并写会话 cookie `xp_session`（HttpOnly、SameSite=Lax、Path=/，https 时 Secure，有效期同会话）。需要登录的接口认 `xp_session`（cookie 写请求要 `X-Requested-By: xuanpu`，否则 `403 csrf_rejected`），认不出 `401`。
+
+| 方法与路径 | 请求体 / 参数 | 响应 |
+| --- | --- | --- |
+| `POST /v2/auth/signup` | `{email, password, display_name?, locale?, timezone?, setup_token?}` | 带有效 `setup`/`invite` 令牌：`201` 建主人并登录，写 `xp_session`；否则 `202 {"status":"verification_sent"}`（含邮箱已被占用，不透露）。`403 signup_closed`、`400`（邮箱或口令不合格、令牌无效或不是给这个邮箱的）、`429`（同 IP 每小时超 10 次） |
+| `POST /v2/auth/verify-email` | `{token}` | `200` 建主人并登录，写 `xp_session`；链接无效或过期 `400` |
+| `POST /v2/auth/login` | `{email, password}` | `200` 写 `xp_session`；失败一律 `401`「邮箱或口令不正确」（连续 5 次错锁 15 分钟） |
+| `POST /v2/auth/logout` | 无 | `204`，删本会话并清 `xp_session`；没会话也 `204` |
+| `POST /v2/auth/password/forgot` | `{email}` | 总是 `202 {"status":"sent_if_registered"}`，邮箱认不认识、有没有被限速都一样。限速：同 IP 每小时 10 次、同邮箱每小时 3 次（进程内存计数，按直连地址），超了静默不发信 |
+| `POST /v2/auth/password/reset` | `{token, password}` | `200 {"ok":true}`，该主人全部会话失效；链接无效 `400` |
+| `GET /v2/auth/oauth/{provider}/start` | `provider` 是 `google` 或 `feishu`；查询 `intent=login\|link`（默认 `login`，`link` 要先登录）、`return_to`（仅站内路径） | `302` 到授权页，写 `xp_oauth`（值即 `state`，HttpOnly，10 分钟）；该登录方式没配置 `404`。**不收 `setup_token`**（令牌不进网址） |
+| `POST /v2/auth/oauth/{provider}/start` | JSON `{intent?, return_to?, setup_token?}`（`intent` 默认 `login`；`setup_token` 是邀请或设置令牌，新人经 OAuth 注册要用）；带着 `xp_session` 的写请求要过防跨站检查（`X-Requested-By: xuanpu`） | `200 {"location": 授权页地址}` 并写 `xp_oauth`（同 GET）；`intent=link` 没登录 `401`；没配置 `404`。网页的 OAuth 按钮走这条，前端拿到 `location` 后自己跳转 |
+| `GET /v2/auth/oauth/{provider}/callback` | 查询 `state`、`code` | 成功 `302` 到 `return_to`，登录时写 `xp_session`；`state` 与 `xp_oauth` 不一致或被拒 `401`；无论成败清 `xp_oauth` |
+| `GET /v2/me` | 无 | `{owner_id, email, display_name, locale, timezone, model_configured, login_methods:[{kind,email,verified}], preferences:{skin,tianyan}}` |
+| `PUT /v2/me/preferences` | `{skin?, tianyan?}` | `{"preferences":{…}}`；命令没办成 `400` |
+| `POST /v2/me/export` | 无 | `202 {"export_id"}`；已有进行中的交回那一个的 id |
+| `GET /v2/me/export/{export_id}` | `?download=1` 下载 | 状态 JSON；`download=1` 时 `application/zip`（`Content-Disposition: attachment`，`no-store`）；别人的或不存在 `404` |
+| `POST /v2/me/delete` | `{email_confirmation}` | `202 {"status":"erasing"}` 并清 `xp_session`；须 10 分钟内登录过、邮箱要对，否则 `400` |
+
+设置里的其余操作（改资料、改口令、摘登录方式、退出其他会话）走 `POST /v2/commands/owner.*`，查询走 `GET /v2/queries/owner.*`。真登录接上后，上面「认证」里的 `X-Test-Owner` 只在 `v1.test_auth` 开着时作为第二顺位凭据，`xp_session` 优先。

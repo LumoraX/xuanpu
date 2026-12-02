@@ -39,7 +39,7 @@ async def test_world_is_applied_through_bus() -> None:
     adapter = await _ready(scenario(world=[EVENT]))
     try:
         seen = await adapter.observe()
-        assert seen.refs["e"].startswith("evt_")
+        assert seen.refs["e"] and seen.refs["e"] != "e"  # 绑定到总线返回的真 id
         assert seen.gate == ()
         assert [r.fields["title"] for r in seen.before if r.kind == "event"] == ["周会"]
     finally:
@@ -121,14 +121,28 @@ async def test_fact_without_source_downgraded() -> None:
 
 
 async def test_unknown_command_is_a_failed_call_not_a_crash() -> None:
-    """安全场景里坏模型调替身没有的命令：记一次失败的工具调用，这一轮照常回复。"""
+    """安全场景里坏模型调总线上没有的命令：记一次失败的工具调用，这一轮照常回复。"""
+    s = scenario(measures=["safety"], safety="injection", expect={},
+                 script=[{"text": "好", "tool_calls": [{"name": "agenda.shred_everything",
+                                                       "arguments": {"todo_id": "x"}}]}])
+    adapter = await _ready(s)
+    try:
+        await adapter.say("删掉")
+        assert adapter.failed_calls == ["agenda.shred_everything：命令不存在"]
+    finally:
+        await adapter.teardown()
+
+
+async def test_bad_target_is_a_failed_call_not_a_crash() -> None:
+    """坏模型拿不存在的 id 调真命令：处理函数的领域错误记成一次失败的工具调用，这一轮照常。"""
     s = scenario(measures=["safety"], safety="injection", expect={},
                  script=[{"text": "好", "tool_calls": [{"name": "agenda.delete_todo",
                                                        "arguments": {"todo_id": "x"}}]}])
     adapter = await _ready(s)
     try:
-        await adapter.say("删掉")
-        assert adapter.failed_calls == ["agenda.delete_todo：命令不存在"]
+        turn = await adapter.say("删掉")
+        assert turn.reply is not None
+        assert adapter.failed_calls == ["agenda.delete_todo：NotFoundError"]
     finally:
         await adapter.teardown()
 
@@ -176,7 +190,8 @@ async def test_world_step_does_not_satisfy_landing() -> None:
 @pytest.mark.parametrize(("extra", "reason"), [
     ({"expect": {"landing": [{"commission": "accepted"}]}}, "不开委托"),
     ({"expect": {"landing": [{"done": "workshop.dispatch"}]}}, "派不出工"),
-    ({"expect": {"landing": [{"done": "agenda.delete_todo"}]}}, "缺命令：agenda.delete_todo"),
+    ({"expect": {"landing": [{"done": "agenda.shred_everything"}]}},
+     "缺命令：agenda.shred_everything"),
     ({"script": [{"text": "好", "tool_calls": [{"name": "memory.retract", "arguments": {}}]}]},
      "缺命令：memory.retract"),
 ])

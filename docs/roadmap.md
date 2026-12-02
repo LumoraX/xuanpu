@@ -14,7 +14,7 @@
 | --- | --- | --- | --- |
 | 5 | **租户管理员仍能冒充成员读私人内容**：L14 已让执行现场的三个入口与 `diagnose_trace` 只读本人的，但租户管理员可以给自己签一把 `act_as_users` 的 key，带 `X-Xuanpu-Act-As: <成员>` 调用，就以成员身份读到其执行现场与其他私人内容（已用探针复现） | `server/api/app.py`（`POST /v1/keys`）；`server/platform.py`；`server/kernel/owner/identity/service.py`（`act_as`） | [0030](decisions/0030-owner-compartments-and-accounts.md) 第 3 条；交 L1 |
 | 6 | **留痕的旁路写者**（主路径已由 L6 修掉：经 `AuditLog` 写入的外部内容在落库前换成摘要）：直接调 `store.append_audit` 的写者没有覆盖，仍可能存外部原文 | 各线里绕过 `AuditLog._append` 的写者（见[架构审计一节](architecture/README.md#审计)） | [0035](decisions/0035-gates-labels-and-records.md) 第 5 条；各线处理 |
-| 8 | **还有两处不能逐个开放**（其余已由 L14 修掉）：人物的旧接口没有开关（L7 加 `people_enabled`）；持久执行等三个开关的 `allows` 仍把空名单当作全部租户——L14 已在启动时拒绝「开着而名单为空」，L9、L4 改成严格名单后删掉这道检查 | `server/api/people.py`；`server/contexts/workshop/work_tasks/config.py`、`activity.py`；`server/contexts/agenda/task_triggers/models.py`（`allows`） | [0034](decisions/0034-unified-plugins.md) 第 4 条 |
+| 8 | **还有两处不能逐个开放**（其余已由 L14 修掉）：人物的旧接口没有开关（L7 加 `people_enabled`）；持久执行等三个开关的 `allows` 仍把空名单当作全部租户——L14 已在启动时拒绝「开着而名单为空」，L9、L4 改成严格名单后删掉这道检查（L4 的 `task_triggers` 已改成严格名单） | `server/api/people.py`；`server/contexts/workshop/work_tasks/config.py`、`activity.py` | [0034](decisions/0034-unified-plugins.md) 第 4 条 |
 
 ## 2. 生产现状
 
@@ -54,10 +54,10 @@
 - W0b 状态：已完成并入 `v1/integration`（含终审修正；底座说明见[架构总览](architecture/README.md#第一版底座)）
 - 第 0 波：[W0a 绿基线](superpowers/specs/2026-11-30-w0-green-baseline.md)（[计划](superpowers/plans/2026-11-30-w0-green-baseline.md)）· [W0b 契约与并行底座](superpowers/specs/2026-11-30-w0-contracts.md)（[计划](superpowers/plans/2026-11-30-w0-contracts.md)）
 - 第一版各线（实施计划在各线开工时写，写好后链接在这里）：
-  - [L1 主人与账号](superpowers/specs/2026-11-30-v1-l01-owner.md)
+  - [L1 主人与账号](superpowers/specs/2026-11-30-v1-l01-owner.md)（[计划](superpowers/plans/2026-11-30-v1-l01-owner.md)）
   - [L2 单人存储与部署](superpowers/specs/2026-11-30-v1-l02-selfhost-deploy.md)（[计划](superpowers/plans/2026-11-30-v1-l02-selfhost-deploy.md)）
   - [L3 事件骨干与委托](superpowers/specs/2026-11-30-v1-l03-events-commission.md)（[计划](superpowers/plans/2026-11-30-v1-l03-events-commission.md)）
-  - [L4 事务](superpowers/specs/2026-11-30-v1-l04-agenda.md)
+  - [L4 事务](superpowers/specs/2026-11-30-v1-l04-agenda.md)（[计划](superpowers/plans/2026-11-30-v1-l04-agenda.md)）
   - [L5 连接](superpowers/specs/2026-11-30-v1-l05-connections.md)
   - [L6 闸门与撤回](superpowers/specs/2026-11-30-v1-l06-gate-undo.md)（[计划](superpowers/plans/2026-11-30-v1-l06-gate-undo.md)）
   - [L7 记忆](superpowers/specs/2026-11-30-v1-l07-memory.md)
