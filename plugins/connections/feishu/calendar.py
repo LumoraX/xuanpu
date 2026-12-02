@@ -130,12 +130,14 @@ class FeishuCalendar:
         try:
             item = (await session.request("GET", f"/calendar/v4/calendars/{cid}/events/{eid}")
                     )["event"]
+            if item.get("status") == "cancelled":
+                return None
+            attendees = await self._attendees(session, cid, eid)
         except NotFoundError:
-            return None
-        if item.get("status") == "cancelled":
+            # 读日程或读参与人时对方说没有（读的间隙被删了）：都当没有
             return None
         return event_from_feishu(item, source_id=self.source_id, calendar_id=cid,
-                                 attendees=await self._attendees(session, cid, eid))
+                                 attendees=attendees)
 
     async def _owned(self, session: FeishuSession,
                      external_id: str) -> tuple[str, str, tuple[str, ...]]:

@@ -13,7 +13,13 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from server.kernel.connectors.sources import EventDraft, EventPatch, OutwardNotAllowed, TodoDraft
+from server.kernel.connectors.sources import (
+    EventDraft,
+    EventPatch,
+    OutwardNotAllowed,
+    SourceWriteFailed,
+    TodoDraft,
+)
 from server.kernel.errors import NotFoundError
 from server.kernel.scope import EXTERNAL_LABEL
 from tests.fakes.scope import scope_for
@@ -116,6 +122,9 @@ class SelfMessengerHarness(Protocol):
 class CalendarContract:
     """日历契约：只改主人一个人的日程，读来的是外部内容，主人之间隔离。"""
 
+    deleted_client_id_raises: bool = True
+    """删除后再用同一 client_id 建是否抛 ``SourceWriteFailed``；行为未核实的来源子类写 ``False``。"""
+
     async def make_calendar(self) -> CalendarHarness:
         """造一个新的日历 harness。"""
         raise NotImplementedError
@@ -177,12 +186,30 @@ class CalendarContract:
     async def test_create_same_client_id_returns_existing(self) -> None:
         """同一主人同一 client_id 建两次：交回同一条，列表里只有一条；换主人各是各的。"""
         h = await self.make_calendar()
-        draft = EventDraft("幂等", T0, T0 + HOUR, attendees=(h.me,), client_id="cli-1")
+        draft = EventDraft("幂等", T0, T0 + HOUR, client_id="cli-1")
         first = await h.source.create_event(A, draft)
         second = await h.source.create_event(A, draft)
         assert second.external_id == first.external_id
         events = await h.source.list_events(A, start=T0 - HOUR, end=T0 + 3 * HOUR)
         assert [e.external_id for e in events] == [first.external_id]
+        # 各主人各是各的日历：Google 的自定义 id 只由 client_id 决定，两边可以相同，所以只比列表
+        other = await h.source.create_event(B, draft)
+        again = await h.source.list_events(A, start=T0 - HOUR, end=T0 + 3 * HOUR)
+        assert [e.external_id for e in again] == [first.external_id]
+        theirs = await h.source.list_events(B, start=T0 - HOUR, end=T0 + 3 * HOUR)
+        assert [e.external_id for e in theirs] == [other.external_id]
+
+    async def test_create_client_id_of_deleted_event_fails(self) -> None:
+        """对应的日程被删后再用同一 client_id 建：不悄悄复活，抛不可重试的 SourceWriteFailed。"""
+        if not self.deleted_client_id_raises:
+            pytest.skip("这家来源删除后重复键的行为未核实")
+        h = await self.make_calendar()
+        draft = EventDraft("删了", T0, T0 + HOUR, attendees=(h.me,), client_id="cli-del")
+        first = await h.source.create_event(A, draft)
+        await h.source.delete_event(A, first.external_id)
+        with pytest.raises(SourceWriteFailed) as exc:
+            await h.source.create_event(A, draft)
+        assert exc.value.retryable is False
 
     async def test_isolation(self) -> None:
         """B 列不到 A 的日程，B 按 id 改抛 ``NotFoundError``。"""
@@ -232,6 +259,9 @@ class TodoContract:
         second = await h.source.create_todo(A, draft)
         assert second.external_id == first.external_id
         assert [t.external_id for t in await h.source.list_todos(A)] == [first.external_id]
+        other = await h.source.create_todo(B, draft)
+        assert [t.external_id for t in await h.source.list_todos(A)] == [first.external_id]
+        assert [t.external_id for t in await h.source.list_todos(B)] == [other.external_id]
 
     async def test_create_complete_delete(self) -> None:
         """只派给主人的待办：建、完成、删；读回的标签、来源对。"""

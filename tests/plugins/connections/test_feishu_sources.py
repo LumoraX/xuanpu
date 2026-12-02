@@ -149,6 +149,8 @@ class _CalHarness:
 class TestFeishuCalendar(CalendarContract):
     """日历过契约。"""
 
+    deleted_client_id_raises = False  # 飞书删除后重复 idempotency_key 的行为未核实
+
     async def make_calendar(self) -> CalendarHarness:
         """造 harness。"""
         return _CalHarness()
@@ -632,3 +634,11 @@ async def test_task_create_client_token_and_description() -> None:
     assert json.loads(patch.content) == {"task": {"description": "改了"},
                                          "update_fields": ["description"]}
     assert FeishuTasks.dedupes_client_id is True
+
+
+async def test_get_event_attendees_404_is_none() -> None:
+    """读日程之后读参与人时 404（间隙里被删）：返回 None。"""
+    h = _CalHarness()
+    created = await h.source.create_event(A, EventDraft("会", T0, T0 + HOUR))
+    h.env.fake.fail_once("GET", "/attendees", 404)
+    assert await h.source.get_event(A, created.external_id) is None

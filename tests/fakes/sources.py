@@ -19,6 +19,7 @@ from server.kernel.connectors.sources import (
     OutwardNotAllowed,
     SearchUnavailable,
     SourceNotConnected,
+    SourceWriteFailed,
 )
 from server.kernel.errors import NotFoundError
 from server.kernel.scope import EXTERNAL_LABEL
@@ -124,7 +125,9 @@ class FakeCalendar(_FakeSource):
         self._enter()
         if draft.client_id is not None:
             known = self._by_client.get((scope.owner_id, draft.client_id))
-            if known is not None and known in self._events.get(scope.owner_id, {}):
+            if known is not None:
+                if known not in self._events.get(scope.owner_id, {}):
+                    raise SourceWriteFailed(False, "这个 client_id 对应的日程已被删除")
                 return self._events[scope.owner_id][known]
         if not self._only_owner(draft.attendees, draft.organizer_is_owner):
             raise OutwardNotAllowed("第一版只建你一个人的日程：有别的参与人，请你自己发邀请")

@@ -134,6 +134,7 @@ class EventPatch:
     label: Label | None = None
     notes: str | None = None
     timezone: str | None = None
+    """IANA 时区名；只在同时给了 ``start`` 与 ``end`` 时随时间一起生效。"""
 
     def __post_init__(self) -> None:
         """时区名不认识就在构造时报错。"""
@@ -185,6 +186,8 @@ class CalendarSource(Protocol):
     """外部日历。"""
 
     source_id: str
+    dedupes_client_id: bool
+    """新建时是否按 ``client_id`` 去重；实现必须声明（过闸层据此决定给不给幂等键）。"""
 
     async def list_events(self, scope: Scope, *, start: datetime,
                           end: datetime) -> list[ExternalEvent]:
@@ -216,6 +219,8 @@ class TodoSource(Protocol):
     """外部待办。只碰 ``assigned_to_owner_only`` 的；否则抛 ``OutwardNotAllowed``。"""
 
     source_id: str
+    dedupes_client_id: bool
+    """新建时是否按 ``client_id`` 去重；实现必须声明（如 Google Tasks 为 False）。"""
 
     async def list_todos(self, scope: Scope, *, include_done: bool = False) -> list[ExternalTodo]:
         """列出待办。"""

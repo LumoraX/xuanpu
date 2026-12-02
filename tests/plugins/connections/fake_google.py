@@ -234,7 +234,7 @@ class FakeGoogle:
             if request.method == "GET":
                 lo, hi = _parse_dt(params["timeMin"]), _parse_dt(params["timeMax"])
                 items = [e for e in box.events.values()
-                         if _event_bounds(e)[0] < hi and _event_bounds(e)[1] > lo]
+                         if e.get("status") != "cancelled" and _event_bounds(e)[0] < hi and _event_bounds(e)[1] > lo]
                 items.sort(key=lambda e: _event_bounds(e)[0])
                 return httpx.Response(200, json=self._paginate(items, params, "items") or
                                       {"items": []})
@@ -250,7 +250,7 @@ class FakeGoogle:
         if request.method == "PATCH":
             item.update(json.loads(request.content))
         elif request.method == "DELETE":
-            del box.events[rest]
+            item["status"] = "cancelled"  # 同官方：删掉的日程留着，状态是已取消
             return httpx.Response(204)
         return httpx.Response(200, json=item)
 

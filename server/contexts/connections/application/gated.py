@@ -266,7 +266,7 @@ class _Gated:
 
     def _keyed(self, client_id: str | None) -> bool:
         """这次新建要不要给闸门幂等键：带 ``client_id`` 且来源去重的不给。"""
-        return client_id is None or not getattr(self._inner, "dedupes_client_id", False)
+        return client_id is None or not self._inner.dedupes_client_id
 
 
 class GatedCalendar(_Gated):
