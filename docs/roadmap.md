@@ -92,7 +92,8 @@
 | L7 | 两个过长的解析函数拆小（超出函数 80 行的约束） | [L7 设计稿](superpowers/specs/2026-11-30-v1-l07-memory.md) |
 | I2 | 飞书写日程、待办按 `client_id` 去重的幂等，在真飞书上核实 | [L5 设计稿](superpowers/specs/2026-11-30-v1-l05-connections.md) |
 | L8 / L13 | 评测里给真管家一轮塞外来内容的进程内入口（现 18 个注入场景只在替身上跑）；能建「认识期已过」的主人（现每条回复都带一句认识的问题，过度主动度偏高）；管家自己把委托标成卡住；评测的工作者能把派工做完（3 个场景） | [评测](architecture/evals.md) |
-| L8 | 旧管家 `butler/service.py` 的飞书、企业微信入口在开关开着时仍接旧租户的消息（主人进不去 `/v1`）；`reply_window_seconds` 与旧代码在第 4 波下线 | [管家下线清单](architecture/butler.md) |
+| L8 | 旧管家 `butler/service.py`、`reply_window_seconds` 与旧代码在第 4 波下线（旧管家只经 `/v1/assistant/*` 的 HTTP 入口接消息，没有飞书、企业微信的入站消息路径：飞书事件回调只处理员工离职，企业微信、飞书回调只是登录；这些入口第一版开着时已对主人关闭） | [管家下线清单](architecture/butler.md) |
+| W0b / L6 | 命令总线限定哪些执行者能声称 `Origin.OWNER_SAID`：现在只有日程待办拒非主人的 `owner_said`，总线还不能拒，因为管家的逐字规则（`steward/application/acting.py`）与治理撤回（`governance/application/undo_service.py`）有意发它；要先给可信路径定一份显式允许清单 | [W0b 契约](superpowers/specs/2026-11-30-w0-contracts.md) |
 | L2 | `v1.core.sqlite_path` 指到数据目录外的同一文件时，两个数据目录各拿各的锁，挡不住 | [运维手册](guides/operations.md) |
 | L1 / L9 | 注销后对象存储里留一个以主人 id 命名的空目录 | [账号](architecture/accounts.md) |
 

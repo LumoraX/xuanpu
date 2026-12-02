@@ -4,7 +4,8 @@
   ``v1/index.html``；旧租户与运营方用的 ``/workspace/*``、``/admin/*`` 照旧。
 - 开关关着：前端路由与原来逐字节一致。
 - 主人（影子租户）调旧的 ``/v1/assistant/route``、``/v1/assistant/messages`` 与旧管家的其余入口
-  （话题关注、待答、收敛授权、撤回、提议）：404；旧租户不受影响。
+  （话题关注、待答、收敛授权、撤回、提议、编组）与旧工作台后端插件路由（含渠道卡片回调）：404；
+  旧租户不受影响。
 """
 
 from __future__ import annotations
@@ -139,8 +140,14 @@ OLD_SURFACE = [
     ("POST", "/v1/assistant/proposals/r1/cancel", {}),
     ("GET", "/v1/assistant/pending", None),
     ("GET", "/v1/assistant/proposals", None),
+    ("GET", "/v1/assistant/groups/g1", None),
+    ("GET", "/v1/assistant/groups/g1/messages", None),
+    ("POST", "/v1/plugins/ext/im-outreach/card-callback",
+     {"card_id": "c1", "action": "ignore", "signature": "x"}),
+    ("GET", "/v1/plugins/ext/proactive-briefing/daily", None),
 ]
-"""旧管家的其余入口（写的为主，读的也一并）：主人一律当作不存在。"""
+"""旧管家的其余入口（写的为主，读的也一并）、旧管家的编组只读接口、旧工作台的后端插件路由
+（含渠道插件的卡片回调）：主人一律当作不存在。"""
 
 
 @pytest.mark.parametrize(("method", "path", "body"), OLD_SURFACE)

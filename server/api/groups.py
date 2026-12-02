@@ -2,15 +2,18 @@
 
 只给本人：需要当前启用的员工身份，机器身份 403，他人的与不存在的一律 404。只返回成员
 发布到消息区的内容与编组元数据，不含匠人的内部过程。
+
+编组是旧管家的：第一版开着时对主人（影子租户）当作不存在（404，见 ``legacy_entry``）。
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
+from server.api.legacy_entry import closed_to_owners
 from server.kernel.telemetry.tracing.models import TraceOwner
 
 if TYPE_CHECKING:
@@ -51,8 +54,8 @@ def message_view(message: GroupMessage) -> dict[str, Any]:
 
 
 def groups_router(platform: Platform) -> APIRouter:
-    """注册编组只读接口。"""
-    router = APIRouter()
+    """注册编组只读接口（第一版开着时对主人关闭）。"""
+    router = APIRouter(dependencies=[Depends(closed_to_owners)])
 
     async def owner(who: Principal) -> TraceOwner:
         """只有当前启用的员工能看自己的编组。"""
