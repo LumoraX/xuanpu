@@ -56,7 +56,7 @@ from server.contexts.workshop.work_tasks.registry import TaskRegistry
 from server.contexts.workshop.work_tasks.runner import TaskRunner
 from server.contexts.workshop.work_tasks.service import WorkTaskService
 from server.kernel.audit import AuditLog
-from server.kernel.config_sections.baseline import BaselineSection, reject_open_allowlists
+from server.kernel.config_sections.baseline import BaselineSection
 from server.kernel.connectors.connector_process import install_kernel_mcp_log_guard
 from server.kernel.connectors.manual import ManualConnectorService
 from server.kernel.errors import (
@@ -226,16 +226,9 @@ class Platform:
             im_outreach_transport: IM 外推插件的发送器；只在 ``baseline`` 打开 IM 外推时用到。
             now: 取当前时间的函数，测试时可替换。
 
-        Raises:
-            ValueError: ``durable_execution``、``task_triggers``、``task_activity`` 任一打开而
-                ``tenant_ids`` 为空（空名单不再表示全部租户）。
+        ``durable_execution``、``task_triggers``、``task_activity`` 都是严格名单：打开而名单
+        为空时谁都不放，所以启动时不再拦这种配置。
         """
-        # 启动前先拦住「打开了但名单为空」的开关，免得空名单被当成对全部租户开放
-        reject_open_allowlists({
-            "durable_execution": durable_execution or DurableExecutionConfig(),
-            "task_triggers": task_triggers or TriggerConfig(),
-            "task_activity": task_activity or ActivityConfig(),
-        })
         self.baseline = baseline if baseline is not None else BaselineSection()
         # 内核 MCP 客户端会把连接器 stdout 上的非 JSON 行原样写进日志；平台装配时给这些
         # logger 挂上过滤器（只记长度、截断长参数，见 connector_process 模块说明）

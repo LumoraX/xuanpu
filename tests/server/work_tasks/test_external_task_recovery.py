@@ -35,7 +35,7 @@ async def test_full_task_remote_write_remains_unknown_and_never_reissued(recover
         await writer.wait_closed()
     server = await asyncio.start_server(remote,'127.0.0.1',0)
     url = 'http://127.0.0.1:'+str(server.sockets[0].getsockname()[1])
-    config = DurableExecutionConfig(enabled=True,verified_text_bounds=True,
+    config = DurableExecutionConfig(enabled=True, tenant_ids=('acme',),verified_text_bounds=True,
                                    stateless_http_tools=('api__counter__apply',))
     h.platform.work_tasks.durable = config
     h.platform.work_tasks.store.durable_config = config

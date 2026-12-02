@@ -422,6 +422,27 @@ SQLite 模式的几个边界：
 
 匠人（L9）：文件、成果、并行与接力。
 
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v1.workshop.max_parallel_jobs` | `3` | 同一主人同时在跑的派工上限，1–16；多出来的排队，前面有一件结束才开始 |
+| `v1.workshop.max_job_seconds` | `900` | 一次尝试（匠人干一遍）最长多少秒，大于 0；超时关沙盒、派工 `failed(timeout)`。验收不过重做的那一次另起时限，所以一件派工最长约两倍 |
+| `v1.workshop.purge_after_days` | `30` | 资料库里删掉的文件保留多少天，至少 1；期间可撤回（`vault.undelete_file`），到期由定时真删（文档、成果记录与全部版本的字节） |
+| `v1.workshop.sandbox_python` | `python3` | 沙盒里跑技能脚本的解释器。本机后端写宿主上的解释器（建议写绝对路径）；Docker 后端写镜像里的解释器 |
+| `v1.workshop.extra_readable_roots` | 空 | 沙盒里额外可读的目录。**本机后端必须把解释器与技能脚本依赖（`python-docx`、`openpyxl`、`matplotlib` 等）所在的目录列进来**，否则脚本起不来：Python 虚拟环境要列虚拟环境目录（`sys.prefix`）与它背后的解释器安装目录（`sys.base_prefix`）。Docker 后端按原路径只读挂载进容器。列进来的目录对所有匠人可读，只放解释器与依赖 |
+| `v1.workshop.workspace_dir` | 空（`<data_dir>/workshop`） | 各派工工作区的根目录，下面是 `<owner_id>/<job_id>-<attempt>/`；每次尝试结束（成败、取消）都整个删掉 |
+| `v1.workshop.artisans_dir` | 空（仓库里的 `plugins/artisans`） | 匠人包目录，每个子目录一位匠人；有一个包不合规，名册整体报错 |
+| `v1.workshop.max_output_bytes` | `20971520`（20 MiB） | 一次交付的字节上限：每个成果文件不超过它（验收），清单加全部成果的导出总量也不超过它；至少 1 |
+
+**只能单实例（硬性要求）。** 第一版的匠人调度只支持一个服务实例：两个实例会把对方正在跑的派工当成「干到一半」重新排队，同一件活跑两遍。不要对同一份数据起第二个实例；强制手段在第 2 波。
+
+**沙盒后端。** 匠人用 `server.sandbox` 选的后端，断网、只读包目录与 `extra_readable_roots`、只写自己的工作区。正式部署用 `docker`：输入只读挂载，销毁容器时全部进程一起没。`local`（seatbelt / bubblewrap）**只供开发**，启动时记一条 WARNING：没有只读挂载，输入复制进工作区并改成只读权限，但沙盒里的进程能把权限改回去（只影响这次工作区的副本，不碰资料库）；不限内存与 CPU；`fork` + `setsid` 脱离进程组的子进程在派工收尾后还活着；`/usr`、`/opt`、`/etc`（macOS 还有 `/Library`、`/System` 等）总是可读。
+
+**数据不能放在沙盒可读的目录下。** `data_dir`、`v1.workshop.workspace_dir`、SQLite 库文件与它旁边的对象字节目录、本机对象存储目录，只要（解析后）落在 `extra_readable_roots`、匠人包目录或本机后端的系统可读目录（`/usr`、`/opt`、`/etc`、`/Library` 等）之下，启动就报错拒绝，报错里写明是哪个路径在哪个可读目录下。沙盒后端不可用时派工 `failed(sandbox_unavailable)`，不会退回无隔离执行。
+
+**沙盒镜像要带的东西**（`docker` 后端的 `server.sandbox.image`；本机后端则是 `extra_readable_roots` 里那套 Python）：Python 3.12、`python-docx`、`openpyxl`、`matplotlib`（版本与 `pyproject.toml` 一致），以及一套开源中文字体（如 Noto Sans CJK），否则图表里的中文是方框。默认的 `python:3.12-slim` 不带这些；镜像归 L2（设计稿第 8 节请求 5）。Docker 下的匠人执行还没有在真 Docker 上跑过。
+
+设计与行为见[匠人与资料库](../architecture/artisans.md)。
+
 #### `v1.usage`
 
 模型与用量（L10）：主人自己的模型密钥、计量与上限。
@@ -465,7 +486,7 @@ SQLite 模式的几个边界：
 `builtin_plugins` 的默认值：`custom-records`、`topic-watch`、`proactive-briefing`、`people-graph`、`doc-taxonomy` 开；`browser-sandbox`、`im-outreach` 关。
 
 - `browser-sandbox` 在服务进程里启动 Chromium，违背 [ADR 0034](../decisions/0034-unified-plugins.md) 第 2 条（外来代码不进内核进程），它的「批准」还可以被调用方自己填。只在试点确实要用时由运维打开，并清楚这是在等第 4 波把它移出进程。
-- `im-outreach` 第一版没有真实的飞书、企业微信发送器：打开它而没有注入发送器时挂载被拒，**平台启动失败**。它的卡片不再带批准、驳回按钮（拍板只在玄圃里做），回调签名密钥按租户存在保管库（名字 `im-outreach-hmac`，平台自管，租户的密钥接口写、删它都会被拒）；数据目录下旧的 `secrets/im_outreach_hmac.key` 在每次启动时删除，以前发出的卡片只剩「查看」。
+- `im-outreach` 第一版没有真实的飞书、企业微信发送器：打开它而没有注入发送器时挂载被拒，**平台启动失败**。它的卡片不再带批准、驳回按钮（拍板只在玄圃里做），回调签名密钥按租户存在保管库（名字 `im-outreach-hmac`，平台自管，租户的密钥接口写、删它都会被拒；业务包的连接器也不许引用它：发布时整包 `package_invalid`，运行时按清单取密钥的地方再拒一次）；数据目录下旧的 `secrets/im_outreach_hmac.key` 在每次启动时删除，以前发出的卡片只剩「查看」。
 
 示例（打开浏览器插件，其余不变）：
 
@@ -1035,7 +1056,7 @@ grant_revoked须重新明确确认；misfire_window_expired是错过记录；sam
 
 验收工具为scripts/acceptance/r2_durable.py（显式credentials/evidence/mode）及r2_effect_server.py（明确私网/回环监听、SQLite持久合成计数）。每次运行使用新证据目录；production模式仍只允许独立r2-acceptance-租户。凭据私有保存，原始模型产物与业务评估分开；关闭测试定义、提醒、用户、key和登录，遵守末位管理员保护，保留证据。
 
-R2配置中的`task_activity.enabled`控制工作动态通知，默认false；`task_activity.tenant_ids`、`task_triggers.tenant_ids`与`durable_execution.tenant_ids`分别限制灰度租户。非空名单须同时满足相关开关的范围，员工请求不能修改名单；**`enabled=true`而名单为空时平台拒绝启动**，错误里写出是哪一个字段（如`durable_execution.tenant_ids`）；第一版不再把空名单当作全部租户。
+R2配置中的`task_activity.enabled`控制工作动态通知，默认false；`task_activity.tenant_ids`、`task_triggers.tenant_ids`与`durable_execution.tenant_ids`分别限制灰度租户。非空名单须同时满足相关开关的范围，员工请求不能修改名单；三个名单都是严格名单：**名单为空时谁都不放**（`enabled=true`也一样，平台照常启动），第一版不再把空名单当作全部租户。
 
 `durable_execution.max_task_tokens`为管理员配置的单项任务累计上限，默认150000，允许1–300000；即使调大也仍同时受员工已确认的grant总额与租户额度限制。请求须在发送前覆盖完整保守上界，不能只按历史平均用量放行。额度不足保存blocked/block_budget，原生查询与取消可用；确认卡展示单项和累计两个限制。
 

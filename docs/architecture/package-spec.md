@@ -175,7 +175,7 @@ spec:
 
 ### 密钥名
 
-`env` 里的 `secret` 与 `auth.secret` 写的是密钥名，命名规则同包名。取值由租户管理员经 `PUT /v1/secrets/<名字>` 存进平台。
+`env` 里的 `secret` 与 `auth.secret` 写的是密钥名，命名规则同包名。取值由租户管理员经 `PUT /v1/secrets/<名字>` 存进平台。平台自管的保留名（`im-outreach-hmac`）不能引用：发布时整包 `package_invalid`；服务端按清单取密钥统一经 `server/kernel/connectors/package_secrets.py` 的 `package_secret`，遇到保留名抛 `PermissionDeniedError`、不读保管库。
 
 ## 规则
 

@@ -28,6 +28,7 @@ from server.kernel.errors import (
     PackageInvalidError,
     RuntimeUnavailableError,
 )
+from server.kernel.plugins.builtin_registry import RESERVED_SECRET_NAMES
 from server.kernel.plugins.package_cache import (
     PackageCache,
     archive_key,
@@ -87,6 +88,11 @@ def _unpack_and_validate(archive: bytes, staging: Path) -> tuple[PackageManifest
     report = validate_package(staging)
     if not report.ok or report.manifest is None:
         raise PackageInvalidError("业务包不符合规范", report.errors)
+    # 平台自管的保留密钥（如 IM 外推的签名密钥）不许被业务包的连接器引用，发布时就拒
+    reserved = sorted(set(report.manifest.spec.secret_names) & RESERVED_SECRET_NAMES)
+    if reserved:
+        raise PackageInvalidError(
+            f"业务包的连接器引用了平台自管的保留密钥：{', '.join(reserved)}", tuple(reserved))
     return report.manifest, (staging / MANIFEST_FILENAME).read_text(encoding="utf-8")
 
 

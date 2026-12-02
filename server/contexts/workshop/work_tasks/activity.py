@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 
 class ActivityConfig(FrozenModel):
-    """默认关闭，灰度只作用于明确列出的租户；空名单表示显式全量启用。"""
+    """默认关闭，只作用于明确列出的租户；空名单表示谁都不放。"""
     enabled: bool = False
     tenant_ids: tuple[str,...] = Field(default=(),max_length=1000)
 
@@ -32,8 +32,8 @@ class ActivityConfig(FrozenModel):
         return tuple(value) if isinstance(value,list) else value
 
     def allows(self, tenant: str) -> bool:
-        """不通过模型或员工请求扩大灰度范围。"""
-        return self.enabled and (not self.tenant_ids or tenant in self.tenant_ids)
+        """严格名单：空名单表示谁都不放；不通过模型或员工请求扩大范围。"""
+        return self.enabled and tenant in self.tenant_ids
 
 
 def semantic(task: WorkTaskRecord, previous: dict[str,Any], dispatch: dict[str,Any]) -> str | None:
