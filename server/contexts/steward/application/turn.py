@@ -36,6 +36,7 @@ from server.contexts.steward.application.planner import (
     planning_context,
 )
 from server.contexts.steward.application.ports import TurnOutcome
+from server.contexts.steward.application.progress import TurnProgress
 from server.contexts.steward.application.turn_checks import TurnChecks
 from server.contexts.steward.application.turn_report import TurnReporter
 from server.contexts.steward.application.turn_tools import TurnState, TurnTools
@@ -127,7 +128,7 @@ class TurnRunner:
 
     async def run(self, scope: Scope, message: Message) -> TurnOutcome:
         """办这一轮。"""
-        state = TurnState(scope, message)
+        state = TurnState(scope, message, await TurnProgress.load(self._docs, scope, message.id))
         recent = await self._docs.recent(scope, limit=_RECENT_LIMIT)
         prior = [m for m in recent if m.id != message.id]
         profile = await self._souls.ensure_onboarding_started(scope)

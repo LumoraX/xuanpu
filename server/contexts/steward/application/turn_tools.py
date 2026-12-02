@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -32,6 +34,7 @@ from server.contexts.steward.application.planner import (
     SearchConversationArgs,
     tool_spec,
 )
+from server.contexts.steward.application.progress import FILING_DONE
 from server.contexts.steward.commission.api import CommissionStep
 from server.contexts.steward.domain.intent import Intent
 from server.contexts.steward.domain.messages import SoulProposalCard
@@ -48,6 +51,7 @@ if TYPE_CHECKING:
     from server.contexts.steward.application.external import ExternalParser
     from server.contexts.steward.application.filing import Filing
     from server.contexts.steward.application.planner import ToolCall
+    from server.contexts.steward.application.progress import TurnProgress
     from server.contexts.steward.application.turn_checks import TurnChecks
     from server.contexts.steward.commission.api import CommissionApi
     from server.contexts.steward.domain.attention import Candidate
@@ -70,6 +74,8 @@ class TurnState:
 
     scope: Scope
     message: Message
+    progress: TurnProgress
+    """这条话那一轮已办成的副作用（重跑时据此不重复动手）。"""
     ledger: ExternalLedger = field(default_factory=ExternalLedger)
     intent: Intent | None = None
     filed: bool = False
@@ -101,6 +107,12 @@ def _parse(model: type[_A], call: ToolCall) -> _A | str:
         where = "；".join(f"{'.'.join(str(p) for p in e['loc']) or '(根)'}：{e['msg']}"
                          for e in exc.errors(include_input=False))
         return f"{call.name} 的参数不合模式：{where}。"
+
+
+def _digest(payload: Any) -> str:
+    """命令入参的短摘要（幂等键用，不放原文）。"""
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
 def result_text(command: str, result: CommandResult) -> str:
@@ -157,14 +169,21 @@ class TurnTools:
     # ---- 领会之后：归位与委托 ----
 
     async def on_intent(self, state: TurnState, intent: Intent) -> str:
-        """领会成功：先归位（代码做），再按 ``is_commission`` 开一件委托（一句话只开一个）。"""
+        """领会成功：先归位（代码做），再按 ``is_commission`` 开一件委托（一句话只开一个）。
+
+        同一条话重跑时，进度里已开的委托直接沿用，不再开。
+        """
         state.intent = intent
         lines = [await self.file(state, intent)]
         if intent.is_commission and state.commission_id is None:
-            opened = await self._commission().open(state.butler_scope, intent.goal,
-                                                   source_message_id=state.message.id)
-            state.commission_id = opened.id
-            lines.append(f"开了一件委托 {opened.id}；要派给匠人就调 dispatch_artisan。")
+            opened = state.progress.get("commission")
+            if opened is None:
+                opened = (await self._commission().open(
+                    state.butler_scope, intent.goal, source_message_id=state.message.id)).id
+                await state.progress.put("commission", opened)
+            state.commission_id = opened
+            state.job_id = state.progress.get("job")
+            lines.append(f"开了一件委托 {opened}；要派给匠人就调 dispatch_artisan。")
         return "\n".join(line for line in lines if line)
 
     async def file(self, state: TurnState, intent: Intent | None) -> str:
@@ -180,7 +199,11 @@ class TurnTools:
             return f"归位出错（{exc.code}）：有些东西没收好，回复里照实告诉主人。"
 
     async def _file(self, state: TurnState, intent: Intent | None) -> str:
-        """归位的各步，交回给规划看的小结。"""
+        """归位的各步，交回给规划看的小结；这条话已归过位（重跑）就沿用当时的结果。"""
+        if state.progress.get(FILING_DONE) is not None:
+            state.matter_id = state.progress.get("matter")
+            state.fact_ids = state.progress.items("owner_fact")
+            return "这句话的东西上次已经归好位了。"
         message = state.message
         facts = intent.facts if intent else []
         commitments = intent.commitments if intent else []
@@ -188,20 +211,27 @@ class TurnTools:
         lines: list[str] = []
         if message.attachments or facts or commitments or hint:
             lines.append(await self._matter(state, hint))
-        files = await self._filing.file_attachments(state.scope, message, state.matter_id) \
-            if message.attachments else []
+        files = await self._filing.file_attachments(state.scope, message, state.matter_id,
+                                                    state.progress)
         if facts:
-            state.fact_ids = await self._filing.file_facts(state.scope, message, facts)
+            state.fact_ids = await self._filing.file_facts(
+                state.scope, message, facts, tainted=state.ledger.has_values(),
+                progress=state.progress)
+            for fid in state.fact_ids:
+                await state.progress.put("owner_fact", fid, fid)
         recorded = await self._filing.file_commitments(state.scope, message, commitments,
-                                                       state.matter_id)
+                                                       state.matter_id, state.progress)
         if files:
             lines.append(f"{len(files)} 份附件收进了资料库。")
         if facts:
-            lines.append(f"记下了 {len(state.fact_ids)} 条主人说的事。")
+            lines.append(f"记下了 {len(facts)} 条事实，"
+                         f"其中 {len(state.fact_ids)} 条是主人原话里的。")
         if commitments:
             lines.append(f"约定记下了 {len(recorded)}/{len(commitments)} 条。")
             if len(recorded) < len(commitments):
                 state.filing_failed = True
+        if not state.filing_failed:
+            await state.progress.put(FILING_DONE, "1")
         return "\n".join(lines)
 
     async def _matter(self, state: TurnState, hint: str | None) -> str:
@@ -209,7 +239,7 @@ class TurnTools:
         try:
             state.matter_id = await self._filing.resolve_matter(
                 state.scope, hint=hint, text=state.message.text, owner_words=True,
-                source_message_id=state.message.id)
+                progress=state.progress)
         except MatterUnavailable:
             state.filing_failed = True
             _log.warning("事项没挑成也没建成，消息 %s 的东西先不挂事项", state.message.id)
@@ -238,8 +268,9 @@ class TurnTools:
             return f"没有工具 {call.name}。"
         payload, ext_labels = state.ledger.resolve(call.arguments or {})
         labels = tuple(dict.fromkeys((OWNER_LABEL, *ext_labels)))
+        key = state.progress.idempotency_key(command, _digest(payload))
         result = await self._actions.run(state.scope, command, payload, labels=labels,
-                                         owner_words=True)
+                                         owner_words=True, idempotency_key=key)
         await self._checks.after_command(state, command, payload, labels, result)
         return result_text(command, result)
 
@@ -292,6 +323,7 @@ class TurnTools:
             artisan_id=args.artisan_id, brief=args.brief, commission_id=state.commission_id,
             matter_id=state.matter_id))
         state.job_id = job_id
+        await state.progress.put("job", job_id)
         await self._commission().advance(
             state.butler_scope, state.commission_id,
             CommissionStep("dispatched", f"派给 {args.artisan_id}", ref=job_id))

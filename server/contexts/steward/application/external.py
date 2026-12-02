@@ -170,6 +170,10 @@ class ExternalLedger:
         labels.append(entry[1])
         return entry[0]
 
+    def has_values(self) -> bool:
+        """本轮解析器是否已从外来内容里抽出过值（抽出过就算碰过外来内容）。"""
+        return bool(self._values) or bool(self._answers)
+
     def answers(self) -> list[tuple[str, str]]:
         """解析器给主人的回答：（句柄，文字），按句柄先后。"""
         return list(self._answers.items())

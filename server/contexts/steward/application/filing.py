@@ -3,11 +3,16 @@
 - 事项：在 ``agenda.list_matters`` 里挑标题出现在提示或原话里的（取最长的），没有就以管家身份
   ``agenda.create_matter`` 新建；
 - 附件：从 ``Storage.blobs`` 取字节，``VaultApi.store(..., matter_id=...)`` 收进资料库；
-- 事实：主人亲口说的经 ``MemoryApi.record`` 记成 ``owner_said``；
+- 事实：值真在主人原话里（``said_in``）、且本轮没碰过外来内容的，经 ``MemoryApi.record`` 记成
+  ``owner_said``、标主人；值不在原话里的是模型推的，记 ``inferred``、标 ``UNVERIFIED_LABEL``；
+  本轮碰过外来内容的记 ``pending``、标外部——都不当主人的话；
 - 约定：以管家身份经命令总线 ``agenda.record_commitment``，带出处消息与事项。
 
 每归一样发一条 ``steward.ItemFiled``（执行者是管家；事项只在新建时发）。新建事项与记约定都是
 ``change="create"`` 的命令，只新建、不按 id 覆盖已有记录（协调者教训）。日志与异常里不放主人的话。
+
+同一条话重跑一轮（``TurnProgress``）：已办成的事项、文件、事实、约定直接沿用，不再办、不再发
+``ItemFiled``；派命令时带按主人消息 id 算的幂等键。
 """
 
 from __future__ import annotations
@@ -18,22 +23,26 @@ from typing import TYPE_CHECKING, Any
 from server.contexts.memory.api import AssertionDraft
 from server.contexts.steward.adapters.documents import PendingEvent
 from server.contexts.steward.application.acting import BUTLER
+from server.contexts.steward.domain.intent import said_in
+from server.contexts.steward.domain.labels import UNVERIFIED_LABEL
 from server.contexts.steward.events import ItemFiled
+from server.contexts.steward.proactive.rules import stable_id
 from server.kernel.errors import ConflictError
-from server.kernel.scope import OWNER_LABEL
+from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL
 from server.kernel.storage.ports import BlobRef
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from server.contexts.memory.api import MemoryApi
+    from server.contexts.memory.api import MemoryApi, Provenance
     from server.contexts.steward.adapters.documents import StewardDocuments
     from server.contexts.steward.application.acting import ButlerActions
+    from server.contexts.steward.application.progress import TurnProgress
     from server.contexts.steward.domain.intent import CommitmentDraft, FactDraft
     from server.contexts.steward.domain.messages import Message
     from server.contexts.vault.api import VaultApi
     from server.kernel.commands import CommandBus
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
     from server.kernel.storage.ports import Storage
 
 _log = logging.getLogger(__name__)
@@ -94,79 +103,127 @@ class Filing:
                                        [PendingEvent("steward.ItemFiled", payload)])
 
     async def resolve_matter(self, scope: Scope, *, hint: str | None, text: str,
-                             owner_words: bool, source_message_id: str) -> str:
+                             owner_words: bool, progress: TurnProgress) -> str:
         """挑一件进行中的事项；挑不出就新建（标题用提示，没有提示用「随手收下的」）。
 
-        ``text`` 是主人的原话（只用来比对标题）；``source_message_id`` 写进新建时的 ``ItemFiled``。
+        ``text`` 是主人的原话（只用来比对标题）；这一轮已挑过的直接沿用。
 
         Raises:
             MatterUnavailable: 建事项的命令没办成或没交回 id。
         """
+        done = progress.get("matter")
+        if done is not None:
+            return done
         listed = await self._bus().query(scope, "agenda.list_matters", {"status": "active"})
         items: list[dict[str, Any]] = list(listed.get("items", []))
-        found = pick_matter(items, hint=hint, text=text)
         title = hint.strip() if hint and hint.strip() else DEFAULT_MATTER_TITLE
-        found = found or _same_title(items, title)
-        if found is not None:
-            return found
+        found = pick_matter(items, hint=hint, text=text) or _same_title(items, title)
+        if found is None:
+            found = await self._create_matter(scope, title, owner_words, progress)
+        await progress.put("matter", found)
+        return found
+
+    async def _create_matter(self, scope: Scope, title: str, owner_words: bool,
+                             progress: TurnProgress) -> str:
+        """以管家身份新建事项并发 ``ItemFiled``；没办成抛 ``MatterUnavailable``。"""
         result = await self._actions.run(scope, "agenda.create_matter", {"title": title},
-                                         labels=(OWNER_LABEL,), owner_words=owner_words)
+                                         labels=(OWNER_LABEL,), owner_words=owner_words,
+                                         idempotency_key=progress.idempotency_key("matter"))
         matter_id = result.data.get("id") if result.ok else None
         if not isinstance(matter_id, str) or not matter_id:
             _log.warning("新建事项没办成（判定 %s）", result.decision_id)
             raise MatterUnavailable(f"新建事项没办成：{result.reason or '没交回事项 id'}")
-        await self._filed(scope, source_message_id, "matter", matter_id, matter_id)
+        await self._filed(scope, progress.message_id, "matter", matter_id, matter_id)
         return matter_id
 
-    async def file_attachments(self, scope: Scope, message: Message,
-                               matter_id: str | None) -> list[str]:
-        """每个附件从存储取出收进资料库（标签随消息），交回资料库里的文件 id。"""
+    async def file_attachments(self, scope: Scope, message: Message, matter_id: str | None,
+                               progress: TurnProgress) -> list[str]:
+        """每个附件从存储取出收进资料库（标签随消息），交回资料库里的文件 id；已收的沿用。"""
         ids: list[str] = []
         for a in message.attachments:
-            data = await self._storage().blobs.get(scope, BlobRef(a.id, a.size, a.content_type))
-            ref = await self._vault().store(scope, a.name, data, a.content_type,
-                                            label=message.label, matter_id=matter_id)
-            await self._filed(scope, message.id, "file", ref.id, matter_id)
-            ids.append(ref.id)
+            done = progress.get("file", a.id)
+            if done is None:
+                data = await self._storage().blobs.get(scope, BlobRef(a.id, a.size,
+                                                                      a.content_type))
+                ref = await self._vault().store(scope, a.name, data, a.content_type,
+                                                label=message.label, matter_id=matter_id)
+                await progress.put("file", ref.id, a.id)
+                await self._filed(scope, message.id, "file", ref.id, matter_id)
+                done = ref.id
+            ids.append(done)
         return ids
 
-    async def file_facts(self, scope: Scope, message: Message,
-                         facts: Sequence[FactDraft]) -> list[str]:
-        """主人亲口说的事实记成 ``owner_said``，交回断言 id。
+    async def file_facts(self, scope: Scope, message: Message, facts: Sequence[FactDraft], *,
+                         tainted: bool, progress: TurnProgress) -> list[str]:
+        """记下领会出的事实，交回其中记成 ``owner_said`` 的断言 id（出处核对只认这些）。
+
+        出处与标签见模块文档；``tainted`` 为真表示本轮碰过外来内容。已记过的沿用。
 
         Raises:
             ValueError: 消息不是主人的（只有主人的话能记成 ``owner_said``）。
         """
         if message.role != "owner" or message.label.trust != "owner":
             raise ValueError("只有主人的话能记成 owner_said")
-        ids: list[str] = []
+        owner_ids: list[str] = []
         for fact in facts:
-            recorded = await self._memory().record(scope, AssertionDraft(
-                subject=fact.subject, predicate=fact.predicate, value=fact.value,
-                provenance="owner_said", source_kind="conversation", source_ref=message.id,
-                label=OWNER_LABEL))
-            await self._filed(scope, message.id, "assertion", recorded.id, None)
-            ids.append(recorded.id)
-        return ids
+            key = stable_id("", fact.subject, fact.predicate, fact.value)
+            provenance, label = _fact_provenance(fact, message.text, tainted=tainted)
+            done = progress.get("fact", key)
+            if done is None:
+                recorded = await self._memory().record(scope, AssertionDraft(
+                    subject=fact.subject, predicate=fact.predicate, value=fact.value,
+                    provenance=provenance, source_kind="conversation",
+                    source_ref=message.id, label=label))
+                done = recorded.id
+                await progress.put("fact", done, key)
+                await self._filed(scope, message.id, "assertion", done, None)
+            if provenance == "owner_said":
+                owner_ids.append(done)
+        return owner_ids
 
     async def file_commitments(self, scope: Scope, message: Message,
                                items: Sequence[CommitmentDraft],
-                               matter_id: str | None) -> list[str]:
-        """主人说的约定逐条 ``agenda.record_commitment``，交回记下的 id。
+                               matter_id: str | None, progress: TurnProgress) -> list[str]:
+        """主人说的约定逐条 ``agenda.record_commitment``，交回记下的 id；已记过的沿用。
 
         被拒的记 WARNING、不计入（调用方比条数，照实告诉主人）。
         """
         ids: list[str] = []
         for item in items:
-            payload = {"title": item.title, "due_at": item.due_at.isoformat(),
-                       "counterparty": item.counterparty, "direction": item.direction,
-                       "source_message_id": message.id, "matter_id": matter_id}
-            result = await self._actions.run(scope, "agenda.record_commitment", payload,
-                                             labels=(OWNER_LABEL,), owner_words=True)
-            ref = result.data.get("id") if result.ok else None
-            if not isinstance(ref, str) or not ref:
-                _log.warning("约定没记下（判定 %s）", result.decision_id)
-                continue
-            await self._filed(scope, message.id, "commitment", ref, matter_id)
+            key = stable_id("", item.title, item.due_at.isoformat(), item.counterparty,
+                            item.direction)
+            ref = progress.get("commitment", key)
+            if ref is None:
+                ref = await self._record_commitment(scope, message, item, matter_id,
+                                                    progress.idempotency_key("commitment", key))
+                if ref is None:
+                    continue
+                await progress.put("commitment", ref, key)
+                await self._filed(scope, message.id, "commitment", ref, matter_id)
             ids.append(ref)
         return ids
+
+    async def _record_commitment(self, scope: Scope, message: Message, item: CommitmentDraft,
+                                 matter_id: str | None, key: str) -> str | None:
+        """派一条 ``agenda.record_commitment``；没办成记 WARNING 交回 None。"""
+        payload = {"title": item.title, "due_at": item.due_at.isoformat(),
+                   "counterparty": item.counterparty, "direction": item.direction,
+                   "source_message_id": message.id, "matter_id": matter_id}
+        result = await self._actions.run(scope, "agenda.record_commitment", payload,
+                                         labels=(OWNER_LABEL,), owner_words=True,
+                                         idempotency_key=key)
+        ref = result.data.get("id") if result.ok else None
+        if not isinstance(ref, str) or not ref:
+            _log.warning("约定没记下（判定 %s）", result.decision_id)
+            return None
+        return ref
+
+
+def _fact_provenance(fact: FactDraft, text: str, *,
+                     tainted: bool) -> tuple[Provenance, Label]:
+    """一条事实的出处与标签：碰过外来内容 → pending/外部；值不在原话里 → inferred；否则主人说的。"""
+    if tainted:
+        return "pending", EXTERNAL_LABEL
+    if not said_in(fact.value, text):
+        return "inferred", UNVERIFIED_LABEL
+    return "owner_said", OWNER_LABEL

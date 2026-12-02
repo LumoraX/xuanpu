@@ -181,7 +181,7 @@ async def test_docx_and_sentence_filed_without_asking() -> None:
         model_reply(understand(literal="这是老张的合同", goal="收好老张的合同",
                                matter_hint="老张的合同",
                                facts=[{"subject": "老张", "predicate": "合同",
-                                       "value": "合同.docx"}])),
+                                       "value": "合同"}])),
         model_reply(tool_call(REPLY, text="收好了，放进「老张的合同」。", claims=[])),
     ]
     out = await r.runner.run(A, msg)

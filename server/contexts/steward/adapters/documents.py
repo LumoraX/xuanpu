@@ -9,7 +9,9 @@
   ``n`` 由 ``steward.counter/messages`` 在同一事务里带期望版本递增，冲突重试至多 5 次；
 - ``steward.request``：文档 id 是 ``sha256(request_id)[:32]``，新建带 ``expected_version=None``，
   所以同一 ``request_id`` 并发认领只有一方成功；
-- 关注、跟进、魂、档案、晨报各一个集合；晨报文档 id 是主人当地日期，同一天只成一份。
+- 关注、跟进、魂、档案、晨报各一个集合；晨报文档 id 是主人当地日期，同一天只成一份；
+- ``steward.turn``：一轮管家的进度（按主人消息 id），只记已办成的引用（事项、文件、断言、
+  约定、委托、派工的 id），同一条话重跑时据此跳过已办的，不放主人原话。
 
 ``RequestRecord`` / ``ConcernRecord`` 的 ``version`` 是文档版本：0 表示还没存过。全文索引在事务
 提交之后更新（索引是派生数据，重建即可）。
@@ -49,6 +51,7 @@ FOLLOWUPS = "steward.followup"
 SOULS = "steward.soul"
 PROFILES = "steward.profile"
 BRIEFS = "steward.brief"
+TURNS = "steward.turn"
 CONVERSATION_NS = "steward.conversation"
 
 _COUNTER_ID = "messages"
@@ -489,6 +492,17 @@ class StewardDocuments:
         doc = await self._put_versioned(scope, PROFILES, _SINGLETON_ID, _profile_body(p),
                                         expected_version=expected_version, events=events)
         return replace(p, version=doc.version)
+
+    # ---- 一轮的进度 ----
+
+    async def get_turn(self, scope: Scope, message_id: str) -> dict[str, Any] | None:
+        """某条主人消息那一轮的进度；还没记过返回 None。"""
+        doc = await self._storage().documents.get(scope, TURNS, message_id)
+        return None if doc is None else dict(doc.body)
+
+    async def put_turn(self, scope: Scope, message_id: str, body: Mapping[str, Any]) -> None:
+        """改写某条主人消息那一轮的进度（只有引用，标主人）。"""
+        await self._upsert(scope, TURNS, message_id, dict(body), events=())
 
     # ---- 晨报 ----
 

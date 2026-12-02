@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import datetime  # noqa: TC003  pydantic 运行时需要
 from typing import Literal
 
@@ -16,6 +17,21 @@ class FactDraft(BaseModel):
     subject: str
     predicate: str
     value: str
+
+
+def _letters(text: str) -> str:
+    """归一成只剩字母与数字的小写串：先 NFKC（全角换半角），再去掉空白、标点与符号。"""
+    folded = unicodedata.normalize("NFKC", text).casefold()
+    return "".join(ch for ch in folded if unicodedata.category(ch)[0] in "LN")
+
+
+def said_in(value: str, text: str) -> bool:
+    """``value`` 是否出现在主人的原话 ``text`` 里（不计空白、标点、大小写与全半角）。
+
+    模型领会出的事实只有值真在原话里，才算「主人亲口说的」（``owner_said``）。
+    """
+    wanted = _letters(value)
+    return bool(wanted) and wanted in _letters(text)
 
 
 class CommitmentDraft(BaseModel):
