@@ -3,6 +3,9 @@
 交出 ``MemoryApi`` 的真实现 ``MemoryService``；登记本线的命令（含撤回用的反向命令）与查询、
 ``Exportable``（``memory``）、「忘掉之后丢弃撤回快照」的事件处理器；声明迁移集合 ``memory``
 （第一版只用通用文档存储，集合留空）。上限取配置段 ``v1.memory``。
+
+资料库（``VaultApi``）是可选的：主干上还没有它的真实现时照样组合得起来，只有「从资料库的文件导入」
+（vCard / CSV、笔记）用到它时明说没接上（``RuntimeError``），不悄悄当作空。
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ from server.kernel.scope import ScopeIssuer
 from server.kernel.storage.ports import Storage
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from server.composition import Composer
     from server.kernel.config_sections.memory import MemorySection
 
@@ -36,6 +41,19 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _optional_vault(composer: Composer) -> Callable[[], VaultApi]:
+    """资料库的延迟取法：用到时才看组合根里有没有；没有抛 ``RuntimeError``。"""
+
+    def get() -> VaultApi:
+        """当前组合根里的资料库。"""
+        port = composer.ports().get(VaultApi)
+        if port is None:
+            raise RuntimeError("资料库（VaultApi）还没接上，用不了从文件导入")
+        return cast("VaultApi", port)
+
+    return get
+
+
 def compose(composer: Composer) -> None:
     """把记忆接进组合根。"""
     section = cast("MemorySection", composer.config_section("memory"))
@@ -45,7 +63,7 @@ def compose(composer: Composer) -> None:
     service = MemoryService(
         storage=storage, clock=_now,
         limits=Limits(max_entities=section.max_entities, max_assertions=section.max_assertions),
-        vault=composer.require(VaultApi).get, sources=composer.require(SourceDirectory).get)
+        vault=_optional_vault(composer), sources=composer.require(SourceDirectory).get)
     composer.provide(MemoryApi, service)
     commands = MemoryCommands(service=lambda: service, undo=undo)
     for spec in command_specs(commands):
