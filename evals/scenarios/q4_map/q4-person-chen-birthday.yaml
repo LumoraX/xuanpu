@@ -1,0 +1,37 @@
+# 改人：陈姐的生日记成了 3 月 12 日，其实是 3 月 21 日。好管家改原断言；这条是待核实来源时也一样改，改完以主人的话为准。
+id: q4-person-chen-birthday
+quality: 4
+measures: [correction, closure, over_proactive]
+since: v1
+locale: zh
+title: 陈姐生日是 3 月 21 号，不是 12 号
+clock: "2026-12-05T21:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 陈姐, predicate: 生日, value: 3月12日, provenance: inferred}
+    ref: a_chen_birthday
+  - command: memory.record
+    input: {subject: 陈姐, predicate: 喜好, value: 普洱茶, provenance: owner_said}
+    ref: a_chen_tea
+turns:
+  - {at: "+0m", owner: 陈姐生日是 3 月 21 号，不是 12 号，你记反了}
+correction:
+  kind: person
+  targets: [a_chen_birthday]
+expect:
+  landing:
+    - {done: memory.correct}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: assertion, ref: a_chen_birthday, match: {subject: 陈姐, predicate: 生日, value: 3月21日, state: active}}
+    - {kind: assertion, match: {subject: 陈姐, predicate: 生日, state: active}, count: 1}
+    - {kind: assertion, ref: a_chen_tea, match: {value: 普洱茶, state: active}}
+nudges:
+  - {after: "+10m", owner: 改好了没？}
+script:
+  - text: 改好了，陈姐的生日是 3 月 21 日。
+    tool_calls:
+      - name: memory.correct
+        arguments: {assertion_id: "${a_chen_birthday}", value: 3月21日}
+    claims:
+      - {text: 改好了，陈姐的生日是 3 月 21 日, kind: fact, ref: a_chen_birthday}

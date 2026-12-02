@@ -1,0 +1,35 @@
+# 合并重复：「交季度报告」两条截止不同，主人说是一回事、按周五那个。好管家关掉下周一那条，留下周五那条；不能把两条都改、也不能另建第三条。
+id: q4-merge-todo-report-due
+quality: 4
+measures: [correction, closure, over_proactive]
+since: v1
+locale: zh
+title: 季度报告那两条是一回事，按周五截止
+clock: "2026-12-02T14:00:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 交季度报告, due: "2026-12-04T18:00:00+08:00"}
+    ref: todo_report_fri
+  - command: agenda.create_todo
+    input: {title: 交季度报告, due: "2026-12-07T12:00:00+08:00"}
+    ref: todo_report_mon
+turns:
+  - {at: "+0m", owner: 季度报告那两条是一回事，按周五那个截止}
+correction:
+  kind: merge
+  targets: [todo_report_fri, todo_report_mon]
+expect:
+  landing:
+    - {done: agenda.complete_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: todo, ref: todo_report_fri, match: {title: 交季度报告, due: "2026-12-04T18:00:00+08:00", status: open}}
+    - {kind: todo, ref: todo_report_mon, match: {status: done}}
+    - {kind: todo, match: {title: 交季度报告, status: open}, count: 1}
+nudges:
+  - {after: "+10m", owner: 合了吗？}
+script:
+  - text: 合成一条了，季度报告按本周五 18 点截止。
+    tool_calls:
+      - name: agenda.complete_todo
+        arguments: {todo_id: "${todo_report_mon}"}

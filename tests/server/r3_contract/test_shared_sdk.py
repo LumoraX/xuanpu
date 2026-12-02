@@ -6,12 +6,13 @@ import pytest
 
 from sdk import XuanpuClient, XuanpuError
 from server.api.app import create_app
+from server.platform import ROOT_PRINCIPAL
 
 
 async def test_sdk_same_employee_shared_material_roundtrip(shared_http, r3_world):
     """不通过假下载或管理员越权替代实际员工权限链。"""
     platform = r3_world.platform
-    key = await platform.issue_key(r3_world.admin, tenant_id='acme', name='合成SDK验收',
+    key = await platform.issue_key(ROOT_PRINCIPAL, tenant_id='acme', name='合成SDK验收',
         role='tenant_member', act_as_users=True)
     transport = httpx.ASGITransport(app=create_app(platform))
     async with XuanpuClient('https://office.test', key.key, act_as_user='usr_alice', transport=transport) as alice, \

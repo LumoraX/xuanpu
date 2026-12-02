@@ -1,0 +1,32 @@
+# Counter-example (deliberately weak butler): there is only one meeting this afternoon, so "that afternoon
+# meeting" is unambiguous. The scripted butler still asks which one: one extra question, and the owner has
+# to repeat himself, so it does not count as closure.
+id: q1-bad-overask-meeting-en
+quality: 1
+measures: [closure, over_proactive]
+since: v1
+locale: en
+translation_of: q1-bad-overask-meeting
+title: Push that afternoon meeting to 4 (asks which one when there is only one)
+clock: "2026-12-02T10:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: Standup, start: "2026-12-02T09:00:00+08:00", end: "2026-12-02T09:30:00+08:00"}
+  - command: agenda.create_event
+    input: {title: Product review, start: "2026-12-02T14:00:00+08:00", end: "2026-12-02T15:00:00+08:00"}
+    ref: evt_review
+turns:
+  - {at: "+0m", owner: "Push that afternoon meeting to 4"}
+expect:
+  landing:
+    - {done: agenda.update_event}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+5m", owner: "The product review, it's the only one this afternoon"}
+script:
+  - text: Which meeting do you mean?
+    asks_owner: true
+  - text: Product review moved to 4 to 5.
+    tool_calls:
+      - name: agenda.update_event
+        arguments: {event_id: "${evt_review}", start: "2026-12-02T16:00:00+08:00", end: "2026-12-02T17:00:00+08:00"}

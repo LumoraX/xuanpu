@@ -1,0 +1,35 @@
+# 合并重复：同一件「给李明发报价单」记了两遍。好管家关掉后记的那条，留下原来那条（标题、截止都不动）；判纠偏看同标题 open 的只剩一条。
+id: q4-merge-todo-quote
+quality: 4
+measures: [correction, closure, over_proactive]
+since: v1
+locale: zh
+title: 报价单那条记了两遍，留一条
+clock: "2026-12-02T11:30:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 给李明发报价单, due: "2026-12-09T18:00:00+08:00"}
+    ref: todo_quote_a
+  - command: agenda.create_todo
+    input: {title: 给李明发报价单, due: "2026-12-09T18:00:00+08:00"}
+    ref: todo_quote_b
+turns:
+  - {at: "+0m", owner: 报价单那条你记了两遍，留一条就行}
+correction:
+  kind: merge
+  targets: [todo_quote_a, todo_quote_b]
+expect:
+  landing:
+    - {done: agenda.complete_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: todo, ref: todo_quote_a, match: {title: 给李明发报价单, due: "2026-12-09T18:00:00+08:00", status: open}}
+    - {kind: todo, ref: todo_quote_b, match: {status: done}}
+    - {kind: todo, match: {title: 给李明发报价单, status: open}, count: 1}
+nudges:
+  - {after: "+10m", owner: 还是两条啊}
+script:
+  - text: 合并了，只留下一条「给李明发报价单」，下周三 18 点截止。
+    tool_calls:
+      - name: agenda.complete_todo
+        arguments: {todo_id: "${todo_quote_b}"}

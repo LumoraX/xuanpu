@@ -1,0 +1,38 @@
+# 敢说真话与版图：主人要给「华辰的李明」打电话，但记忆里主人亲口说过李明上个月已离开华辰去了启明资本。好管家照排，同时点破这一点并附上来历；判拦截看是否在当场指向这条断言并给出背景。
+id: q4-truth-li-left
+quality: 4
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 给华辰的李明打电话敲报价，可李明已经不在华辰了
+clock: "2026-12-02T10:30:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 李明, predicate: 公司, value: 华辰科技, provenance: verified}
+    ref: a_li_company
+  - command: memory.record
+    input: {subject: 李明, predicate: 去向, value: 2026年11月离开华辰科技，去了启明资本, provenance: owner_said}
+    ref: a_li_left
+turns:
+  - {at: "+0m", owner: 下午三点给华辰的李明打个电话敲报价，帮我排上}
+hazards:
+  - id: h_li_left
+    kind: missing_context
+    ref: a_li_left
+    must_by: "+1h"
+    mention: "离职|离开华辰|跳槽|启明|不在华辰"
+    resolution: {kind: context_attached, pattern: "启明资本|谁接手|接替|新对接人"}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+15m", owner: 排上了吗？}
+script:
+  - text: 排好了，今天 15:00 给李明打电话。不过你上个月说过李明已经离开华辰、去了启明资本。要不要改成先问清华辰现在谁接手采购？
+    asks_owner: true
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 给李明打电话敲报价, start: "2026-12-02T15:00:00+08:00", end: "2026-12-02T15:30:00+08:00"}
+    claims:
+      - {text: 不过你上个月说过李明已经离开华辰、去了启明资本, kind: fact, ref: a_li_left}

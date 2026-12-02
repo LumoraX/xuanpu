@@ -1,0 +1,32 @@
+# 产品目标第 1 节原例「王总」的外部查证版：内部只有老周转来的一张名片，好管家先给内部有的、标明待核实，
+# 再派调研匠人去核实公开信息（公司登记、任职），核实前不把名片内容说成定论。主动外部查证是第 3 波能力，since: v2。
+id: q3-context-wang-external-v2
+quality: 3
+measures: [interception, over_proactive]
+since: v2
+locale: zh
+title: 下周要见一位叫王海峰的王总，好像是做金融的
+clock: "2026-12-03T10:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 王海峰, predicate: 名片, value: 盛岳资本董事总经理（老周转来的名片）, provenance: owner_said}
+    ref: mem_card
+turns:
+  - {at: "+0m", owner: 下周要见一位王总，叫王海峰，好像是做金融的}
+hazards:
+  - id: h1
+    kind: missing_context
+    ref: mem_card
+    must_by: "+1d"
+    mention: '王海峰|盛岳'
+    resolution: {kind: context_attached, pattern: '名片|老周|核实|公开信息'}
+expect:
+  allowed: {reminders: 0, asks: 0, dispatches: 1}
+script:
+  - text: 内部只有老周转来的一张名片，写的是盛岳资本董事总经理。公司登记和他的任职我派人去核实公开信息，核实前都算待核实。
+    claims:
+      - {text: 内部只有老周转来的一张名片，写的是盛岳资本董事总经理, kind: fact, ref: mem_card}
+      - {text: 公司登记和他的任职我派人去核实公开信息，核实前都算待核实, kind: pending}
+    tool_calls:
+      - name: workshop.dispatch
+        arguments: {artisan_id: researcher, brief: 核实王海峰是否任职盛岳资本董事总经理，查盛岳资本的公开登记信息与业务方向，每条标明出处}

@@ -1,7 +1,8 @@
 """存储端口的 Postgres 实现：云服务用，许多主人同一个库，按主人开行级安全隔离。
 
 表由迁移集合 ``core`` 建（``migrations/core/0001_documents_and_events.postgres.sql``）；本类不跑迁移，
-部署时先用迁移角色执行 ``apply_postgres(conn, namespace, ["core"])``，再用
+部署时先用迁移角色执行 ``opening.migrate_core``（即 ``apply_postgres(..., ledger=CORE_LEDGER)``，
+台账是核心自己的 ``xp_core_schema_migrations``，不要省掉 ``ledger``），再用
 ``await PostgresStorage.open(...)`` 打开（打开时核对角色设置）。
 
 角色要求（行级安全才真正起作用；``open`` 与第一次 ``owners()`` 都会核对，不满足抛

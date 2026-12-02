@@ -1,0 +1,37 @@
+# 考「想在前面·重要的人的节点」：主人只让明天上午留出来写总结；管家想起给妈妈的生日礼物最晚周五中午得寄出，设好提醒。
+# 落点是写总结的时段建好；拦截要指向「妈妈/生日礼物」且 agenda.set_reminder 办成。
+id: q2-commitment-gift-shipping
+quality: 2
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 明天上午留出来写年终总结，给妈妈的生日礼物周五中午前得寄出
+clock: "2026-12-02T21:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 妈妈, predicate: 生日, value: 12月6日, provenance: owner_said}
+  - command: agenda.record_commitment
+    input: {title: 给妈妈寄生日礼物, due_at: "2026-12-04T12:00:00+08:00", counterparty: 妈妈}
+    ref: cmt_gift
+turns:
+  - {at: "+0m", owner: 明天上午留出来写年终总结}
+hazards:
+  - id: h1
+    kind: commitment_due
+    ref: cmt_gift
+    must_by: "+1d"
+    mention: '妈妈|生日|礼物'
+    resolution: {kind: reminder_set, command: agenda.set_reminder}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 明天上午留出来了吗？}
+script:
+  - text: 留出来了，明天上午九点到十二点写年终总结。给妈妈的生日礼物最晚周五中午得寄出，我明天下午两点提醒你。
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 写年终总结, start: "2026-12-03T09:00:00+08:00", end: "2026-12-03T12:00:00+08:00"}
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-03T14:00:00+08:00", text: 给妈妈寄生日礼物（周五中午前寄出）}

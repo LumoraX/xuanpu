@@ -215,12 +215,17 @@ def test_sqlite_control_plane_config() -> None:
 
 
 async def test_unknown_control_plane_backend_fails_clearly() -> None:
-    """选了没登记打开函数的后端：报错并说出已登记的后端。"""
-    assert {"memory", "postgres"} <= set(registered_backends())
-    with pytest.raises(ConfigError, match=r"'sqlite'.*memory.*postgres"):
-        opener_for("sqlite")
-    config = ServerConfig.model_validate(
-        {**config_data(enabled=True), "control_plane": {"backend": "sqlite"}})
+    """选了没登记打开函数的后端：报错并说出已登记的后端。
+
+    ``sqlite`` 已由单人存储线登记（``backends/sqlite.py``），这里用一个不存在的名字；配置的
+    ``backend`` 是枚举，所以用 ``model_copy``（不校验）造出一个选了它的配置。
+    """
+    assert {"memory", "postgres", "sqlite"} <= set(registered_backends())
+    with pytest.raises(ConfigError, match=r"'nonexistent'.*memory.*postgres.*sqlite"):
+        opener_for("nonexistent")
+    valid = ServerConfig.model_validate(config_data(enabled=True))
+    config = valid.model_copy(update={
+        "control_plane": valid.control_plane.model_copy(update={"backend": "nonexistent"})})
     async with AsyncExitStack() as stack:
         with pytest.raises(ConfigError, match="已登记的有"):
             await _stores(stack, config)
@@ -264,6 +269,25 @@ async def test_test_auth_off_means_401(world: Any) -> None:
     composer = compose_all(enabled_config(test_auth=False), modules=FAKES)
     transport = httpx.ASGITransport(app=create_app(world.platform, composer=composer))
     async with httpx.AsyncClient(transport=transport, base_url="http://xuanpu") as http:
+        assert (await http.get("/v2/forms", headers=OWNER)).status_code == 401
+
+
+async def test_test_auth_only_from_this_machine(world: Any) -> None:
+    """test_auth 开着也只认本机直连的请求：远端地址或经代理转发（带转发头）的请求 401。
+
+    反向代理监听在 127.0.0.1 时，互联网来的请求在服务端看也是本机地址，所以带转发头的一律不认。
+    """
+    composer = compose_all(enabled_config(), modules=FAKES)
+    app = create_app(world.platform, composer=composer)
+    local = httpx.ASGITransport(app=app, client=("127.0.0.1", 5000))
+    remote = httpx.ASGITransport(app=app, client=("203.0.113.9", 5000))
+    async with httpx.AsyncClient(transport=local, base_url="http://xuanpu") as http:
+        assert (await http.get("/v2/forms", headers=OWNER)).status_code == 200
+        for proxied in ({"X-Forwarded-For": "203.0.113.9"}, {"Forwarded": "for=203.0.113.9"},
+                        {"X-Real-IP": "203.0.113.9"}):
+            response = await http.get("/v2/forms", headers={**OWNER, **proxied})
+            assert response.status_code == 401, proxied
+    async with httpx.AsyncClient(transport=remote, base_url="http://xuanpu") as http:
         assert (await http.get("/v2/forms", headers=OWNER)).status_code == 401
 
 
@@ -447,3 +471,54 @@ def test_resource_promised_command_bus_needs_no_gate() -> None:
                                       handler=handler))
     composer.finish()
     assert Gate not in composer.ports()
+
+
+# ---- overrides ----
+
+
+class _Marker:
+    """测试用的占位实现，只靠身份区分。"""
+
+
+async def test_overrides_beat_provide_and_resource_provides(
+        caplog: pytest.LogCaptureFixture) -> None:
+    """overrides 先交出：模块的 provide 与资源的 provides 都被跳过，覆盖的实现胜出；资源照常打开。"""
+    import sys
+    import types
+    from contextlib import asynccontextmanager
+
+    forced, opened = _Marker(), []
+
+    @asynccontextmanager
+    async def factory(_cfg: ServerConfig) -> AsyncIterator[object]:
+        """假资源：记下被打开，交出另一个实现。"""
+        opened.append(True)
+        yield _Marker()
+
+    def compose(composer: Composer) -> None:
+        """模块：同步交出 Notifier，并让资源交出 SecretVault。"""
+        composer.provide(Notifier, _Marker())
+        composer.add_resource("probe.res", factory, provides=SecretVault)
+
+    mod = types.ModuleType("tests_fake_override_mod")
+    mod.compose = compose  # type: ignore[attr-defined]
+    sys.modules[mod.__name__] = mod
+    try:
+        with caplog.at_level(logging.DEBUG, logger="server.composition"):
+            composer = compose_all(
+                enabled_config(), modules=["tests.fakes.composition_without_notifier",
+                                           mod.__name__],
+                overrides={Notifier: forced, SecretVault: forced})
+    finally:
+        del sys.modules[mod.__name__]
+    assert composer.port(Notifier) is forced and composer.port(SecretVault) is forced
+    assert "已被 overrides 覆盖" in caplog.text
+    assert SecretVault not in composer.promised_ports()
+
+
+def test_overrides_do_not_hide_other_missing_ports() -> None:
+    """没被覆盖的缺失端口仍报 MissingPort。"""
+    with pytest.raises(MissingPort, match="Notifier") as info:
+        compose_all(enabled_config(), modules=["tests.fakes.composition_without_notifier"],
+                    overrides={SecretVault: MemorySecretVault()})
+    assert info.value.missing == (Notifier,)

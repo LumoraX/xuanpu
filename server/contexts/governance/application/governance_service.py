@@ -23,7 +23,9 @@ MAX_LIMIT = 200
 def _to_record(item: RecordItem) -> Record:
     """留痕行转成对外的 ``Record``。"""
     return Record(id=item.id, at=item.at, actor=item.actor, action=item.action,
-                  summary=item.summary, undo_id=item.undo_id)
+                  summary=item.summary, undo_id=item.undo_id, effect=item.effect,
+                  target=item.target, origin=item.origin, outcome=item.outcome,
+                  decision_id=item.decision_id)
 
 
 class GovernanceService:

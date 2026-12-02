@@ -10,7 +10,7 @@ from .conftest import request_for
 
 async def event_definition(w):
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     request=await request_for(w)
     source=request['template']['input_files'][0]['item_id']

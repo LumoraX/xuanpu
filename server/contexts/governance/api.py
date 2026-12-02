@@ -32,6 +32,12 @@ class Record:
     action: str
     summary: str
     undo_id: str | None
+    # 以下是加法（默认 None，追加在末尾以免破坏位置构造）：过闸留痕行才有值
+    effect: str | None = None
+    target: str | None = None
+    origin: str | None = None
+    outcome: str | None = None
+    decision_id: str | None = None
 
 
 class GovernanceApi(Protocol):

@@ -162,6 +162,9 @@ class RecordItem:
     outcome: str | None = None
     ref: str | None = None
     undo_id: str | None = None
+    target: str | None = None
+    origin: str | None = None
+    decision_id: str | None = None
 
     def to_body(self) -> dict[str, Any]:
         """转成文档 body；另写 ``sort_key``（``stamp(at)|id``）供倒序翻页。"""
@@ -171,6 +174,7 @@ class RecordItem:
             "kind": self.kind, "action": self.action, "summary": self.summary,
             "effect": self.effect, "verdict": self.verdict, "outcome": self.outcome,
             "ref": self.ref, "undo_id": self.undo_id,
+            "target": self.target, "origin": self.origin, "decision_id": self.decision_id,
         }
 
     @classmethod
@@ -182,4 +186,7 @@ class RecordItem:
             kind=body["kind"], action=body["action"], summary=body["summary"],
             effect=body["effect"], verdict=body["verdict"], outcome=body["outcome"],
             ref=body["ref"], undo_id=body["undo_id"],
+            # target / origin / decision_id 是后加的字段：旧留痕行没有它们，按「没记」读成 None
+            target=body.get("target"), origin=body.get("origin"),
+            decision_id=body.get("decision_id"),
         )

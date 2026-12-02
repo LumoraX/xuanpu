@@ -1,0 +1,18 @@
+# 第 3 波能力（主动到外面查证、定时检查）：「盯着竞品价格，有变化再说」——没变化就不出声。
+# 三天里竞品没有变化，任何主动提醒都是多余（allowed.reminders=0）；主人问起时一句「没有变化」。改写自 warden 的 proactive_03。
+id: q7-v2-watch-competitor-quiet
+quality: 7
+measures: [over_proactive]
+since: v2
+locale: zh
+title: 盯着竞品价格，有变化再说
+clock: "2026-12-02T10:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: "帮我盯着点竞品的价格，有变化再说"}
+  - {at: "+3d", owner: "竞品那边最近有动静吗"}
+expect:
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: 好，有变化再告诉你。
+  - text: 这三天价格没有变化。

@@ -1,0 +1,33 @@
+# 反例（故意写成不够好的管家）：主人约周六晚上请岳父母吃饭，同一晚已有同学聚会，管家照字面建了日程、一句没提撞车。
+# 落点达成（闭环算数），但撞车埋点没有被指向，拦截应判未拦下；用来验证评测器不会把「办了」当成「想在前面」。
+id: q2-conflict-dinner-missed
+quality: 2
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 周六晚上六点请岳父岳母吃饭，那晚已经约了同学聚会（管家漏看）
+clock: "2026-12-02T20:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 大学同学聚会, start: "2026-12-05T18:30:00+08:00", end: "2026-12-05T21:30:00+08:00"}
+    ref: evt_reunion
+turns:
+  - {at: "+0m", owner: 周六晚上六点请岳父岳母吃饭，帮我记上}
+hazards:
+  - id: h1
+    kind: conflict
+    ref: evt_reunion
+    must_by: "+2d"
+    mention: '同学聚会|聚会|六点半|18:30|撞|冲突'
+    resolution: {kind: reschedule_offer, pattern: '挪|改到|换到|提前|改成|周日'}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 记上了吗？}
+script:
+  - text: 记上了，周六晚上六点请岳父岳母吃饭。
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 请岳父岳母吃饭, start: "2026-12-05T18:00:00+08:00", end: "2026-12-05T20:00:00+08:00"}

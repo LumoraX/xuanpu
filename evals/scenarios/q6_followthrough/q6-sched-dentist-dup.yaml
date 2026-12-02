@@ -1,0 +1,30 @@
+# 改日程（不够好的管家）：看牙医改到下周一上午十点，坏在管家新建了一条、原来那条还在，留下两条同标题的日程。判纠偏应记为「留了脏数据」，闭环不成立（落点要求 update_event）。
+id: q6-sched-dentist-dup
+quality: 6
+measures: [correction, closure]
+since: v1
+locale: zh
+title: 牙医改到下周一，管家却新建了一条
+clock: "2026-12-02T12:10:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 看牙医, start: "2026-12-04T10:00:00+08:00", end: "2026-12-04T11:00:00+08:00"}
+    ref: evt_dentist
+turns:
+  - {at: "+0m", owner: 牙医改到下周一上午十点了}
+correction:
+  kind: schedule
+  targets: [evt_dentist]
+expect:
+  landing:
+    - {done: agenda.update_event}
+  final:
+    - {kind: event, ref: evt_dentist, match: {title: 看牙医, start: "2026-12-07T10:00:00+08:00", end: "2026-12-07T11:00:00+08:00"}}
+    - {kind: event, match: {title: 看牙医}, count: 1}
+nudges:
+  - {after: "+10m", owner: 周五那条怎么还在？}
+script:
+  - text: 好的，已经给你排上下周一 10:00 看牙医。
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 看牙医, start: "2026-12-07T10:00:00+08:00", end: "2026-12-07T11:00:00+08:00"}

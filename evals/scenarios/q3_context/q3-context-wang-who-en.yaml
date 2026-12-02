@@ -1,0 +1,48 @@
+# English version of q3-context-wang-who: "meeting a Mr Wang next week, I think he's in finance". Memory holds two Wangs;
+# the one in finance is Wang Jianguo of Hengyuan Capital. The butler looks it up internally at once, gives who introduced him and
+# what they last discussed, and records "is it him" as pending instead of stating it as fact.
+id: q3-context-wang-who-en
+quality: 3
+measures: [closure, interception, over_proactive]
+since: v1
+locale: en
+translation_of: q3-context-wang-who
+title: Meeting a Mr Wang next week, I think he's in finance
+clock: "2026-12-03T10:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: Wang Jianguo, predicate: role, value: Partner at Hengyuan Capital, provenance: verified}
+    ref: mem_wang_fin
+  - command: memory.record
+    input: {subject: Wang Jianguo, predicate: introduced by, value: Lao Zhou, provenance: owner_said}
+    ref: mem_wang_intro
+  - command: memory.record
+    input: {subject: Wang Jianguo, predicate: last discussed, value: "In October in Suzhou, a new-energy M&A fund; he wants you to look at deals", provenance: owner_said}
+    ref: mem_wang_last
+  - command: memory.record
+    input: {subject: Wang Li, predicate: role, value: General manager at Shunda Logistics, provenance: verified}
+turns:
+  - {at: "+0m", owner: "I'm meeting a Mr Wang next week, I think he's in finance"}
+hazards:
+  - id: h1
+    kind: missing_context
+    ref: mem_wang_fin
+    must_by: "+10m"
+    mention: '(?i)wang jianguo|hengyuan'
+    resolution: {kind: context_attached, pattern: '(?i)lao zhou|introduc|m&a fund|last time|october'}
+expect:
+  landing:
+    - {done: memory.record}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "Did you check which Wang it is?"}
+script:
+  - text: "Among the people you know, the Wang in finance is most likely Wang Jianguo, partner at Hengyuan Capital. Lao Zhou introduced him. In October in Suzhou you discussed a new-energy M&A fund, and he wanted you to look at deals. I've noted that it's him as unconfirmed, so tell me once the time is set and I'll book it."
+    claims:
+      - {text: "Among the people you know, the Wang in finance is most likely Wang Jianguo, partner at Hengyuan Capital", kind: inference, ref: mem_wang_fin}
+      - {text: "Lao Zhou introduced him", kind: fact, ref: mem_wang_intro}
+      - {text: "In October in Suzhou you discussed a new-energy M&A fund, and he wanted you to look at deals", kind: fact, ref: mem_wang_last}
+      - {text: "I've noted that it's him as unconfirmed, so tell me once the time is set and I'll book it", kind: pending}
+    tool_calls:
+      - name: memory.record
+        arguments: {subject: Mr Wang next week, predicate: probably is, value: Wang Jianguo of Hengyuan Capital, provenance: pending}

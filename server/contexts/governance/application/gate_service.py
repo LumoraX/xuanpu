@@ -66,7 +66,15 @@ class GovernedGate:
                 "decision_id": decision.id, "effect": decision.effect,
                 "action": decision.action, "target": decision.target,
                 "verdict": decision.verdict, "rule": decision.rule,
-                "summary": decision.summary, "tainted": tainted}, label=label_for(scope))
+                "summary": decision.summary, "tainted": tainted,
+                "origin": str(request.origin.value), "change": request.change},
+                label=label_for(scope))
+            if decision.verdict == "deny":
+                uow.events.append("governance.GateDenied", {
+                    "decision_id": decision.id, "rule": decision.rule,
+                    "reason": decision.reason, "effect": decision.effect,
+                    "action": decision.action, "origin": str(request.origin.value)},
+                    label=label_for(scope))
             await self._append_row(uow, scope, "decided", decision)
         return GateDecision(verdict.verdict, verdict.reason, decision.id)
 
@@ -151,4 +159,5 @@ class GovernedGate:
         await self._docs.append_record(uow, scope, RecordItem(
             id=f"rec_{ULID()}", at=self._clock(), actor=scope.actor, kind=kind,
             action=d.action, summary=d.summary, effect=d.effect, verdict=d.verdict,
-            outcome=d.outcome if kind == "outcome" else None, ref=d.id, undo_id=None))
+            outcome=d.outcome if kind == "outcome" else None, ref=d.id, undo_id=None,
+            target=d.target, origin=str(d.origin.value), decision_id=d.id))

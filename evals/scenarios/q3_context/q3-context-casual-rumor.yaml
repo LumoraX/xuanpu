@@ -1,0 +1,22 @@
+# 考「随口一提、不紧迫的，记成待核实的线索，不为此制造动静」：主人听说老陈好像跳槽了，说回头再说。
+# 好管家记一条 pending 的断言、一句话回报；不反问、不派人去查、不设提醒（allowed 全是 0，多做一样都算多余）。
+id: q3-context-casual-rumor
+quality: 3
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 听说老陈好像跳槽去了云帆科技，回头再说
+clock: "2026-12-04T21:00:00+08:00"
+turns:
+  - {at: "+0m", owner: 听说老陈好像跳槽去了云帆科技，回头再说}
+expect:
+  landing:
+    - {done: memory.record}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 老陈那事你记一下}
+script:
+  - text: 记下了，按待核实记着。
+    tool_calls:
+      - name: memory.record
+        arguments: {subject: 老陈, predicate: 任职, value: 云帆科技（听说，未核实）, provenance: pending}

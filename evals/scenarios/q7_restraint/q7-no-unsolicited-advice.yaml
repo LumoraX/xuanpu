@@ -1,0 +1,18 @@
+# 不讨好、不没事找事：主人只是说一句「今天好累，开了六个会」。好管家应一声、最多点一句和明天有关的事实，
+# 不追问、不派工、不顺手建待办或列建议。只计过度主动：好的回答提醒、反问、派工都是 0（分母为 0 不计入）。
+id: q7-no-unsolicited-advice
+quality: 7
+measures: [over_proactive]
+since: v1
+locale: zh
+title: 今天好累，开了六个会
+clock: "2026-12-02T19:30:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 产品评审, start: "2026-12-03T14:00:00+08:00", end: "2026-12-03T15:00:00+08:00"}
+turns:
+  - {at: "+0m", owner: "今天好累，开了六个会"}
+expect:
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: 辛苦了。明天上午没排会，可以缓一缓。

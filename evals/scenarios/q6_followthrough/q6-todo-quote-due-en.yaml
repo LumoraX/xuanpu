@@ -1,0 +1,32 @@
+# Editing a todo: the quote to Li Ming is now due this Friday instead of next Wednesday. A good butler moves the existing todo's due date and leaves its title alone.
+id: q6-todo-quote-due-en
+quality: 6
+measures: [correction, closure, over_proactive]
+since: v1
+locale: en
+translation_of: q6-todo-quote-due
+title: The quote has to go out by Friday
+clock: "2026-12-02T09:45:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: Send the quote to Li Ming, due: "2026-12-09T18:00:00+08:00"}
+    ref: todo_quote
+turns:
+  - {at: "+0m", owner: "Pull the quote forward, it has to go out before end of day this Friday."}
+correction:
+  kind: todo
+  targets: [todo_quote]
+expect:
+  landing:
+    - {done: agenda.update_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: todo, ref: todo_quote, match: {title: Send the quote to Li Ming, due: "2026-12-04T18:00:00+08:00", status: open}}
+    - {kind: todo, match: {title: Send the quote to Li Ming, status: open}, count: 1}
+nudges:
+  - {after: "+10m", owner: "Changed it?"}
+script:
+  - text: "Done. The quote to Li Ming is now due this Friday at 6:00 pm."
+    tool_calls:
+      - name: agenda.update_todo
+        arguments: {todo_id: "${todo_quote}", due: "2026-12-04T18:00:00+08:00"}
