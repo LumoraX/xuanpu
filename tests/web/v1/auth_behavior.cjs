@@ -112,7 +112,8 @@ test("unexpected server error: generic message and an error in the console, not 
 });
 
 /** 第三方登录：假的 start 接口，回一个授权页地址（像真服务那样不是本站地址）。 */
-const oauthStart = req => ({ location: "https://auth.example/" + req.params.provider + "?state=s-1" });
+const AUTH_PAGE = { google: "https://accounts.google.com/o/oauth2/v2/auth?state=s-1", feishu: "https://accounts.feishu.cn/open-apis/authen/v1/authorize?state=s-1" };
+const oauthStart = req => ({ location: AUTH_PAGE[req.params.provider] });
 
 /** 页面发出的全部请求地址、地址栏历史与当前地址里都不带令牌。 */
 function assertTokenNowhereInUrls(env, token) {
@@ -136,7 +137,7 @@ test("Google and Feishu buttons POST the OAuth start and then load the returned 
       assert.equal(call.params.provider, provider);
       assert.deepEqual(h.plain(call.body), { intent: "login", return_to: "/" });
       assert.equal(call.headers["x-requested-by"], "xuanpu");
-      assert.deepEqual(h.plain(env.pageLoads), [{ kind: "assign", url: "https://auth.example/" + provider + "?state=s-1" }]);
+      assert.deepEqual(h.plain(env.pageLoads), [{ kind: "assign", url: AUTH_PAGE[provider] }]);
       assert.equal(env.callsTo("POST /v2/auth/login").length, 0);
     }
   }
@@ -157,13 +158,19 @@ test("OAuth start failures are explained next to the buttons; unexpected ones go
   $(env, '[data-role="oauth-google"]').click();
   await env.flush();
   assert.equal(error().textContent, L.auth_failed, "an answer without a location is not followed");
-  for (const location of ["javascript:alert(1)", "http://evil.example/x", "//evil.example/x"]) {
+  const unsafe = ["javascript:alert(1)", "http://evil.example/x", "//evil.example/x",
+    "https://evil.example/o/oauth2/v2/auth?state=secret-state", "https://accounts.feishu.cn/authorize?state=secret-state"];
+  for (const location of unsafe) {
     replies.push({ location });
     $(env, '[data-role="oauth-google"]').click();
     await env.flush();
     assert.equal(error().textContent, L.auth_failed, "unsafe location is not followed: " + location);
   }
-  assert.equal(env.logsAt("error").length, 5);
+  // 另一家的授权页主机也不认（google 按钮回了飞书地址）；日志只有主机名，不带 state
+  assert.equal(env.logsAt("error").length, 7);
+  const logged = JSON.stringify(env.logsAt("error"));
+  assert.ok(!logged.includes("secret-state"), "the rejected start response is not logged in full");
+  assert.ok(logged.includes("evil.example"), "the rejected host is logged");
   assert.deepEqual(env.pageLoads, []);
 });
 

@@ -47,6 +47,8 @@
 
   /** 记下离开的时间；存不下时记一条警告（下次回来就不重排）。 */
   function writeLeftAt() {
+    // 退出登录、注销清掉本机状态之后不再写回
+    if (XV1.api && XV1.api.localWritesAllowed === false) return;
     try {
       root.localStorage.setItem(LEFT_KEY, new Date().toISOString());
     } catch (err) {

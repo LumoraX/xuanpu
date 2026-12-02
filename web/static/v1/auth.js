@@ -178,14 +178,28 @@
     return body;
   }
 
+  // 第三方登录只跳到各家的授权页主机（与 server/kernel/owner/google.py、identity 配置的缺省一致；飞书含 Lark 国际版）。
+  // 自托管改了飞书 accounts_base 的，要在这里加上对应主机。
+  const OAUTH_HOSTS = {
+    google: ["accounts.google.com"],
+    feishu: [
+      "accounts.feishu.cn", "open.feishu.cn", "passport.feishu.cn",
+      "accounts.larksuite.com", "open.larksuite.com", "passport.larksuite.com",
+    ],
+  };
+
   /** 点一个第三方登录按钮：POST start 拿授权页地址，再整页跳过去；出错写在 error 行。 */
   async function startOAuth(ctx, provider, token, error) {
     try {
       const res = await ctx.api.post("/v2/auth/oauth/" + provider + "/start", oauthBody(ctx, token));
-      const target = XV1.api.safeRedirect(res && res.location);
+      const location = res && res.location;
+      const target = XV1.api.safeRedirect(location, OAUTH_HOSTS[provider] || []);
       if (!target) {
-        // 没给地址，或地址不是 https / 本站路径（如 javascript:）：不跳，按坏响应报。
-        throw new XV1.ApiError(200, "bad_response", "oauth start answered without a safe location", res);
+        // 没给地址，或不是这家提供方的授权页（白名单外的主机、javascript:、http: 等）：不跳。
+        // 日志只记主机名——start 的响应里可能带 state，不整段记。
+        root.console.error("xv1: oauth start refused a redirect to host " + (location ? XV1.api.hostOf(location) : "(none)"));
+        if (ctx.alive) { error.textContent = ctx.t("auth_failed"); error.hidden = false; }
+        return;
       }
       if (ctx.alive) ctx.deps.assign(target);
     } catch (err) {

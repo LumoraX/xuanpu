@@ -124,16 +124,40 @@
 
   /**
    * 服务端给的跳转地址（授权页等）只认两种：https 的绝对地址，或本站路径（单个 "/" 开头、没有反斜杠）。
-   * 别的（javascript:、http:、//别站）一律不跳。合格时返回原地址，否则 null。
+   * 别的（javascript:、http:、//别站）一律不跳。给了 hosts（主机名白名单）时，https 地址的主机还必须在其中。
+   * 合格时返回原地址，否则 null。
    */
-  function safeRedirect(raw) {
+  function safeRedirect(raw, hosts) {
     if (typeof raw !== "string" || raw === "" || raw.includes("\\")) return null;
     if (raw.startsWith("/")) return raw.startsWith("//") ? null : raw;
     let url;
     try { url = new URL(raw); } catch (err) { return null; }
-    return url.protocol === "https:" ? raw : null;
+    if (url.protocol !== "https:") return null;
+    if (hosts && !hosts.includes(url.hostname.toLowerCase())) return null;
+    return raw;
+  }
+
+  /** 地址的主机名（记日志用，不带路径与查询串）；认不出时给 "?"。 */
+  function hostOf(raw) {
+    try { return new URL(String(raw), "https://invalid.invalid").hostname; } catch (err) { return "?"; }
+  }
+
+  // 本页在本机存储里放的全部键（都不是秘密）；退出登录、注销时一并清掉，不留给下一个人。
+  const LOCAL_KEYS = ["xv1.overview.left_at", "xv1.stage.skin_prefs"];
+
+  /**
+   * 清掉本页在本机存储里的键；存储不可用时记一条警告（没什么可清）。
+   * 之后本页不再往本机存储写（localWritesAllowed 为假）：整页跳走时的 pagehide 不会把键又写回来。
+   */
+  function clearLocalState(win) {
+    XV1.api.localWritesAllowed = false;
+    try {
+      for (const key of LOCAL_KEYS) win.localStorage.removeItem(key);
+    } catch (err) {
+      root.console.warn("xv1: local storage unavailable, nothing to clear", err);
+    }
   }
 
   XV1.ApiError = ApiError;
-  XV1.api = { create, isAuthPath, withQuery, safeRedirect, ApiError, REQUESTED_BY };
+  XV1.api = { create, isAuthPath, withQuery, safeRedirect, hostOf, clearLocalState, localWritesAllowed: true, LOCAL_KEYS, ApiError, REQUESTED_BY };
 })(globalThis);

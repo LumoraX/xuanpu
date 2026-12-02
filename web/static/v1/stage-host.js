@@ -70,6 +70,8 @@
 
   /** 记下皮肤偏好；存不下记一条警告（本次打开期间仍在内存里有效）。 */
   function writeSkinPrefs(value) {
+    // 退出登录、注销清掉本机状态之后不再写回
+    if (XV1.api && XV1.api.localWritesAllowed === false) return;
     try {
       root.localStorage.setItem(PREFS_KEY, JSON.stringify(value || {}));
     } catch (err) {

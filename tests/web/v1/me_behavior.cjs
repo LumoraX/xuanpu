@@ -371,11 +371,21 @@ test("account: delete stays disabled until the own email is typed; confirms twic
   assert.ok(me.text().includes("sign in again within 10 minutes first"));
   assert.deepEqual(me.env.pageLoads, []);
   reply = h.json({ status: "erasing" }, { status: 202 });
+  me.env.storage.set("xv1.overview.left_at", "2026-12-01T00:00:00Z");
+  me.env.storage.set("xv1.stage.skin_prefs", "{}");
   await click(me.env, button);
   await click(me.env, me.$('[data-role="confirm-yes"]'));
   assert.deepEqual(me.env.pageLoads.map(p => p.url), ["http://xuanpu.test/login"]);
-  const out = await boot("/me/account", { routes: { "POST /v2/auth/logout": h.text(null, { status: 204 }) } });
+  assert.deepEqual([...me.env.storage.keys()].filter(k => k.startsWith("xv1.")), [], "delete clears the page's local keys");
+  // 先进首页（概览、舞台挂上，它们会在离开页面时写本机存储），再去「我 · 账号」退出
+  const out = await boot("/", { routes: { "POST /v2/auth/logout": h.text(null, { status: 204 }) } });
+  await out.go("/me/account");
+  out.env.storage.set("xv1.overview.left_at", "2026-12-01T00:00:00Z");
+  out.env.storage.set("xv1.stage.skin_prefs", "{}");
   await click(out.env, out.$('[data-role="logout"]'));
+  assert.deepEqual([...out.env.storage.keys()].filter(k => k.startsWith("xv1.")), [], "logout clears the page's local keys");
+  out.env.window.dispatchEvent(new h.FakeEvent("pagehide"));
+  assert.deepEqual([...out.env.storage.keys()].filter(k => k.startsWith("xv1.")), [], "leaving the page does not write them back");
   assert.equal(out.env.callsTo("POST /v2/auth/logout").length, 1);
   assert.deepEqual(out.env.pageLoads.map(p => p.url), ["http://xuanpu.test/login"]);
 });

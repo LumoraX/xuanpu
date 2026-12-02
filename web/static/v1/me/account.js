@@ -70,6 +70,7 @@
       view.deleteBtn.disabled = !matches(view);
       return;
     }
+    XV1.api.clearLocalState(root);
     ctx.assign("/login");
   }
 
@@ -82,6 +83,7 @@
       if (ctx.alive()) view.logoutStatus.textContent = kit.errorText(ctx.t, err);
       return;
     }
+    XV1.api.clearLocalState(root);
     ctx.assign("/login");
   }
 
