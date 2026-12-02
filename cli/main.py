@@ -140,15 +140,19 @@ async def _migrate(config: ServerConfig) -> int:
 
 
 async def _migrate_control_plane(config: ServerConfig) -> None:
-    """控制面（集合 ``controlplane``）：只有 Postgres 后端有表要迁。"""
+    """控制面：Postgres 迁集合 ``controlplane``，SQLite 迁集合 ``selfhost``，内存后端没有表。"""
+    backend = config.control_plane.backend
+    if backend == "sqlite":
+        await _migrate_sqlite_control_plane(config)
+        return
+    if backend != "postgres" or config.control_plane.postgres is None:
+        print(f"控制面用的是 {backend} 后端，没有需要迁移的表")
+        return
     import asyncpg
     from taifeng_stores import SqlNamespace
 
     from server.kernel.storage.controlplane.schema import apply_migrations
 
-    if config.control_plane.postgres is None:
-        print("控制面用的不是 Postgres，没有需要迁移的表")
-        return
     settings = config.control_plane.postgres
     pool = await asyncpg.create_pool(settings.dsn, min_size=1, max_size=1)
     try:
@@ -161,6 +165,20 @@ async def _migrate_control_plane(config: ServerConfig) -> None:
         print("控制面表结构已是最新")
     for migration in executed:
         print(f"已执行 {migration.version:04d}_{migration.name}")
+
+
+async def _migrate_sqlite_control_plane(config: ServerConfig) -> None:
+    """SQLite 控制面（单人自托管）：把库文件里的 ``selfhost`` 集合迁到最新，说出库在哪。"""
+    from server.kernel.storage.controlplane.sqlite import MIGRATION_SET
+    from server.kernel.storage.sqlite.plane_db import migrate_plane_db
+
+    path = config.control_plane.sqlite.resolve(config.data_dir)
+    executed = await migrate_plane_db(path, migration_sets=(MIGRATION_SET,))
+    if not executed:
+        print(f"控制面（SQLite，{path}，集合 {MIGRATION_SET}）表结构已是最新")
+    for migration in executed:
+        print(f"已执行 {migration.migration_set}/{migration.version:04d}_{migration.name}"
+              f"（控制面 SQLite：{path}）")
 
 
 async def _migrate_core(config: ServerConfig) -> None:

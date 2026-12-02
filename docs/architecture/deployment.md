@@ -50,7 +50,7 @@ Ubuntu 24.04 的全局非特权 user namespace 限制保持开启。仅对玄圃
 
 **两层。**
 
-- **A 层**真的落在 SQLite：租户与凭据、业务包、密钥、会话与租约、用量、留痕，表由迁移集合 `selfhost`（只有 SQLite 方言，`server/kernel/storage/migrations/selfhost/`）建出，实现分在 `sqlite_tables.py` 与 `sqlite_audit.py`。内核自己的 4 个子存储也在这一层：审批回执（`sqlite_receipts.py`，表 `xp_operation_receipt`）、执行追踪（`sqlite_spans.py`，`xp_trace`、`xp_trace_span`）、转写索引（`sqlite_transcripts.py`，`xp_transcript_index`）、插件集合（`sqlite_plugin_collections.py`，`xp_plugin_collection`）。
+- **A 层**真的落在 SQLite：租户与凭据、业务包、密钥、会话与租约、用量、留痕，表由迁移集合 `selfhost`（只有 SQLite 方言，`server/kernel/storage/migrations/selfhost/`）建出，实现分在 `sqlite_tables.py` 与 `sqlite_audit.py`。内核自己的 4 个子存储也在这一层：审批回执（`sqlite_receipts.py`，表 `xp_operation_receipt`）、执行追踪（`sqlite_spans.py`，`xp_trace`、`xp_trace_span`）、转写索引（`sqlite_transcripts.py`，`xp_transcript_index`）、插件集合（`sqlite_plugin_collections.py`，`xp_plugin_collection`）。打开库时（`SqliteControlPlane.open`）自动迁到最新；`xuanpu migrate` 也迁它（`plane_db.migrate_plane_db`，只迁不开），打印执行了哪些迁移与库文件路径，已是最新时说「控制面（SQLite，<路径>，集合 selfhost）表结构已是最新」。
 - **B 层**是上下文的 17 个子存储（`LEGACY_SUB_STORES`：协调、连接、工作区、提醒、记忆等），用内嵌的 `InMemoryControlPlane`（属性 `legacy`）上的内存实现，**不跨重启**。内核里给它们写 SQLite 实现会让 `kernel` 反向依赖 `contexts`，而它们本来就要随各上下文迁到文档存储后退场。
 
 **计数与拦截。** 对 B 层的每次调用都计数，键为 `<子存储名>.<方法名>`，存在 `SqliteControlPlane.legacy_calls`（`Counter`）；`holds_tenant`（探查）、`erase_tenant`（注销清理）与 `bind_*`（装配）不计。打开时打一行警告列出这 17 个子存储。旧功能的配置开关（`LEGACY_FEATURES` 共 12 项）任何一项为真，`check_legacy_features` 在打开时抛 `ConfigError`，所以第一版的 `/v2` 流程不会碰到 B 层。

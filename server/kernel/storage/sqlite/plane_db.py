@@ -24,6 +24,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
+    from server.kernel.storage.migrations.runner import Migration
+
 
 async def open_plane_db(path: Path, *, migration_sets: Sequence[str]) -> SqliteDb:
     """打开（必要时新建）库文件，把 ``migration_sets`` 里的集合按顺序迁到最新。
@@ -55,4 +57,17 @@ async def open_plane_db(path: Path, *, migration_sets: Sequence[str]) -> SqliteD
     return SqliteDb(writer, reader)
 
 
-__all__ = ["open_plane_db"]
+async def migrate_plane_db(path: Path, *, migration_sets: Sequence[str]) -> list[Migration]:
+    """只迁不开：（必要时新建）库文件，把集合迁到最新，交回本次实际执行的迁移（``xuanpu migrate`` 用）。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = await aiosqlite.connect(path, isolation_level=None)
+    try:
+        await conn.execute("PRAGMA journal_mode=WAL")
+        await conn.execute("PRAGMA busy_timeout=10000")
+        await conn.execute("PRAGMA foreign_keys=ON")
+        return await apply_sqlite(conn, migration_sets)
+    finally:
+        await conn.close()
+
+
+__all__ = ["migrate_plane_db", "open_plane_db"]

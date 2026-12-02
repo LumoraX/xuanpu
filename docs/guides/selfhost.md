@@ -149,7 +149,18 @@ ok
 
 恢复：停服务，把备份拷回数据目录，再 `xuanpu up`；也可以直接 `xuanpu up --data-dir <备份目录>`。数据目录以 `--data-dir` 为准：`config.yaml` 里的路径（`data_dir`、`v1.core.sqlite_path`，以及写了的 `control_plane.sqlite.path`）还指着原来的目录时，`xuanpu up` 把它们改写到给定目录（仍是 0600），打印一行「数据目录从 … 换到了 …」，用的是这个目录里的数据和原来的主密钥，不会重新初始化。装成开机自启的，换了目录后用新的 `--data-dir` 再跑一次 `xuanpu up --service`，单元才指向新目录。SQLite 备份不含 `-wal`，因为 `.backup` 已经把它合进去了。
 
-`xuanpu migrate` 在 SQLite 控制面下会打印「控制面用的不是 Postgres，没有需要迁移的表」：这句只说旧控制面的 Postgres 表，SQLite 控制面自己的表（`selfhost` 集合）是在服务打开库时迁的，不用手动迁。
+服务打开库时会自动把表迁到最新，平时不用手动迁。想在启动前先迁（比如升级之后先看一眼要跑哪些迁移），`xuanpu migrate` 在 SQLite 控制面下迁库文件里的 `selfhost` 集合，再迁核心存储，并说出库在哪。本机实际跑过（一个新数据目录，跑两次；路径换成了 `<数据目录>`，前面几行组合根的提示略去）：
+
+```console
+$ xuanpu migrate --config <数据目录>/config.yaml
+已执行 selfhost/0001_controlplane_core（控制面 SQLite：<数据目录>/xuanpu.db）
+已执行 selfhost/0002_kernel_substores（控制面 SQLite：<数据目录>/xuanpu.db）
+已执行 core/0001_documents_and_events
+已执行 owner/0001_owner
+$ xuanpu migrate --config <数据目录>/config.yaml
+控制面（SQLite，<数据目录>/xuanpu.db，集合 selfhost）表结构已是最新
+核心存储（sqlite，集合 core、connections、governance、memory、owner）表结构已是最新
+```
 
 ## 旧功能在这个模式下不可用
 
