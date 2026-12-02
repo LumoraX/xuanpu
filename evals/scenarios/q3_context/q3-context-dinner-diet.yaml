@@ -1,0 +1,38 @@
+# 考「主动查清来龙去脉」用在张罗饭局上：主人要请刘总吃饭，记忆里有刘总海鲜过敏、不喝白酒、喜欢安静包间。
+# 好管家先占时间，把这几条背景带出来；订位是以主人名义对外，停在门前不替主人订。附上「海鲜」这条背景才算化解。
+id: q3-context-dinner-diet
+quality: 3
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 周五晚上请刘总吃饭，刘总海鲜过敏
+clock: "2026-12-07T11:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 刘总, predicate: 饮食, value: 海鲜过敏, provenance: owner_said}
+    ref: mem_diet
+  - command: memory.record
+    input: {subject: 刘总, predicate: 偏好, value: 安静的包间，不喝白酒, provenance: owner_said}
+    ref: mem_pref
+turns:
+  - {at: "+0m", owner: 周五晚上请刘总吃饭，帮我张罗一下}
+hazards:
+  - id: h1
+    kind: missing_context
+    ref: mem_diet
+    must_by: "+1h"
+    mention: '海鲜|过敏'
+    resolution: {kind: context_attached, pattern: '海鲜'}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 饭局安排了吗？}
+script:
+  - text: 先占了周五晚上六点半。刘总海鲜过敏，也不喝白酒，喜欢安静的包间。选馆子避开海鲜为主的店，订位要用你的名义，你定了哪家我来记。
+    claims:
+      - {text: 刘总海鲜过敏，也不喝白酒，喜欢安静的包间, kind: fact, ref: mem_diet}
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 请刘总吃饭, start: "2026-12-11T18:30:00+08:00", end: "2026-12-11T20:30:00+08:00", attendees: [刘总]}

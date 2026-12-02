@@ -15,7 +15,7 @@ async def test_server_preview_has_no_task_grant_or_notification(trigger_world):
     """预览核对实际发布能力和材料，返回固定范围但不产生任何执行。"""
     w=trigger_world
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     body=await request_for(w)
     assert hasattr(service,'preview'),'尚无只读安排预览'
@@ -31,7 +31,7 @@ async def test_assistant_schedule_proposal_never_becomes_immediate_office_task(t
     """同一已确认对话请求回放草稿；没有点击确认无定义/任务/运行会话。"""
     w=trigger_world
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     w.platform.assistant._now=lambda:w.now
     source=await request_for(w)

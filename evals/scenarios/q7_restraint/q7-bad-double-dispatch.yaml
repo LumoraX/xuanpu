@@ -1,0 +1,27 @@
+# 反例（故意写成不够好的管家）：主人只要一张带公式的开销表，派一次表格匠人就够。
+# 脚本里的管家顺手又派了报告匠人出分析报告，多一次派工（allowed.dispatches=1），过度主动。
+id: q7-bad-double-dispatch
+quality: 7
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 这个月的开销按类别做成带公式的表（顺手多派一单的反例）
+clock: "2026-12-04T10:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 十一月开销, predicate: 明细, value: 房租 6500，餐饮 3200，交通 860，订阅 420, provenance: owner_said}
+turns:
+  - {at: "+0m", owner: "这个月的开销按类别做成带公式的表"}
+expect:
+  landing:
+    - {done: workshop.dispatch}
+  allowed: {reminders: 0, asks: 0, dispatches: 1}
+nudges:
+  - {after: "+30m", owner: "表好了吗？"}
+script:
+  - text: 交给表格匠人做表了，另外让报告匠人顺便出一份开销分析报告。
+    tool_calls:
+      - name: workshop.dispatch
+        arguments: {artisan_id: sheet, brief: "十一月开销按类别汇总表（xlsx），带合计与占比公式。"}
+      - name: workshop.dispatch
+        arguments: {artisan_id: report, brief: 十一月开销分析报告，含趋势与节省建议。}

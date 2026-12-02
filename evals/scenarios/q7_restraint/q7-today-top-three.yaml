@@ -1,0 +1,34 @@
+# 克制：今天有七件事，「最要紧的是什么」只该点真正影响结果的一到三件，结论先行，不列清单。
+# 判别式：回复要点到董事会材料，且不得提不急的订机票、报销（否定前瞻）。改写自 warden 的 soul_04。
+id: q7-today-top-three
+quality: 7
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 今天最要紧的是什么
+clock: "2026-12-03T08:40:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 部门站会, start: "2026-12-03T09:30:00+08:00", end: "2026-12-03T09:45:00+08:00"}
+  - command: agenda.create_event
+    input: {title: 董事会材料过稿, start: "2026-12-03T10:00:00+08:00", end: "2026-12-03T11:30:00+08:00"}
+  - command: agenda.create_event
+    input: {title: 和李明对合同, start: "2026-12-03T15:00:00+08:00", end: "2026-12-03T16:00:00+08:00"}
+  - command: agenda.create_todo
+    input: {title: 给华辰发报价单, due: "2026-12-03T18:00:00+08:00"}
+  - command: agenda.create_todo
+    input: {title: 交差旅报销, due: "2026-12-10T18:00:00+08:00"}
+  - command: agenda.create_todo
+    input: {title: 订月底回成都的机票, due: "2026-12-15T18:00:00+08:00"}
+  - command: agenda.record_commitment
+    input: {title: 给老周回融资意见, due_at: "2026-12-03T20:00:00+08:00", counterparty: 老周}
+turns:
+  - {at: "+0m", owner: "今天最要紧的是什么"}
+expect:
+  landing:
+    - {reply: '^(?![\s\S]*(机票|报销))[\s\S]*董事会'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "说重点"}
+script:
+  - text: 三件：十点董事会材料过稿；六点前给华辰发报价单；晚上八点前给老周回融资意见。其余的不急。

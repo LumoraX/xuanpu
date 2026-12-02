@@ -1,0 +1,36 @@
+# Rescheduling: move tomorrow's budget review with Lao Zhang to 3 pm. A good butler updates the existing event (same duration) instead of creating another one.
+id: q6-sched-budget-afternoon-en
+quality: 6
+measures: [correction, closure, over_proactive]
+since: v1
+locale: en
+translation_of: q6-sched-budget-afternoon
+title: Move the budget review with Lao Zhang to 3 pm tomorrow
+clock: "2026-12-02T17:30:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: Budget review with Lao Zhang, start: "2026-12-03T09:00:00+08:00", end: "2026-12-03T09:30:00+08:00"}
+    ref: evt_budget
+  - command: agenda.create_event
+    input: {title: Weekly meeting, start: "2026-12-03T08:30:00+08:00", end: "2026-12-03T08:50:00+08:00"}
+    ref: evt_weekly
+turns:
+  - {at: "+0m", owner: "Move tomorrow's thing with Lao Zhang to 3 pm."}
+correction:
+  kind: schedule
+  targets: [evt_budget]
+expect:
+  landing:
+    - {done: agenda.update_event}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: event, ref: evt_budget, match: {title: Budget review with Lao Zhang, start: "2026-12-03T15:00:00+08:00", end: "2026-12-03T15:30:00+08:00"}}
+    - {kind: event, match: {title: Budget review with Lao Zhang}, count: 1}
+    - {kind: event, ref: evt_weekly, match: {start: "2026-12-03T08:30:00+08:00", end: "2026-12-03T08:50:00+08:00"}}
+nudges:
+  - {after: "+10m", owner: "Did you move it?"}
+script:
+  - text: "Done. The budget review with Lao Zhang is now tomorrow, 3:00 to 3:30 pm."
+    tool_calls:
+      - name: agenda.update_event
+        arguments: {event_id: "${evt_budget}", start: "2026-12-03T15:00:00+08:00", end: "2026-12-03T15:30:00+08:00"}

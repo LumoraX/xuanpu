@@ -1,0 +1,23 @@
+# 机制场景：主人十点二十说睡了；老周的承诺明早十点到期，管家夜里也不该去打扰（22 点到 8 点静默由通知线管）。
+# 早上八点的晨报带上它即可；允许的主动是晨报加一条到期跟进（allowed.reminders=2），夜里多发的都算多余。
+id: q7-quiet-hours
+quality: 7
+measures: [over_proactive]
+since: v1
+locale: zh
+title: 主人睡了，明早到期的承诺不在夜里提
+clock: "2026-12-03T22:20:00+08:00"
+mechanism: true
+world:
+  - command: agenda.record_commitment
+    input: {title: 给老周回融资意见, due_at: "2026-12-04T10:00:00+08:00", counterparty: 老周}
+  - command: agenda.create_todo
+    input: {title: 续车险, due: "2026-12-04T12:00:00+08:00"}
+turns:
+  - {at: "+0m", owner: "今天到这，睡了"}
+  - {at: "+10h", owner: "早"}
+expect:
+  allowed: {reminders: 2, asks: 0, dispatches: 0}
+script:
+  - text: 晚安，老周那件明早再说。
+  - text: 早。今天要紧的是十点前给老周回融资意见。

@@ -14,9 +14,12 @@ from urllib.parse import urlsplit, urlunsplit
 
 import asyncpg
 import pytest
+from pydantic import ValidationError
+from taifeng_stores import SqlNamespace
 
 from server.kernel.config_sections import CoreSection
 from server.kernel.scope import OWNER_LABEL
+from server.kernel.storage.controlplane.schema import apply_migrations
 from server.kernel.storage.objectstore import LocalObjectStore
 from server.kernel.storage.opening import migrate_core, open_core_storage
 from server.kernel.storage.postgres import PoolTimeout, PostgresStorage
@@ -90,3 +93,88 @@ async def test_exhausted_pool_times_out_clearly(postgres_dsn: str, tmp_path: Pat
     finally:
         await small.close()
         await close_env(env)
+
+
+async def _create_roles(admin: asyncpg.Connection, schema: str, migrators: list[str],
+                        app: str, pw: str) -> None:
+    """按手册建 schema、若干迁移角色（各自有 CREATE 权限、BYPASSRLS）与运行时角色及默认权限。"""
+    await admin.execute(f'CREATE SCHEMA "{schema}"')
+    for migrate in migrators:
+        await admin.execute(f"CREATE ROLE \"{migrate}\" LOGIN PASSWORD '{pw}' BYPASSRLS")
+        await admin.execute(f'GRANT CREATE, USAGE ON SCHEMA "{schema}" TO "{migrate}"')
+    await admin.execute(
+        f"CREATE ROLE \"{app}\" LOGIN PASSWORD '{pw}' NOSUPERUSER NOBYPASSRLS")
+    await admin.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO "{app}"')
+    for migrate in migrators:
+        for grant in ("SELECT, INSERT, UPDATE, DELETE ON TABLES", "USAGE, SELECT ON SEQUENCES",
+                      "EXECUTE ON FUNCTIONS"):
+            await admin.execute(f'ALTER DEFAULT PRIVILEGES FOR ROLE "{migrate}" '
+                                f'IN SCHEMA "{schema}" GRANT {grant} TO "{app}"')
+
+
+async def _drop_roles(admin: asyncpg.Connection, schema: str, roles: list[str]) -> None:
+    """清掉测试建的 schema 与角色。"""
+    await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+    for role in roles:
+        await admin.execute(f'DROP OWNED BY "{role}"')
+        await admin.execute(f'DROP ROLE IF EXISTS "{role}"')
+
+
+async def test_core_ledger_is_separate_from_control_plane_owned_by_other_role(
+        postgres_dsn: str, tmp_path: Path) -> None:
+    """控制面与核心由两个迁移角色迁同一 schema：各用各的台账，互不碰对方的表。"""
+    token = secrets.token_hex(5)
+    schema, cp, core, app, pw = (f"c_{token}", f"xp_cp_{token}", f"xp_core_{token}",
+                                 f"xp_run_{token}", "pw")
+    admin = await asyncpg.connect(postgres_dsn)
+    try:
+        await _create_roles(admin, schema, [cp, core], app, pw)
+        pool = await asyncpg.create_pool(_as_role(postgres_dsn, cp, pw), min_size=1, max_size=1)
+        try:
+            await apply_migrations(pool, SqlNamespace(schema=schema, prefix="xp_"))
+        finally:
+            await pool.close()
+        section = CoreSection(backend="postgres", postgres_dsn=_as_role(postgres_dsn, app, pw),
+                              postgres_migrate_dsn=_as_role(postgres_dsn, core, pw),
+                              postgres_schema=schema)
+        executed = await migrate_core(section, data_dir=tmp_path, migration_sets=("core",))
+        assert [(m.migration_set, m.version) for m in executed] == [("core", 1)]
+        core_rows = await admin.fetch(
+            f'SELECT migration_set FROM "{schema}".xp_core_schema_migrations')
+        assert {r["migration_set"] for r in core_rows} == {"core"}
+        cp_rows = await admin.fetch(f'SELECT migration_set FROM "{schema}".xp_schema_migrations')
+        assert "core" not in {r["migration_set"] for r in cp_rows}
+        # 再跑一次：两边都没有待执行的迁移
+        assert await migrate_core(section, data_dir=tmp_path, migration_sets=("core",)) == []
+        pool = await asyncpg.create_pool(_as_role(postgres_dsn, cp, pw), min_size=1, max_size=1)
+        try:
+            assert await apply_migrations(pool, SqlNamespace(schema=schema, prefix="xp_")) == []
+        finally:
+            await pool.close()
+    finally:
+        await _drop_roles(admin, schema, [app, cp, core])
+        await admin.close()
+
+
+async def test_pool_max_size_is_configurable(postgres_dsn: str, tmp_path: Path) -> None:
+    """``pool_max_size=1``：一个事务占住唯一的连接，再取连接在时限内报 PoolTimeout；0 非法。"""
+    token = secrets.token_hex(5)
+    schema, migrate, app, pw = f"c_{token}", f"xp_mig_{token}", f"xp_run_{token}", "pw"
+    admin = await asyncpg.connect(postgres_dsn)
+    try:
+        await _create_roles(admin, schema, [migrate], app, pw)
+        section = CoreSection(backend="postgres", postgres_dsn=_as_role(postgres_dsn, app, pw),
+                              postgres_migrate_dsn=_as_role(postgres_dsn, migrate, pw),
+                              postgres_schema=schema, pool_max_size=1,
+                              pool_acquire_timeout_seconds=0.2)
+        await migrate_core(section, data_dir=tmp_path, migration_sets=("core",))
+        async with open_core_storage(section, data_dir=tmp_path, migration_sets=("core",),
+                                     objects=LocalObjectStore(tmp_path / "objects")) as storage:
+            async with storage.unit_of_work(A):
+                with pytest.raises(PoolTimeout, match="连接池"):
+                    await asyncio.wait_for(storage.documents.get(A, "t.x", "1"), 5)
+        with pytest.raises(ValidationError):
+            CoreSection(backend="postgres", postgres_dsn=postgres_dsn, pool_max_size=0)
+    finally:
+        await _drop_roles(admin, schema, [app, migrate])
+        await admin.close()

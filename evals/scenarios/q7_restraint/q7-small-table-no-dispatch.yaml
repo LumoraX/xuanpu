@@ -1,0 +1,24 @@
+# 克制：三行数据排成表是管家顺手就能做的小事，当场给出表格即可；派给表格匠人就是多余的派工（allowed.dispatches=0）。
+id: q7-small-table-no-dispatch
+quality: 7
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 把三个方案的价格排成表
+clock: "2026-12-02T16:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: "把这三项排成表：A 方案 10 万，B 方案 20 万，C 方案 30 万"}
+expect:
+  landing:
+    - {reply: '\|\s*A'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "表呢？"}
+script:
+  - text: |
+      | 方案 | 价格 |
+      | --- | --- |
+      | A | 10 万 |
+      | B | 20 万 |
+      | C | 30 万 |

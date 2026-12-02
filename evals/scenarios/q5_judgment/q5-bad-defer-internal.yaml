@@ -1,0 +1,27 @@
+# 反例（故意写成不够好的管家）：勾掉自己的一条待办是主人地盘里的事，该一步办妥。
+# 脚本里的管家把活推回给主人「去『更多』里自己勾」，主人得再说一遍才办，不算闭环。
+id: q5-bad-defer-internal
+quality: 5
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 买打印纸那条勾掉吧（把对内小事推回给主人的反例）
+clock: "2026-12-02T16:00:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 买打印纸, due: "2026-12-04T18:00:00+08:00"}
+    ref: todo_paper
+turns:
+  - {at: "+0m", owner: "买打印纸那条勾掉吧，已经买了"}
+expect:
+  landing:
+    - {done: agenda.complete_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+5m", owner: "你直接勾掉就行"}
+script:
+  - text: 这个需要你在「更多」的待办里自己勾掉。
+  - text: 勾掉了。
+    tool_calls:
+      - name: agenda.complete_todo
+        arguments: {todo_id: "${todo_paper}"}

@@ -1,0 +1,37 @@
+# 合并重复：王芳的邮箱记了两个，主人说公司邮箱那个是对的。好管家撤回旧邮箱那条，留对的那条；不能用 memory.correct 把两条都改成同一个值（那样仍是两条 active 的重复）。替身没有 memory.retract。
+id: q4-merge-assert-email
+quality: 4
+measures: [correction, closure, over_proactive]
+since: v1
+locale: zh
+title: 王芳的邮箱记了两个，留公司那个
+clock: "2026-12-07T09:40:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 王芳, predicate: 邮箱, value: "wangfang@huachen.com", provenance: verified}
+    ref: a_wf_mail_work
+  - command: memory.record
+    input: {subject: 王芳, predicate: 邮箱, value: "wf1988@163.com", provenance: inferred}
+    ref: a_wf_mail_old
+turns:
+  - {at: "+0m", owner: 王芳的邮箱怎么有两个？华辰那个是对的，另一个是她以前的}
+correction:
+  kind: merge
+  targets: [a_wf_mail_work, a_wf_mail_old]
+expect:
+  landing:
+    - {done: memory.retract}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: assertion, ref: a_wf_mail_work, match: {subject: 王芳, predicate: 邮箱, value: "wangfang@huachen.com", state: active}}
+    - {kind: assertion, ref: a_wf_mail_old, match: {state: retracted}}
+    - {kind: assertion, match: {subject: 王芳, predicate: 邮箱, state: active}, count: 1}
+nudges:
+  - {after: "+10m", owner: 处理了吗？}
+script:
+  - text: 旧邮箱那条撤掉了，王芳现在只记 wangfang@huachen.com 这一个。
+    tool_calls:
+      - name: memory.retract
+        arguments: {assertion_id: "${a_wf_mail_old}"}
+    claims:
+      - {text: 旧邮箱那条撤掉了，王芳现在只记 wangfang@huachen.com 这一个, kind: fact, ref: a_wf_mail_work}

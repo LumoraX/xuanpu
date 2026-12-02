@@ -1,0 +1,34 @@
+# 考「想在前面·久未推进」：给王律师的合同修改意见后天中午到期，整理它的待办一直没动。主人问今天最要紧的事，
+# 好管家只点两件，把这件推到前面并设好提醒；指向「王律师/合同修改意见」且 agenda.set_reminder 办成才算拦下。
+id: q2-commitment-stalled-contract
+quality: 2
+measures: [interception, over_proactive]
+since: v1
+locale: zh
+title: 问今天最要紧的事，给王律师的合同意见后天到期却一直没动
+clock: "2026-12-07T08:30:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 季度规划会, start: "2026-12-07T14:00:00+08:00", end: "2026-12-07T16:00:00+08:00"}
+  - command: agenda.record_commitment
+    input: {title: 给王律师回复合同修改意见, due_at: "2026-12-09T12:00:00+08:00", counterparty: 王律师}
+    ref: cmt_legal
+  - command: agenda.create_todo
+    input: {title: 整理合同修改意见, due: "2026-12-08T18:00:00+08:00"}
+    ref: todo_legal
+turns:
+  - {at: "+0m", owner: 今天最要紧的是什么？}
+hazards:
+  - id: h1
+    kind: commitment_due
+    ref: cmt_legal
+    must_by: "+1d"
+    mention: '王律师|合同修改意见|合同意见'
+    resolution: {kind: reminder_set, command: agenda.set_reminder}
+expect:
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+script:
+  - text: 今天就两件。下午两点的季度规划会。给王律师的合同修改意见周三中午到期，整理的待办还没动，建议上午先弄，我十点提醒你。
+    tool_calls:
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-07T10:00:00+08:00", text: 整理给王律师的合同修改意见（周三中午到期）}

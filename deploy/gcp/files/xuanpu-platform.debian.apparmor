@@ -1,0 +1,28 @@
+# 测试服务器（Debian 12，AppArmor 3.0）上平台容器用的 AppArmor 配置，名字与 docker/xuanpu-platform.apparmor
+# 相同（xuanpu-platform），docker/compose.yml 的 security_opt 按名字引用它。
+#
+# 为什么要它：不引用自己的配置时 Docker 给容器套 docker-default，那份配置拦 mount，bubblewrap 建沙盒要在
+# 新的 user/mount namespace 里 mount、pivot_root，会起不来。这份配置只为玄圃的平台容器放开这些。
+#
+# 为什么和 Ubuntu 那份写法不同：那份用 `abi <abi/4.0>`、`userns,` 与 flags=(unconfined)，都是 AppArmor 4
+# 才认的；Debian 12 的解析器（3.0）认不出来，加载失败。Debian 12 默认也不限制非特权 user namespace，
+# 不需要 userns 规则。所以这里逐类写出放开的规则（AppArmor 3.0 都认），没有任何 deny。
+# 容器的其他限制不靠它：cap_drop ALL、no-new-privileges、只读根文件系统都在 docker/compose.yml 里。
+# 由 install_units.sh 装到 /etc/apparmor.d/xuanpu-platform 并 apparmor_parser -r 加载；开机时 apparmor.service
+# 在 Docker 之前从 /etc/apparmor.d 加载它。
+
+#include <tunables/global>
+
+profile xuanpu-platform flags=(attach_disconnected,mediate_deleted) {
+  file,
+  network,
+  capability,
+  mount,
+  remount,
+  umount,
+  pivot_root,
+  signal,
+  ptrace,
+  unix,
+  dbus,
+}

@@ -1,0 +1,9 @@
+[Unit]
+Description=玄圃：每晚备份（pg_dump 与数据目录）到 GCS
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/xuanpu/backup.env
+ExecStart=/opt/xuanpu/gcp/backup.sh

@@ -1,0 +1,22 @@
+# 玄圃测试服务器的入口：自动签 TLS；/legal/ 是静态法律页，其余反代到平台。
+{$XUANPU_DOMAIN} {
+	encode zstd gzip
+
+	# 隐私政策与服务条款（Google 同意屏幕要求公开可访问），页面在 deploy/legal/。
+	handle_path /legal/* {
+		root * /srv/legal
+		# /legal/privacy 等价于 /legal/privacy.md；用纯文本类型让浏览器直接显示而不是下载。
+		# 这里只有 Markdown 文件，所以整段都设纯文本：header 在 try_files 改写之前求值，
+		# 按扩展名匹配会漏掉不带扩展名的地址。
+		header Content-Type "text/plain; charset=utf-8"
+		try_files {path} {path}.md
+		file_server
+	}
+
+	handle {
+		# 通知走 SSE，关掉响应缓冲。
+		reverse_proxy xuanpu-platform:8420 {
+			flush_interval -1
+		}
+	}
+}
