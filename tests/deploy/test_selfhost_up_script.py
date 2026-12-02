@@ -141,8 +141,9 @@ def test_drive_model_key_body_matches_l10_key_body(monkeypatch: pytest.MonkeyPat
 
 
 def test_drive_signup_and_writes_match_l1(monkeypatch: pytest.MonkeyPatch) -> None:
-    """注册体用 L1 真 ``SignupBody`` 校验、带设置令牌；每个写请求都带 ``X-Requested-By: xuanpu``。"""
+    """注册体用 L1 真 ``SignupBody``、待办体用 L4 真 ``CreateTodo`` 校验；写请求都带防跨站头。"""
     from server.api.v2.owner import SignupBody
+    from server.contexts.agenda.application.todo_commands import CreateTodo
 
     monkeypatch.setattr(selfhost_up, '_wait_healthy', lambda *a, **k: None)
     seen: list[tuple[str, str | None]] = []
@@ -152,6 +153,8 @@ def test_drive_signup_and_writes_match_l1(monkeypatch: pytest.MonkeyPatch) -> No
         seen.append((request.url.path, request.headers.get('X-Requested-By')))
         if request.url.path == '/v2/auth/signup':
             bodies['signup'] = json.loads(request.content)
+        if request.url.path == '/v2/commands/agenda.create_todo':
+            bodies['todo'] = json.loads(request.content)
         return httpx.Response(200, json={})
 
     client = httpx.Client(base_url='http://x', transport=httpx.MockTransport(handler))
@@ -159,6 +162,7 @@ def test_drive_signup_and_writes_match_l1(monkeypatch: pytest.MonkeyPatch) -> No
                        (None, _lines()))
     parsed = SignupBody.model_validate(bodies['signup'])
     assert parsed.setup_token == 't1'
+    assert CreateTodo.model_validate(bodies['todo']).title == '验收：第一条待办'
     assert all(value == 'xuanpu' for _, value in seen) and len(seen) == 4
 
 
