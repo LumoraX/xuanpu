@@ -269,19 +269,38 @@ def _models(config: ServerConfig, vault: SecretVault) -> ModelClientFactory:
 
 
 @asynccontextmanager
-async def open_platform(config: ServerConfig) -> AsyncIterator[Platform]:
-    """按配置装配平台；退出时关闭平台并释放连接池。"""
+async def open_platform(config: ServerConfig, *,
+                        guard: InstanceGuard | None = None) -> AsyncIterator[Platform]:
+    """按配置装配平台；退出时关闭平台并释放连接池。
+
+    碰库之前先拿单实例锁（SQLite 控制面打开即迁 ``selfhost``：第二个实例不能在被拒之前就迁了
+    正在跑的那个实例的库）。``guard`` 是调用方已经拿着的锁（``xuanpu up`` 先拿锁再跑核心迁移）；
+    不给就按配置新建一把。锁交给平台，平台关闭后释放；平台没装起来就失败时这里释放。
+
+    Raises:
+        InstanceLockHeld: 同一数据目录（或控制面库）上已有实例在跑。
+    """
     async with AsyncExitStack() as stack:
         await asyncio.to_thread(config.data_dir.mkdir, parents=True, exist_ok=True)
         # 沙盒配置先查：配错了在连库之前就报出来
         sandboxes = await asyncio.to_thread(_sandboxes, config)
+        held = guard if guard is not None else instance_guard(config)
+        await held.acquire()
+        built: list[Platform] = []
+
+        async def release_unless_built() -> None:
+            """平台装起来之后锁归平台（清理失败时保留持有权）；没装起来就在这里释放。"""
+            if not built:
+                await held.close()
+
+        stack.push_async_callback(release_unless_built)
         store, identity_store = await _stores(stack, config)
         vault = EncryptedVault(
             store, keys=config.decoded_master_keys(), primary=config.primary_master_key
         )
         platform = Platform(
             store=store,
-            instance_guard=instance_guard(config),
+            instance_guard=held,
             identity_store=identity_store,
             identity_settings=IdentitySettings.from_config(config.public_url, config.identity),
             vault=vault,
@@ -325,6 +344,7 @@ async def open_platform(config: ServerConfig) -> AsyncIterator[Platform]:
             # SQLite 控制面（单人自托管）的 B 层只在内存里、旧功能全关：不起旧的后台循环
             legacy_background=config.control_plane.backend != "sqlite",
         )
+        built.append(platform)
         stack.push_async_callback(platform.close)
         yield platform
 

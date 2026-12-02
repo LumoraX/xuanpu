@@ -8,12 +8,13 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from cli.commands import _up_run
 from cli.commands._up_init import ensure_initialized
+from server import bootstrap
 from server.composition import lane_modules
 from server.kernel.config import load_config
 from server.kernel.runtime.instance_guard import InstanceLockHeld
@@ -37,10 +38,30 @@ def _config(tmp_path: Path) -> tuple[Path, ServerConfig]:
     return data_dir, config
 
 
-async def test_second_composed_app_refuses_to_start(tmp_path: Path) -> None:
-    """第一个应用在跑：第二个应用的启动抛 ``InstanceLockHeld``，消息里有数据目录；第一个照常关掉。"""
+async def test_second_composed_app_refuses_to_start(tmp_path: Path,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """第一个应用在跑：第二个应用的启动抛 ``InstanceLockHeld``，消息里有数据目录；第一个照常关掉。
+
+    第二个在拿锁之前不碰库：不跑核心迁移，也不打开控制面（SQLite 控制面打开即迁 ``selfhost``），
+    免得在拒绝之前就迁了正在跑的那个实例的库。
+    """
     data_dir, config = _config(tmp_path)
     started: list[str] = []
+    touched: list[str] = []
+    migrate, stores = _up_run._migrate, bootstrap._stores
+
+    async def counting_migrate(*args: Any, **kwargs: Any) -> None:
+        """记一次核心迁移。"""
+        touched.append("migrate")
+        await migrate(*args, **kwargs)
+
+    async def counting_stores(*args: Any, **kwargs: Any) -> Any:
+        """记一次打开控制面。"""
+        touched.append("stores")
+        return await stores(*args, **kwargs)
+
+    monkeypatch.setattr(_up_run, "_migrate", counting_migrate)
+    monkeypatch.setattr(bootstrap, "_stores", counting_stores)
 
     async def drive_second(app: FastAPI, _: ServerConfig) -> None:
         """第二个应用：生命周期不该走到 yield。"""
@@ -51,9 +72,11 @@ async def test_second_composed_app_refuses_to_start(tmp_path: Path) -> None:
         """第一个应用开着时起第二个。"""
         async with app.router.lifespan_context(app):
             started.append("first")
+            touched.clear()
             with pytest.raises(InstanceLockHeld, match=re.escape(str(data_dir))):
                 await _up_run.serve(config, modules=MODULES, announce=lambda _: None,
                                     run_server=drive_second)
+            assert touched == []
 
     assert await _up_run.serve(config, modules=MODULES, announce=lambda _: None,
                                run_server=drive_first) == 0
