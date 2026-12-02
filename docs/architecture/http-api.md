@@ -1284,7 +1284,7 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 
 路由由 `server/api/v2/__init__.py` 的 `mount` 在现有路由之后挂上：按文件名找 `server/api/v2/*.py` 里的 `router(composer)`，挂在 `/v2` 前缀下；以 `_` 开头的模块与 `deps.py` 是辅助模块，不当路由模块。各线加文件即可，不改 `server/api/app.py`；新加的路由要写进本节（`tests/cli/test_examples_and_docs.py::test_every_v2_route_is_documented` 检查）。
 
-**认证**：现在只有测试用的假认证——`v1.test_auth` 为真时认请求头 `X-Test-Owner` 里的主人 id，经组合根的 `ScopeIssuer` 签发主人本人的作用域；否则 401（`unauthenticated`）。`test_auth` 只许在 `listen.host` 是本机地址时打开（配置校验拒绝别的），打开时启动日志里有一条 WARNING。主人与账号线接上真的登录后替换。
+**认证**：先认登录会话 `xp_session`（见下文「第一版 /v2：主人与账号」）。测试用的假认证是第二顺位：`v1.test_auth` 为真时认请求头 `X-Test-Owner` 里的主人 id，经组合根的 `ScopeIssuer` 签发主人本人的作用域；都没有就 401（`unauthenticated`）。`test_auth` 只许在 `listen.host` 是本机地址时打开（配置校验拒绝别的），打开时启动日志里有一条 WARNING；请求时还要本机直连——对端是回环地址、且没有 `X-Forwarded-For`、`Forwarded`、`X-Real-IP` 这类转发头，否则不认这个请求头（反向代理监听在 127.0.0.1 时，互联网来的请求在服务端看也是本机地址）。
 
 ### 闸门与撤回（治理）
 
