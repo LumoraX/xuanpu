@@ -2,7 +2,7 @@
 
 > 本目录只描述**现有代码怎么工作**。现有代码仍以租户为根、员工经企业进入，这与[产品目标](../product.md)相反，差距见[产品差距](../product-gap.md)；新功能按[目标架构](../target-architecture.md)与[现行决策](../decisions/README.md)写，不照着这里的旧形态扩展。
 >
-> 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md) · [边界报告](boundaries.md)
+> 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [记忆账本（L7）](memory-ledger.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md) · [边界报告](boundaries.md)
 >
 > 怎么用平台（而不是它怎么设计的）见[使用手册](../guides/README.md)。
 
@@ -76,6 +76,10 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 **命令与查询**：命令 `governance.undo`、`governance.resolve_decision`；查询 `governance.records`、`governance.pending_decisions`、`governance.undoables`；都带声明式表单，`/v2` 的四条接口只是它们的翻译（见[第一版接口](http-api.md#第一版接口-v2)）。
 
 **与设计稿不同的取舍**（以 W0b 冻结契约为准）：撤回过期抛 `UndoExpired`，不返回 `expired` 结果；撤过再撤抛 `UndoNotFound`，不原样返回上次结果；反向命令失败句柄回到 `available`，没有终态 `failed`；R7 取 `UsageBudget.admit` 的结论，不用 `over_monthly_cap`；`Decision` 多了 `idempotency_key`（R0 按它找）与 `commission_id`（第一版恒为空）。
+
+## 记忆账本（L7）
+
+设计见 [L7 设计稿](../superpowers/specs/2026-11-30-v1-l07-memory.md)，现状见[记忆账本](memory-ledger.md)。代码在 `server/contexts/memory/` 的 `domain/`、`adapters/`、`application/`、`events.py`、`forms.py`、`context.yaml`，组合模块 `server/composition/memory.py` 交出 `MemoryApi` 的真实现：人、组织、事项与主人自己四类实体，带出处（主人说的、已证实、待核实、推演）与修订历史的断言，偏好；外部内容只能以「待核实」进来；改、撤回可在 30 天内撤销，忘掉是真删（连同修订、检索与撤回快照），只经 L6 留一行「删过一条记忆」；通讯录（连了的只挂引用、vCard / CSV 记成主人说的）与笔记导入可整批忘掉；旧人物库与工作记忆只写好映射、不执行。旧的 `people/`、`knowledge/` 原样服务 `/v1`，其中 `/v1/people` 由 `v1.memory.people_enabled` 控制、默认关。
 
 ## 现状
 
