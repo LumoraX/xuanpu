@@ -13,6 +13,7 @@ from server.api import create_app
 from server.contexts.workshop.work_tasks.models import WorkTaskInput
 from server.kernel.errors import PermissionDeniedError
 from server.kernel.owner.tenancy import QuotaLimits
+from server.platform import ROOT_PRINCIPAL
 
 
 async def wait_for(predicate):
@@ -42,7 +43,7 @@ async def test_http_connection_loss_does_not_cancel_accepted_execution(office_wo
         ('a','file_write',{'path':'outputs/actions.json','content':'[]'}),
         ('f','file_write',{'path':'outputs/manifest.json','content':json.dumps(manifest)})]),
         step(text='根轮结束前保持运行',wait=gate))
-    issued = await platform.issue_key(world.admin,tenant_id='acme',name='断线测试',
+    issued = await platform.issue_key(ROOT_PRINCIPAL,tenant_id='acme',name='断线测试',
                                      role='tenant_member',act_as_users=True)
     body = json.dumps(request).encode()
     scope = {'type':'http','asgi':{'version':'3.0'},'http_version':'1.1','method':'POST',
