@@ -174,7 +174,8 @@ def create_app(  # noqa: PLR0915, C901 —— 路由登记的平铺清单
         console_dir: 前端静态页面的目录；给了就挂在根路径（``/``、``/workspace/*``、``/admin/*``、``/assets/*``）。
         composer: 第一版的组合根（``compose_all`` 的结果）；不给就是开关关着，``/v2`` 一律 404。
     """
-    v1 = composer if composer is not None else Composer(V1Config())
+    # 没给组合根就是开关关着：显式写 enabled=False，不随 V1Config 的默认值变
+    v1 = composer if composer is not None else Composer(V1Config(enabled=False))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

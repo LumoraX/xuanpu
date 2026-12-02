@@ -117,7 +117,7 @@ def test_resource_tuple_conflicts() -> None:
 
 def test_platform_ports_count_as_promised() -> None:
     """要平台端口的线：收尾时不报缺；它们在 promised_ports 里，直到交出。"""
-    composer = Composer(V1Config())
+    composer = Composer(V1Config(enabled=False))
     composer.require(SecretVault)
     composer.finish()
     assert SecretVault in composer.promised_ports()
@@ -275,7 +275,7 @@ def test_compose_all_imports_event_modules(monkeypatch: pytest.MonkeyPatch) -> N
     assert calls == [1]
     compose_all(ServerConfig.model_validate({
         "data_dir": "/x", "root_key_hash": "a" * 64, "master_keys": {"k1": KEY},
-        "primary_master_key": "k1", "v1": {}, "models": {
+        "primary_master_key": "k1", "v1": {"enabled": False}, "models": {
             "base_url": "http://gw/v1", "api_key": "k",
             "tiers": {t: {"model": t} for t in ("fast", "balanced", "deep")}}}))
     assert calls == [1]

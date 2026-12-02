@@ -99,7 +99,7 @@ async def test_app_lifespan_runs_resources(world: Any) -> None:
 
 async def test_disabled_run_opens_nothing() -> None:
     """开关关着时 run() 什么都不打开。"""
-    composer = Composer(V1Config())
+    composer = Composer(V1Config(enabled=False))
     opened: list[str] = []
 
     @asynccontextmanager

@@ -93,6 +93,7 @@ async def test_unknown_method_and_path_404_when_enabled(
                                              headers=OWNER)).status_code == 404
 
 
+@pytest.mark.v1_off
 async def test_disabled_compose_all_wires_nothing() -> None:
     """开关关着时不调任何组合模块、不接端口、不启动工作者。"""
     composer = compose_all(ServerConfig.model_validate({**config_data(), **_models()}))
@@ -147,7 +148,7 @@ def test_enabled_without_any_port_names_every_missing_one() -> None:
 
 def test_provide_twice_raises_and_secret_vault_is_a_port() -> None:
     """同一端口不能接两次；密钥库作为端口登记进组合根。"""
-    composer = Composer(V1Config())
+    composer = Composer(V1Config(enabled=False))
     composer.provide(SecretVault, MemorySecretVault())
     with pytest.raises(ValueError, match="SecretVault"):
         composer.provide(SecretVault, MemorySecretVault())
@@ -183,6 +184,7 @@ def _models() -> dict[str, Any]:
                        "tiers": {t: {"model": t} for t in ("fast", "balanced", "deep")}}}
 
 
+@pytest.mark.v1_off
 def test_models_optional_only_when_v1_enabled() -> None:
     """v1 开着时 models 可以省略；关着时必填。旧配置不写 v1 照常加载，开关默认关。"""
     assert enabled_config().models is None
@@ -465,7 +467,7 @@ def test_resource_promised_command_bus_needs_no_gate() -> None:
         """占位资源，测试里不会真的打开。"""
         yield None
 
-    composer = Composer(V1Config())
+    composer = Composer(V1Config(enabled=False))
     composer.add_resource("bus", open_bus, provides=CommandBus)
     composer.register_query(QuerySpec(name="probe.q", params_model=BaseModel,
                                       handler=handler))

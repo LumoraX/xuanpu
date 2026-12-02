@@ -105,7 +105,7 @@ async def test_people_off_hides_before_auth(login: tuple[Any, dict[str, str]]) -
 async def test_people_on_serves(login: tuple[Any, dict[str, str]]) -> None:
     """打开开关：照常可用，没登录照常 401；/v2 仍关着。"""
     world, headers = login
-    composer = Composer(V1Config(memory=MemorySection(people_enabled=True)))
+    composer = Composer(V1Config(enabled=False, memory=MemorySection(people_enabled=True)))
     async with _client(create_app(world.platform, composer=composer)) as client:
         listed = await client.get("/v1/people", headers=headers)
         assert listed.status_code == 200

@@ -62,7 +62,7 @@ async def env(world_opener, local_sandboxes):
             key_id=None, role="member", tenant_id="acme", user_id=user_id
         )
     app = create_app(
-        world.platform, composer=Composer(V1Config(memory=MemorySection(people_enabled=True)))
+        world.platform, composer=Composer(V1Config(enabled=False, memory=MemorySection(people_enabled=True)))
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://xuanpu.example.com"
