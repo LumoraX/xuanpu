@@ -112,11 +112,11 @@ XuanpuPluginHost.register({
 
 ### 存在哪
 
-本人的选择存在工作台设置（`/v1/workspace/settings`，按租户加用户）：
+偏好的读写是注入的：`XuanpuStage.configure({prefs})`，`prefs = {load(): Promise<{skin, mode, skinPrefs} | null>, save(patch): Promise}`，`patch` 的键只有 `skin`、`mode`、`skinPrefs`；`load` 返回 `null` 表示没读到，不改当前选择；`save` 失败交给页面的 `report`（没有就记到控制台）。不调 `configure` 时（旧入口）默认实现存在工作台设置（`/v1/workspace/settings`，按租户加用户），字段对应如下：
 
-- `stage_skin`：皮肤插件 ID，空表示默认小院。
-- `stage_mode`：`normal` 或 `dev`。
-- `stage_prefs`：`{ 插件ID: 对象 }`，每个皮肤一份，序列化后不超过 4 KB。
+- `stage_skin`（`skin`）：皮肤插件 ID，空表示默认小院。
+- `stage_mode`（`mode`）：`normal` 或 `dev`。
+- `stage_prefs`（`skinPrefs`）：`{ 插件ID: 对象 }`，每个皮肤一份，序列化后不超过 4 KB。
 
 ### 退路
 

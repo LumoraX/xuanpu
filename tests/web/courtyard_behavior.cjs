@@ -7,11 +7,12 @@ const vm = require("node:vm");
 // vm 里建的数组与对象原型不同，比较前转成普通数据
 const same = (actual, expected, message) => assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected, message);
 
-function load(dir, names, extra = {}) {
+function loadContext(dir, names, extra = {}) {
   const context = vm.createContext({ console, Math, JSON, Date, Map, Set, Number, String, Object, Array, ...extra });
   for (const name of names) vm.runInContext(fs.readFileSync(path.join(dir, name), "utf8"), context, { filename: name });
-  return context.Courtyard;
+  return context;
 }
+const load = (dir, names, extra = {}) => loadContext(dir, names, extra).Courtyard;
 
 const T = s => new Date(Date.UTC(2026, 10, 19, 8, 0, s)).toISOString();
 const span = (span_id, kind, name, parent, state, s, extra = {}) =>
@@ -275,7 +276,7 @@ function element(tag = "div") {
 }
 const find = (root, pred, out = []) => { for (const c of root.children) { if (pred(c)) out.push(c); find(c, pred, out); } return out; };
 
-function cardHarness(dir, routes, withSvg = true, names = ["courtyard-art.js", "courtyard-model.js", "courtyard-card.js"]) {
+function cardHarness(dir, routes, withSvg = true, names = ["courtyard-art.js", "courtyard-model.js", "courtyard-card.js"], extra = {}) {
   const calls = [], cleanups = new Set();
   const document = { createElement: element };
   if (withSvg) document.createElementNS = (ns, tag) => element(tag);
@@ -287,10 +288,11 @@ function cardHarness(dir, routes, withSvg = true, names = ["courtyard-art.js", "
     if (!handler) throw Object.assign(new Error("未预期的请求 " + url), { status: 404 });
     return handler();
   };
-  const C = load(dir, names, { document, el, button, entryApi, entry: { cleanups, epoch: 0 }, isStale: () => false, openPending: id => calls.push("open:" + id) });
+  const ctx = loadContext(dir, names, { document, el, button, entryApi, entry: { cleanups, epoch: 0 }, isStale: () => false, openPending: id => calls.push("open:" + id), ...extra });
+  const C = ctx.Courtyard;
   const scene = [];
   C.scene = { create: () => ({ cast: keys => scene.push(["cast", [...keys]]), settle: p => scene.push(["settle", p]), play: b => scene.push(["play", b.map(x => x.type)]), restyle() {}, select() {}, destroy() {}, idle: async () => {} }) };
-  return { C, calls, scene };
+  return { C, calls, scene, ctx };
 }
 
 async function finishedSnapshotSettles(dir) {
@@ -452,6 +454,70 @@ async function stagedCourtyardFollowsFocus(dir) {
   C.stage.setStep("trc_live", "正在回复…");
   await Promise.resolve();
   assert.equal(scene.filter(x => x[0] === "settle").length, settlesWithDispatch, "有运行中派工时不强行 settle 打断动画");
+}
+
+
+// 产品目标第 4 节：执行树与 DAG 不是默认进展，只在天眼（mode === "dev"）里。
+// 旧入口：常驻小院的「执行编排 DAG」页签、进展卡里的执行树页签与对话里的 DAG，普通视图都没有；打开天眼才出现，关掉又收起。
+function fakeStage(mode) {
+  const listeners = new Set();
+  const S = { current: mode, mode: () => S.current, skins: () => [], notice: () => "", load: async () => true,
+    onChange: fn => { listeners.add(fn); return () => listeners.delete(fn); },
+    setMode: next => { S.current = next; for (const fn of listeners) fn("mode"); } };
+  return S;
+}
+
+async function dagOnlyInTianyan(dir) {
+  const t = soloTimeline();
+  const S = fakeStage("normal"), cards = new Map();
+  const { C, ctx } = cardHarness(dir, {
+    "/v1/assistant/artisans": () => ({ items: [{ package: "finance" }] }),
+    "/v1/assistant/dispatches/dsp_1": () => ({ host: "session", instruction: "查", items: [] }),
+  }, true, ["courtyard-art.js", "courtyard-model.js", "courtyard-card.js", "courtyard-stage.js", "progress-card.js"],
+  { XuanpuStage: S, entry: { cleanups: new Set(), epoch: 0, cards } });
+  const stageBox = element();
+  assert.ok(C.stage.mount(stageBox, {}));
+  await new Promise(resolve => setImmediate(resolve));
+  C.stage.renderHub();
+  const hubTabs = () => find(stageBox, n => n.dataset && n.dataset.hubTab).map(n => n.dataset.hubTab);
+  const activeHubTab = () => find(stageBox, n => n.dataset && n.dataset.hubTab && n.classList.contains("active")).map(n => n.dataset.hubTab)[0];
+  same(hubTabs(), ["outcome", "assets"], "普通视图没有「执行编排 DAG」页签");
+  assert.ok(!stageBox.textContent.includes("执行编排 DAG"));
+  // 进展卡（对话里那张）经真实 progress-card.js 建出，挂在常驻小院上
+  const created = ctx.createProgress("trc_x", { focus: true });
+  cards.set("trace:trc_x", created);
+  for (const s of [t.root, t.dp]) created.spans.set(s.span_id, s);
+  created.header = { title: "butler", active: true };
+  created.applyMode();
+  C.card.update(created, "snapshot");
+  await created.court.chain;
+  const flow = find(created.node, n => n.className === "progress-inline-flow")[0];
+  assert.equal(flow.children.length, 0, "普通视图对话里不画 DAG");
+  assert.equal(activeHubTab(), "outcome", "普通视图里任务在办也不自动切到 DAG");
+  const treeTab = () => find(created.court.panel, n => n.dataset && n.dataset.tab === "tree")[0];
+  assert.ok(treeTab().classList.contains("hidden"), "普通视图没有执行树页签");
+  assert.equal(find(created.court.panel, n => n.className === "progress-tree-box")[0].children.length, 0, "执行树页签里没有树与瀑布");
+  // 打开天眼：三处都出现
+  S.setMode("dev");
+  same(hubTabs(), ["outcome", "dag", "assets"], "天眼里有「执行编排 DAG」页签");
+  assert.ok(find(flow, n => String(n.className).includes("exec-dag")).length > 0, "天眼里对话画 DAG");
+  assert.ok(!treeTab().classList.contains("hidden"), "天眼里有执行树页签");
+  C.card.update(created, "spans");
+  created.spans.set(t.ex.span_id, t.ex);
+  C.card.update(created, "spans");
+  await created.court.chain;
+  assert.equal(activeHubTab(), "dag", "天眼里任务在办时主面板切到 DAG");
+  treeTab().listeners.click();
+  // 关掉天眼：停在 DAG 页签的换到「最新成果」，执行树页签换回「经过」，对话里的 DAG 收起
+  S.setMode("normal");
+  same(hubTabs(), ["outcome", "assets"]);
+  assert.equal(activeHubTab(), "outcome", "回到普通视图时离开 DAG 页签");
+  assert.ok(treeTab().classList.contains("hidden"));
+  assert.equal(created.court.tab, "story", "回到普通视图时离开执行树页签");
+  assert.equal(flow.children.length, 0);
+  assert.ok(!stageBox.textContent.includes("执行编排 DAG"));
+  C.stage.setHubTab("dag");
+  assert.equal(activeHubTab(), "outcome", "普通视图里点不到 DAG 页签");
 }
 
 function unsupportedFallsBack(dir) {
@@ -654,6 +720,7 @@ async function toolPickupAndLiveBoard(dir) {
   await multiRowExpansionAndThemes(dir);
   await stageThemeSwitcherControlsRealScene(dir);
   await toolPickupAndLiveBoard(dir);
+  await dagOnlyInTianyan(dir);
   unsupportedFallsBack(dir);
   console.log("courtyard model passed");
 })().catch(error => { console.error(error); process.exit(1); });

@@ -1,6 +1,7 @@
 // 进展卡：一条 trace 一张。订阅 /v1/traces/{id}/events（快照 → 变化 → end），
 // 支持 SVG 时由小院（courtyard-card.js，R7）演出并讲「经过」，执行树与瀑布放进「执行树」页签；
 // 不支持时只显示执行树。记录不完整时明确标注。刷新后由主对话历史重建、重新订阅。
+// 执行编排 DAG、执行树与瀑布只在天眼（XuanpuStage.mode() === "dev"）里画；普通视图只看结果（摘要与「经过」）。
 "use strict";
 
 const STATE_NAMES = {
@@ -45,6 +46,20 @@ const TOOL_DISPLAY_NAMES = {
 };
 const MAX_FOLLOWED = 3;
 
+// 天眼开着才画 DAG 与执行树；没有皮肤宿主时按普通视图
+function devView() {
+  const S = globalThis.XuanpuStage;
+  return Boolean(S && typeof S.mode === "function" && S.mode() === "dev");
+}
+
+// 天眼开关一变，已开着的进展卡按新视图重画
+if (globalThis.XuanpuStage && typeof XuanpuStage.onChange === "function") {
+  XuanpuStage.onChange(reason => {
+    if (reason !== "mode" && reason !== "settings") return;
+    for (const c of entry.cards.values()) if (c && typeof c.applyMode === "function") c.applyMode();
+  });
+}
+
 function openProgressCard(traceId, options = {}) {
   const existing = entry.cards.get("trace:" + traceId);
   if (existing) {
@@ -79,6 +94,21 @@ function createProgress(traceId, options = {}) {
     toggleTree.textContent = tree.classList.contains("hidden") ? "展开执行树" : "收起执行树";
   });
   const showFall = button("看瀑布", () => loadWaterfall(traceId, fall));
+  // 执行树与瀑布只在天眼里给：有小院时放进它的「执行树」页签（treeBox），没有小院时按钮留在卡片的按钮行
+  const treeBox = el("div", null, "progress-tree-box"), followBtn = button("查看进展", () => progress.follow());
+  progress.applyMode = () => {
+    const dev = devView();
+    if (court) treeBox.replaceChildren(...(dev ? [tree, showFall, fall] : []));
+    else row.replaceChildren(followBtn, ...(dev ? [toggleTree, showFall] : []));
+    if (dev && court) tree.classList.remove("hidden");
+    if (!dev) {
+      tree.classList.add("hidden");
+      toggleTree.textContent = "展开执行树";
+      fall.classList.add("hidden");
+      fall.replaceChildren();
+    }
+    if (progress.header) renderProgress(progress, summary, tree, flowBox);
+  };
   progress.follow = () => {
     if (progress.following) return;
     progress.following = true;
@@ -97,26 +127,26 @@ function createProgress(traceId, options = {}) {
     });
   };
   if (useStage) {
-    // 对话流中直接展示精炼的可视化执行编排流程（DAG 节点与并行波次），完整执行树在小院折叠区
+    // 天眼开着时，对话流中直接展示精炼的可视化执行编排流程（DAG 节点与并行波次），完整执行树在小院折叠区
     const headRow = el("div", null, "progress-inline-head");
     headRow.append(summary);
     node.append(headRow);
     const panel = Courtyard.card.mount(progress, headRow);
     node.append(flowBox);
-    tree.classList.remove("hidden");
-    panel.append(tree, button("看瀑布", () => loadWaterfall(traceId, fall)), fall);
+    panel.append(treeBox);
+    progress.applyMode();
     return progress;
   }
   if (court) {
-    row.append(button("查看进展", () => progress.follow()));
+    row.append(followBtn);
     node.append(summary, row, flowBox);
     const panel = Courtyard.card.mount(progress, node);
-    tree.classList.remove("hidden");
-    panel.append(tree, button("看瀑布", () => loadWaterfall(traceId, fall)), fall);
+    panel.append(treeBox);
+    progress.applyMode();
     return progress;
   }
-  row.append(button("查看进展", () => progress.follow()), toggleTree, showFall);
   node.append(summary, row, flowBox, tree, fall);
+  progress.applyMode();
   return progress;
 }
 
@@ -334,12 +364,14 @@ function renderProgress(progress, summary, tree, flowBox) {
   summary.textContent = title + " · " + state + " · " + spans.length + " 步";
   summary.className = header.incomplete || header.truncated ? "meta warn" : "meta";
   if (header.incomplete || header.truncated) summary.textContent += " · 记录不完整";
+  const dev = devView();
   if (flowBox) {
-    const dag = renderExecutionDag(progress, spans, tree);
+    const dag = dev ? renderExecutionDag(progress, spans, tree) : null;
     if (dag) flowBox.replaceChildren(dag);
     else flowBox.replaceChildren();
   }
-  tree.replaceChildren(spanTree(progress, spans, null, new Set()));
+  if (dev) tree.replaceChildren(spanTree(progress, spans, null, new Set()));
+  else tree.replaceChildren();
 }
 
 function prettyJsonText(raw) {

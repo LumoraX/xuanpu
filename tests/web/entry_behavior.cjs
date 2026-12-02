@@ -51,7 +51,15 @@ function sse(frames) {
   return { getReader: () => ({ read: async () => chunks.length ? { value: chunks.shift(), done: false } : { done: true } }) };
 }
 
-function harness(routes) {
+// 假的舞台皮肤宿主：只给视图（normal / dev）与切换通知；不给 mode 时页面上没有皮肤宿主（按普通视图）
+function fakeStage(mode) {
+  const listeners = new Set();
+  const stage = { current: mode, mode: () => stage.current, onChange: fn => { listeners.add(fn); return () => listeners.delete(fn); },
+    setMode: next => { stage.current = next; for (const fn of listeners) fn("mode"); } };
+  return stage;
+}
+
+function harness(routes, options = {}) {
   const nodes = new Map(), calls = [];
   const node = id => { if (!nodes.has(id)) nodes.set(id, element(id === "composer" ? "form" : "div")); return nodes.get(id); };
   const fetch = async (url, init = {}) => {
@@ -88,6 +96,7 @@ function harness(routes) {
     console: { error() {}, log: console.log }, crypto, AbortController, DOMException, TextDecoder, TextEncoder, URL, URLSearchParams, Uint8Array, Intl,
     document: { getElementById: node, createElement: element, createElementNS: (_, tag) => element(tag) }, fetch, Math, JSON, Date, Promise, Map, Set,
     location: { search: "", hash: "", pathname: "/", assign() {}, replaced: null, replace(to) { this.replaced = to; } },
+    ...(options.mode ? { XuanpuStage: fakeStage(options.mode) } : {}),
   });
   return { context, nodes: node, calls };
 }
@@ -202,13 +211,21 @@ async function progressFromHistoryAndRestore(dir) {
     "GET /v1/traces/trc_1/waterfall": () => ({ json: { rows: [
       { span_id: "ex.a", name: "管家", depth: 0, offset_ms: 0, duration_ms: null },
       { span_id: "dp.1", name: "工单", depth: 1, offset_ms: 10, duration_ms: 40 }] } }),
-  }));
+  }), { mode: "normal" });
   load(h, dir); await flush();
   const transcript = h.nodes("transcript");
   assert.ok(transcript.textContent.includes("已保存"), "刷新后草稿按持久状态恢复");
   assert.equal(byText(transcript, "button", "确认").length, 0);
   assert.ok(transcript.textContent.includes("记录不完整"));
   assert.ok(transcript.textContent.includes("等你回复"));
+  // 普通视图只看结果：没有执行树、瀑布与 DAG
+  assert.equal(all(transcript, n => n.tag === "li").length, 0, "普通视图不画执行树");
+  assert.equal(byText(transcript, "button", "看瀑布").length, 0);
+  assert.equal(byText(transcript, "button", "展开执行树").length, 0);
+  assert.equal(all(transcript, n => n.className.includes("exec-dag")).length, 0, "普通视图不画 DAG");
+  // 打开天眼：已开着的进展卡跟着画出执行树与 DAG
+  h.context.XuanpuStage.setMode("dev");
+  assert.ok(all(transcript, n => n.className.includes("exec-dag")).length > 0, "天眼里画 DAG");
   const tree = all(transcript, n => n.className.includes("tree"))[0];
   assert.equal(all(tree, n => n.tag === "li").length, 2);
   assert.ok(all(tree, n => n.tag === "li")[0].textContent.includes("派工 · 工单"), "派工嵌在管家下");
@@ -1290,7 +1307,7 @@ async function chatAttachmentsPreviewAndDownload(dir) {
   assert.ok(overlay.classList.contains("hidden"), "身份重置时必须关闭已打开的附件预览弹窗");
 }
 
-async function outcomeShowcaseAndDagFlow(dir) {
+async function outcomeShowcaseAndDagFlow(dir, mode) {
   const routes = base({
     "GET /v1/workspace/files/ws_doc_1/content": () => ({ text: "# 壁仞科技会议纪要\n\n- 12月3日完成第一阶段交付\n- 分批开具发票" }),
     "GET /v1/traces/trc_dag_1/events": () => ({
@@ -1337,7 +1354,7 @@ async function outcomeShowcaseAndDagFlow(dir) {
       },
     }),
   });
-  const h = harness(routes);
+  const h = harness(routes, { mode });
   load(h, dir); await flush();
   h.nodes("message").value = "整理会议纪要";
   h.nodes("composer").listeners.submit({ preventDefault() {} });
@@ -1346,7 +1363,12 @@ async function outcomeShowcaseAndDagFlow(dir) {
   assert.ok(transcript.textContent.includes("壁仞科技项目当面交流"), "应渲染一次性成果总览标题");
   assert.ok(transcript.textContent.includes("核心结论（1）"), "应渲染核心结论区");
   assert.ok(transcript.textContent.includes("03-会议纪要") && transcript.textContent.includes("已入知识库"), "应渲染归档目录与知识库状态");
-  assert.ok(transcript.textContent.includes("管家主控") && transcript.textContent.includes("查资料 / 读文档"), "对话内应直接渲染执行编排 DAG 节点");
+  if (mode === "dev") {
+    assert.ok(transcript.textContent.includes("管家主控") && transcript.textContent.includes("查资料 / 读文档"), "天眼里对话内应直接渲染执行编排 DAG 节点");
+  } else {
+    assert.equal(all(transcript, n => n.className.includes("exec-dag")).length, 0, "普通视图对话里不画 DAG");
+    assert.ok(!transcript.textContent.includes("管家主控"), "普通视图看不到 DAG 节点");
+  }
   const previewBtn = byText(transcript, "button", "在工作台看全文")[0];
   assert.ok(previewBtn, "成果卡文档应提供右侧工作台全文预览按钮");
   previewBtn.listeners.click();
@@ -1409,7 +1431,7 @@ async function dagAuditSummariesAndDirectApprovalDecide(dir) {
       decidedPayload = call.body;
       return { json: { pending_id: "pnd_apr_1", state: "resolved" } };
     },
-  }));
+  }), { mode: "dev" });
   load(h, dir); await flush();
   h.nodes("message").value = "查一下赵玲";
   h.nodes("composer").listeners.submit({ preventDefault() {} });
@@ -1473,7 +1495,8 @@ async function passwordSetupHashRedirectsToWorkspace(dir) {
   await planFocusSupersededDiffAndWorkbench(dir);
   await frontendPluginHostBridgeAndRichRenderers(dir);
   await chatAttachmentsPreviewAndDownload(dir);
-  await outcomeShowcaseAndDagFlow(dir);
+  await outcomeShowcaseAndDagFlow(dir, "normal");
+  await outcomeShowcaseAndDagFlow(dir, "dev");
   await dagAuditSummariesAndDirectApprovalDecide(dir);
   console.log("entry behavior passed");
 })().catch(error => { console.error(error); process.exit(1); });

@@ -50,6 +50,12 @@
 
   function mounted() { return stage.scene !== null; }
 
+  // 天眼（mode === "dev"）才看执行编排 DAG；普通视图只看结果。没有皮肤宿主时按普通视图
+  function devView() {
+    const S = globalThis.XuanpuStage;
+    return Boolean(S && typeof S.mode === "function" && S.mode() === "dev");
+  }
+
   function reducedMotion() {
     try { return Boolean(globalThis.matchMedia && globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch { return false; }
   }
@@ -242,7 +248,8 @@
     entry.cleanups.add(unmount);
     const S = globalThis.XuanpuStage;
     if (S && typeof S.onChange === "function") {
-      stage.unsubSkin = S.onChange(reason => { if (reason === "mode") { buildSkinControls(); pushFeed(); } else remountScene(); });
+      // 视图一变（天眼开关，或读到的设置换了视图）主面板跟着重画：DAG 页签只在天眼里
+      stage.unsubSkin = S.onChange(reason => { if (reason === "mode") { buildSkinControls(); pushFeed(); } else remountScene(); renderMainHub(); });
       S.load().catch(() => {});
     }
     loadRoster();
@@ -551,9 +558,12 @@
     const running = spans.length > 0 && C().model && !C().model.finished(spans);
     const openTodosCount = (wd.todos || []).filter(t => String((t.data && t.data.status) || "open").toLowerCase() !== "done").length;
 
+    const dev = devView();
+    // 回到普通视图时还停在 DAG 页签：换到「最新成果」
+    if (!dev && stage.hubTab === "dag") { stage.hubTab = "outcome"; stage.hubAudit = null; }
     const defs = [
       ["outcome", "最新成果" + (wd.notes.length ? " (" + wd.notes.length + ")" : "")],
-      ["dag", "执行编排 DAG" + (running ? " · 进行中" : spans.length ? " (" + spans.length + "步)" : "")],
+      ...(dev ? [["dag", "执行编排 DAG" + (running ? " · 进行中" : spans.length ? " (" + spans.length + "步)" : "")]] : []),
       ["assets", "待办与文档" + (openTodosCount || wd.files.length ? ` (${openTodosCount}/${wd.files.length})` : "")],
     ];
     stage.hubTabs.replaceChildren(...defs.map(([id, label]) => {
@@ -955,8 +965,8 @@
     stage.played.set(state, next);
     const isNowFinished = model.finished(next);
     if (!isNowFinished && next.length > 0) {
-      // 任务执行中自动把宽屏主面板切到 DAG 编排图，与上方小院动画实时联动
-      stage.hubTab = "dag";
+      // 天眼开着时，任务执行中自动把宽屏主面板切到 DAG 编排图，与上方小院动画实时联动
+      if (devView()) stage.hubTab = "dag";
     } else if (isNowFinished && (!before || !model.finished(before))) {
       // 刚完成时切回「最新成果」并立刻刷新数据，让最终成果直接呈现在主界面
       stage.hubTab = "outcome";
