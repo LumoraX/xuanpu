@@ -353,7 +353,22 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 
 #### `v1.notify`
 
-通知（L11）：投递、静默时段与每日次数。
+通知（L11）：投递、静默时段与每日次数。主人的晨报时间、静默时段、每天次数是主人自己的设置（「更多」→ 设置，或 `PUT /v2/notifications/settings`），不在配置文件里；这里只配发信通道。不配 `smtp` 时不发邮件（通知只在页面里），注册验证、找回口令这类事务邮件会报 `email_not_configured`（503）。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v1.notify.public_base_url` | `http://localhost:8000` | 邮件里「回到玄圃」的链接 |
+| `v1.notify.smtp.host` | （必填） | SMTP 主机；托管服务（如 Amazon SES）填它的 SMTP 端点 |
+| `v1.notify.smtp.port` | `587` | 端口；465 端口配 `use_tls: true` |
+| `v1.notify.smtp.starttls` | `true` | 连上后升级 TLS（`use_tls` 为真时不用） |
+| `v1.notify.smtp.use_tls` | `false` | 一连上就是 TLS |
+| `v1.notify.smtp.username` | 空 | 登录名；不填表示不登录 |
+| `v1.notify.smtp.password_secret` | 空 | 口令在密钥库里的名字（口令本身不写进配置文件） |
+| `v1.notify.smtp.password_tenant` | `operator` | 口令所在的密钥库租户：云上放运营方保留名下；自托管填主人的 owner_id |
+| `v1.notify.smtp.from_address` | （必填） | 发件人地址 |
+| `v1.notify.smtp.timeout_seconds` | `10` | 连接与每条命令的超时（秒） |
+
+口令要先写进密钥库：租户是 `password_tenant`、名字是 `password_secret`，发信那一刻才解出来。自托管时 `password_tenant` 填主人的 owner_id（影子租户与主人同号），以该租户身份经 `PUT /v1/secrets/<名字>` 写入；云上运营方保留租户的写入工具第一版还没有，要由部署脚本直接写密钥库。设计与行为见[通知](../architecture/notify.md)。
 
 #### `v1.baseline`
 

@@ -319,7 +319,15 @@ approvals:
 #   usage:                 # 模型与用量
 #     allow_private_base_url: false        # 自托管写 true：模型接口可落在回环与私有地址（接本机模型）
 #     provider_retry_delay_seconds: 1.0    # 429 / 5xx 重试前等多久
-#   notify: {}             # 通知
+#   notify:                # 通知；不配 smtp 就只在页面里通知
+#     public_base_url: https://xuanpu.example.com   # 邮件里「回到玄圃」的链接
+#     smtp:
+#       host: email-smtp.us-east-1.amazonaws.com    # 托管服务用它的 SMTP 端点
+#       port: 587
+#       username: AKIAEXAMPLE
+#       password_secret: smtp-password              # 口令在密钥库里的名字
+#       password_tenant: operator                   # 口令所在的密钥库租户
+#       from_address: noreply@xuanpu.example.com
 #   baseline:              # 底线修复（管旧路径，与 v1.enabled 无关）；默认值即第一版的安全状态
 #     forge_enabled: false        # 造匠与发布节点接口；关着时 /v1/forge/**、/v1/releases/** 一律 404
 #     marketplace_enabled: false  # 能力市场；关着时 /v1/marketplace/** 一律 404

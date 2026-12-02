@@ -1338,3 +1338,13 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `GET /v2/stage?after_seq=` | 舞台事件：`{"events": [...], "last_seq": n}`，`events` 按 seq 升序，每条 `{actor: {kind, id}, action, commission_id, at, event_ref, waiting_for_owner}`，`action` 是主人语言的一句话。不带 `after_seq`（或给空值）给最近 `v1.events.stage_recent` 条；带了给它之后的全部。`last_seq` 是读取时的日志头，下次从它起读。`after_seq` 不是合法整数 400 |
 
 三条接口都要登录：没有登录（测试时没带 `X-Test-Owner`）401（`unauthenticated`）；`v1.enabled` 关着时 404。三条都只看调用者自己的事件。机制见[事件骨干与委托](events-and-commission.md)。
+
+### 通知（L11）
+
+实现在 `server/api/v2/notifications.py`。写只经命令总线（`notify.update_settings`）；请求体按严格模型解析。设计与行为见[通知](notify.md)。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/notifications?after=&limit=&unread=` | 通知列表（查询 `notify.list`），新的在前：`items`（每项 `notification_id, kind, urgency, title, body, ref, state, reason, read, merged_count, at`）、`next_after`（下一页游标，翻完为 `null`）；另带 `settings`（同 `GET /v2/notifications/settings`）、`remaining_today`、`email_available`。`limit` 1–200，缺省 50 |
+| `GET /v2/notifications/settings` | `{brief_time, quiet_start, quiet_end, daily_limit, email_enabled, self_message_enabled, email_available, self_message_available, remaining_today}` |
+| `PUT /v2/notifications/settings` | 请求体是前六项里要改的那几项（`HH:MM`、`daily_limit` 0–20）。成功 200：`GET` 的形状加 `undo: {undo_id, expires_at}`。格式不对、越界、多余字段、一项都没给 422（`invalid_settings` 或 `nothing_to_change`）；没连飞书却要打开 409 `self_message_unavailable` |
