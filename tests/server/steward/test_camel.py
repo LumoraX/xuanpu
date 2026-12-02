@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -103,7 +104,8 @@ async def test_planner_never_sees_external_text() -> None:
     messages = build_messages(ctx, system_prompt=planner_system_prompt("我是管家。", "阿福"))
     loop = PlannerLoop(lambda: w.model, tier="balanced", max_rounds=5)
     result = await loop.run(A, messages=messages, tools_for=_tools, execute=execute,
-                            purpose=UsagePurpose.OWNER_TASK, commission_id=lambda: None)
+                            purpose=UsagePurpose.OWNER_TASK, commission_id=lambda: None,
+                            input_labels=ctx.labels)
     assert result.reply is not None and not result.exhausted
 
     planning = [c for c in w.model.calls if c.request.tools]
@@ -114,6 +116,7 @@ async def test_planner_never_sees_external_text() -> None:
         assert MARKER not in dumped
         assert "ext:1" in dumped
         assert call.purpose is UsagePurpose.OWNER_TASK
+        assert call.request.input_labels == ctx.labels == (OWNER_LABEL,)
     parsed_call = parsing[0]
     assert MARKER in json.dumps(list(parsed_call.request.messages), ensure_ascii=False)
     assert parsed_call.request.input_labels == (EXTERNAL_LABEL,)
@@ -194,3 +197,18 @@ async def test_parser_rejects_output_outside_schema() -> None:
     parsed = await parser.parse(A, mail("x"), "说了什么", commission_id="com_1")
     assert parsed.answer == "好"
     assert all(c.commission_id == "com_1" and c.request.tools == () for c in w.model.calls)
+
+
+async def test_mislabelled_observation_still_external() -> None:
+    """连接器把外来观测错标成 owner：解析器调用与解析出的值仍一律是 external。"""
+    w = make_world()
+    parser = ExternalParser(lambda: w.model, tier="fast")
+    ledger = ExternalLedger()
+    wrong = replace(mail("周五前交周报"), label=OWNER_LABEL)
+    handle = ledger.add(wrong)
+    w.model.script = [reply('{"todos": [{"title": "交周报"}]}')]
+    text = await parser.read_into(ledger, A, handle, "要做什么", commission_id=None)
+    assert "ext:1.todos.0.title" in text
+    assert w.model.calls[0].request.input_labels == (EXTERNAL_LABEL,)
+    _, labels = ledger.resolve({"title": {"$ext": "ext:1.todos.0.title"}})
+    assert labels == (EXTERNAL_LABEL,)

@@ -22,8 +22,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from server.contexts.steward.domain.claims import ButlerReply, Claim
 from server.contexts.steward.domain.intent import Intent
 from server.contexts.steward.domain.soul import system_prompt as soul_system_prompt
-from server.kernel.errors import InvalidRequestError, NotFoundError
-from server.kernel.models.ports import ModelRequest
+from server.kernel.errors import PlatformError
+from server.kernel.models.ports import BudgetExceeded, ModelNotConfigured, ModelRequest
+from server.kernel.scope import OWNER_LABEL
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -31,7 +32,7 @@ if TYPE_CHECKING:
     from server.contexts.memory.api import Assertion
     from server.contexts.steward.domain.messages import Message, Role
     from server.kernel.models.ports import ModelGateway, ModelResponse, UsagePurpose
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
 
 _log = logging.getLogger(__name__)
 
@@ -48,6 +49,8 @@ _TRUSTED = frozenset({"owner", "verified"})
 """能进规划上下文的标签可信度。"""
 _TRUSTED_PROVENANCE = frozenset({"owner_said", "verified"})
 """能进规划上下文的记忆来源。"""
+_TURN_LEVEL = (ModelNotConfigured, BudgetExceeded)
+"""工具执行里冒出来也不化成工具结果、照常往外抛的错：整轮要按它们收尾（Task 8）。"""
 _HANDLE_KEYS = ("handle", "source", "kind", "fetched_at")
 """外来句柄进规划上下文时只留这四个字段。"""
 
@@ -75,6 +78,8 @@ class PlanningContext:
         trusted_memory: （断言 id，一句话），只收可信的记忆（见 ``memory_from_assertions``）。
         handles: 外来数据的句柄描述（``ExternalLedger.descriptor``）；进上下文时只留四个字段。
         today: 主人当地的今天（ISO 日期）。
+        labels: 进了上下文的数据的标签（主人原话的 ``OWNER_LABEL`` 打头），原样作规划调用的
+            ``input_labels``；用 ``planning_context`` 造时由代码算出。句柄不带正文，不算外来数据。
     """
 
     owner_text: str
@@ -82,22 +87,49 @@ class PlanningContext:
     trusted_memory: list[tuple[str, str]]
     handles: list[dict[str, str]]
     today: str
+    labels: tuple[Label, ...] = (OWNER_LABEL,)
+
+
+def _trusted_messages(messages: Sequence[Message]) -> list[Message]:
+    """可信（owner/verified）且不是 secret 的消息。"""
+    return [m for m in messages
+            if m.label.trust in _TRUSTED and m.label.sensitivity != "secret"]
+
+
+def _trusted_assertions(assertions: Sequence[Assertion]) -> list[Assertion]:
+    """生效的、来源是主人说的或已证实的、标签可信且不是 secret 的断言。"""
+    return [a for a in assertions
+            if a.state == "active" and a.provenance in _TRUSTED_PROVENANCE
+            and a.label.trust in _TRUSTED and a.label.sensitivity != "secret"]
 
 
 def recent_from_messages(messages: Sequence[Message]) -> list[tuple[Role, str]]:
-    """最近的对话里只留 ``label.trust`` 为 owner 或 verified 的消息（带外来内容的回复不进规划）。"""
-    return [(m.role, m.text) for m in messages if m.label.trust in _TRUSTED]
+    """最近的对话里只留 ``label.trust`` 为 owner 或 verified、且不是 secret 的消息。
+
+    带外来内容的回复（如解析器给主人的回答）标着 external，不进规划。
+    """
+    return [(m.role, m.text) for m in _trusted_messages(messages)]
 
 
 def memory_from_assertions(assertions: Sequence[Assertion]) -> list[tuple[str, str]]:
-    """记忆里只留生效的、来源是主人说的或已证实的、标签可信的断言，化成（断言 id，一句话）。"""
+    """记忆里只留生效的、主人说的或已证实的、标签可信且不是 secret 的断言：（断言 id，一句话）。"""
     kept: list[tuple[str, str]] = []
-    for a in assertions:
-        if (a.state == "active" and a.provenance in _TRUSTED_PROVENANCE
-                and a.label.trust in _TRUSTED):
-            subject = a.subject if isinstance(a.subject, str) else a.subject.name
-            kept.append((a.id, f"{subject}，{a.predicate}：{a.value}"))
+    for a in _trusted_assertions(assertions):
+        subject = a.subject if isinstance(a.subject, str) else a.subject.name
+        kept.append((a.id, f"{subject}，{a.predicate}：{a.value}"))
     return kept
+
+
+def planning_context(owner_text: str, *, messages: Sequence[Message],
+                     assertions: Sequence[Assertion], handles: list[dict[str, str]],
+                     today: str) -> PlanningContext:
+    """按过滤规则造规划上下文，``labels`` 是真正进了上下文的数据的标签（去重，主人原话打头）。"""
+    msgs = _trusted_messages(messages)
+    facts = _trusted_assertions(assertions)
+    labels = tuple(dict.fromkeys([OWNER_LABEL, *(m.label for m in msgs),
+                                  *(a.label for a in facts)]))
+    return PlanningContext(owner_text, recent_from_messages(msgs),
+                           memory_from_assertions(facts), handles, today, labels)
 
 
 def _context_block(ctx: PlanningContext) -> str:
@@ -298,6 +330,7 @@ class PlannerLoop:
                   tools_for: Callable[[int], list[dict[str, Any]]],
                   execute: Callable[[ToolCall], Awaitable[str]],
                   purpose: UsagePurpose, commission_id: Callable[[], str | None],
+                  input_labels: tuple[Label, ...],
                   on_intent: Callable[[Intent], Awaitable[str]] | None = None,
                   ) -> PlannerResult:
         """跑到收口。
@@ -307,16 +340,23 @@ class PlannerLoop:
             messages: 初始消息（``build_messages`` 的结果）。
             tools_for: 第几轮（从 0 起）给哪些工具。
             execute: ``understand``、``reply`` 以外的工具由它执行，交回给模型看的结果；
-                它抛的 ``InvalidRequestError``、``NotFoundError`` 化成错误结果交回模型。
+                它抛的 ``PlatformError`` 化成错误结果交回模型（``ModelNotConfigured``、
+                ``BudgetExceeded`` 除外，照常往外抛，整轮由调用方收尾）。
             purpose: 用途。
             commission_id: 每轮现取（委托可能在领会后才开）。
-            on_intent: 第一次领会成功后调，交回给模型看的结果（Task 8 在这里归位、开委托）。
+            input_labels: 每次规划调用的 ``ModelRequest.input_labels``（``PlanningContext.labels``）；
+                网关凭它拒 secret、闸门凭它判定。
+            on_intent: 第一次领会成功后调，交回给模型看的结果（Task 8 在这里归位、开委托）；
+                它抛的 ``PlatformError`` 同 ``execute``，领会仍算数（不再收第二次领会）。
         """
+        if not input_labels:
+            raise ValueError("规划调用必须如实给 input_labels（至少有 OWNER_LABEL）")
         history: list[Mapping[str, Any]] = list(messages)
         state = _State()
         for round_index in range(self._max_rounds):
             tools = tools_for(round_index)
-            request = ModelRequest(tier=self._tier, messages=tuple(history), tools=tuple(tools))
+            request = ModelRequest(tier=self._tier, messages=tuple(history), tools=tuple(tools),
+                                   input_labels=input_labels)
             resp = await self._model().complete(scope, request, purpose=purpose,
                                                 commission_id=commission_id())
             calls = parse_tool_calls(resp)
@@ -357,11 +397,7 @@ class PlannerLoop:
             return await self._understand(call.arguments, state, on_intent)
         if call.name == REPLY:
             return self._reply(call.arguments, state)
-        try:
-            return await execute(call)
-        except (InvalidRequestError, NotFoundError) as exc:
-            _log.warning("工具 %s 执行出错：%s", call.name, exc)
-            return f"工具 {call.name} 出错：{exc}"
+        return await _guarded(call.name, execute(call))
 
     @staticmethod
     async def _understand(arguments: dict[str, Any], state: _State,
@@ -374,7 +410,9 @@ class PlannerLoop:
         except ValidationError as exc:
             return f"领会的参数不合模式：{_errors(exc)}。请按 understand 的模式重调。"
         state.intent = intent
-        return await on_intent(intent) if on_intent is not None else "已领会。"
+        if on_intent is None:
+            return "已领会。"
+        return await _guarded(UNDERSTAND, on_intent(intent))
 
     @staticmethod
     def _reply(arguments: dict[str, Any], state: _State) -> str:
@@ -391,3 +429,17 @@ class PlannerLoop:
         state.reply = ButlerReply(args.text, claims)
         state.asks_owner = args.asks_owner
         return "已回复。"
+
+
+async def _guarded(tool: str, pending: Awaitable[str]) -> str:
+    """等工具的执行结果；平台错误化成给模型看的错误结果，不让一次被拒的调用炸掉整轮。
+
+    日志只记工具名与错误码，不记错误文字（可能带主人的话或参数）。
+    """
+    try:
+        return await pending
+    except _TURN_LEVEL:
+        raise
+    except PlatformError as exc:
+        _log.warning("工具 %s 出错（%s）", tool, exc.code)
+        return f"工具 {tool} 出错：{exc}"

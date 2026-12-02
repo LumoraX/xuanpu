@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from dataclasses import replace
 from itertools import count
 from typing import TYPE_CHECKING, Any
 
@@ -75,6 +76,13 @@ class ExternalParseFailed(InvalidRequestError):  # noqa: N818 —— 名字由�
     code = "external_parse_failed"
 
 
+def external_label(label: Label) -> Label:
+    """外来数据的标签：不管连接器怎么标，可信度一律是 external（隔间与敏感度照原样）。"""
+    if label.trust != "external":
+        _log.warning("外来观测标着 trust=%s，按 external 处理", label.trust)
+    return replace(label, trust="external")
+
+
 def _flatten(prefix: str, value: Any) -> list[tuple[str, Any]]:
     """把嵌套的字典与列表摊成（路径，叶子值）；路径段用 ``.`` 连，列表用下标。"""
     if isinstance(value, dict):
@@ -126,8 +134,9 @@ class ExternalLedger:
         if parsed.answer:
             self._answers[handle] = parsed.answer
         pairs = _flatten(handle, parsed.model_dump(exclude_none=True))
+        label = external_label(obs.label)
         for ref, value in pairs:
-            self._values[ref] = (value, obs.label)
+            self._values[ref] = (value, label)
         return [ref for ref, _ in pairs]
 
     def resolve(self, args: Any) -> tuple[Any, tuple[Label, ...]]:
@@ -197,7 +206,7 @@ class ExternalParser:
                 f"读于 {obs.fetched_at.isoformat()}\n外来内容：\n<<<\n{obs.summary}\n>>>")},
         ]
         request = ModelRequest(tier=self._tier, messages=messages, tools=(),
-                               input_labels=(obs.label,))
+                               input_labels=(external_label(obs.label),))
         resp = await self._model().complete(scope, request, purpose=UsagePurpose.OWNER_TASK,
                                             commission_id=commission_id)
         text = resp.text.strip()

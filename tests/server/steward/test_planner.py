@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -24,16 +25,18 @@ from server.contexts.steward.application.planner import (
     WEB_SEARCH,
     PlannerLoop,
     ToolCall,
+    build_messages,
     memory_from_assertions,
     parse_tool_calls,
+    planning_context,
     recent_from_messages,
     tool_spec,
 )
 from server.contexts.steward.domain.messages import Message
 from server.kernel.connectors.sources import Observation
-from server.kernel.errors import InvalidRequestError
+from server.kernel.errors import InvalidRequestError, PermissionDeniedError
 from server.kernel.gate.ports import EffectClass, Gate, Origin
-from server.kernel.models.ports import ModelResponse, Usage, UsagePurpose
+from server.kernel.models.ports import ModelNotConfigured, ModelResponse, Usage, UsagePurpose
 from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL, Label
 from tests.fakes.scope import scope_for
 from tests.server.steward.harness import (
@@ -191,7 +194,8 @@ async def test_bad_tool_arguments_and_unknown_tool() -> None:
     loop = PlannerLoop(lambda: w.model, tier="balanced", max_rounds=5)
     result = await loop.run(A, messages=[{"role": "user", "content": "你好"}],
                             tools_for=_reply_tools, execute=execute,
-                            purpose=UsagePurpose.OWNER_TASK, commission_id=lambda: None)
+                            purpose=UsagePurpose.OWNER_TASK, commission_id=lambda: None,
+                            input_labels=(OWNER_LABEL,))
     assert executed == []
     assert result.intent is not None and result.intent.goal == "打招呼"
     assert result.reply is not None and result.reply.text == "你好。"
@@ -231,7 +235,8 @@ async def test_invalid_understand_and_reply_are_reported_back() -> None:
                             tools_for=lambda i: [tool_spec(UNDERSTAND, needs_outside=False),
                                                  tool_spec(REPLY, needs_outside=False)],
                             execute=execute, purpose=UsagePurpose.OWNER_TASK,
-                            commission_id=lambda: None, on_intent=on_intent)
+                            commission_id=lambda: None,
+                            input_labels=(OWNER_LABEL,), on_intent=on_intent)
     assert seen == ["y"]
     assert result.reply is not None and result.reply.text == "好的。"
     assert result.rounds == 4
@@ -258,7 +263,8 @@ async def test_round_limit_finishes_turn() -> None:
     result = await loop.run(A, messages=[{"role": "user", "content": "找预算"}],
                             tools_for=_reply_tools, execute=execute,
                             purpose=UsagePurpose.OWNER_TASK,
-                            commission_id=lambda: "com_1")
+                            commission_id=lambda: "com_1",
+                            input_labels=(OWNER_LABEL,))
     ids = [c.commission_id for c in w.model.calls]
     assert result.exhausted and result.reply is None and result.rounds == 3
     assert len(w.model.calls) == 3
@@ -329,7 +335,8 @@ async def test_reply_with_actions_waits_for_results() -> None:
                                                            needs_outside=False),
                                                  tool_spec(REPLY, needs_outside=False)],
                             execute=execute, purpose=UsagePurpose.OWNER_TASK,
-                            commission_id=lambda: None)
+                            commission_id=lambda: None,
+                            input_labels=(OWNER_LABEL,))
     assert result.reply is not None and result.reply.text == "没找到。"
     assert result.intent is not None and result.intent.goal == "y"  # 只认第一次领会
     tool_msgs = [m["content"] for m in w.model.calls[1].request.messages if m["role"] == "tool"]
@@ -349,5 +356,86 @@ async def test_empty_answer_leaves_reply_to_caller() -> None:
     loop = PlannerLoop(lambda: w.model, tier="balanced", max_rounds=2)
     result = await loop.run(A, messages=[{"role": "user", "content": "x"}],
                             tools_for=_reply_tools, execute=execute,
-                            purpose=UsagePurpose.OWNER_TASK, commission_id=lambda: None)
+                            purpose=UsagePurpose.OWNER_TASK, commission_id=lambda: None,
+                            input_labels=(OWNER_LABEL,))
     assert result.reply is None and not result.exhausted and result.rounds == 1
+
+
+async def test_secret_kept_out_and_labels_carried() -> None:
+    """secret 的对话与记忆不进规划；规划每次调用的 input_labels 就是上下文里数据的标签。"""
+    verified = Label(OWNER_LABEL.compartment, "verified")
+    secret = Label(OWNER_LABEL.compartment, "owner", "secret")
+    ctx = planning_context(
+        "我的密码记了吗",
+        messages=[_msg(1, "owner", "银行密码是 SECRET-9", secret),
+                  _msg(2, "butler", "查实了", verified)],
+        assertions=[_assertion("a1", "owner_said", OWNER_LABEL),
+                    _assertion("a2", "owner_said", secret)],
+        handles=[], today="2026-12-01")
+    assert ctx.labels == (OWNER_LABEL, verified)
+    assert ctx.recent == [("butler", "查实了")]
+    assert [aid for aid, _ in ctx.trusted_memory] == ["a1"]
+    assert recent_from_messages([_msg(1, "owner", "x", secret)]) == []
+    assert memory_from_assertions([_assertion("a2", "owner_said", secret)]) == []
+
+    w = make_world()
+    w.model.script = [model_reply(tool_call(SEARCH_CONVERSATION, q="密码")),
+                      model_reply(text="记着。")]
+
+    async def execute(call: ToolCall) -> str:
+        """假检索。"""
+        return "没找到"
+
+    loop = PlannerLoop(lambda: w.model, tier="balanced", max_rounds=3)
+    messages = build_messages(ctx, system_prompt="魂")
+    await loop.run(A, messages=messages,
+                   tools_for=lambda i: [tool_spec(SEARCH_CONVERSATION, needs_outside=False)],
+                   execute=execute, purpose=UsagePurpose.OWNER_TASK,
+                   commission_id=lambda: None, input_labels=ctx.labels)
+    assert [c.request.input_labels for c in w.model.calls] == [ctx.labels] * 2
+    assert "SECRET-9" not in json.dumps(list(w.model.calls[0].request.messages),
+                                        ensure_ascii=False)
+
+
+async def test_refused_tool_and_hook_become_tool_results() -> None:
+    """execute 与 on_intent 抛平台错误：化成工具结果，循环继续；没配模型照常往外抛。"""
+    w = make_world()
+    w.model.script = [
+        model_reply(tool_call(UNDERSTAND, literal="x", goal="y", confidence=0.5,
+                              is_commission=False),
+                    tool_call(SEARCH_CONVERSATION, q="预算")),
+        model_reply(tool_call(REPLY, text="办不了。")),
+    ]
+
+    async def execute(call: ToolCall) -> str:
+        """被拒。"""
+        raise PermissionDeniedError("不许")
+
+    async def on_intent(intent: Any) -> str:
+        """归位被拒。"""
+        raise PermissionDeniedError("归位不许")
+
+    loop = PlannerLoop(lambda: w.model, tier="balanced", max_rounds=3)
+    tools = [tool_spec(UNDERSTAND, needs_outside=False),
+             tool_spec(SEARCH_CONVERSATION, needs_outside=False),
+             tool_spec(REPLY, needs_outside=False)]
+    result = await loop.run(A, messages=[{"role": "user", "content": "x"}],
+                            tools_for=lambda i: tools, execute=execute,
+                            purpose=UsagePurpose.OWNER_TASK, commission_id=lambda: None,
+                            input_labels=(OWNER_LABEL,), on_intent=on_intent)
+    assert result.reply is not None and result.reply.text == "办不了。"
+    assert result.intent is not None
+    tool_msgs = [m["content"] for m in w.model.calls[1].request.messages if m["role"] == "tool"]
+    assert "归位不许" in tool_msgs[0] and "不许" in tool_msgs[1]
+
+    w.model.script = [model_reply(tool_call(SEARCH_CONVERSATION, q="预算"))]
+
+    async def unconfigured(call: ToolCall) -> str:
+        """解析器那次调用发现没配模型。"""
+        raise ModelNotConfigured("还没配模型密钥")
+
+    with pytest.raises(ModelNotConfigured):
+        await loop.run(A, messages=[{"role": "user", "content": "x"}],
+                       tools_for=lambda i: tools, execute=unconfigured,
+                       purpose=UsagePurpose.OWNER_TASK, commission_id=lambda: None,
+                       input_labels=(OWNER_LABEL,))
