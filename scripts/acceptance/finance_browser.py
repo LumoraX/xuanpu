@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import importlib
 import json
 import os
 import shutil
@@ -179,11 +178,12 @@ async def bootstrap_people(directory: Path, origin: str, resources: AsyncExitSta
     Any, Any, dict[str, Any], dict[str, str], ModelBlocker,
 ]:
     """显式复用test-only身份夹具；动态对象不属于产品公共类型接口。"""
-    identity = importlib.import_module('packages.xuanpu-server.tests.identity.conftest')
+    from tests.server.identity.conftest import IdentityWorld
+
     blocker = ModelBlocker()
     platform, admin = await open_browser_platform(directory, origin, resources, blocker)
     world = SimpleNamespace(platform=platform, models=blocker, admin=admin)
-    ident = identity.IdentityWorld(world=world, http=None, feishu=None)
+    ident = IdentityWorld(world=world, http=None, feishu=None)
     people, cookies = {}, {}
     for actor, name in [('owner', 'F8测试报销人'), ('manager', 'F8测试负责人'),
                         ('finance', 'F8测试财务复核')]:
@@ -200,10 +200,10 @@ async def configure_finance(
     """使用现有test-only进程夹具构造财务配置，不连接外部供应商。"""
     from finance.config import FinanceConfig, GrantConfig
     from finance.expenses.models import ApprovalStep, ExpenseCategory, ExpensePolicy
+    from tests.finance.test_process import process_config
 
-    process = importlib.import_module('packages.xuanpu-finance.tests.test_process')
     config: FinanceConfig
-    _, config = process.process_config(directory / 'finance', dsn, origin, key)
+    _, config = process_config(directory / 'finance', dsn, origin, key)
     config.port, config.synthetic = port, False
     config.issuer, config.audience = 'platform', 'xuanpu-finance'
     token_file = directory / 'finance/gateway-token'

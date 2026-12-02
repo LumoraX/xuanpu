@@ -210,6 +210,7 @@ class AssistantRouter:
                 request_id + ":user",
                 attachments=body.attachments,
                 matter_id=body.matter_id,
+                attachment_versions={f.item_id: f.revision for f in body.input_files if f.item_id in body.attachments},
             )
             claim = await p.workspace.claim_route(
                 who, request_id, body.model_dump(exclude={"request_id"})

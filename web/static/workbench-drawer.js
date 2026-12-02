@@ -110,7 +110,7 @@ async function openWorkspaceFilePreview(itemId, filename, fallbackText = "") {
       headers: { "X-Requested-By": "xuanpu" },
     });
     if (isStale(epoch)) return;
-    if (!resp.ok) throw new Error("读取文档失败（" + resp.status + "）");
+    if (!resp.ok) throw new Error("读取文件失败（" + resp.status + "）");
     const fullText = await resp.text();
     if (isStale(epoch)) return;
     workbenchState.docPreview = {
@@ -127,7 +127,7 @@ async function openWorkspaceFilePreview(itemId, filename, fallbackText = "") {
       name: String(filename || itemId),
       loading: false,
       text: String(fallbackText || ""),
-      error: fallbackText ? null : (error.message || "文档读取失败"),
+      error: fallbackText ? null : (error.message || "文件读取失败"),
     };
   }
   if (workbenchState.open) renderWorkbenchDrawer();
@@ -136,7 +136,7 @@ async function openWorkspaceFilePreview(itemId, filename, fallbackText = "") {
 function renderDocPreviewTab(container) {
   const dp = workbenchState.docPreview;
   if (!dp) {
-    container.appendChild(el("p", "在对话成果卡中点击任意文档即可在此右侧分屏查阅全文。", "meta"));
+    container.appendChild(el("p", "在对话成果卡中点击任意文件即可在此右侧分屏查阅全文。", "meta"));
     return;
   }
   const head = el("div", null, "wb-card-head");
@@ -254,7 +254,7 @@ function renderWorkbenchDrawer() {
     ["diagnostics", "跨节点诊断"],
   ];
   if (workbenchState.docPreview) {
-    tabDefs.unshift(["doc", "文档预览"]);
+    tabDefs.unshift(["doc", "文件预览"]);
   }
   if (entry.me && (entry.me.role === "tenant_admin" || entry.me.role === "platform_admin")) {
     tabDefs.push(["releases", "发布与回退"]);

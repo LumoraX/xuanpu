@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import html
 import json
@@ -21,7 +22,8 @@ app = FastAPI()
 attempts: dict[str, dict[str, str]] = {}
 codes: dict[str, dict[str, str]] = {}
 tokens: dict[str, str] = {}
-stats = {"exchanges": 0, "pkce_verified": 0, "replay_rejected": 0}
+stats = {"exchanges": 0, "pkce_verified": 0, "replay_rejected": 0, "file_answer_calls": 0}
+file_answer_release = asyncio.Event()
 USERS = {
     "alice": {"name": "林管理员", "avatar_url": "https://example.com/avatar.png"},
     "bob": {"name": '<img src=x onerror="window.pwned=1">张成员', "avatar_url": "javascript:alert(1)"},
@@ -107,6 +109,13 @@ async def contacts(request: Request) -> dict[str, object]:
 
 
 
+@app.post("/test/file-answer/release")
+async def release_file_answer() -> dict[str, bool]:
+    """让本机验收在编辑新版本后释放管家的模拟回答。"""
+    file_answer_release.set()
+    return {"released": True}
+
+
 @app.post("/v1/chat/completions")
 async def model_reply(request: Request) -> StreamingResponse:
     """固定文本模型仅用于浏览器的发送与刷新恢复验收，不冒充真实模型验收。"""
@@ -131,7 +140,9 @@ async def model_reply(request: Request) -> StreamingResponse:
         reply = json.dumps({"package":"@workspace", "entry":"create", "message":None,
                             "workspace_draft":{"kind":"todo","data":{"title":"对话创建的周报待办"}}})
     if is_router and "总结工作站附件" in route_input:
-        reply = json.dumps({"package":None,"entry":None,"message":"已读到验收附件正文。" if "验收附件正文" in json.dumps(payload,ensure_ascii=False) else "未收到附件正文。"})
+        model_input = json.dumps(payload, ensure_ascii=False)
+        assert "旅程.txt" in model_input and "验收附件正文" not in model_input
+        reply = json.dumps({"package": None, "entry": None, "message": "已收到文件引用，正文留待后续处理。"})
     if is_router and "普通对话并发验收" in route_input:
         reply = json.dumps({"package":None,"entry":None,"message":"新回复不能被旧历史覆盖。"})
     if is_router and "事项进展验收" in route_input:
@@ -149,6 +160,23 @@ async def model_reply(request: Request) -> StreamingResponse:
                 "reason":"下午发送报价的安排还没有确认结果，完成了吗？", "evidence_refs":[message["ref"]],
                 "item_id":None,"followup_id":None,"proposed_time":None,"next_review_at":None,"suggested_action":"ask_status"})
         reply = json.dumps({"followups":followups},ensure_ascii=False)
+    if isinstance(incoming, str) and "浏览器验收：旧版报价的依据是什么？" in incoming:
+        question = json.loads(incoming)
+        source = question["source"]
+        assert question["question"] == "浏览器验收：旧版报价的依据是什么？"
+        assert source["source_anchor"]["quote"] == "采购确认首批报价为 128 元。🧪"
+        assert "复核后以 156 元为准" not in incoming
+        stats["file_answer_calls"] += 1
+        await asyncio.wait_for(file_answer_release.wait(), timeout=30)
+        reply = "原文依据是采购确认的首批报价，每件 128 元。"
+    if isinstance(incoming, str) and "整理验收：从会议原句写一页采购简报" in incoming:
+        summary = json.loads(incoming)
+        [material] = summary["materials"]
+        assert material["content"] == "采购签字价每件 316 元。📌"
+        assert "后续确认价 320 元" not in incoming
+        assert summary["external_research"]["status"] == "not_requested"
+        reply = "采购简报\n\n签字价为每件 316 元，交货日期待核实。"
+
     async def chunks():
         """输出合法 Chat SSE，保证前端测试不依赖真实模型。"""
         for delta, finish in [({"role": "assistant", "content": ""}, None),

@@ -2,6 +2,7 @@
 
 用法：uv run python tests/e2e/run_console.py --output /tmp/xuanpu-e2e \
   --playwright-module /path/to/node_modules/playwright --browser /path/to/chromium
+传 --scenario workspace 时单独验收个人工作站。
 额外传 --serve-only 时等候手工/文档验收，Ctrl-C 会回收两个服务。
 测试依赖已有 Node/Playwright，不新增任何生产依赖。
 """
@@ -102,7 +103,7 @@ def main() -> None:
     parser.add_argument("--playwright-module", default="playwright")
     parser.add_argument("--browser")
     parser.add_argument("--serve-only", action="store_true")
-    parser.add_argument("--scenario", choices=("console", "proactive"), default="console")
+    parser.add_argument("--scenario", choices=("console", "proactive", "workspace"), default="console")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -111,6 +112,13 @@ def main() -> None:
     if args.scenario == "proactive":
         data = json.loads(config.read_text())
         data.update(proactive_scan_seconds=1, proactive_interval_seconds=60)
+        config.write_text(json.dumps(data))
+    if args.scenario == "workspace":
+        data = json.loads(config.read_text())
+        data.update(
+            execution_trace={"enabled": True, "tenants": ["acme"]},
+            butler={"enabled": True, "tenants": ["acme"], "reply_window_seconds": 1},
+        )
         config.write_text(json.dumps(data))
     processes = []
     logs = []
@@ -129,12 +137,14 @@ def main() -> None:
         state = output / "state.json"
         state.write_text(json.dumps(values))
         state.chmod(0o600)
-        print(f"平台 {base}/console/；验收状态 {state}", flush=True)
+        entry = "/workspace" if args.scenario == "workspace" else "/console/"
+        print(f"平台 {base}{entry}；验收状态 {state}", flush=True)
         if args.serve_only:
             while all(process.poll() is None for process in processes):
                 time.sleep(1)
         else:
-            subprocess.run(["node", str(Path(__file__).with_name(args.scenario + ".cjs")), str(state),
+            script = "workspace-browser.cjs" if args.scenario == "workspace" else args.scenario + ".cjs"
+            subprocess.run(["node", str(Path(__file__).with_name(script)), str(state),
                             args.playwright_module, args.browser or ""], check=True, timeout=180)
     finally:
         for process in processes:

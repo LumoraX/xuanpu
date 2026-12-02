@@ -27,6 +27,7 @@ from server.contexts.memory.people.graph_rules import (
     get_org,
 )
 from server.contexts.memory.people.importer import ImportFormat, commit_import_op, preview_import_op
+from server.contexts.memory.people.input_mentions import find_company_mentions
 from server.contexts.memory.people.models import (
     MAX_AVATAR_BYTES,
     MAX_NOTES,
@@ -51,6 +52,7 @@ from server.contexts.memory.people.rules import (
     check_quota,
     check_version,
     expand_graph,
+    find_person_mentions,
     find_similar_candidates,
     get_note,
     get_person,
@@ -172,6 +174,29 @@ class PeopleService:
         tenant, user = await self._workspace.require_employee(who)
         state = await self._store.snapshot(tenant, user)
         return find_similar_candidates(state, profile, limit=limit)
+
+    async def resolve_mentions(
+        self, who: Principal, text: str, *, limit: int = 50, include_companies: bool = False,
+    ) -> list[dict[str, Any]]:
+        """定位已有姓名或别名，同名由主人选择，按需同时返回公司。"""
+        tenant, user = await self._workspace.require_employee(who)
+        state = await self._store.snapshot(tenant, user)
+        people = find_person_mentions(state, text, limit=limit)
+        return people + find_company_mentions(state, text, limit=limit) if include_companies else people
+
+    async def require_reference_targets(
+        self, who: Principal, person_ids: set[str], org_ids: set[str],
+    ) -> None:
+        """确认需绑定的标识属于当前员工，且对应档案仍然有效。"""
+        tenant, user = await self._workspace.require_employee(who)
+        state = await self._store.snapshot(tenant, user)
+        try:
+            for person_id in person_ids:
+                get_person(state, person_id, active=True)
+            for org_id in org_ids:
+                get_org(state, org_id, active=True)
+        except (NotFoundError, ConflictError) as exc:
+            raise InvalidRequestError("正文引用必须指向本人已有的活动对象") from exc
 
     async def get_person(
         self, who: Principal, person_id: str, *, include_history: bool = False

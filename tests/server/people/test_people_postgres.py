@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 import time
+from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING
 
 import asyncpg
 import pytest
 from taifeng_stores import SqlNamespace
 
+from server.contexts.agenda.workspace.models import FileReference
 from server.contexts.agenda.workspace.service import WorkspaceService
 from server.contexts.memory.people.models import MergeInput, UnmergeInput
 from server.contexts.memory.people.service import PeopleService
@@ -61,6 +64,31 @@ async def pg_people(
         async with pool.acquire() as conn:
             await conn.execute(f'DROP SCHEMA IF EXISTS "{namespace.schema}" CASCADE')
         await pool.close()
+
+
+async def test_postgres_file_reference_validation_reuses_workspace_connection(pg_people) -> None:
+    """人物与公司验证复用文件事务连接，避免持员工锁等连接池。"""
+    control, workspace, people, alice, _ = pg_people
+    person = await people.create_person(alice, {"name": "王总"}, "reference-person")
+    org = await people.create_org(alice, {"name": "鼎天司"}, "reference-org")
+    body = "@王总 @鼎天司".encode()
+    references = [
+        FileReference(kind="person", id=person["id"], start=0, end=3),
+        FileReference(kind="organization", id=org["id"], start=4, end=8),
+    ]
+    async with AsyncExitStack() as reserved:
+        for _ in range(3):
+            await reserved.enter_async_context(control._pool.acquire())
+        file = await asyncio.wait_for(
+            workspace.upload(
+                alice, "备忘", body, "text/plain", "reference-file",
+                references=references, check_memory_refs=people.require_reference_targets,
+            ),
+            timeout=5,
+        )
+    assert await workspace.download_with_references(alice, file["id"]) == (
+        body, "text/plain", "备忘", 1, [ref.model_dump() for ref in references],
+    )
 
 
 async def test_postgres_people_full_lifecycle(

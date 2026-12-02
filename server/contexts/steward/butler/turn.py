@@ -17,8 +17,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from server.contexts.steward.assistant.reminders import RouteOutcome
+    from server.contexts.steward.butler.file_answer import FileQuestion
     from server.contexts.steward.butler.groups.divergence import Rating
     from server.contexts.steward.butler.models import DispatchRecord
+    from server.contexts.steward.butler.todo_enrichment import TodoEnrichment
     from server.contexts.steward.butler.wake_models import AnswerSource
     from server.contexts.workshop.work_tasks.models import InputFile
     from server.kernel.owner.tenancy import Principal
@@ -110,6 +112,16 @@ class ButlerTurn:
     """若本轮由强制插入合并产生，记录被合并的全部请求标识。"""
     prior_in_flight: dict[str, Any] | None = None
     """阶段 3 保护性合并时继承的在途派工/编组摘要。"""
+    todo_enrichment: TodoEnrichment | None = None
+    """文件待办的限定补全，只有明确选择了待办的输入设置。"""
+    file_question: FileQuestion | None = None
+    """仅回答文件选区，只可读取锁定的来源版本。"""
+    file_delivery: bool = False
+    """整理任务使用注入的版本化材料，关闭通用操作工具。"""
+    delivery_research: bool = False
+    """独立公开搜索轮没有私人材料输入。"""
+    delivery_search_sources: list[dict[str, Any]] = field(default_factory=list)
+    """只保存来自搜索工具协议事件的出处。"""
 
     def note_focus(self, board_snapshot: dict[str, Any]) -> None:
         """把最新任务板快照推送给流式订阅者。"""

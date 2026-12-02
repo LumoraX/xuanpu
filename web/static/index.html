@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>玄圃 · 个人工作站</title>
 <link rel="stylesheet" href="/assets/style.css?v=7517076d6cc2d179">
-<link rel="stylesheet" href="/assets/workspace.css?v=4ddbccecd3565ccc">
+<link rel="stylesheet" href="/assets/workspace.css?v=739fe56301330f97">
+<link rel="stylesheet" href="/assets/workspace-chat-context.css?v=718f96b926045186">
+<link rel="stylesheet" href="/assets/workspace-document.css?v=aad090f52a6424a9">
 </head>
 <body class="unauthenticated">
 <section id="auth-gate" class="auth-gate" aria-label="登录玄圃">
@@ -97,9 +99,17 @@
     <aside class="list-pane">
       <div class="assistant-identity"><span class="assistant-mark">玄</span><div><strong id="assistant-name">玄圃助手</strong><p class="status">你的个人工作站</p></div></div>
       <nav id="workspace-nav" class="workspace-nav hidden" aria-label="我的工作">
+        <button type="button" data-workspace="file">文件 <span data-count="file"></span></button>
+        <div id="workspace-file-tree" class="workspace-file-tree hidden" role="group" aria-label="文件树">
+          <button id="workspace-file-lookup" type="button" class="ghost" aria-keyshortcuts="Meta+K Control+K">查找文件</button>
+          <button id="workspace-tree-root-drop" type="button" class="ghost hidden" tabindex="-1">移动到根层级</button>
+          <ul id="workspace-tree-items" class="workspace-tree-items"></ul>
+        </div>
+        <button type="button" data-workspace="material">输入记录</button>
+        <button type="button" data-workspace="butler-delivery">管家产物</button>
+        <hr class="workspace-navigation-divider" aria-hidden="true">
         <button type="button" data-workspace="task">交办工作</button>
         <button type="button" data-workspace="definition">执行安排</button>
-        <button type="button" data-workspace="file">文件 <span data-count="file"></span></button>
         <button type="button" data-workspace="matter">事项 <span data-count="matter"></span></button>
         <button type="button" data-workspace="todo">待办 <span data-count="todo"></span></button>
         <button type="button" data-workspace="event">日程 <span data-count="event"></span></button>
@@ -199,7 +209,7 @@
       <article class="function-card"><h2>人物与关系</h2><p>纯个人空间的名片、头像、出生信息、人际关系与事项关联，支持随手记与多跳查。</p><button id="open-people" type="button">打开人物与关系</button></article>
       <article class="function-card"><h2>我的能力</h2><p>查看企业已分配的可运行能力。能力分配与资料读取授权分别核对。</p><button id="open-capabilities" type="button">查看我的能力</button></article>
       <article class="function-card"><h2>发票报销记录与审批</h2><p>记录发票和报销内容、选择附件、查看流转进展并处理本人审批。</p><button data-workspace="finance" type="button">打开财务辅助页</button></article>
-      <article class="function-card"><h2>我的文件</h2><p>文件夹、附件、版本和回收站，始终属于你的个人空间。</p><button data-workspace="file" type="button">打开文件</button></article>
+      <article class="function-card"><h2>我的文件</h2><p>父子文件、附件、版本和回收站，始终属于你的个人空间。</p><button data-workspace="file" type="button">打开文件</button></article>
       <article class="function-card"><h2>事项与待办</h2><p>查看进展、关联资料，记录下一步工作。</p><button data-workspace="matter" type="button">打开事项</button> <button data-workspace="todo" type="button" class="ghost">查看待办</button></article>
       <article class="function-card"><h2>日程</h2><p>安排自己的时间，查看日程和到期提醒。</p><button data-workspace="event" type="button">打开日程</button></article>
       <article class="function-card"><h2>个人能力与设置</h2><p>沉淀工作方法，设置助手的称呼、风格和时区。</p><button data-workspace="skill" type="button">个人能力</button> <button data-workspace="settings" type="button" class="ghost">助手设置</button></article>
@@ -335,14 +345,27 @@
   <div id="notification-alert-list"></div>
   <button id="notification-alert-more" type="button" class="notification-alert-more hidden">更多通知，请到通知中心查看</button>
 </aside>
-<script src="/assets/app.js?v=5deef29613190aeb"></script>
+<script src="/assets/app.js?v=852ac9eb35b83d8a"></script>
 <script src="/assets/notification-alerts.js?v=2d6ce46dc83c6537"></script>
 <script src="/assets/notification-center.js?v=d05ed649a76b8947"></script>
 <script src="/assets/reminders.js?v=2c4f522e621b56e1"></script>
-<script src="/assets/workspace.js?v=13272a8970c2a1ce"></script>
-<script src="/assets/workspace-forms.js?v=6c5542251d1fc6d7"></script>
-<script src="/assets/workspace-files.js?v=c831d2284229bd2d"></script>
-<script src="/assets/workspace-chat.js?v=97ec05c4f485913c"></script>
+<script src="/assets/workspace.js?v=e3074cb5e7ad3aee"></script>
+<script src="/assets/workspace-forms.js?v=aebddf84a1475e27"></script>
+<script src="/assets/workspace-files.js?v=254ddec4e82fc1b0"></script>
+<script src="/assets/workspace-file-tree.js?v=1637fb6272e24222"></script>
+<script src="/assets/workspace-file-reference-targets.js?v=5c33578b9dbab55d"></script>
+<script src="/assets/workspace-file-references.js?v=db64cc13b2f21e6b"></script>
+<script src="/assets/workspace-file-todos.js?v=c226186628f1490e"></script>
+<script src="/assets/workspace-file-anchors.js?v=dd4192b06a124628"></script>
+<script src="/assets/workspace-file-discovery.js?v=8c5810f9d1b76882"></script>
+<script src="/assets/workspace-file-context.js?v=9654db04db14a2b2"></script>
+<script src="/assets/workspace-file-writing.js?v=844d11d38256e619"></script>
+<script src="/assets/workspace-materials.js?v=925cf431a10a7076"></script>
+<script src="/assets/workspace-butler-delivery.js?v=a1019752a6a67815"></script>
+<script src="/assets/workspace-file-questions.js?v=3f51bf1a1c567740"></script>
+<script src="/assets/workspace-file-project-todos.js?v=8615907b3d081b11"></script>
+<script src="/assets/workspace-chat.js?v=c99ac4ecb0424a2e"></script>
+<script src="/assets/workspace-chat-context.js?v=2b10959ffa7ad450"></script>
 <script src="/assets/work-tasks.js?v=ffff7d71d6d0343a"></script>
 <script src="/assets/task-definitions.js?v=0bd3fb8e2ad1f7dd"></script>
 <script src="/assets/proactive.js?v=309c9879b190024a"></script>
@@ -351,7 +374,7 @@
 <script src="/assets/capability-operations.js?v=b372ed429790c7ed"></script>
 <script src="/assets/capability-release.js?v=35f3548cd693cbf7"></script>
 <script src="/assets/knowledge.js?v=af07aadecbbfb1d5"></script>
-<script src="/assets/people.js?v=28cf029465011e79"></script>
+<script src="/assets/people.js?v=3abae717ee4eb047"></script>
 <script src="/assets/organization-forms.js?v=9dc49322557870a3"></script>
 <script src="/assets/organization.js?v=627d9b5ce73be6cc"></script>
 <script src="/assets/shared-matters.js?v=f1e21f19a2b914d3"></script>
@@ -370,7 +393,7 @@
 <script src="/assets/finance_materials.js?v=be00f569e75318ef"></script>
 <script src="/assets/finance_compliance.js?v=7b77ed4645f3abe4"></script>
 <script src="/assets/finance_operations.js?v=f6cbdc373230e97e"></script>
-<script src="/assets/identity.js?v=d60d6c1a8be7d2e4"></script>
+<script src="/assets/identity.js?v=bbe16188fb30df6a"></script>
 <script src="/assets/accounts.js?v=96487108f0ce3ca5"></script>
 <script src="/assets/secrets.js?v=1f400ca3bf2187a4"></script>
 <script src="/assets/marketplace.js?v=8dbacd008e9b94e5"></script>

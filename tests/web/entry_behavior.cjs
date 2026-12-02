@@ -618,6 +618,42 @@ async function contactsDrawerAddressBook(dir) {
   assert.ok(overlay.textContent.includes("11月22日项目沟通记录"), "记录页签应展示往来记录");
 }
 
+async function contactsDrawerFileHierarchy(dir) {
+  const file = (id, name, parentId) => ({ id, kind: "file", data: { name, parent_id: parentId, size: 20 } });
+  const files = [file("ws_child", "执行细节", "ws_parent"), file("ws_parent", "项目记录", "ws_legacy")];
+  const legacy = { id: "ws_legacy", kind: "folder", data: { name: "历史资料", parent_id: null } };
+  const h = harness(base({
+    "GET /v1/people": () => ({ json: { items: [] } }),
+    "GET /v1/workspace/items?kind=file": () => ({ json: { items: files } }),
+    "GET /v1/workspace/items?kind=folder": () => ({ json: { items: [legacy] } }),
+  }));
+  load(h, dir); await flush();
+  await vm.runInContext('openBookshelfDrawer({fileId:"ws_child"})', h.context);
+  const overlay = h.nodes("contacts-overlay");
+  const detail = () => all(overlay, node => node.classList.contains("ab-detail-pane"))[0];
+  const rows = () => all(overlay, node => node.classList.contains("ab-row"));
+  const peer = name => byText(detail(), "button", name)[0];
+  assert.equal(byText(detail(), "h3", "执行细节").length, 1);
+  assert.equal(byText(detail(), "h4", "上级文件").length, 1);
+  assert.ok(peer("历史资料"));
+  assert.ok(peer("项目记录"));
+  assert.ok(byText(detail(), "a", "下载原件").some(link => link.href.endsWith("/ws_child/content")));
+
+  const search = all(overlay, node => node.id === "ab-search-input")[0];
+  search.value = "执行细节"; search.listeners.input();
+  assert.equal(rows().length, 1, "书架可在平铺结果中直接搜索子文件");
+  peer("项目记录").listeners.click();
+  assert.equal(byText(detail(), "h3", "项目记录").length, 1);
+  assert.equal(rows().length, 3, "由详情跳转时恢复目标所在的列表");
+  assert.equal(byText(detail(), "h4", "子文件").length, 1);
+  peer("执行细节").listeners.click();
+  assert.equal(byText(detail(), "h3", "执行细节").length, 1);
+  peer("历史资料").listeners.click();
+  assert.equal(byText(detail(), "h3", "历史资料").length, 1);
+  assert.ok(peer("项目记录"), "旧目录可打开并继续沿用已有层级");
+  assert.equal(byText(detail(), "a", "下载原件").length, 0);
+}
+
 async function contactsDrawerFileImport(dir) {
   let people = [
     {
@@ -1462,6 +1498,7 @@ async function passwordSetupHashRedirectsToWorkspace(dir) {
   await friendlyFormatAndLocationPrompt(dir);
   await executedActionsCardAndUndo(dir);
   await contactsDrawerAddressBook(dir);
+  await contactsDrawerFileHierarchy(dir);
   await contactsDrawerFileImport(dir);
   await contactsDrawerPeopleGraph(dir);
   await boardDrawerTodosAndQuickAdd(dir);

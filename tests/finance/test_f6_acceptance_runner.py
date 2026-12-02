@@ -30,7 +30,7 @@ def test_real_cases_not_untrusted_suite_totals(tmp_path: Path) -> None:
     module = "tests/finance/test_worker.py"
     p = junit(
         tmp_path,
-        '<testcase classname="packages.xuanpu-finance.tests.test_worker" name="test_original"/>',
+        '<testcase classname="tests.finance.test_worker" name="test_original"/>',
     )
     result = runner().summarize(p, returncode=0, expected_modules=[module], suite="quick")
     assert result["status"] == "passed" and result["tests"] == 1
@@ -43,14 +43,14 @@ def test_real_cases_not_untrusted_suite_totals(tmp_path: Path) -> None:
         ("", 0),
         ('<testcase classname="other" name="x"/>', 0),
         (
-            '<testcase classname="packages.xuanpu-finance.tests.test_worker" name="x"><failure message="actual failure"/></testcase>',
+            '<testcase classname="tests.finance.test_worker" name="x"><failure message="actual failure"/></testcase>',
             0,
         ),
         (
-            '<testcase classname="packages.xuanpu-finance.tests.test_worker" name="x"><skipped/></testcase>',
+            '<testcase classname="tests.finance.test_worker" name="x"><skipped/></testcase>',
             0,
         ),
-        ('<testcase classname="packages.xuanpu-finance.tests.test_worker" name="x"/>', 2),
+        ('<testcase classname="tests.finance.test_worker" name="x"/>', 2),
     ],
 )
 def test_empty_missing_failed_skip_and_process_failure_never_pass(
@@ -66,14 +66,22 @@ def test_empty_missing_failed_skip_and_process_failure_never_pass(
     assert result["status"] == "failed"
 
 
-def test_nonfinance_full_skip_is_explicit_partial(tmp_path: Path) -> None:
-    """既有非财务skip单列，不伪装为完整通过。"""
+@pytest.mark.parametrize(
+    "classname,status",
+    [
+        ("tests.server.workspace.test_store", "partial"),
+        ("tests.finance.test_worker", "failed"),
+        ("tests.server.identity.test_finance_f9_gateway_e2e", "failed"),
+    ],
+)
+def test_full_skips_distinguish_finance_cases(tmp_path: Path, classname: str, status: str) -> None:
+    """非财务跳过单列，财务及其平台网关跳过阻断验收。"""
     p = junit(
         tmp_path,
-        '<testcase classname="packages.xuanpu-server.tests.workspace.test_store" name="db"><skipped message="only PG"/></testcase>',
+        f'<testcase classname="{classname}" name="db"><skipped message="only PG"/></testcase>',
     )
     result = runner().summarize(p, returncode=0, expected_modules=[], suite="full")
-    assert result["status"] == "partial" and result["skipped"] == 1
+    assert result["status"] == status and result["skipped"] == 1
 
 
 def test_missing_and_malformed_junit_fail_closed(tmp_path: Path) -> None:
@@ -96,7 +104,10 @@ def test_runner_rejects_remote_production_and_ambiguous_dsn() -> None:
     runner().validate_dsn("postgresql://u:p@127.0.0.1:5432/finance_test_demo")
 
 
-async def test_real_test_process_failure_redacts_all_evidence(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("suite", ["quick", "full"])
+async def test_real_test_process_failure_redacts_all_evidence(
+    tmp_path: Path, monkeypatch, suite: str,
+) -> None:
     """真实pytest子进程失败的日志/XML不泄露连接字符串或密码。"""
     import json
 
@@ -110,8 +121,11 @@ async def test_real_test_process_failure_redacts_all_evidence(tmp_path: Path, mo
     monkeypatch.setattr(
         module, "source_state", lambda root: {"head": "unit", "worktree_sha256": "unit"}
     )
-    monkeypatch.setattr(module, "QUICK_MODULES", ["test_probe.py"])
-    (tmp_path / "test_probe.py").write_text(
+    probe = tmp_path / "tests/test_probe.py"
+    probe.parent.mkdir()
+    (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = --import-mode=importlib\n")
+    monkeypatch.setattr(module, "QUICK_MODULES", ["tests/test_probe.py"])
+    probe.write_text(
         'import os\ndef test_failure():\n assert False, os.environ["FINANCE_TEST_DSN"]\n'
     )
     dsn = "postgresql://u:private_password_123@127.0.0.1:5432/finance_test"
@@ -119,9 +133,11 @@ async def test_real_test_process_failure_redacts_all_evidence(tmp_path: Path, mo
     key.write_text(dsn)
     key.chmod(0o600)
     result = await module.run_acceptance(
-        root=tmp_path, dsn_file=key, output=tmp_path / "evidence", suite="quick", timeout=20
+        root=tmp_path, dsn_file=key, output=tmp_path / "evidence", suite=suite, timeout=20
     )
     assert result["status"] == "failed" and result["failures"] == 1
+    assert result["missing_modules"] == []
+    assert result["modules"] == (["tests/test_probe.py"] if suite == "quick" else ["tests"])
     for p in (tmp_path / "evidence").iterdir():
         assert dsn not in p.read_text() and "private_password_123" not in p.read_text()
     saved = json.loads((tmp_path / "evidence/report.json").read_text())

@@ -624,9 +624,20 @@ async function toolPickupAndLiveBoard(dir) {
   const { makeEl: mk2, document: doc2, localStorage: ls2 } = makeSceneDom();
   const el = (tag, text, cls) => { const n = mk2(tag); if (text !== undefined && text !== null) n.textContent = text; if (cls) n.className = cls; return n; };
   const button = (label, onClick, cls) => { const b = el("button", label, cls); b.addEventListener("click", onClick); return b; };
+  const openedFiles = [];
+  const files = [
+    { id: "child-file", data: { name: "子文件正文", parent_id: "parent-file", size: 11 } },
+    { id: "parent-file", data: { name: "项目资料", parent_id: "old-directory", size: 22 } },
+  ];
   const ST = load(dir, ["courtyard-art.js", "courtyard-model.js", "courtyard-scene.js", "courtyard-stage.js"], {
     document: doc2, localStorage: ls2, el, button, requestAnimationFrame: () => 0, DOMException,
-    entryApi: async () => ({ items: [] }),
+    entryApi: async (_method, route) => {
+      if (route.endsWith("kind=file")) return { items: files };
+      if (route.endsWith("kind=folder")) return { items: [{ id: "old-directory", data: { name: "历史资料" } }] };
+      return { items: [] };
+    },
+    openBookshelfDrawer: async ({ fileId }) => { openedFiles.push(fileId); },
+    report: (error) => { throw error; },
     entry: { cleanups: new Set(), epoch: 0, me: { role: "tenant_admin" } }, isStale: () => false,
   });
   const box = mk2("div");
@@ -635,6 +646,14 @@ async function toolPickupAndLiveBoard(dir) {
   const cap = find(box, n => String(n.className).includes("cy-caption"))[0];
   assert.ok(cap.textContent.includes("暂未启用企业匠人"), "0 匠人时不应误报匠人在垫子上歇着");
   assert.ok(cap.textContent.includes("去能力市场添匠人"), "管理员应看到去能力市场添匠人快捷入口");
+  await ST.stage.refreshWorld();
+  const parentBadge = (name) => find(box, node => node.title === "上级文件：" + name)[0];
+  assert.equal(parentBadge("项目资料")?.tag, "button");
+  parentBadge("项目资料").listeners.click();
+  ST.stage.setHubTab("assets");
+  assert.equal(parentBadge("历史资料")?.tag, "button");
+  parentBadge("历史资料").listeners.click();
+  assert.deepEqual(openedFiles, ["parent-file", "old-directory"]);
 }
 
 (async () => {

@@ -23,6 +23,7 @@ from server.api.assistant_actions import assistant_actions_router
 from server.api.audit_usage import audit_usage_router
 from server.api.auth import Caller, bearer
 from server.api.butler import butler_router
+from server.api.butler_deliveries import butler_deliveries_router
 from server.api.capabilities import capabilities_router
 from server.api.collaboration_notifications import collaboration_notifications_router
 from server.api.connections import connections_router
@@ -57,6 +58,7 @@ from server.api.transcripts import transcripts_router
 from server.api.wecom import wecom_router
 from server.api.work_tasks import work_tasks_router
 from server.api.workspace import workspace_router
+from server.api.workspace_discovery import discovery_router
 from server.contexts.steward.assistant.workspace import prepare_business_message
 from server.kernel.audit import SENSITIVE_KINDS
 from server.kernel.errors import (
@@ -199,11 +201,13 @@ def create_app(  # noqa: PLR0915, C901 —— 路由登记的平铺清单
     app.include_router(history_router(platform))
     app.include_router(assistant_router(platform))
     app.include_router(butler_router(platform))
+    app.include_router(butler_deliveries_router(platform))
     app.include_router(groups_router(platform))
     app.include_router(dispatches_router(platform))
     app.include_router(assistant_actions_router(platform))
     app.include_router(reminders_router(platform))
     app.include_router(workspace_router(platform))
+    app.include_router(discovery_router(platform))
     app.include_router(people_router(platform))
     app.include_router(traces_router(platform))
     app.include_router(transcripts_router(platform))

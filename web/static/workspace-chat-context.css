@@ -1,0 +1,13 @@
+/* 主对话只在检出相关输入时露出提示，展开后仍保留写作焦点和提交按钮。 */
+.chat-input-context { min-width: 0; }
+.chat-input-context .chat-context-toggle { border: 1px solid var(--line); border-radius: 14px; color: var(--accent); background: transparent; }
+.chat-context-matches { max-height: min(34dvh, 14rem); overflow: auto; margin-top: 5px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 10px; }
+.chat-context-hint { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.chat-context-hint:last-child { border-bottom: 0; }
+.chat-context-action { padding: 3px 6px; margin-inline-end: 4px; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 6px; font-size: 13px; white-space: normal; }
+.chat-context-action:hover { border-color: var(--line); background: var(--hover, var(--card)); }
+.chat-context-quote { font-weight: 650; }
+.chat-context-meta { color: var(--muted); margin: 4px; font-size: 12px; overflow-wrap: anywhere; }
+.chat-context-candidate { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; padding: 4px 0; }
+.chat-context-candidate p { flex-basis: 100%; }
+.chat-context-evidence { display: flex; flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }

@@ -11,11 +11,12 @@ import pytest
 @pytest.mark.parametrize(
     "module",
     [
-        "workspace.memory",
-        "workspace.postgres",
-        "workspace.service",
-        "controlplane.memory",
-        "controlplane.postgres",
+        "contexts.agenda.workspace.memory",
+        "contexts.agenda.workspace.postgres",
+        "contexts.agenda.workspace.service",
+        "contexts.agenda.workspace.file_answers",
+        "kernel.storage.controlplane.memory",
+        "kernel.storage.controlplane.postgres",
     ],
 )
 async def test_standalone_workspace_import(module):

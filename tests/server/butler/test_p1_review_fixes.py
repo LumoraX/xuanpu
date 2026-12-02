@@ -235,8 +235,8 @@ async def test_consult_compare_pool_omits_butler_soul_layer(
     normal_pool = await engines.pool("acme", include_soul=True)
     compare_pool = await engines.pool("acme", include_soul=False)
     assert normal_pool is not compare_pool
-    assert ("acme", True) in engines._pools
-    assert ("acme", False) in engines._pools
+    assert await engines.pool("acme", include_soul=True) is normal_pool
+    assert await engines.pool("acme", include_soul=False) is compare_pool
     # 校验两个引擎池的 instruction_layers 配置确实不同（普通轮含 butler-soul，比对轮不含）
     normal_layers = getattr(normal_pool, "_instruction_layers", None) or []
     compare_layers = getattr(compare_pool, "_instruction_layers", None) or []

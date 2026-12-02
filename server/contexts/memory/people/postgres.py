@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from server.contexts.memory.people.models import PeopleState
 from server.kernel.errors import PermissionDeniedError
 from server.kernel.storage.controlplane.schema import DEFAULT_NAMESPACE
+from server.kernel.storage.transaction_reads import read_connection
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
@@ -200,7 +201,10 @@ class PostgresPeopleStore:
         return state
 
     async def snapshot(self, tenant: str, user: str) -> PeopleState:
-        """无写锁读取本人快照。"""
+        """读取本人快照，并复用同池工作台事务的已锁定连接。"""
+        current = read_connection(self._pool, "SELECT person_id")
+        if current is not None:
+            return await self._load(current, tenant, user)
         async with self._pool.acquire() as conn:
             return await self._load(conn, tenant, user)
 

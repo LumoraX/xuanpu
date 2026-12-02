@@ -63,18 +63,18 @@ class ButlerEngines:
         self._tools = tools
         self._turns = turns
         self._data_dir = data_dir
-        self._pools: dict[tuple[str, bool], taifeng.EnginePool] = {}
+        self._pools: dict[tuple[str, bool, bool], taifeng.EnginePool] = {}
         self._lock = asyncio.Lock()
 
-    async def pool(self, tenant: str, *, include_soul: bool = True) -> taifeng.EnginePool:
+    async def pool(self, tenant: str, *, include_soul: bool = True, public_search: bool = False) -> taifeng.EnginePool:
         """取（必要时新建）租户的管家引擎池；会诊客观比对轮可传 ``include_soul=False`` 跳过 SOUL 注入。"""
-        key = (tenant, include_soul)
+        key = (tenant, include_soul, public_search)
         async with self._lock:
             existing = self._pools.get(key)
             if existing is not None:
                 return existing
             threads = self._data_dir / "butler" / tenant_directory(tenant) / (
-                "threads" if include_soul else "threads_compare"
+                "threads_public_search" if public_search else "threads" if include_soul else "threads_compare"
             )
             await asyncio.to_thread(threads.mkdir, parents=True, exist_ok=True)
             layers: list[taifeng.InstructionLayer] = []
@@ -87,10 +87,14 @@ class ButlerEngines:
                     priority=10,
                     cache_volatile=False,
                 ))
+            model = await self._models.create(tenant, MODEL_TIER)
+            if public_search and not getattr(getattr(model, "capabilities", None), "supports_web_search", False):
+                raise RuntimeUnavailableError("当前模型连接不支持公开搜索")
             pool = await taifeng.EnginePool.create(
                 skills_dir=SKILLS_DIR, threads_dir=threads,
-                model_client=await self._models.create(tenant, MODEL_TIER),
-                extra_tools=self._tools.specs(), script_executors={},
+                model_client=model,
+                extra_tools=[] if public_search else self._tools.specs(), script_executors={},
+                web_search=taifeng.WebSearchConfig() if public_search else None,
                 instruction_layers=layers or None,
                 max_parallel_tool_calls=self._platform.butler_config.max_parallel_tool_calls,
                 max_iterations=MAX_ITERATIONS, max_session_tokens=MAX_SESSION_TOKENS,
@@ -120,7 +124,10 @@ class ButlerEngines:
             RuntimeUnavailableError: 本轮没有正常完成（失败、挂起或回复为空）。
         """
         tenant = turn.who.require_tenant()
-        pool = await self.pool(tenant, include_soul=turn.compare is None)
+        pool = await self.pool(
+            tenant, include_soul=turn.compare is None and not turn.delivery_research,
+            public_search=turn.delivery_research,
+        )
         session_id = "bt_" + secrets.token_hex(12)
         engine = await pool.get_or_create(session_id=session_id, entry_skill_id=SKILL_ID)
         self._turns.bind(engine.thread_id, turn)
@@ -373,6 +380,10 @@ async def _read_reply(
             delta = str(event.msg.data.get("delta", ""))
             text.append(delta)
             turn.heard(delta)
+        elif turn.delivery_research and kind in ("web_search_completed", "assistant_citations"):
+            values = event.msg.data.get("sources" if kind == "web_search_completed" else "citations", [])
+            if isinstance(values, list):
+                turn.delivery_search_sources.extend(value for value in values[:24] if isinstance(value, dict))
         elif kind == "turn_completed":
             if writer is not None:
                 await writer.append(kind="turn_completed", payload=dict(event.msg.data), ts=ts)

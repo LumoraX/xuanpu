@@ -89,6 +89,9 @@ async def read_extended_personal(
                 "due_at": data.get("due_at"),
                 "matter_id": data.get("matter_id"),
                 "description": str(data.get("description") or "")[:300],
+                **{field: data[field] for field in (
+                    "start_at", "person_ids", "source_file_id", "source_file_revision", "source_anchor", "butler_context",
+                ) if field in data},
             })
             if len(out) >= limit:
                 break
@@ -125,6 +128,7 @@ async def read_extended_personal(
                 "size": f["data"].get("size", 0),
                 "current_revision": f["data"].get("current_revision", 0),
                 "matter_id": f["data"].get("matter_id"),
+                "person_ids": list(f["data"].get("person_ids", [])),
                 "parent_id": f["data"].get("parent_id"),
                 "source_url": f["data"].get("source_url"),
             }
@@ -142,11 +146,13 @@ async def read_extended_personal(
             raise InvalidRequestError(f"{kind} 需要提供 item_id")
         rev_raw = args.get("revision")
         revision = rev_raw if type(rev_raw) is int and rev_raw >= 1 else None
-        raw, mime, name = await platform.workspace.download(who, item_id.strip(), revision)
+        raw, mime, name, saved_revision, references = await platform.workspace.download_with_references(
+            who, item_id.strip(), revision
+        )
         if b"\x00" in raw:
             raise InvalidRequestError(f"文件「{name}」为二进制格式（{mime}），请派给文档分析匠人在隔离沙盒解析")
         try:
-            text = raw.decode("utf-8-sig")
+            text = raw.decode("utf-8" if references else "utf-8-sig")
         except UnicodeDecodeError as exc:
             raise InvalidRequestError(f"文件「{name}」不是 UTF-8 文本，无法直接读取正文") from exc
         if kind == "file_outline":
@@ -187,8 +193,13 @@ async def read_extended_personal(
             "name": name,
             "mime_type": mime,
             "size": len(raw),
+            "revision": saved_revision,
             **win,
         }
+        if references:
+            # 引用是主人选定的对象标识。位置相对于该版本的完整正文。
+            out_payload["references"] = references
+            out_payload["reference_offset_unit"] = "utf-16"
         if win.get("has_more"):
             next_line = win.get("next_start_line")
             next_off = win.get("next_char_offset")

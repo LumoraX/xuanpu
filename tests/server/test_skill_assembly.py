@@ -23,7 +23,7 @@ from server.kernel.runtime.skill_assembly import (
 from spec import pack_package
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
-CATALOG = Path(__file__).resolve().parents[3] / "lumorax-catalog"
+CATALOG = Path(__file__).resolve().parents[1] / "fixtures" / "catalog"
 COMMON_SKILLS = CATALOG / "skills" / "common-skills"
 WEB_SKILLS = CATALOG / "skills" / "web-skills"
 TRAVEL_PLANNER = CATALOG / "artisans" / "travel-planner"

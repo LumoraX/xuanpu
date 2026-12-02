@@ -401,6 +401,22 @@
     return n + " B";
   }
 
+  function hubFileNames(worldData) {
+    return new Map([...(worldData.folders || []), ...(worldData.files || [])].map((file) => [file.id, file.data?.name]));
+  }
+
+  function appendHubFileParent(badges, names, parentId) {
+    const name = names.get(parentId);
+    if (!name) return;
+    const openShelf = stage.openShelf;
+    const badgeClass = "outcome-folder-pill";
+    const badge = openShelf
+      ? button(name, () => openShelf({ fileId: parentId }).catch(report), badgeClass)
+      : el("span", name, badgeClass);
+    badge.title = "上级文件：" + name;
+    badges.append(badge);
+  }
+
   function buildMainHub() {
     const hub = el("section", null, "cy-hub");
     hub.setAttribute("aria-label", "主界面成果与编排看板");
@@ -566,7 +582,7 @@
     const notes = wd.notes || [];
     const openTodos = (wd.todos || []).filter(t => String((t.data && t.data.status) || "open").toLowerCase() !== "done");
     const files = wd.files || [];
-    const folderMap = new Map((wd.folders || []).map(f => [f.id, (f.data && f.data.name) || ""]));
+    const fileNames = hubFileNames(wd);
     const matterMap = new Map((wd.matters || []).map(m => [m.id, (m.data && m.data.title) || ""]));
     const orgMap = new Map((wd.orgs || []).map(o => [o.id, o.name || ""]));
     const personMap = new Map((wd.people || []).map(p => [p.id, p]));
@@ -697,8 +713,7 @@
         const metaWrap = el("div", null, "cy-hub-file-meta");
         metaWrap.append(el("strong", d.name || f.id, "cy-hub-file-name"));
         const badges = el("div", null, "outcome-file-badges");
-        const folderName = d.parent_id ? folderMap.get(d.parent_id) : "";
-        if (folderName) badges.append(el("span", folderName, "outcome-folder-pill"));
+        appendHubFileParent(badges, fileNames, d.parent_id);
         const mTitle = d.matter_id ? matterMap.get(d.matter_id) : "";
         if (mTitle) badges.append(el("span", mTitle, "outcome-tag-pill"));
         badges.append(el("span", fmtHubSize(d.size), "meta"));
@@ -723,7 +738,7 @@
       const empty = el("div", null, "cy-hub-empty");
       empty.append(
         el("strong", "等待执行编排"),
-        el("p", "发送一条任务或上传文档后，这里会以宽屏 DAG 节点流实时展示每一步并行与串行编排，并与上方小院联动。", "meta")
+        el("p", "发送一条任务或上传文件后，这里会以宽屏 DAG 节点流实时展示每一步并行与串行编排，并与上方小院联动。", "meta")
       );
       body.replaceChildren(empty);
       return;
@@ -760,7 +775,7 @@
 
   function renderHubAssets(wd) {
     const body = stage.hubBody;
-    const folderMap = new Map((wd.folders || []).map(f => [f.id, (f.data && f.data.name) || ""]));
+    const fileNames = hubFileNames(wd);
     const matterMap = new Map((wd.matters || []).map(m => [m.id, (m.data && m.data.title) || ""]));
     const wrap = el("div", null, "cy-hub-grid");
 
@@ -794,7 +809,7 @@
       const mw = el("div", null, "cy-hub-file-meta");
       mw.append(el("strong", d.name || f.id, "cy-hub-file-name"));
       const badges = el("div", null, "outcome-file-badges");
-      if (d.parent_id && folderMap.get(d.parent_id)) badges.append(el("span", folderMap.get(d.parent_id), "outcome-folder-pill"));
+      appendHubFileParent(badges, fileNames, d.parent_id);
       for (const tg of (d.tags || []).slice(0, 3)) badges.append(el("span", "#" + tg, "outcome-tag-pill"));
       badges.append(el("span", fmtHubSize(d.size), "meta"));
       mw.append(badges);

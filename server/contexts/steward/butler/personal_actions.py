@@ -715,6 +715,8 @@ async def undo_executed_action(
         item = await platform.workspace.get(who, item_id)
         if item.get("trashed_at") is not None:
             raise ConflictError("该记录已移入回收站，无法撤回修改")
+        if "expected_butler_context" in undo and item["data"].get("butler_context") != undo["expected_butler_context"]:
+            raise ConflictError("待办的补全内容已变化，无法撤回")
         await platform.workspace.update(who, item_id, prev_data, item["version"])
         undone += 1
     elif kind == "workspace_restore_revision":

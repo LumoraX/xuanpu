@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from types import SimpleNamespace
 
@@ -116,8 +117,263 @@ async def test_http_item_patch_merges_and_put_alias(api):
     assert reopened.json()["data"] == {**done.json()["data"], "status": "open"}
 
 
+async def test_http_file_todo_is_native_and_tracks_immutable_source(api):
+    """文件录入与个人待办是同一记录，重试复用原始正文版本。"""
+    client = api.client
+    auth = headers(api)
+    upload = await client.post(
+        "/v1/workspace/files", params={"name": "会谈", "request_id": "file-todo-source"},
+        content=b"meeting", headers={**auth, "Content-Type": "text/plain"},
+    )
+    assert upload.is_success, upload.text
+    file_id = upload.json()["id"]
+    matter = await client.post("/v1/workspace/items", json={
+        "kind": "matter", "data": {"title": "采购"}, "request_id": "file-todo-matter",
+    }, headers=auth)
+    person = await client.post("/v1/people", json={
+        "profile": {"name": "王总"}, "request_id": "file-todo-person",
+    }, headers=auth)
+    other_auth = headers(api, "usr_b")
+    other_person = await client.post("/v1/people", json={
+        "profile": {"name": "王总"}, "request_id": "file-todo-person",
+    }, headers=other_auth)
+    other_matter = await client.post("/v1/workspace/items", json={
+        "kind": "matter", "data": {"title": "采购"}, "request_id": "file-todo-matter",
+    }, headers=other_auth)
+    for linked in (matter, person, other_person, other_matter):
+        assert linked.is_success, linked.text
+    path = f"/v1/workspace/files/{file_id}/todos"
+    draft = {
+        "title": "确认报价", "description": "查上次对话", "request_id": "file-todo-entry",
+        "matter_id": matter.json()["id"], "person_ids": [person.json()["id"]],
+        "start_at": 1700000000, "due_at": 1700000100, "source_revision": 1,
+    }
+    assert (await client.post(path, json=draft, headers=api.users["usr_a"])).status_code == 403
+    assert (await client.post(path, json=draft, headers=other_auth)).status_code == 404
+    assert (await client.get(path, headers=other_auth)).status_code == 404
+    for changed in ({"start_at": 1700000200}, {"person_ids": [other_person.json()["id"]]}):
+        assert (await client.post(path, json={**draft, **changed}, headers=auth)).status_code == 400
+    assert (await client.post(path, json={
+        **draft, "matter_id": other_matter.json()["id"],
+    }, headers=auth)).status_code == 404
+    assert (await client.get(path, headers=auth)).json() == {"items": []}
+
+    saved = await client.post(path, json=draft, headers=auth)
+    assert saved.is_success, saved.text
+    todo = saved.json()
+    assert todo["kind"] == "todo"
+    assert todo["data"] == {
+        **{key: value for key, value in draft.items() if key not in ("request_id", "source_revision")},
+        "status": "open", "source_file_id": file_id, "source_file_revision": 1,
+    }
+    assert (await client.get("/v1/workspace/items?kind=todo", headers=auth)).json() == {"items": [todo]}
+    assert (await client.get(path, headers=auth)).json() == {"items": [todo]}
+    conflicting = await client.post(path, json={**draft, "title": "确认交货"}, headers=auth)
+    assert conflicting.status_code == 409, conflicting.text
+    changed_file = await client.put(
+        f"/v1/workspace/files/{file_id}/content",
+        params={"version": 1, "request_id": "file-todo-source-update"}, content=b"updated",
+        headers={**auth, "Content-Type": "text/plain"},
+    )
+    assert changed_file.is_success, changed_file.text
+    assert (await client.post(path, json=draft, headers=auth)).json() == todo
+    stale = await client.post(path, json={**draft, "request_id": "file-todo-stale"}, headers=auth)
+    assert stale.status_code == 409, stale.text
+
+    todo_path = f"/v1/workspace/items/{todo['id']}"
+    update = {"data": {"status": "done"}, "version": todo["version"]}
+    done = await client.patch(todo_path, json=update, headers=auth)
+    assert done.is_success, done.text
+    assert done.json()["data"] == {**todo["data"], "status": "done"}
+    assert (await client.get(path, headers=auth)).json() == {"items": [done.json()]}
+    forged = await client.patch(todo_path, json={
+        "data": {"source_file_revision": 2}, "version": done.json()["version"],
+    }, headers=auth)
+    assert forged.status_code == 400, forged.text
+    forged_create = await client.post("/v1/workspace/items", json={
+        "kind": "todo", "data": todo["data"], "request_id": "file-todo-forge",
+    }, headers=auth)
+    assert forged_create.status_code == 400, forged_create.text
+    trashed = await client.delete(todo_path, params={"version": done.json()["version"]}, headers=auth)
+    assert trashed.is_success, trashed.text
+    assert (await client.get(path, headers=auth)).json() == {"items": []}
+
+
+async def test_http_file_todo_source_anchor_is_specific_and_immutable(api):
+    """待办附上服务器从原始版本提取的范围，保留浏览器坐标、幂等和员工隔离。"""
+    client, auth = api.client, headers(api)
+    content = "\ufeff开头🙂\r\n核对报价🙂\r下段".encode()
+    upload = await client.post(
+        "/v1/workspace/files", params={"name": "会谈", "request_id": "source-anchor-upload"},
+        content=content, headers={**auth, "Content-Type": "text/plain"},
+    )
+    assert upload.is_success, upload.text
+    file_path = f"/v1/workspace/files/{upload.json()['id']}"
+    path = file_path + "/todos"
+    anchor = {"start": 5, "end": 11}
+    draft = {"title": "核对", "request_id": "source-anchor", "source_revision": 1, "source_anchor": anchor}
+    other = headers(api, "usr_b")
+    assert (await client.post(path, json=draft, headers=other)).status_code == 404
+    for invalid in (
+        {"source_revision": None}, {"source_anchor": {"start": 2, "end": 3}},
+        {"source_anchor": {"start": 0, "end": 2001}}, {"source_anchor": {"start": 12, "end": 99}},
+        {"source_anchor": {"start": 5, "end": 5}}, {"source_anchor": {**anchor, "quote": "伪造原文"}},
+    ):
+        result = await client.post(path, json={**draft, **invalid}, headers=auth)
+        assert result.status_code == 400, result.text
+    assert (await client.get(path, headers=auth)).json() == {"items": []}
+
+    created = await client.post(path, json=draft, headers=auth)
+    assert created.is_success, created.text
+    todo = created.json()
+    assert todo["data"]["source_anchor"] == {**anchor, "quote": "核对报价🙂", "origin_unique": True}
+    assert todo["data"]["source_file_revision"] == 1
+    assert (await client.get(file_path + "/content?revision=1", headers=other)).status_code == 404
+    change = await client.put(
+        file_path + "/content", params={"version": 1, "request_id": "source-anchor-update"},
+        content=b"edited", headers={**auth, "Content-Type": "text/plain"},
+    )
+    assert change.is_success, change.text
+    assert (await client.get(file_path + "/content?revision=1", headers=auth)).content == content
+    assert (await client.post(path, json=draft, headers=auth)).json() == todo
+    changed_anchor = {**draft, "source_anchor": {"start": 0, "end": 2}}
+    assert (await client.post(path, json=changed_anchor, headers=auth)).status_code == 409
+    assert (await client.post(path, json={**draft, "request_id": "source-anchor-stale"}, headers=auth)).status_code == 409
+    patch = await client.patch(f"/v1/workspace/items/{todo['id']}", headers=auth, json={
+        "data": {"source_anchor": {**anchor, "quote": "伪造原文"}}, "version": todo["version"],
+    })
+    assert patch.status_code == 400, patch.text
+    assert (await client.get(path, headers=auth)).json() == {"items": [todo]}
+
+
+def reference_headers(api, references, user="usr_a"):
+    """发送实际编辑器的纯文本正文和引用请求头。"""
+    return {
+        **headers(api, user),
+        "Content-Type": "text/plain;charset=UTF-8",
+        "X-Workspace-References": json.dumps(references),
+    }
+
+
+async def test_http_file_reference_targets_are_typed_and_scoped(api):
+    """引用保存明确类型和标识，其他员工的资料无法伪造为本人的引用。"""
+    client = api.client
+    body = "🙂@报价 @王总 @采购 @鼎天司 @回电".encode()
+    file = await client.post(
+        "/v1/workspace/files", content=b"source", headers=headers(api),
+        params={"name": "报价", "request_id": "reference-target-file"},
+    )
+    assert file.is_success, file.text
+    references = [{"kind": "file", "id": file.json()["id"], "start": 2, "end": 5}]
+    targets = (
+        ("person", "/v1/people", {"profile": {"name": "王总"}}, 6, 9),
+        ("matter", "/v1/workspace/items", {"kind": "matter", "data": {"title": "采购"}}, 10, 13),
+        ("organization", "/v1/people/orgs", {"profile": {"name": "鼎天司"}}, 14, 18),
+        ("todo", "/v1/workspace/items", {"kind": "todo", "data": {"title": "回电", "status": "done"}}, 19, 22),
+    )
+    for kind, endpoint, data, start, end in targets:
+        target = await client.post(
+            endpoint, json={**data, "request_id": f"target-{kind}"}, headers=headers(api),
+        )
+        assert target.is_success, target.text
+        references.append({"kind": kind, "id": target.json()["id"], "start": start, "end": end})
+    for reference in references:
+        kind = reference["kind"]
+        unauthorized = await client.post(
+            "/v1/workspace/files", content=body,
+            params={"name": f"引用-{kind}", "request_id": f"foreign-{kind}"},
+            headers=reference_headers(api, [reference], "usr_b"),
+        )
+        assert unauthorized.status_code == 400, unauthorized.text
+    assert (await client.get("/v1/workspace/items", headers=headers(api, "usr_b"))).json()["items"] == []
+    mislabeled = {**references[-1], "id": references[2]["id"]}
+    wrong_kind = await client.post(
+        "/v1/workspace/files", content=body,
+        params={"name": "错误类型", "request_id": "wrong-todo-kind"},
+        headers=reference_headers(api, [mislabeled]),
+    )
+    assert wrong_kind.status_code == 400, wrong_kind.text
+
+    created = await client.post(
+        "/v1/workspace/files", content=body, params={"name": "记录", "request_id": "record-refs"},
+        headers=reference_headers(api, list(reversed(references))),
+    )
+    assert created.is_success, created.text
+    item = created.json()
+    assert item["data"]["references"] == references
+    item_path = f"/v1/workspace/items/{item['id']}"
+    forged = await client.patch(
+        item_path, json={"data": {"references": []}, "version": item["version"]}, headers=headers(api),
+    )
+    assert forged.status_code == 400, forged.text
+    renamed = await client.patch(
+        item_path, json={"data": {"name": "记录新名"}, "version": item["version"]}, headers=headers(api),
+    )
+    assert renamed.json()["data"]["references"] == references
+
+
+@pytest.mark.parametrize(
+    "patch", [{"start": 1}, {"start": 0}, {"end": 8}, {"end": 9}, {"end": 2}, {"start": True}],
+)
+async def test_http_invalid_file_reference_span_does_not_write(api, patch):
+    """跨行、字符中点、越界、空区间和错误类型不会产生新版本。"""
+    client = api.client
+    created = await client.post(
+        "/v1/workspace/files", content=b"original", headers=headers(api),
+        params={"name": "原件", "request_id": "valid-original"},
+    )
+    assert created.is_success, created.text
+    item = created.json()
+    path = f"/v1/workspace/files/{item['id']}"
+    reference = {"kind": "file", "id": item["id"], "start": 2, "end": 5, **patch}
+    invalid = await client.put(
+        f"{path}/content", content="🙂@正文\n另行".encode(),
+        params={"name": "新名字", "version": item["version"], "request_id": "invalid-span"},
+        headers=reference_headers(api, [reference]),
+    )
+    assert invalid.status_code == 400, invalid.text
+    assert (await client.get(f"{path}/content", headers=headers(api))).content == b"original"
+    assert (await client.get(f"/v1/workspace/items/{item['id']}", headers=headers(api))).json() == item
+
+
+async def test_http_file_move_uses_version_and_owner_scope(api):
+    """拖动接口校验写入身份与版本，并返回持久化的同级顺序。"""
+    client = api.client
+    created = []
+    for name in ("Alpha", "Beta", "Gamma"):
+        response = await client.post(
+            "/v1/workspace/items",
+            json={"kind": "folder", "data": {"name": name}, "request_id": f"drag-{name}"},
+            headers=headers(api),
+        )
+        assert response.status_code == 200, response.text
+        created.append(response.json())
+    alpha, beta, gamma = created
+    route = f"/v1/workspace/items/{gamma['id']}/move"
+    body = {"version": gamma["version"], "parent_id": None, "before_id": alpha["id"]}
+    assert (await client.post(route, json=body, headers=api.users["usr_a"])).status_code == 403
+    assert (await client.post(route, json=body, headers=headers(api, "usr_b"))).status_code == 404
+    ordered = await client.post(route, json=body, headers=headers(api))
+    assert ordered.status_code == 200, ordered.text
+    result = ordered.json()
+    assert [item["id"] for item in result["siblings"]] == [gamma["id"], alpha["id"], beta["id"]]
+    assert result["item"] == result["siblings"][0]
+    assert [item["file_order"] for item in result["siblings"]] == [1, 2, 3]
+    assert (await client.post(route, json=body, headers=headers(api))).status_code == 409
+    visible = await client.get(f"/v1/workspace/items/{beta['id']}", headers=api.users["usr_a"])
+    assert visible.json()["version"] == beta["version"]
+    assert visible.json()["file_order"] == 3
+
+
 async def test_http_upload_versions_and_safe_download(api):
     """上传正本、版本读回和浏览器强制附件响应。"""
+    person = await api.client.post(
+        "/v1/people",
+        json={"request_id": "upload-person", "profile": {"name": "赵总"}},
+        headers=headers(api),
+    )
+    assert person.status_code == 201, person.text
+    person_id = person.json()["id"]
     created = await api.client.post(
         "/v1/workspace/files",
         params={"name": "报告.html", "request_id": "upload"},
@@ -143,6 +399,36 @@ async def test_http_upload_versions_and_safe_download(api):
             f"/v1/workspace/files/{item['id']}/versions", headers=api.users["usr_a"]
         )
     ).json()["items"][0]["revision"] == 1
+    linked = await api.client.put(
+        f"/v1/workspace/files/{item['id']}/people",
+        json={"person_ids": [person_id], "version": item["version"]},
+        headers={**headers(api), **api.users["usr_a"]},
+    )
+    assert linked.status_code == 200, linked.text
+    assert linked.json()["data"]["person_ids"] == [person_id]
+    foreign_person = await api.client.post(
+        "/v1/people",
+        json={"request_id": "foreign-upload-person", "profile": {"name": "外部人物"}},
+        headers=headers(api, "usr_b"),
+    )
+    assert foreign_person.status_code == 201, foreign_person.text
+    rejected = await api.client.put(
+        f"/v1/workspace/files/{item['id']}/people",
+        json={
+            "person_ids": [foreign_person.json()["id"]],
+            "version": linked.json()["version"],
+        },
+        headers=headers(api),
+    )
+    assert rejected.status_code == 400, rejected.text
+    unchanged = await api.client.put(
+        f"/v1/workspace/files/{item['id']}/content",
+        params={"version": linked.json()["version"], "request_id": "md-v2"},
+        content=b"# updated",
+        headers={**headers(api), "Content-Type": "text/markdown"},
+    )
+    assert unchanged.status_code == 200
+    assert unchanged.json()["data"]["person_ids"] == [person_id]
     assert (
         await api.client.post(
             "/v1/workspace/messages",
@@ -160,6 +446,76 @@ async def test_http_upload_versions_and_safe_download(api):
         headers=headers(api),
     )
     assert invalid.status_code == 400
+
+
+async def test_http_save_content_and_name_atomically(api):
+    """同一请求保存名称和正文，冲突不留部分更新，成功重试复用原版本。"""
+    client = api.client
+    file_headers = {**headers(api), "Content-Type": "text/plain"}
+    original = await client.post(
+        "/v1/workspace/files",
+        params={"name": "未命名", "request_id": "original"},
+        content=b"original",
+        headers=file_headers,
+    )
+    assert original.status_code == 200, original.text
+    item = original.json()
+    sibling = await client.post(
+        "/v1/workspace/files",
+        params={"name": "已有文件", "request_id": "sibling"},
+        content=b"sibling",
+        headers=file_headers,
+    )
+    assert sibling.status_code == 200, sibling.text
+
+    path = f"/v1/workspace/files/{item['id']}"
+    params = {"version": item["version"], "request_id": "edit", "name": "已有文件"}
+    collision = await client.put(path + "/content", params=params, content=b"draft", headers=file_headers)
+    assert collision.status_code == 409, collision.text
+    invalid = await client.put(
+        path + "/content", params={**params, "name": "路径/文件"}, content=b"draft", headers=file_headers,
+    )
+    assert invalid.status_code == 400, invalid.text
+    assert (await client.get(f"/v1/workspace/items/{item['id']}", headers=file_headers)).json() == item
+    assert (await client.get(path + "/content", headers=file_headers)).content == b"original"
+
+    params["name"] = "新名称"
+    saved = await client.put(path + "/content", params=params, content=b"draft", headers=file_headers)
+    assert saved.status_code == 200, saved.text
+    updated = saved.json()
+    assert updated["id"] == item["id"] and updated["version"] == item["version"] + 1
+    assert updated["data"]["name"] == "新名称" and updated["data"]["current_revision"] == 2
+    replay = await client.put(path + "/content", params=params, content=b"draft", headers=file_headers)
+    assert replay.status_code == 200 and replay.json() == updated
+    changed = await client.put(
+        path + "/content", params={**params, "name": "另一个名称"}, content=b"draft", headers=file_headers,
+    )
+    assert changed.status_code == 409, changed.text
+    assert (await client.get(path + "/content", headers=file_headers)).content == b"draft"
+    assert (await client.get(path + "/content?revision=1", headers=file_headers)).content == b"original"
+    versions = (await client.get(path + "/versions", headers=file_headers)).json()["items"]
+    assert [version["revision"] for version in versions] == [1, 2]
+
+
+async def test_http_upload_common_attachment_types(api):
+    """PDF、Office 和图片附件均作为个人文件保存并可列出。"""
+    attachments = (
+        ("材料.pdf", "application/pdf"),
+        ("方案.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        ("演示.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+        ("现场.png", "image/png"),
+    )
+    for index, (name, mime) in enumerate(attachments):
+        response = await api.client.post(
+            "/v1/workspace/files",
+            params={"name": name, "request_id": f"attachment-{index}"},
+            content=b"attachment",
+            headers={**headers(api), "Content-Type": mime},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["mime_type"] == mime
+    listed = (await api.client.get("/v1/workspace/items?kind=file", headers=headers(api))).json()["items"]
+    assert {item["data"]["name"] for item in listed} >= {name for name, _ in attachments}
 
 
 async def test_history_before_cursor_http_bounds(api):

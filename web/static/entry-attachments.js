@@ -491,7 +491,7 @@ function renderAttachmentViewer() {
   } else if (attViewer.kind === "external") {
     const wrap = el("div", null, "att-viewer-fallback");
     wrap.append(
-      el("p", "该附件为外部在线文档链接，不存储本地正本。"),
+      el("p", "该附件为外部在线文件链接，不存储本地正本。"),
       buildDownloadLink(meta, "ab-act-btn primary-soft att-dl-btn", "打开原文")
     );
     body.appendChild(wrap);

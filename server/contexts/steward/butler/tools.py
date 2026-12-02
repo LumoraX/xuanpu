@@ -59,7 +59,7 @@ PROPOSE_DESCRIPTION = (
     "- @workspace/create：加 workspace_draft {kind, data}："
     "kind=todo {title,description?,due_at?,matter_id?}；kind=event {title,description?,start_at,end_at,timezone,matter_id?}；"
     "kind=matter {title,description?}；kind=folder {name,parent_id?}；kind=skill {title,description?,instructions,enabled}；"
-    "kind=file {name,source_url,parent_id?,tags?,matter_id?}。打开管理页用 @workspace/<file|matter|todo|event|skill|settings>。\n"
+    "kind=file {name,source_url,parent_id?,tags?,matter_id?,person_ids?}。打开管理页用 @workspace/<file|matter|todo|event|skill|settings>。\n"
     "- @people/record：加 people_draft（结构同 act_personal.capture_bundle 的 bundle）；打开图谱用 @people/manage。\n"
     "- @task-definitions/create（到时自动后台执行）：加 task_definition "
     "{title, text, trigger:{kind:'time',repeat:'once'|'daily'|'weekly',at:ISO8601}, timezone, valid_until?, input_policy?}；"
@@ -103,6 +103,12 @@ def _refusal(name: str, turn: ButlerTurn) -> str | None:
     """这一轮不允许调用该工具时给出原因；允许返回 None。"""
     if turn.compare is not None:
         return None if name == "rate_divergence" else "会诊比对时只能登记分歧度"
+    if turn.file_delivery:
+        return "后台整理只使用已授权的来源，不能调用工作台或对外操作工具"
+    if turn.file_question is not None and name != "read_personal":
+        return "文内问答只读取这份文件并给出回答"
+    if turn.todo_enrichment is not None and name not in ("read_personal", "act_personal"):
+        return "待办补全轮次只能读取来源正文并补全选中的待办"
     if name == "rate_divergence":
         return "这个工具只在会诊比对时使用"
     if name == "act_personal" and turn.wake is not None:
@@ -171,6 +177,7 @@ class ButlerTools:
                             "capture_bundle",
                             "create_todo",
                             "update_todo",
+                            "enrich_todo",
                             "complete_todo",
                             "reopen_todo",
                             "delete_todo",
@@ -236,7 +243,7 @@ class ButlerTools:
             ),
             self._spec(
                 "read_personal",
-                "查本人的今日全景（today）、待办（todos）、日程（events）、提醒（reminders）、最近匠人派工（dispatches）、工作任务（work_tasks）、个人文件清单/文档结构大纲/文件内正则定位/分段窗口精读（files/file_outline/file_search/file_content）、个人知识库与记忆（knowledge/hybrid_recall）、主动业务跟进（followups）、以及个人知识图谱（orgs_search/people_search/matters/records_search/entity_graph/person_detail/matter_people）（全部只读）。",
+                "查本人的今日全景（today）、待办（todos）、日程（events）、提醒（reminders）、最近匠人派工（dispatches）、工作任务（work_tasks）、个人文件清单/文档结构大纲/文件内正则定位/分段窗口精读（files/file_outline/file_search/file_content）、个人知识库与记忆（knowledge/hybrid_recall）、主动业务跟进（followups）、以及个人知识图谱（orgs_search/people_search/matters/records_search/entity_graph/person_detail/matter_people）（全部只读）。file_content 同时返回该版本由主人选定的正文对象引用，以 kind 和 id 标明对象。",
                 {
                     "kind": {
                         "type": "string",
@@ -507,15 +514,27 @@ class ButlerTools:
     async def _act_personal(self, turn: ButlerTurn, args: dict[str, Any], _call: str,
                             ) -> taifeng.ToolResult:
         """直接代员工办理本人私域的整理、待办、日程、提醒、事项或文档归档。"""
+        if turn.todo_enrichment is not None:
+            from server.contexts.steward.butler.todo_enrichment import apply_todo_enrichment
+
+            result = await apply_todo_enrichment(self._platform, turn, turn.todo_enrichment, args)
+            return taifeng.ToolResult.ok(_json(result))
         result = await execute_personal_action(self._platform, turn, args, now=self._now())
         return taifeng.ToolResult.ok(_json(result))
 
     async def _read_personal(self, turn: ButlerTurn, args: dict[str, Any], _call: str,
                              ) -> taifeng.ToolResult:
         """本人的今日全景、待办、日程、提醒、文件、知识库、工作与个人知识图谱（只读）。"""
+        if turn.file_question is not None:
+            args = turn.file_question.scoped_read(args)
+        scope = turn.todo_enrichment
+        if scope is not None:
+            args = scope.scoped_read(args)
         kind = str(args.get("kind") or "")
         extended = await read_extended_personal(self._platform, turn, kind, args, now=self._now())
         if extended is not None:
+            if scope is not None:
+                scope.source_read = True
             return taifeng.ToolResult.ok(_json(extended))
         if kind == "reminders":
             records = await self._platform.reminders.list(turn.who, status="active")

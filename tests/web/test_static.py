@@ -21,10 +21,13 @@ def test_static_files_present() -> None:
         "/assets/" + name
         for name in (
             "app.js", "identity.js", "reminders.js", "notification-alerts.js", "notification-center.js", "style.css",
-            "workspace.css", "workspace.js", "workspace-forms.js",
+            "workspace.css", "workspace-document.css", "workspace.js", "workspace-forms.js",
             "collaboration-core.js", "handoffs.js", "handoff-results.js", "organizational-approvals.js", "collaboration-notifications.js",
             "shared-matters.js", "shared-materials.js", "shared-conversation.js", "shared-notifications.js",
-            "connections.js", "organization.js", "organization-forms.js", "workspace-files.js", "workspace-chat.js", "proactive.js", "work-tasks.js", "task-definitions.js",
+            "connections.js", "organization.js", "organization-forms.js", "workspace-files.js", "workspace-file-tree.js", "workspace-chat.js", "proactive.js", "work-tasks.js", "task-definitions.js",
+            "workspace-file-references.js", "workspace-file-reference-targets.js", "workspace-file-todos.js", "workspace-file-anchors.js",
+            "workspace-file-questions.js", "workspace-file-project-todos.js", "workspace-file-discovery.js", "workspace-file-writing.js",
+            "workspace-file-context.js", "workspace-materials.js", "workspace-butler-delivery.js", "workspace-chat-context.js", "workspace-chat-context.css",
             "capabilities.js", "capability-operations.js", "capability-release.js", "knowledge.js", "people.js", "accounts.js", "secrets.js", "marketplace.js",
             "finance.js", "finance_settlement.js", "finance_compliance.js", "finance_operations.js", "finance_funding.js", "finance_records.js", "finance_materials.js",
         )

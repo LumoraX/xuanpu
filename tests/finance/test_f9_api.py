@@ -43,7 +43,7 @@ async def test_capabilities_auth_exact_projection_and_summary_http(store: Financ
         path='/v1/finance/expense-claim-summaries'
         assert (await http.get('/v1/finance/capabilities')).status_code==401
         cap=await signed.call('GET','/v1/finance/capabilities',tenant='t',user='owner')
-        assert cap.json()=={'profile':'internal_records','mode':'enabled','service_version':version('xuanpu-finance'),'internal_records_only':True}
+        assert cap.json()=={'profile':'internal_records','mode':'enabled','service_version':version('xuanpu'),'internal_records_only':True}
         response=await signed.call('GET',path,tenant='t',user='owner',params={'legal_entity_id':'e','q':'50%_test','limit':'1'})
         assert response.status_code==200,response.text
         assert response.json()['total']==3 and '秘密' not in response.text

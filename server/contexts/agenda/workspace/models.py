@@ -29,6 +29,9 @@ Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 Timestamp = Annotated[float, Field(ge=0, le=253402300799, allow_inf_nan=False)]
 KINDS = ("folder", "file", "matter", "todo", "event", "skill")
 MAX_FILE_BYTES = 20 * 1024 * 1024
+MAX_FILE_REFERENCES = 40
+MAX_SOURCE_QUOTE_LENGTH = 2000
+MAX_PROJECT_TODO_LISTS = 20
 MAX_STAGE_SKINS = 32
 MAX_STAGE_PREFS_BYTES = 4096
 STAGE_SKIN_ID = re.compile(r"[A-Za-z0-9:._-]{1,200}")
@@ -60,10 +63,27 @@ class FolderData(StrictModel):
         return value
 
 
+class FileReference(StrictModel):
+    """文件正文一处引用的目标与 UTF-16 位置。"""
+
+    kind: Literal["file", "person", "matter", "organization", "todo"]
+    id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$")
+    start: int = Field(ge=0, le=MAX_FILE_BYTES)
+    end: int = Field(ge=1, le=MAX_FILE_BYTES)
+
+
+FileReferences = Annotated[list[FileReference], Field(max_length=MAX_FILE_REFERENCES)]
+
+
 class FileData(FolderData):
     """文件元数据；内容派生字段只由上传流程设置。"""
 
     matter_id: Identifier | None = None
+    butler_delivery_id: Identifier | None = None
+    butler_organize: bool = False
+    person_ids: list[Identifier] = Field(default_factory=list, max_length=30)
+    references: FileReferences = Field(default_factory=list)
+    todo_list_matter_ids: list[Identifier] = Field(default_factory=list, max_length=MAX_PROJECT_TODO_LISTS)
     tags: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
         default_factory=list, max_length=30
     )
@@ -75,6 +95,7 @@ class FileData(FolderData):
     size: int = Field(default=0, ge=0, le=MAX_FILE_BYTES)
     current_revision: int = Field(default=0, ge=0)
     source_url: str | None = Field(default=None, max_length=4096)
+    input_kind: Literal["attachment"] | None = None
 
     @field_validator("source_url")
     @classmethod
@@ -92,6 +113,14 @@ class FileData(FolderData):
                 raise ValueError("仅支持不含凭据的 HTTPS 文件链接")
         return value
 
+    @field_validator("person_ids")
+    @classmethod
+    def unique_person_ids(cls, value: list[str]) -> list[str]:
+        """保留文档的明确人物关联，拒绝重复标识以避免图谱产生重复边。"""
+        if len(value) != len(set(value)):
+            raise ValueError("人物关联不能重复")
+        return value
+
 
 class MatterData(StrictModel):
     """事项是本人工作关联的中心。"""
@@ -101,14 +130,79 @@ class MatterData(StrictModel):
     status: Literal["active", "completed", "archived"] = "active"
 
 
-class TodoData(StrictModel):
-    """待办只记录完成状态与可选截止时间。"""
+class TodoFields(StrictModel):
+    """待办的可编辑正文、时间与关联对象。"""
 
     title: Title
     description: str = Field(default="", max_length=20000)
-    status: Literal["open", "done"] = "open"
+    start_at: Timestamp | None = None
     due_at: Timestamp | None = None
     matter_id: Identifier | None = None
+    person_ids: list[Identifier] = Field(default_factory=list, max_length=30)
+
+    @model_validator(mode="after")
+    def valid_associations_and_times(self) -> TodoFields:
+        """检查起止顺序及重复人物。"""
+        if self.start_at is not None and self.due_at is not None and self.start_at > self.due_at:
+            raise ValueError("截止时间不能早于开始时间")
+        if len(self.person_ids) != len(set(self.person_ids)):
+            raise ValueError("人物关联不能重复")
+        return self
+
+
+class FileSourceRange(StrictModel):
+    """原文中由 UTF-16 边界确定的一段非空范围。"""
+
+    start: int = Field(ge=0, le=MAX_FILE_BYTES)
+    end: int = Field(ge=1, le=MAX_FILE_BYTES)
+
+    @model_validator(mode="after")
+    def bounded_range(self) -> FileSourceRange:
+        """范围不为空且不能超过可保存的原文长度。"""
+        if not 0 < self.end - self.start <= MAX_SOURCE_QUOTE_LENGTH:
+            raise ValueError(f"原文范围须为 1 到 {MAX_SOURCE_QUOTE_LENGTH} 个 UTF-16 代码单元")
+        return self
+
+
+class FileSourceAnchor(FileSourceRange):
+    """源版本和范围确定后，由服务器提取的原文。"""
+
+    quote: str = Field(min_length=1, max_length=MAX_SOURCE_QUOTE_LENGTH)
+    origin_unique: bool = False
+
+
+class FileTodoInput(TodoFields):
+    """直接从文件录入待办，可要求来源仍是编辑器中保存的版本。"""
+
+    request_id: str = Field(min_length=1, max_length=128, pattern=r"\S")
+    source_revision: int | None = Field(default=None, ge=1)
+    source_anchor: FileSourceRange | None = None
+
+    @model_validator(mode="after")
+    def anchor_uses_revision(self) -> FileTodoInput:
+        """使用明确版本中的位置，避免将旧选区落在新正文。"""
+        if self.source_anchor is not None and self.source_revision is None:
+            raise ValueError("原文范围需要指定来源文件版本")
+        return self
+
+
+class TodoData(TodoFields):
+    """待办记录的状态、不可变来源和管家补充内容。"""
+
+    status: Literal["open", "done"] = "open"
+    source_file_id: Identifier | None = None
+    source_file_revision: int | None = Field(default=None, ge=1)
+    source_anchor: FileSourceAnchor | None = None
+    butler_context: str | None = Field(default=None, max_length=3000)
+
+    @model_validator(mode="after")
+    def complete_source(self) -> TodoData:
+        """来源标识与不可变文件版本必须成对保存。"""
+        if (self.source_file_id is None) != (self.source_file_revision is None):
+            raise ValueError("待办来源需要文件及其版本")
+        if self.source_anchor is not None and self.source_file_revision is None:
+            raise ValueError("原文范围需要指定来源文件版本")
+        return self
 
 
 class EventData(StrictModel):
@@ -245,7 +339,20 @@ def validate_data(kind: str, data: dict[str, Any]) -> dict[str, Any]:
     if kind not in models:
         raise InvalidRequestError("工作台记录类型无效")
     try:
-        return models[kind].model_validate(data).model_dump()
+        checked = models[kind].model_validate(data).model_dump()
+        if kind == "file":
+            # 缺省的关联保留旧记录和上传幂等请求的序列化形态。
+            for name in ("references", "todo_list_matter_ids", "butler_delivery_id", "butler_organize", "input_kind"):
+                if not checked[name]:
+                    del checked[name]
+        if kind == "todo":
+            # 新增的空值不影响旧待办、建议回执和创建重试的形态。
+            for name in (
+                "start_at", "person_ids", "source_file_id", "source_file_revision", "source_anchor", "butler_context",
+            ):
+                if checked[name] is None or checked[name] == []:
+                    del checked[name]
+        return checked
     except ValidationError as exc:
         raise InvalidRequestError(
             "工作台字段无效：" + "; ".join(str(e["msg"]) for e in exc.errors())

@@ -198,6 +198,10 @@ function startConversation() {
 }
 $("new-session").addEventListener("submit", event => {
   event.preventDefault();
+  if (typeof isWorkspaceDocumentView === "function" && isWorkspaceDocumentView()) {
+    closeWorkspace().then(() => { if (!workspace.kind) startConversation(); }).catch(fail);
+    return;
+  }
   startConversation();
 });
 

@@ -11,6 +11,15 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
+from server.contexts.agenda.workspace.butler_deliveries import ButlerDeliveries
+from server.contexts.agenda.workspace.file_answers import FileAnswerService
+from server.contexts.agenda.workspace.file_revision import store_file_revision
+from server.contexts.agenda.workspace.file_todos import (
+    TODO_SOURCE_FIELDS,
+    check_todo_people,
+    create_file_todo_in_state,
+    list_file_todos,
+)
 from server.contexts.agenda.workspace.models import (
     KINDS,
     MAX_FILE_BYTES,
@@ -19,6 +28,14 @@ from server.contexts.agenda.workspace.models import (
     SettingsData,
     validate_data,
 )
+from server.contexts.agenda.workspace.project_todo_lists import (
+    PROJECT_TODO_LISTS_FIELD,
+    ProjectTodoLists,
+)
+from server.contexts.agenda.workspace.references import (
+    check_workspace_reference_targets,
+    validate_file_reference_ranges,
+)
 from server.contexts.agenda.workspace.rules import (
     apply_todo_change,
     audit,
@@ -26,6 +43,7 @@ from server.contexts.agenda.workspace.rules import (
     check_version,
     get_item,
     new_item,
+    place_workspace_file,
     public,
     recycle,
     remember,
@@ -34,6 +52,7 @@ from server.contexts.agenda.workspace.rules import (
     touch,
 )
 from server.contexts.agenda.workspace.source_history import SourceHistory, protected_message
+from server.contexts.agenda.workspace.source_materials import pin_message_attachments
 from server.kernel.errors import (
     ConflictError,
     InvalidRequestError,
@@ -43,14 +62,20 @@ from server.kernel.errors import (
 
 if TYPE_CHECKING:
     import builtins
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import AsyncIterator, Callable, Sequence
 
-    from server.contexts.agenda.workspace.models import WorkspaceState
+    from server.contexts.agenda.workspace.file_todos import CheckMemoryReferences
+    from server.contexts.agenda.workspace.models import FileReference, FileTodoInput, WorkspaceState
     from server.contexts.agenda.workspace.store import WorkspaceStore
     from server.kernel.owner.identity.store import IdentityStore
     from server.kernel.owner.tenancy import Principal
     from server.kernel.storage.controlplane.store import ControlPlaneStore
     from server.kernel.storage.objectstore import ObjectStore
+
+_MANAGED_FILE_FIELDS = (
+    "input_kind", "butler_organize",
+    "mime_type", "size", "current_revision", "references", PROJECT_TODO_LISTS_FIELD, "butler_delivery_id",
+)
 
 
 class WorkspaceService:
@@ -71,6 +96,9 @@ class WorkspaceService:
         self.quota_bytes, self.max_file_bytes = QUOTA_BYTES, MAX_FILE_BYTES
         self.max_versions = 10000
         self.source_history = SourceHistory(store)
+        self.file_answers = FileAnswerService(self, now, self._read_file_object)
+        self.butler_deliveries = ButlerDeliveries(self, now, self._read_file_object)
+        self.project_todo_lists = ProjectTodoLists(self, now)
         from server.contexts.agenda.workspace.task_usage import bind_memory_usage
 
         bind_memory_usage(store, control, identity)
@@ -125,15 +153,18 @@ class WorkspaceService:
         request_id: str,
         *,
         proposal_id: str | None = None,
+        check_memory_refs: CheckMemoryReferences | None = None,
     ) -> dict[str, Any]:
         """创建原生记录，并可将建议确认决定与记录放在同一事务。"""
         request_key(request_id)
         checked = validate_data(kind, data)
         if kind == "file" and (
             checked["source_url"] is None
-            or any(k in data for k in ("size", "current_revision", "mime_type"))
+            or any(k in data for k in _MANAGED_FILE_FIELDS)
         ):
             raise InvalidRequestError("文件正文请通过上传入口创建，链接仅接受名称和 HTTPS 地址")
+        if kind == "todo" and any(field in checked for field in TODO_SOURCE_FIELDS):
+            raise InvalidRequestError("待办来源须通过文件录入入口设置")
         decision_key = None
         if proposal_id is not None:
             request_key(proposal_id)
@@ -143,7 +174,24 @@ class WorkspaceService:
         async with self._transaction(who, decision_key or request_id) as state:
             from server.contexts.agenda.workspace.creation import create_in_state
 
+            if kind == "todo" and checked.get("person_ids") and request_id not in state.requests:
+                await check_todo_people(who, set(checked["person_ids"]), check_memory_refs)
             return create_in_state(state, who.actor, kind, checked, request_id, self._now(), proposal_id)
+
+    async def create_file_todo(
+        self, who: Principal, file_id: str, draft: FileTodoInput, *,
+        check_memory_refs: CheckMemoryReferences | None = None,
+    ) -> dict[str, Any]:
+        """从已保存的文件创建带原始版本的原生待办。"""
+        async with self._transaction(who, request_key(draft.request_id)) as state:
+            return await create_file_todo_in_state(
+                state, who, file_id, draft, self._now(), check_memory_refs, self._read_file_object,
+            )
+
+    async def file_todos(self, who: Principal, file_id: str) -> builtins.list[dict[str, Any]]:
+        """列出从这份文件中录入的待办。"""
+        async with self._transaction(who) as state:
+            return list_file_todos(state, file_id)
 
     async def list(
         self,
@@ -184,18 +232,59 @@ class WorkspaceService:
             return public(get_item(state, item_id))
 
     async def update(
-        self, who: Principal, item_id: str, data: dict[str, Any], version: int
+        self, who: Principal, item_id: str, data: dict[str, Any], version: int, *,
+        check_memory_refs: CheckMemoryReferences | None = None,
     ) -> dict[str, Any]:
         """部分更新可编辑字段；内容派生字段不可伪造。"""
         async with self._transaction(who) as state:
             item = get_item(state, item_id, active=True)
             check_version(item, version)
             if item["kind"] == "file" and any(
-                k in data for k in ("mime_type", "size", "current_revision", "source_url")
+                k in data for k in (*_MANAGED_FILE_FIELDS, "source_url", "person_ids")
             ):
-                raise InvalidRequestError("文件内容字段只能通过文件上传修改")
+                raise InvalidRequestError("文件内容、人物关联和项目清单必须通过专用入口修改")
+            if item["kind"] == "todo":
+                original = item["data"]
+                if any(field in data and data[field] != original.get(field) for field in TODO_SOURCE_FIELDS):
+                    raise InvalidRequestError("待办来源不能改写")
+                if "person_ids" in data:
+                    people = validate_data("todo", {**original, **data}).get("person_ids", [])
+                    await check_todo_people(
+                        who, set(people) - set(original.get("person_ids", [])), check_memory_refs,
+                    )
             apply_todo_change(state, item, data, self._now())
             audit(state, who.actor, "updated", self._now(), item)
+            return public(item)
+
+    async def move_file(
+        self, who: Principal, item_id: str, version: int, *,
+        parent_id: str | None, before_id: str | None = None,
+    ) -> dict[str, Any]:
+        """在同一事务内保存文件层级和同级顺序，复用现有版本与审计。"""
+        async with self._transaction(who) as state:
+            item = get_item(state, item_id, kind=("file", "folder"), active=True)
+            check_version(item, version)
+            now = self._now()
+            siblings = place_workspace_file(state, item, parent_id, before_id, now)
+            audit(state, who.actor, "file_moved", now, item)
+            return {"item": public(item), "siblings": [public(sibling) for sibling in siblings]}
+
+    async def associate_people(
+        self,
+        who: Principal,
+        item_id: str,
+        person_ids: builtins.list[str],
+        version: int,
+    ) -> dict[str, Any]:
+        """显式设置 Markdown 或附件的人物关联，历史版本不会因新输入自动改绑。"""
+        if len(person_ids) > 30 or len(person_ids) != len(set(person_ids)):
+            raise InvalidRequestError("人物关联最多30个且不能重复")
+        checked_ids = [str(person_id) for person_id in person_ids]
+        async with self._transaction(who) as state:
+            item = get_item(state, item_id, kind="file", active=True)
+            check_version(item, version)
+            apply_todo_change(state, item, {"person_ids": checked_ids}, self._now())
+            audit(state, who.actor, "people_associated", self._now(), item)
             return public(item)
 
     async def trash(self, who: Principal, item_id: str, version: int) -> dict[str, Any]:
@@ -228,12 +317,26 @@ class WorkspaceService:
         request_id: str,
         parent_id: str | None = None,
         *, matter_id: str | None = None,
+        person_ids: builtins.list[str] | None = None,
+        references: Sequence[FileReference] = (),
+        check_memory_refs: CheckMemoryReferences | None = None,
+        source: str | None = None,
     ) -> dict[str, Any]:
         """保存第一版正本，名称不能成为对象存储路径。"""
         checked = validate_data(
-            "file", {"name": name, "parent_id": parent_id, "mime_type": mime_type, "matter_id": matter_id}
+            "file", {
+                "name": name,
+                "parent_id": parent_id,
+                "mime_type": mime_type,
+                "matter_id": matter_id,
+                "person_ids": person_ids or [],
+                "input_kind": source,
+            }
         )
-        return await self._write_content(who, content, mime_type, request_id, checked=checked)
+        return await self._write_content(
+            who, content, mime_type, request_id, checked=checked,
+            references=references, check_memory_refs=check_memory_refs,
+        )
 
     async def replace_content(
         self,
@@ -243,11 +346,49 @@ class WorkspaceService:
         mime_type: str,
         version: int,
         request_id: str,
+        *, name: str | None = None,
+        references: Sequence[FileReference] = (),
+        check_memory_refs: CheckMemoryReferences | None = None,
     ) -> dict[str, Any]:
-        """新建不可变版本，旧版本仍可下载且计入空间。"""
+        """新建不可变版本并按需改名，旧版本仍可下载且计入空间。"""
+        if name is not None:
+            validate_data("folder", {"name": name})
         return await self._write_content(
-            who, content, mime_type, request_id, item_id=item_id, version=version
+            who, content, mime_type, request_id, item_id=item_id, version=version, name=name,
+            references=references, check_memory_refs=check_memory_refs,
         )
+
+    @staticmethod
+    async def _check_reference_targets(
+        state: WorkspaceState, who: Principal, item: dict[str, Any],
+        references: builtins.list[dict[str, Any]], check_memory_refs: CheckMemoryReferences | None,
+    ) -> None:
+        """事务内检查新增引用，记忆对象通过注入的作用域接口验证。"""
+        people, orgs = check_workspace_reference_targets(
+            state, references, item["data"].get("references", []),
+        )
+        if people or orgs:
+            if check_memory_refs is None:
+                raise InvalidRequestError("人物与公司引用需要本人对象校验")
+            await check_memory_refs(who, people, orgs)
+
+    def _prepare_content_item(
+        self, state: WorkspaceState, item_id: str | None, version: int | None,
+        name_change: dict[str, str], checked: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        """准备新建或通过版本校验的文件记录，不提前提交内容。"""
+        now = self._now()
+        if checked is not None:
+            if len(state.items) >= 10000:
+                raise ConflictError("每人最多保存10000条工作台记录")
+            return new_item("file", checked, now)
+        item = get_item(state, item_id or "", kind="file", active=True)
+        check_version(item, version if version is not None else 0)
+        if item["data"]["source_url"] is not None:
+            raise ConflictError("外部链接不能替换为本地文件，请上传新文件")
+        item["data"].update(name_change)
+        touch(item, now)
+        return item
 
     async def _write_content(
         self,
@@ -259,12 +400,18 @@ class WorkspaceService:
         checked: dict[str, Any] | None = None,
         item_id: str | None = None,
         version: int | None = None,
+        name: str | None = None,
+        references: Sequence[FileReference] = (),
+        check_memory_refs: CheckMemoryReferences | None = None,
     ) -> dict[str, Any]:
         """先锁员工验证配额，再写唯一对象，最后原子提交元数据。"""
         request_key(request_id)
         if len(content) > self.max_file_bytes:
             raise InvalidRequestError("单个文件不能超过20 MiB")
+        saved_references = validate_file_reference_ranges(content, mime_type, references)
+        reference_fields = {"references": saved_references} if saved_references else {}
         checksum = hashlib.sha256(content).hexdigest()
+        name_change = {} if name is None else {"name": name}
         payload = {
             "op": "content",
             "id": item_id,
@@ -272,55 +419,19 @@ class WorkspaceService:
             "data": checked,
             "mime_type": mime_type,
             "sha256": checksum,
+            **name_change,
+            **reference_fields,
         }
         async with self._transaction(who, request_id) as state:
             previous = replay(state, request_id, payload)
             if previous is not None:
                 return previous
-            if checked is None:
-                item = get_item(state, item_id or "", kind="file", active=True)
-                check_version(item, version if version is not None else 0)
-                if item["data"]["source_url"] is not None:
-                    raise ConflictError("外部链接不能替换为本地文件，请上传新文件")
-                touch(item, self._now())
-            else:
-                if len(state.items) >= 10000:
-                    raise ConflictError("每人最多保存10000条工作台记录")
-                item = new_item("file", checked, self._now())
+            item = self._prepare_content_item(state, item_id, version, name_change, checked)
             check_relations(state, item)
-            versions = state.versions.setdefault(item["id"], [])
-            if sum(len(v) for v in state.versions.values()) >= self.max_versions:
-                raise ConflictError("个人文件历史版本总数已达上限")
-            if len(versions) >= 1000:
-                raise ConflictError("单个文件最多保存1000个版本")
-            if self._used_bytes(state) + len(content) > self.quota_bytes:
-                raise ConflictError("个人文件空间不足，历史版本和回收站同样计入空间")
-            revision = len(versions) + 1
-            item["data"] = validate_data(
-                "file",
-                {
-                    **item["data"],
-                    "current_revision": revision,
-                    "size": len(content),
-                    "mime_type": mime_type,
-                },
-            )
-            key = f"{who.tenant_id}/workspace/{item['id']}/{secrets.token_hex(16)}"
-            await self.objects.put(key, content, content_type=mime_type)
-            versions.append(
-                {
-                    "revision": revision,
-                    "size": len(content),
-                    "mime_type": mime_type,
-                    "created_at": self._now(),
-                    "sha256": checksum,
-                    "object_key": key,
-                }
-            )
-            state.items[item["id"]] = item
-            result = public(item)
+            await self._check_reference_targets(state, who, item, saved_references, check_memory_refs)
+            result = await store_file_revision(self, who, state, item, content, mime_type, checksum, saved_references)
             remember(state, request_id, payload, result)
-            audit(state, who.actor, "content_saved", self._now(), item)
+            self.butler_deliveries.enqueue_on_save(who, state, result)
             return result
 
     async def versions(self, who: Principal, item_id: str) -> builtins.list[dict[str, Any]]:
@@ -335,9 +446,15 @@ class WorkspaceService:
     async def download(
         self, who: Principal, item_id: str, revision: int | None = None
     ) -> tuple[bytes, str, str]:
+        """兼容原有下载调用，只返回正本字节、类型与名称。"""
+        content, mime_type, name, _, _ = await self.download_with_references(who, item_id, revision)
+        return content, mime_type, name
+
+    async def download_with_references(
+        self, who: Principal, item_id: str, revision: int | None = None,
+    ) -> tuple[bytes, str, str, int, builtins.list[dict[str, Any]]]:
         """始终读取已有对象，任何链接都不由服务端抓取。"""
         from server.kernel.errors import NotFoundError
-        from server.kernel.storage.objectstore.base import ObjectTooLargeError
 
         async with self._transaction(who) as state:
             item = get_item(state, item_id, kind="file")
@@ -350,11 +467,18 @@ class WorkspaceService:
             object_key = str(chosen["object_key"])
             mime_type = str(chosen["mime_type"])
             name = str(item["data"]["name"])
+            references = chosen.get("references", [])
+        content = await self._read_file_object(object_key)
+        return content, mime_type, name, wanted, references
+
+    async def _read_file_object(self, object_key: str) -> bytes:
+        """有界读取已经过本人版本校验的文件正本。"""
+        from server.kernel.storage.objectstore.base import ObjectTooLargeError
+
         try:
-            content = await self.objects.get_limited(object_key, max_bytes=self.max_file_bytes)
+            return await self.objects.get_limited(object_key, max_bytes=self.max_file_bytes)
         except ObjectTooLargeError as exc:
             raise InvalidRequestError("文件正本超过大小限制") from exc
-        return content, mime_type, name
 
     @staticmethod
     def _used_bytes(state: WorkspaceState) -> int:
@@ -465,6 +589,7 @@ class WorkspaceService:
         metadata: dict[str, Any] | None = None,
         source_context_id: str | None = None,
         sources: builtins.list[dict[str, Any]] | None = None,
+        attachment_versions: dict[str, int] | None = None,
     ) -> dict[str, Any]:
         """保存主对话及本人附件关联；助手角色仅供服务内部调用。"""
         request_key(request_id)
@@ -493,9 +618,11 @@ class WorkspaceService:
         async with self._transaction(who, request_id) as state:
             previous = replay(state, request_id, payload)
             if previous is not None:
+                pins = previous.get("attachment_revisions")
+                if pins is not None and any(pins.get(k) != v for k, v in (attachment_versions or {}).items()):
+                    raise ConflictError("消息已保存不同的附件版本")
                 return previous
-            for attachment in data["attachments"]:
-                get_item(state, attachment, kind="file", active=True)
+            pins = pin_message_attachments(state, data["attachments"], attachment_versions or {})
             if matter_id is not None:
                 get_item(state, matter_id, kind="matter", active=True)
             result = {
@@ -503,6 +630,7 @@ class WorkspaceService:
                 **data,
                 "created_at": self._now(),
                 "request_id": request_id,
+                **({"attachment_revisions": pins} if pins else {}),
             }
             state.next_message_id += 1
             state.messages.append(result)
@@ -611,6 +739,13 @@ class WorkspaceService:
         await self._change_route(
             who, request_id, token, {"state": "complete", "outcome": outcome, "lease_until": 0}
         )
+
+    async def route_outcome(self, who: Principal, request_id: str) -> dict[str, Any] | None:
+        """读取本人的已完成路由回执，内部任务无需写入主对话。"""
+        key = request_key("route:" + request_key(request_id))
+        async with self._transaction(who, key) as state:
+            result = state.requests.get(key, {}).get("result", {})
+            return dict(result["outcome"]) if result.get("state") == "complete" else None
 
     async def annotate_route(
         self, who: Principal, request_id: str, token: str, extra: dict[str, Any]

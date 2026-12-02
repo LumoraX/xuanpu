@@ -71,6 +71,13 @@ class CandidatesBody(StrictModel):
     profile: dict[str, Any]
 
 
+class MentionsBody(StrictModel):
+    """输入文本中的已有姓名或别名定位请求体。"""
+
+    text: str = Field(min_length=1, max_length=50000)
+    limit: int = Field(default=50, ge=1, le=200)
+
+
 class ImportCommitBody(StrictModel):
     """确认导入联系人批次请求体。"""
 
@@ -140,6 +147,11 @@ def people_router(platform: Platform) -> APIRouter:
     async def candidates(body: CandidatesBody, who: Caller) -> dict[str, Any]:
         """检索疑似重复的已有人物候选。"""
         return {"items": await service.find_candidates(who, body.profile)}
+
+    @router.post("/v1/people/mentions")
+    async def mentions(body: MentionsBody, who: Caller) -> dict[str, Any]:
+        """定位输入中的已有姓名或别名，返回稳定人物 ID 候选，不执行写入。"""
+        return {"items": await service.resolve_mentions(who, body.text, limit=body.limit)}
 
     @router.post("/v1/people/bundle", status_code=201)
     async def apply_bundle(body: BundleBody, who: Caller) -> dict[str, Any]:

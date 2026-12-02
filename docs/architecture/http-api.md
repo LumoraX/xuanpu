@@ -932,7 +932,7 @@ xuanpu_connector_calls_total{decision="allowed",transport="http"} 1.0
 
 ## 个人工作站 `/v1/workspace`
 
-所有接口使用现有 Caller/CSRF 验证，要求启用租户中的启用员工身份；机器 key 需显式合法代理员工，管理员不能指定另一员工读取。记录返回 `id,kind,data,version,created_at,updated_at,trashed_at`。
+所有接口使用现有 Caller/CSRF 验证，要求启用租户中的启用员工身份；机器 key 需显式合法代理员工，管理员不能指定另一员工读取。记录返回 `id,kind,data,version,created_at,updated_at,trashed_at`。已编号的文件和旧目录附带只读 `file_order`。
 
 | 方法与路径 | 请求及行为 |
 | --- | --- |
@@ -940,23 +940,113 @@ xuanpu_connector_calls_total{decision="allowed",transport="http"} 1.0
 | POST /items | kind、data、request_id；支持 folder/file/matter/todo/event/skill；file仅创建HTTPS引用 |
 | GET /items/{id} | 本人记录 |
 | PATCH /items/{id} | data部分更新与version：只合并本次带上的字段；过期版本409 |
+| POST /items/{id}/move | 提交当前 `version`、目标 `parent_id`（根层级为 `null`）和可选 `before_id`。将文件置于目标同级文件之前，省略 `before_id` 或置空时追加到末尾。返回 `{item,siblings}`，`siblings` 是最新顺序的活动目标同级记录（含已移入项）。 |
 | PUT /items/{id} | 已弃用的兼容入口，行为与 PATCH 相同；新客户端用 PATCH |
-| DELETE /items/{id}?version= | 移入回收站，文件夹递归；不删除正本 |
+| DELETE /items/{id}?version= | 将文件或旧目录与其活动子项一同移入回收站，保留正本 |
 | POST /items/{id}/restore?version= | 恢复同一批回收，冲突整体回滚 |
-| POST /files?name=&parent_id=&request_id= | 原始字节上传，Content-Type为类型；20MiB上限 |
-| PUT /files/{id}/content?version=&request_id= | 增加内容版本；id和名称不变 |
+| POST /files?name=&parent_id=&request_id= | 原始字节上传，Content-Type为类型，20 MiB 上限。可用 `parent_id` 指定本人已有的活动文件或旧目录。文本可附 `X-Workspace-References`。以附件入口上传时可附 `source=attachment`。 |
+| PUT /files/{id}/content?version=&request_id= | 增加内容版本。可选查询参数 `name` 在同一事务内改名，沿用目录内名称唯一规则，文件 ID 保持不变。文本可附 `X-Workspace-References`。相同请求重试返回原结果。 |
+| PUT /files/{id}/people | 携带当前 `version` 和 `person_ids` 显式固定文件人物关联；人物必须属于当前主人 |
 | GET /files/{id}/content?revision= | 当前或指定历史版本，安全下载响应 |
-| GET /files/{id}/versions | 返回 items，含revision、size、mime_type、created_at |
+| GET /files/{id}/versions | 返回 items，含 revision、size、mime_type、created_at 和该版本可选的 references |
+| POST /files/{id}/versions/{revision}/restore?version=&request_id= | 复用不可变历史正本、类型和引用生成新版本，返回活动文件。保留当前名称及其他元数据，版本冲突返回 409。 |
+| GET /file-locations/{id} | 按固定标识读取本人活动文件。不存在、已回收或不可访问返回 404。 |
+| POST /file-locations/{id}/opened | 记为最近打开，成功返回 204。 |
+| GET /file-search?limit= | 返回本人仍可打开的最近文件。 |
+| POST /file-search | 接收 `{q,limit?}` 查活动文件标题或当前 UTF-8 文本正文。按打开位置返回 `items`，每项有 `id`、`name`、`path`、`revision`、`butler`，正文命中另含 `anchor`，提供 `start`、`end`、`quote`、`before`、`after`。 |
+| GET /backlinks/{kind}/{target_id} | 目标及来源均在本人活动范围内。返回最新正文里的显式引用和片段，`anchor` 格式同文件查找。 |
+| POST /input-context | 接收最多 6000 字的 `text`，写作页可附 `file_id`、`revision`。返回本地人物、公司、事项、日期和待核实提示。位置以 UTF-16 表示。查询不保存输入片段。 |
+| POST /input-context/ignore | 接收 `file_id`、`revision` 和候选 `key`，按本人当前版本记住忽略。成功返回 204。 |
+| POST /files/{id}/todos | 标题 `title`、`request_id` 必填，可选 `description`、`person_ids`、`matter_id`、`start_at`、`due_at`、`source_revision`、`source_anchor`。返回已创建的原生待办。来源文件和版本写入 `source_file_id`、`source_file_revision`。 |
+| GET /files/{id}/todos | 返回从该文件创建的活动待办 `items`，包括已完成记录。 |
+| POST /files/{id}/answers | `request_id`、`question`、`source_revision` 和 `source_anchor`（`{start,end}`）必填。验证指定的本文件版本和选区后保存问题并启动后台回答。直接返回当前问答记录。 |
+| GET /files/{id}/answers | 返回本人文件的问答 `items`，每条含 `id`、`file_id`、`question`、`source_revision`、`source_anchor`、`state`、`answer`、`error` 和 `created_at`。 |
+| GET /files/{id}/todo-lists | 返回已插入的项目清单 `items`。每条含 `matter_id`、`title`、`available` 和当前原生待办 `todos`。事项已回收时显示不可用。 |
+| PUT /files/{id}/todo-lists/{matter_id}?version= | 插入本人事项的待办清单并返回文件。保存按文件版本校验，可安全重试。 |
+| DELETE /files/{id}/todo-lists/{matter_id}?version= | 移除该文件里的清单引用并返回文件。 |
 | GET /settings | 本人助手偏好，初始版本1；含舞台皮肤的 `stage_skin`（皮肤插件 ID，空为小院）、`stage_mode`（`normal` / `dev` 天眼）、`stage_prefs`（每个皮肤一份设置，≤ 4 KB，最多 32 份） |
 | PUT /settings | 保存本人偏好，须携带version；只合并本次带上的字段，没带的保持原值 |
 | GET /summary | counts、used_bytes、quota_bytes、max_file_bytes |
 | GET /messages?after_id=&before_id=&limit=&latest=&matter_id= | 主对话历史；默认100、上限100，latest选择最近窗口，before_id为排他上界，用于向前分页；客户端不能伪造助手消息 |
+| POST /messages/clear | 将对话清空游标推进至最近一条消息，返回 `cleared_after_id`。本人文件、人物与事项正本仍可读写。 |
+| GET /materials?day=&before=&limit= | 本人原始资料，按账号时区返回 `{day,timezone,items,next_before}`。日期为 `YYYY-MM-DD`，缺省为账号当天。可传上页 `next_before`，默认 60 项、最多 100。 |
+| GET /materials/messages/{message_id} | 返回本人未清空、没有共享来源的对话原文和当前可用附件。 |
 
-`data` 按 kind 严格验证：folder含name/parent_id；file含name/parent_id/matter_id/tags/source_url，mime_type/size/current_revision由上传派生且不可修改；matter含title/description/status（active/completed/archived）；todo含title/description/status（open/done）/due_at/matter_id；event含title/description/start_at/end_at/timezone/matter_id；skill含title/description/instructions/enabled。时间使用UTC秒，时区为IANA标识，关联必须属于本人。
+文件问答写入使用 `POST /v1/workspace/files/{file_id}/answers`，只在对应文件里交付回答并保留来源选区。
+
+各类 `data` 按 `kind` 严格验证。`folder` 含 `name`、`parent_id`。`file` 含 `name`、`parent_id`、`matter_id`、`person_ids`、`tags`、`source_url`，媒体类型、大小和当前版本由上传派生。`matter` 含 `title`、`description`、`status`（`active`、`completed`、`archived`）。`todo` 含 `title`、`description`、`status`（`open`、`done`）、`start_at`、`due_at`、`matter_id`、`person_ids`。`event` 含 `title`、`description`、`start_at`、`end_at`、`timezone`、`matter_id`。`skill` 含 `title`、`description`、`instructions`、`enabled`。时间使用 UTC 秒，时区为 IANA 标识，关联必须属于本人。文件和旧目录的 `parent_id` 支持本人活动文件或旧目录，置空表示根层级。父子层级保持无环，同级名称唯一。文件人物关联通过专用接口显式更新，版本内容替换会保留该字段。
+
+移动时从 1 起对目标同级记录重新编号。已编号的记录按 `file_order` 升序排列，同序号或未编号的记录按小写名称的 UTF-16 顺序排列，未编号记录排在已编号记录之后。移动会记录 `workspace.file_moved`，更新被移动记录的 `version`，同级记录的重新编号不影响其版本。通过 `PATCH` 改变上级会清除被移动项的旧序号。失效版本、循环关系、同级重名或锚点所属层级已改变会返回 409，非本人标识返回 404。
+
+`X-Workspace-References` 接收 ASCII JSON 数组，最多 40 项、共 6000 字节。每项包含 `kind`（`file`、`person`、`organization`、`matter` 或 `todo`）、`id`、`start` 和 `end`。范围按 UTF-16 计数，起点从 0 开始，包含 `@`，终点为不包括的下一个位置。新引用须指向本人的活动对象，已完成且未回收的待办也可引用。正文和 `data.references` 一起提交，也保存在对应历史版本中。上传替换时省略请求头或发送空数组会清除该新版本的引用。元数据修改保留原引用。已有引用绑定原对象，供界面在回收或合并后显示原文及当前可用性。
+
+待办起止时间使用 `start_at` 和 `due_at`，以 UTC 秒保存。结束时间不得早于开始时间。人物、事项和来源均按当前主人验证。`source_revision` 指定时用来检查创建前的正文版本，冲突返回 409。相同的 `request_id` 与参数重试返回同一条待办。已保存的来源标识和版本不可改写。`POST /v1/assistant/messages` 带 `todo_enrichment_id` 可请求为本人的文件待办补充背景，上下文写入 `butler_context`，其余待办字段沿用原值。
+
+待办的 `source_anchor` 请求接受 `{start,end}`，同时要求 `source_revision`。位置依据编辑器显示的 UTF-8 正文，换行统一为 LF，范围使用 UTF-16，包含起点、不包含终点，最多 2000 个代码单元。服务端从原文件版本提取 `quote`，一并返回它在原版本中是否唯一的 `origin_unique`。来源禁止由待办编辑改写。
+
+文件问答沿用相同的选区坐标规则。可指定文件的已有版本，版次在收到回答前发生变化时，问答仍指向提问时的版本。`state` 为 `pending`、`done` 或 `failed`。同一个 `request_id` 与相同请求重试复用原问答，换文件、选区、版本或问题返回 409。问答作业和回执绑定本人文件，回答保存在回执里。
+
+项目清单使用本人文件的派生字段 `todo_list_matter_ids` 保存事项关联。清单增删变更文件记录版本，正文版本沿用当前值。客户端使用原有 `PATCH /items/{todo_id}` 更新待办状态，文件清单读取相同的待办记录。
+
+`POST /v1/workspace/butler-deliveries` 接收 `request_id`、`instructions`、最多 8 项 `sources` 和可选 `research_query`。来源可用 `{file_id, revision, source_anchor?}` 或 `{message_id}`。文件版本为 0 时只登记外部链接来源。文件选区由服务器从已保存版本提取。只有清楚指定公开搜索词时，支持搜索的模型连接会另开仅包含该词的查证轮。回执记录经过查证轮返回的外部出处，并标为 `trust=external` 和 `status=unverified`。
+
+`GET /v1/workspace/butler-deliveries` 可按 `file_id` 与可选 `revision` 或 `message_id` 筛选，并用 `before_at` 与 `before_id` 翻页。指定作业标识可读取状态，子路径 `/cancel` 和 `/retry` 分别取消、重试未完成的作业。结果随文件和交付消息同事务保存，成功时返回原生文件及确定的来源。回收后的产物可从此处恢复。产物归属由管家维护，文件内容、版本、下载、回收和恢复使用原有接口。
+
+`PUT /v1/workspace/files/{file_id}/butler-organization` 接收 `{enabled, version}`，设置本人文件的自动整理策略。开启后每个后续正文版本各建一次内部整理作业，关闭自主办理偏好时暂停自动登记。
+
+资料列表的 `kind` 为 `file`、`attachment`、`external` 或 `message`。每项返回稳定 `id`、UTC 秒 `created_at`、按账号时区显示的 `local_time`、`title` 和保存状态。文件项含 `file_id` 和原始 `revision`，外部链接项的 `revision` 为 `null`。消息项含 `message_id`、原话摘要和可见 `attachments`；原文接口返回完整原话。上传或选用的原件版本在保存消息时固定，历史消息未记录版本时返回 `null`。移入回收站的文件、清空前的对话及受共享来源保护的消息不出现在此个人视图。
 
 `POST /v1/assistant/route` 增加可选request_id、attachments（本人文件id最多8个）、matter_id。返回可能含workspace_draft、open_workspace、proposal_id；这些都是建议，不是已执行结果。request_id稳定重试复用已持久选择、业务会话或结果；跨实例认领有60秒租约。模型响应尚未持久化时硬崩溃，租约过期后可能重新采样，不承诺供应商调用严格一次。主对话输入与输出由服务器记录。
 
 `GET /v1/assistant/proposals` 列最近100条尚待确认建议（更早记录仍保存）；`GET /{id}`返回pending/confirmed/cancelled及草稿或结果。`POST /{id}/confirm`请求为`{data:{...}}`，能力类型从本人已持久草稿确定，返回state/result/proposal_id；`POST /{id}/cancel`取消建议。原子决定与领域创建防止确认/取消竞争及重试重复；确认回执与领域创建同事务持久化，终态聊天消息仅用于展示；即使聊天写入失败，查询状态和重试仍返回实际确认结果。`POST /v1/sessions/{id}/messages` 增加attachments，服务端验证个人空间归属并转换为内核稳定附件，原有工具审批不变。
+
+## 人物与关系 `/v1/people`
+
+本人个人空间的人物、公司/组织、关系与原始记录，设计见[人物与关系](personal-people.md)。认证与 CSRF 复用 Caller，要求启用租户中的有效员工身份。数据按租户与员工隔离。调用必须带员工身份，查找其他员工的记录和查找不存在的记录均返回 404。幂等写入使用同一个 `request_id` 和相同参数可重试。更新、删除、恢复需带当前 `version`（查询参数或请求体），过期版本返回 409。
+
+| 方法与路径 | 请求 | 返回与行为 |
+| --- | --- | --- |
+| GET /v1/people | q、tag、organization、birth_month、matter_id、trashed=false、limit=1–100（默认 50） | items：按姓名、别名、公司、标签、生日月份或事项筛选的人物档案 |
+| POST /v1/people | profile、request_id | 201：按人物档案模型新建人物 |
+| POST /v1/people/candidates | profile | 疑似重复的已有人物候选（重名、同联系方式） |
+| POST /v1/people/bundle | bundle（人物、关系、原始笔记的组合）、request_id | 201：原子提交整组 |
+| POST /v1/people/import/preview | 原始字节，查询 filename、format=auto/vcf/csv | 上传 .vcf / .csv 通讯录（≤ 5 MiB）。只生成带查重提示的预览清单 |
+| POST /v1/people/import | items（1–1000 条已确认项）、request_id | 201：幂等提交导入批次（新建、合并更新或跳过） |
+| GET /v1/people/google/status | 无 | 本人 Google 通讯录关联状态与同步元数据。未配置 [`google_contacts`](../guides/operations.md#google_contacts) 时只返回本地状态 |
+| POST /v1/people/google/connect/start | 可选 return_to（站内路径，默认 `/`） | `authorization_url`。发起 OAuth2 + PKCE 授权，种下 5 分钟有效、一次性的绑定 cookie |
+| GET /v1/people/google/callback | state、code、error（Google 跳回带上） | 核验本次绑定 cookie 与员工登录 cookie，随后加密保存令牌。返回 302 站内跳转并清除绑定 cookie |
+| POST /v1/people/google/preview | 可选 full_sync=false | 只读拉取已关联的通讯录，与本地查重匹配，返回待确认预览 |
+| POST /v1/people/google/sync | request_id、mode=preview/auto、可选 full_sync 和预览中的 items、next_sync_token、deleted_resource_names | 201：提交已确认的批次或自动拉取并同步，保存外部联系人映射及同步游标 |
+| POST /v1/people/google/unlink | 无 | 解除关联并清除加密令牌，保留已导入的本地联系人 |
+| POST /v1/people/relations | data、request_id | 201：新建人↔人、人↔公司、人或公司↔事项的关系边 |
+| PUT /v1/people/relations/{relation_id} | data、version | 带版本校验更新关系边 |
+| DELETE /v1/people/relations/{relation_id} | 查询 version | 软删除关系边 |
+| GET /v1/people/orgs | q、city、tag、trashed=false、limit=1–100 | items：本人的公司/组织 |
+| POST /v1/people/orgs | profile、request_id | 201：幂等新建公司/组织档案 |
+| GET /v1/people/orgs/{org_id} | 无 | 公司/组织档案、跨实体关系与原始记录 |
+| PUT /v1/people/orgs/{org_id} | profile、version | 更新公司/组织档案 |
+| DELETE /v1/people/orgs/{org_id} | 查询 version | 软删除（进回收站） |
+| POST /v1/people/orgs/{org_id}/restore | 查询 version | 从回收站恢复 |
+| GET /v1/people/graph | limit=1–500（默认 200）、include_isolated=false | 本人全景关系图，节点数有上限，可选是否含孤立实体 |
+| GET /v1/people/graph/{entity_kind}/{entity_id} | depth=1–3（默认 2） | 以 person / org / matter / record 为中心的 1–3 跳图谱，附溯源原始记录 |
+| GET /v1/people/notes（同 GET /v1/people/records） | person_id、org_id、matter_id、record_kind、location、since、until（UTC 秒）、q、limit=1–100 | items：本人原始记录（随手记、会议纪要、名片、通话） |
+| POST /v1/people/notes | data、request_id | 201：保存一条原始记录 |
+| DELETE /v1/people/notes/{note_id} | 查询 version | 软删除一条原始记录 |
+| GET /v1/people/{person_id} | 可选 include_history=false | 人物详情、关联关系与最近的原始记录 |
+| PUT /v1/people/{person_id} | profile、version | 更新人物档案 |
+| DELETE /v1/people/{person_id} | 查询 version | 人物连同其活动关系移入回收站 |
+| POST /v1/people/{person_id}/restore | 查询 version | 从回收站恢复 |
+| POST /v1/people/{person_id}/merge | target_id、source_version、target_version、可选 merged_profile、request_id | 把本人物软合并到目标人物，可撤销 |
+| POST /v1/people/{person_id}/unmerge | source_version、target_version、request_id | 撤销一次已执行的软合并 |
+| GET /v1/people/{person_id}/graph | depth=1–2（默认 2）、include_matters=true | 以该人物为中心的人脉与事项关系图 |
+| PUT /v1/people/{person_id}/avatar | 原始字节与查询参数 version，最大 5 MiB | 按文件签名校验 JPEG、PNG 或 WebP 头像 |
+| GET /v1/people/{person_id}/avatar | 无 | 头像字节，响应禁用内容嗅探与公开缓存 |
+| DELETE /v1/people/{person_id}/avatar | 查询 version | 移除头像 |
+| GET /v1/workspace/items/{matter_id}/people | 无 | 按本人事项反查关联人物与角色 |
+
+`POST /v1/people/mentions` 接收 `text` 和可选 `limit`，只读识别本人已有的人物姓名或别名。返回原文位置和全部候选。候选含固定人物 ID、命中词、命中来源、档案姓名、公司和职务，供用户区分同名人物并选择。
+
+审计只记操作类型、实体类型、标识与版本号，不记姓名、联系方式与正文（见[人物与关系的隔离与权限边界](personal-people.md#隔离与权限边界)）。
 
 ## 主动业务跟进
 
@@ -1128,6 +1218,7 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | --- | --- | --- |
 | GET /v1/assistant/pending | 无 | items（pending_id、dispatch_id、kind=question/approval/ruling、question、host=task/session、host_ref、state=open/forwarding、answer、version、created_at、updated_at）；只含本人仍待处理的项，不含代答记录 |
 | POST /v1/assistant/pending/{id}/answer | request_id（1–80 字符）、text（1–2000 字符）；多余字段 422 | 更新后的项（state=answered）。原话转给匠人会话、派工回到 running。同一 request_id 同内容重试回原结果；已答复后换内容 409；kind=approval 409（请在既有待确认里处理）；kind=ruling（会诊裁决）只记进编组、不转给匠人，编组已结束或已有不同裁决 409；他人的与不存在的 404 |
+| POST /v1/assistant/pending/{pending_id}/decide | request_id（1–80 字符、仅限字母、数字和 `_.:-`）、decision=approve/reject、可选 reason（最多 500 字符） | 本人决定一条审批类待处理项，驱动关联匠人会话或任务继续执行。返回更新后的待处理项。同一请求标识与相同决定可重试。非审批、已决定或需要额外表单时返回 409。 |
 | GET /v1/assistant/groups/{group_id} | 无 | 本人编组的进展：group_id、trace_id、title、state、step、summarized、cancel_requested、version、steps（mode、members 匠人名）、members（step、member 从 1 起、dispatch_id、outcome、end_reason）、followups（step、member、asked_by、round、dispatch_id、outcome）、verdicts（step、level、reasons、rated_level、pending_id、ruled）；不含匠人正文。他人的与不存在的 404，机器身份 403 |
 | GET /v1/assistant/groups/{group_id}/messages | 无 | items：会诊消息区，按序号（seq、step、author=member/butler、member 从 1 起、round、mentions 从 1 起、text、created_at）；只追加。权限同上 |
 | GET /v1/assistant/dispatches/{dispatch_id} | 无 | 本人一次派工的细节（R7）：dispatch_id、trace_id、group_id、artisan（package、entry）、host=task/session、state、end_reason、instruction、created_at、updated_at、checks（terminal、succeeded、outputs、no_pending、no_unknown；还没验收为 null）、result（匠人回复摘录，最多 600 字；没有为 null）、items（pending_id、kind=question/approval/ruling/proxied、question、state、answer、source_quote、created_at）；不含匠人内部过程。权限同上 |
@@ -1144,7 +1235,7 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | GET /v1/plugins | 无 | 列出后端微内核已挂载插件清单及实时健康探活状态（~~ADR 0027~~ ADR 0034） |
 | POST /v1/plugins/{plugin_id}/unmount | 无 | 租户或平台管理员运行时干净卸载（Clean Unmounting）指定非内核后端插件 |
 | GET /v1/plugins/ui | 无 | 返回本租户生效的 L2 内置前端插件与 L1 匠人同包 `ui/` 插件清单及权限声明；槽位含 `stage-skin`（舞台皮肤，[ADR 0039](../decisions/0039-four-surfaces-and-stage.md)） |
-| GET /v1/plugins/ui/{package}/{version}/{asset_path} | 无 | 以严格沙盒 CSP（禁用网络与越权）托管不可变 L1 前端插件静态资源 |
+| GET /v1/plugins/ui/{package}/{version}/{asset_path:path} | 无 | 以严格沙盒 CSP（禁用网络与越权）托管不可变 L1 前端插件静态资源 |
 | POST /v1/plugins/bridge/rpc | plugin_id、method、params | Web 主壳代理沙盒 iframe 发起的白名单 RPC 网关（服务端权威校验 `bridgePermissions`） |
 | GET/POST/PUT/DELETE /v1/plugins/ext/{plugin_id}/{subpath} | 视插件路由而定 | 动态分派至已挂载后端插件路由（支持热插拔与卸载后即时 404） |
 
@@ -1199,6 +1290,8 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | GET /v1/traces/{trace_id} | 无 | trace 头、active、spans（span_id、parent_span_id、kind、name、ref、state、started_at、ended_at、attempts、input_tokens、output_tokens、usage_complete、end_reason、incomplete、say——工具 span 上匠人动手前说的一句话，最多 160 字，没有为 null，R7）；用量未知为 null |
 | GET /v1/traces/{trace_id}/waterfall | 无 | trace 头与 rows（span_id、parent_span_id、kind、name、state、depth、offset_ms、duration_ms、input_tokens、output_tokens、usage_complete、orphan）；运行中 duration_ms 为 null |
 | GET /v1/traces/{trace_id}/events | after_seq=0–2^31 可选；`Last-Event-ID` 优先 | SSE：`snapshot`（trace 头、active 与全部 spans）→ `spans`（只含变化的 span）→ `end`；事件 id 为已应用的最大事实序号；每轮（约 1 秒）发一行 `: heartbeat` 注释。不存在或无权在建流前 404，游标非数字 400 |
+| GET /v1/traces/{trace_id}/audit-summaries | 无 | trace_id 与 summaries：整条 trace 各节点的中文显示名与脱敏关键参数摘要，供执行树卡片直接展示 |
+| GET /v1/traces/{trace_id}/spans/{span_id}/audit | 无 | 单个工具 span 的 trace_id、span_id、kind、name、state、say，以及按本人 trace 归属反查到的审计入参与返回值。原 trace 仍按原规则脱敏。节点不存在 404 |
 
 limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 
