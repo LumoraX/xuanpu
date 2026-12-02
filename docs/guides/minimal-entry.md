@@ -39,3 +39,46 @@ minimal_entry:
 ## 本节的验证状态
 
 上述行为由 `tests/web/entry_behavior.cjs`（Node 行为测试）与 `tests/server/dashboard` 覆盖。真实浏览器验收脚本是 `scripts/acceptance/r5_minimal_entry_browser.py`，本环境未执行，见 R5-E 计划。
+
+## 第一版主壳：对着假服务看页面与验收
+
+第一版主壳（`web/static/v1/`，见[架构](../architecture/minimal-entry.md#第一版主壳webstaticv1)）在第 2 波打开 `v1.enabled` 并接上页面路由之前，只对着假服务跑。以下命令在仓库根目录执行。
+
+**起假服务看页面**（只绑 `127.0.0.1`）：
+
+```bash
+uv run python -m tests.web.v1.mock_v2 --port 8765          # 可加 --messages 2000（预置历史条数）、--real-clock
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8765/login   # 200（主壳页面）
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8765/v2/me   # 401（没登录）
+```
+
+浏览器打开 `http://127.0.0.1:8765/login`，演示账号是 `lin.zhou@example.com`，口令 `xuanpu-demo-2026`。注册、验证邮箱、找回口令发出的链接在 `GET /__mock/outbox` 里；第一位主人的设置链接是 `/setup#token=setup-demo`，邀请链接是 `/signup#token=invite-demo`（各用一次）。`POST /__mock/config`（JSON `{"ack_delay": 8}` 之类）可以改回执与回复的延迟。
+
+**行为测试**（Node 里用假 DOM 跑真脚本，不需要浏览器）：
+
+```bash
+uv run pytest -q tests/web
+```
+
+**真浏览器验收**（不进 pytest 默认选择；要能监听本机端口、能起 Chromium，Playwright 用本机已有的模块，不加依赖）：
+
+```bash
+uv run python tests/e2e/run_v1.py --output /tmp/xuanpu-v1-e2e \
+  --playwright-module ~/.npm/_npx/<哈希>/node_modules/playwright [--browser <Chrome 路径>]
+```
+
+它起假服务（随机端口），走一遍：邮箱登录 → 交代一句 → 看到服务端回执 → 流里来回复与成果卡 → 天眼开关 → 「更多 · 待办」新建一条再撤回 → 英文注册并验证邮箱后进英文首页；每一步检查普通视图四块都在、没有 DAG 与「新对话」、控制台没有错误、本地存储里没有秘密。截图与日志留在 `--output` 目录。2026-12-02 在本机实际跑的输出（节选）：
+
+```
+zh: 邮箱登录成功，首页已出
+zh: 普通视图四块都在，lang=zh-CN，顶栏「更多」「我」，无 DAG、无「新对话」
+zh: 服务端回执「收到，我在办「帮我比较三家宽带套餐，挑一个最划算的」，办好了第一时间告诉你。」在响应后 4 ms 画出
+zh: 流里来了回复「「帮我比较三家宽带套餐，挑一个最划算的」办好了，成果在下面的卡片里。」与成果卡「成果 帮我比较三家宽带套餐，挑一个最划算的：成果 打开」
+zh: 打开天眼，看到 17 条事件
+zh: 「待办」新建「周五前把物业费交了」（u-0010）并出现在列表里；撤回后显示「已撤回。」，列表里不再有它
+zh: localStorage 键 []，sessionStorage 键 []
+en: 普通视图四块都在，lang=en，顶栏「More」「Me」，无 DAG、无「新对话」
+en: localStorage 键 []，sessionStorage 键 []
+v1 journey passed
+exit=0
+```
