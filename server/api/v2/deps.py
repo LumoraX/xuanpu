@@ -6,7 +6,8 @@
    ``check_cookie_request``（防跨站请求伪造，只看请求的形状、不查库）；``OwnerAccounts.authenticate``
    每次查库，认出会话就放进 ``current_session``（命令处理函数从那里读当前会话），再经
    ``ScopeIssuer.owner`` 签发主人本人的作用域；
-2. ``v1.test_auth`` 开着且带 ``X-Test-Owner``：只给测试用，同样经 ``ScopeIssuer`` 签发；
+2. ``v1.test_auth`` 开着且带 ``X-Test-Owner``：只给测试用，同样经 ``ScopeIssuer`` 签发；只认本机
+   直连的请求（对端是回环地址、没有转发头），配置检查之外再在请求时守一道；
 3. ``v1.owner.accept_legacy_session`` 开着且带旧登录 cookie：``LegacySessions.owner_for`` 认出主人，
    写请求同样过 ``check_cookie_request``；
 4. 都没有：401。
@@ -21,6 +22,7 @@ from typing import TYPE_CHECKING, Annotated, cast
 
 from fastapi import Depends, Request  # noqa: TC002 —— FastAPI 运行时按标注认出请求对象
 
+from server.kernel.config import LOOPBACK_HOSTS
 from server.kernel.errors import AuthenticationError
 from server.kernel.owner.accounts import OwnerAccounts
 from server.kernel.owner.identity.cookies import (
@@ -49,6 +51,8 @@ __all__ = [
 ]
 
 TEST_OWNER_HEADER = "X-Test-Owner"
+_FORWARD_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip")
+"""出现任何一个就说明请求经过了代理。"""
 SESSION_COOKIE = "xp_session"
 """``/v2`` 登录会话的 cookie 名。"""
 
@@ -124,12 +128,24 @@ async def require_scope(request: Request) -> Scope:
     if tokens:
         return await _from_session(request, composer, tokens)
     owner = request.headers.get(TEST_OWNER_HEADER, "").strip()
-    if composer.v1.test_auth and owner:
+    if composer.v1.test_auth and owner and _direct_local(request):
         return await _issue(composer, OwnerId(owner))
     legacy = await _from_legacy(request, composer)
     if legacy is not None:
         return legacy
     raise AuthenticationError("请先登录")
+
+
+def _direct_local(request: Request) -> bool:
+    """请求是否本机直连：对端是回环地址，且没有任何转发头。
+
+    反向代理监听在 127.0.0.1 时，互联网来的请求在这里看也是回环地址；带转发头的就当作经过了
+    代理，不认测试请求头。
+    """
+    if any(name in request.headers for name in _FORWARD_HEADERS):
+        return False
+    client = request.client
+    return client is not None and client.host in LOOPBACK_HOSTS
 
 
 OwnerScope = Annotated[Scope, Depends(require_scope)]

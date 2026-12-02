@@ -272,6 +272,25 @@ async def test_test_auth_off_means_401(world: Any) -> None:
         assert (await http.get("/v2/forms", headers=OWNER)).status_code == 401
 
 
+async def test_test_auth_only_from_this_machine(world: Any) -> None:
+    """test_auth 开着也只认本机直连的请求：远端地址或经代理转发（带转发头）的请求 401。
+
+    反向代理监听在 127.0.0.1 时，互联网来的请求在服务端看也是本机地址，所以带转发头的一律不认。
+    """
+    composer = compose_all(enabled_config(), modules=FAKES)
+    app = create_app(world.platform, composer=composer)
+    local = httpx.ASGITransport(app=app, client=("127.0.0.1", 5000))
+    remote = httpx.ASGITransport(app=app, client=("203.0.113.9", 5000))
+    async with httpx.AsyncClient(transport=local, base_url="http://xuanpu") as http:
+        assert (await http.get("/v2/forms", headers=OWNER)).status_code == 200
+        for proxied in ({"X-Forwarded-For": "203.0.113.9"}, {"Forwarded": "for=203.0.113.9"},
+                        {"X-Real-IP": "203.0.113.9"}):
+            response = await http.get("/v2/forms", headers={**OWNER, **proxied})
+            assert response.status_code == 401, proxied
+    async with httpx.AsyncClient(transport=remote, base_url="http://xuanpu") as http:
+        assert (await http.get("/v2/forms", headers=OWNER)).status_code == 401
+
+
 async def test_json_command_runs_through_bus(client_enabled: httpx.AsyncClient) -> None:
     """JSON 请求体的命令经命令总线执行，返回 CommandResult；入参不合法 ok=False。"""
     response = await client_enabled.post("/v2/commands/probe.create_note",

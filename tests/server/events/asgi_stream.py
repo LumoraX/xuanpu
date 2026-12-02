@@ -76,7 +76,7 @@ async def open_stream(app: Any, path: str, headers: dict[str, str] | None = None
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
         "scheme": "http", "path": route, "raw_path": route.encode(), "query_string": query.encode(),
         "headers": [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()],
-        "server": ("xuanpu", 80), "client": ("test", 1), "root_path": "",
+        "server": ("xuanpu", 80), "client": ("127.0.0.1", 1), "root_path": "",
     }
     disconnect = asyncio.Event()
     chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
