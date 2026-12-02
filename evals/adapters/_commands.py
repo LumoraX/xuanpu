@@ -186,7 +186,8 @@ def _agenda_handlers(ports: StandInPorts) -> dict[str, tuple[type[_Input], Handl
         """改日程。"""
         x = UpdateEvent.model_validate(data.model_dump())
         made = await agenda.update_event(scope, x.event_id,
-                                         **_given(title=x.title, start=x.start, end=x.end))
+                                         **_given(title=x.title, start=x.start, end=x.end),
+                                         labels=ctx.labels, origin=ctx.origin)
         return _ok(made.id)
 
     async def create_todo(scope: Scope, data: BaseModel, ctx: CommandContext) -> CommandResult:
@@ -197,13 +198,15 @@ def _agenda_handlers(ports: StandInPorts) -> dict[str, tuple[type[_Input], Handl
     async def update_todo(scope: Scope, data: BaseModel, ctx: CommandContext) -> CommandResult:
         """改待办。"""
         x = UpdateTodo.model_validate(data.model_dump())
-        made = await agenda.update_todo(scope, x.todo_id, **_given(title=x.title, due=x.due))
+        made = await agenda.update_todo(scope, x.todo_id, **_given(title=x.title, due=x.due),
+                                        labels=ctx.labels, origin=ctx.origin)
         return _ok(made.id)
 
     async def complete_todo(scope: Scope, data: BaseModel, ctx: CommandContext) -> CommandResult:
         """把待办标为完成。"""
         x = CompleteTodo.model_validate(data.model_dump())
-        return _ok((await agenda.complete_todo(scope, x.todo_id)).id)
+        return _ok((await agenda.complete_todo(scope, x.todo_id, labels=ctx.labels,
+                                               origin=ctx.origin)).id)
 
     async def set_reminder(scope: Scope, data: BaseModel, ctx: CommandContext) -> CommandResult:
         """设提醒。"""

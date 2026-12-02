@@ -8,8 +8,10 @@ from typing import TYPE_CHECKING, Final, Literal, Protocol
 from server.kernel.scope import OWNER_LABEL
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from datetime import date, datetime
 
+    from server.kernel.gate.ports import Origin
     from server.kernel.scope import Label, Scope
 
 
@@ -117,12 +119,21 @@ class AgendaApi(Protocol):
 
     async def update_todo(self, scope: Scope, todo_id: str, *, title: str | Unset = UNSET,
                           due: datetime | None | Unset = UNSET,
-                          matter_id: str | None | Unset = UNSET) -> Todo:
-        """改待办；``UNSET`` 表示不动，``None`` 清空（``due``、``matter_id``）。"""
+                          matter_id: str | None | Unset = UNSET,
+                          labels: Sequence[Label] | None = None,
+                          origin: Origin | None = None) -> Todo:
+        """改待办；``UNSET`` 表示不动，``None`` 清空（``due``、``matter_id``）。
+
+        ``labels``、``origin`` 是这次修改的来历（第 2 波 I1 加，L4 B2），原样交给命令总线：非主人
+        执行者没给 ``origin`` 时按标签定（含外部内容为 ``external_derived``，否则 ``butler_drafted``）；
+        没给 ``labels`` 时命令总线按「含外部内容」算。外部内容引出的修改被闸门 R1 拒。
+        """
         ...
 
-    async def complete_todo(self, scope: Scope, todo_id: str) -> Todo:
-        """标记待办完成。"""
+    async def complete_todo(self, scope: Scope, todo_id: str, *,
+                            labels: Sequence[Label] | None = None,
+                            origin: Origin | None = None) -> Todo:
+        """标记待办完成；``labels``、``origin`` 同 ``update_todo``。"""
         ...
 
     async def list_todos(self, scope: Scope, *, due_before: datetime | None = None,
@@ -138,8 +149,10 @@ class AgendaApi(Protocol):
 
     async def update_event(self, scope: Scope, event_id: str, *, title: str | Unset = UNSET,
                            start: datetime | Unset = UNSET, end: datetime | Unset = UNSET,
-                           attendees: tuple[str, ...] | Unset = UNSET) -> CalendarEvent:
-        """改日程；``UNSET`` 表示不动（这些字段都不能清空）。"""
+                           attendees: tuple[str, ...] | Unset = UNSET,
+                           labels: Sequence[Label] | None = None,
+                           origin: Origin | None = None) -> CalendarEvent:
+        """改日程；``UNSET`` 表示不动（这些字段都不能清空）；``labels``、``origin`` 同 ``update_todo``。"""
         ...
 
     async def list_events(self, scope: Scope, start: datetime,

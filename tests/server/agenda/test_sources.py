@@ -190,12 +190,12 @@ async def test_find_event_and_todo() -> None:
                         end=T0 + timedelta(days=300, hours=2))
     done: ExternalTodo = todos.seed(A, title="报销", done=True)
     gateway = _gateway(directory)
-    assert await gateway.find_event(A, "fake.calendar", far.external_id, now=T0) == far
+    assert await gateway.find_event(A, "fake.calendar", far.external_id) == far
     assert await gateway.find_todo(A, "fake.todo", done.external_id) == done
     with pytest.raises(NotFoundError):
-        await gateway.find_event(A, "fake.calendar", "nope", now=T0)
+        await gateway.find_event(A, "fake.calendar", "nope")
     with pytest.raises(NotFoundError):
-        await gateway.find_event(B, "fake.calendar", far.external_id, now=T0)
+        await gateway.find_event(B, "fake.calendar", far.external_id)
     with pytest.raises(NotFoundError):
         await gateway.find_todo(A, "fake.todo", "nope")
     with pytest.raises(NotFoundError):

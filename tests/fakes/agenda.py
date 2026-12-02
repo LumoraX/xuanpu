@@ -28,8 +28,9 @@ from tests.fakes.docbox import DocBox
 from tests.fakes.owner import FakeOwnerProfiles
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
+    from server.kernel.gate.ports import Origin
     from server.kernel.owner.ports import OwnerProfiles
     from server.kernel.scope import Label, Scope
 
@@ -61,6 +62,8 @@ class FakeAgenda:
         self._profiles: OwnerProfiles = profiles or FakeOwnerProfiles()
         self._clock = clock or (lambda: datetime.now(UTC))
         self._ids = count(1)
+        self.provenance: list[tuple[str, tuple[Label, ...] | None, Origin | None]] = []
+        """测试用：修改类调用收到的来历（方法名，标签，来源），按调用顺序。"""
 
     async def create_todo(self, scope: Scope, title: str, *, due: datetime | None = None,
                           matter_id: str | None = None, source: str = "owner",
@@ -70,6 +73,11 @@ class FakeAgenda:
         todo = Todo(f"todo_{next(self._ids)}", title, due, "open", matter_id, source, label=label)
         await self._todos.put(scope, todo.id, todo, label=label)
         return todo
+
+    def _note(self, method: str, labels: Sequence[Label] | None,
+              origin: Origin | None) -> None:
+        """记下一次修改类调用的来历。"""
+        self.provenance.append((method, None if labels is None else tuple(labels), origin))
 
     async def stored_label(self, scope: Scope, ref: str) -> Label | None:
         """测试用：一条待办、日程或提醒存下时带的标签；没有返回 None。"""
@@ -88,8 +96,11 @@ class FakeAgenda:
 
     async def update_todo(self, scope: Scope, todo_id: str, *, title: str | Unset = UNSET,
                           due: datetime | None | Unset = UNSET,
-                          matter_id: str | None | Unset = UNSET) -> Todo:
-        """``UNSET`` 不动，``None`` 清空。"""
+                          matter_id: str | None | Unset = UNSET,
+                          labels: Sequence[Label] | None = None,
+                          origin: Origin | None = None) -> Todo:
+        """``UNSET`` 不动，``None`` 清空；来历记进 ``provenance``（假实现不过闸）。"""
+        self._note("update_todo", labels, origin)
         if not isinstance(due, Unset):
             _aware(due)
         todo = replace(await self._todo(scope, todo_id),
@@ -97,8 +108,11 @@ class FakeAgenda:
         await self._todos.put(scope, todo.id, todo)
         return todo
 
-    async def complete_todo(self, scope: Scope, todo_id: str) -> Todo:
-        """标记完成。"""
+    async def complete_todo(self, scope: Scope, todo_id: str, *,
+                            labels: Sequence[Label] | None = None,
+                            origin: Origin | None = None) -> Todo:
+        """标记完成；来历记进 ``provenance``。"""
+        self._note("complete_todo", labels, origin)
         todo = replace(await self._todo(scope, todo_id), status="done")
         await self._todos.put(scope, todo.id, todo)
         return todo
@@ -125,8 +139,11 @@ class FakeAgenda:
 
     async def update_event(self, scope: Scope, event_id: str, *, title: str | Unset = UNSET,
                            start: datetime | Unset = UNSET, end: datetime | Unset = UNSET,
-                           attendees: tuple[str, ...] | Unset = UNSET) -> CalendarEvent:
-        """``UNSET`` 不动。"""
+                           attendees: tuple[str, ...] | Unset = UNSET,
+                           labels: Sequence[Label] | None = None,
+                           origin: Origin | None = None) -> CalendarEvent:
+        """``UNSET`` 不动；来历记进 ``provenance``。"""
+        self._note("update_event", labels, origin)
         event: CalendarEvent | None = await self._events.get(scope, event_id)
         if event is None:
             raise NotFoundError(f"没有日程 {event_id}")

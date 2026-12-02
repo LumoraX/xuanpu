@@ -6,7 +6,8 @@
 - **读**：``read_events`` / ``read_todos`` 对这一类每一家来源各读一次，每家限时
   （``source_read_timeout_seconds``，默认 3 秒，设计稿第 7 节风险 2）；某一家读不到时记 warning、
   写进不可用名单，其余照常返回——不吞成空，也不抛。
-- **找**：日历协议没有按 id 取的方法（第 8 节契约变更请求），``find_event`` 在一个两年多的窗口里找。
+- **找**：``find_event`` 按外部 id 取一条日程（``CalendarSource.get_event``，第 2 波 I1 用上 L5 的加法）；
+  待办协议没有按 id 取的方法，``find_todo`` 在这一家的全部待办里找。
 
 读外部的闸门与留痕由 L5 的来源适配器做；这里只保留结果上的 ``trust="external"`` 标签。
 """
@@ -15,7 +16,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import TYPE_CHECKING, Literal, cast
 
 import anyio
@@ -45,12 +45,6 @@ logger = logging.getLogger(__name__)
 
 WriteFailureCode = Literal["source_write_failed", "reauth_required", "timeout", "not_connected"]
 """写不进正本的原因。"""
-
-FIND_BEFORE = timedelta(days=366)
-"""``find_event`` 往前找多远。"""
-
-FIND_AFTER = timedelta(days=732)
-"""``find_event`` 往后找多远。"""
 
 _READ_ERRORS: tuple[type[BaseException], ...] = (PlatformError, TimeoutError, OSError)
 """读一家来源时算「这次没读到」的异常：平台错误（含要重新授权、没接上）、超时、网络错误。"""
@@ -170,21 +164,18 @@ class SourceGateway:
                 _mark_unavailable(unavailable, source_id, "待办", exc)
         return _unique(found), tuple(unavailable)
 
-    async def find_event(self, scope: Scope, source_id: str, external_id: str, *,
-                         now: datetime) -> ExternalEvent:
-        """在 ``[now-366天, now+732天)`` 里按外部 id 找一条日程（限时同读）。
+    async def find_event(self, scope: Scope, source_id: str, external_id: str) -> ExternalEvent:
+        """按外部 id 取一条日程（``get_event``，限时同读）；多远的日程都取得到。
 
         Raises:
-            NotFoundError: 来源取不到，或窗口里没有这一条。
+            NotFoundError: 来源取不到，或来源说没有这一条（已删或已取消）。
             TimeoutError: 读超时；来源的其他错误也原样往外抛。
         """
         with anyio.fail_after(self._read_timeout):
-            events = await self.calendar(source_id).list_events(
-                scope, start=now - FIND_BEFORE, end=now + FIND_AFTER)
-        for event in events:
-            if event.external_id == external_id:
-                return event
-        raise NotFoundError(f"日程 {source_id}:{external_id} 不存在")
+            event = await self.calendar(source_id).get_event(scope, external_id)
+        if event is None:
+            raise NotFoundError(f"日程 {source_id}:{external_id} 不存在")
+        return event
 
     async def find_todo(self, scope: Scope, source_id: str, external_id: str) -> ExternalTodo:
         """在这一家的全部待办（含已完成的）里按外部 id 找一条（限时同读）。
@@ -230,8 +221,6 @@ def _unique[I: (ExternalEvent, ExternalTodo)](items: list[I]) -> list[I]:
 
 
 __all__ = [
-    "FIND_AFTER",
-    "FIND_BEFORE",
     "SourceGateway",
     "WriteFailure",
     "WriteFailureCode",

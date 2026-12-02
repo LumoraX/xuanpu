@@ -3,10 +3,10 @@
 来历怎么交给命令总线：
 
 - 主人本人调：不传 ``origin``（命令总线定为 ``owner_said``）。
-- 别的执行者（管家、匠人……）调：``create_*``、``set_reminder`` 带 ``labels=[label]``，来源按标签定——
-  含外部内容为 ``external_derived``，否则 ``butler_drafted``；``update_*``、``complete_todo`` 的冻结
-  签名里没有标签，不传，命令总线按「含外部内容」算，修改会被闸门 R1 拒。带着来历的修改请直接调
-  ``CommandBus.dispatch``（见设计稿第 8 节的契约变更请求）。
+- 别的执行者（管家、匠人……）调：``create_*``、``set_reminder`` 带 ``labels=[label]``；``update_*``、
+  ``complete_todo`` 把调用方给的 ``labels``、``origin`` 原样交上（第 2 波 I1，设计稿第 8 节 B2）。
+  没给 ``origin`` 时按标签定——含外部内容为 ``external_derived``，否则 ``butler_drafted``；修改没给
+  标签时命令总线按「含外部内容」算，会被闸门 R1 拒。
 
 结果怎么还原：成功时用 ``data["item"]`` 还原值类型；被闸门拒抛 ``PermissionDeniedError``；因为有别人
 参与而不办抛 ``OutwardNotAllowed``；其余不办（入参不合、来源写不进去）抛 ``AgendaRuleError``。
@@ -28,7 +28,7 @@ from server.kernel.gate.ports import Origin
 from server.kernel.scope import OWNER_LABEL
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from server.contexts.agenda.api import AgendaApi, Conflict, TodaySummary
     from server.contexts.agenda.application.ports import PortsFn
@@ -82,15 +82,15 @@ class AgendaService:
         self._reader = AgendaReader(ports)
 
     async def _dispatch(self, scope: Scope, name: str, payload: Mapping[str, Any], *,
-                        label: Label | None = None) -> dict[str, Any]:
+                        labels: Sequence[Label] | None = None,
+                        origin: Origin | None = None) -> dict[str, Any]:
         """经命令总线办一件事；不办就按模块文档抛错。"""
         is_owner = scope.actor.kind == "owner" and scope.actor.id == scope.owner_id
-        origin: Origin | None = None
-        if not is_owner:
-            external = label is not None and label.trust == "external"
+        if origin is None and not is_owner:
+            external = any(label.trust == "external" for label in labels or ())
             origin = Origin.EXTERNAL_DERIVED if external else Origin.BUTLER_DRAFTED
         result = await self._ports().bus.dispatch(
-            scope, name, payload, labels=None if label is None else [label], origin=origin)
+            scope, name, payload, labels=None if labels is None else list(labels), origin=origin)
         if result.ok:
             return result.data
         reason = result.reason or "没办成"
@@ -108,22 +108,28 @@ class AgendaService:
         """新建待办（按正本规则）。"""
         require_aware(due)
         data = await self._dispatch(scope, "agenda.create_todo", {
-            "title": title, "due": due, "matter_id": matter_id, "source": source}, label=label)
+            "title": title, "due": due, "matter_id": matter_id, "source": source}, labels=[label])
         return _todo(data["item"])
 
     async def update_todo(self, scope: Scope, todo_id: str, *, title: str | Unset = UNSET,
                           due: datetime | None | Unset = UNSET,
-                          matter_id: str | None | Unset = UNSET) -> Todo:
-        """改待办：``UNSET`` 不动，``None`` 清空。"""
+                          matter_id: str | None | Unset = UNSET,
+                          labels: Sequence[Label] | None = None,
+                          origin: Origin | None = None) -> Todo:
+        """改待办：``UNSET`` 不动，``None`` 清空；带着来历交给命令总线。"""
         if isinstance(due, datetime):
             require_aware(due)
         data = await self._dispatch(scope, "agenda.update_todo", {
-            "todo_id": todo_id, **_given(title=title, due=due, matter_id=matter_id)})
+            "todo_id": todo_id, **_given(title=title, due=due, matter_id=matter_id)},
+            labels=labels, origin=origin)
         return _todo(data["item"])
 
-    async def complete_todo(self, scope: Scope, todo_id: str) -> Todo:
-        """标为完成。"""
-        data = await self._dispatch(scope, "agenda.complete_todo", {"todo_id": todo_id})
+    async def complete_todo(self, scope: Scope, todo_id: str, *,
+                            labels: Sequence[Label] | None = None,
+                            origin: Origin | None = None) -> Todo:
+        """标为完成；带着来历交给命令总线。"""
+        data = await self._dispatch(scope, "agenda.complete_todo", {"todo_id": todo_id},
+                                    labels=labels, origin=origin)
         return _todo(data["item"])
 
     async def list_todos(self, scope: Scope, *, due_before: datetime | None = None,
@@ -142,21 +148,24 @@ class AgendaService:
         require_aware(start, end)
         data = await self._dispatch(scope, "agenda.create_event", {
             "title": title, "start": start, "end": end, "attendees": list(attendees),
-            "source": source}, label=label)
+            "source": source}, labels=[label])
         return _event(data["item"])
 
     async def update_event(self, scope: Scope, event_id: str, *, title: str | Unset = UNSET,
                            start: datetime | Unset = UNSET, end: datetime | Unset = UNSET,
-                           attendees: tuple[str, ...] | Unset = UNSET) -> CalendarEvent:
-        """改日程：``UNSET`` 不动。"""
+                           attendees: tuple[str, ...] | Unset = UNSET,
+                           labels: Sequence[Label] | None = None,
+                           origin: Origin | None = None) -> CalendarEvent:
+        """改日程：``UNSET`` 不动；带着来历交给命令总线。"""
         for value in (start, end):
             if isinstance(value, datetime):
                 require_aware(value)
         changes = _given(title=title, start=start, end=end, attendees=attendees)
         if "attendees" in changes:
             changes["attendees"] = list(changes["attendees"])
-        data = await self._dispatch(scope, "agenda.update_event", {"event_id": event_id,
-                                                                   **changes})
+        data = await self._dispatch(scope, "agenda.update_event",
+                                    {"event_id": event_id, **changes},
+                                    labels=labels, origin=origin)
         return _event(data["item"])
 
     async def list_events(self, scope: Scope, start: datetime,
@@ -174,7 +183,7 @@ class AgendaService:
         """设一条提醒（按主人时区）。"""
         require_aware(at)
         data = await self._dispatch(scope, "agenda.set_reminder", {
-            "at": at, "text": text, "matter_id": matter_id}, label=label)
+            "at": at, "text": text, "matter_id": matter_id}, labels=[label])
         return _reminder(data["item"])
 
     async def conflicts(self, scope: Scope, start: datetime, end: datetime, *,

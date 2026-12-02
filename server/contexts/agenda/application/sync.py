@@ -1,13 +1,15 @@
 """以哪一家为准（设计稿 5.2）：新建写进正本；写不进去先存本地、告诉主人、按退避重试。
 
 - 没连正本：只存本地文档（``sync="local"``）。
-- 有正本：限时写进去；写进去了本地只留一份链接（``agenda.link``，id 是外部引用），内容以正本为准。
+- 有正本：限时写进去（带 ``client_id`` = 本地 id、主人写的描述与时区）；写进去了本地只留一份链接
+  （``agenda.link``，id 是外部引用），内容以正本为准；描述、时区、事项归属也记在链接上。
 - 写不进去（来源报写失败、要重新授权、超时、已断开）：整份存成本地文档 ``sync="pending_push"``，
   同一事务发 ``agenda.SyncFailed``；先排好重试定时器（``agenda.sync:<id>``，按 1 分、5 分、30 分、
   2 时、6 时退避，之后每天一次）再提交；提交后告诉主人「先记在玄圃这边了」（交代过的事的回报，
   不占每天三次）。``OutwardNotAllowed`` 不算写不进去，照常往外抛。
-- 重试（``push``）：写进去后同一事务删本地文档、存链接（记下原本地 id，旧 id 仍认得）、发
-  ``agenda.SyncRecovered``；确认写进去之前本地那份不删。
+- 重试（``push``）：写超时不等于没写进去——来源按 ``client_id`` 去重的，带同一个 ``client_id`` 再建
+  （交回已有的那条）；不去重的先按内容核对正本里是否已有。写进去后同一事务删本地文档、存链接
+  （记下原本地 id，旧 id 仍认得）、发 ``agenda.SyncRecovered``；确认写进去之前本地那份不删。
 
 到点的重试经命令总线派发 ``agenda.retry_sync``（写第三方也要过闸），见 ``on_sync_timer``。
 """
@@ -29,7 +31,14 @@ from server.contexts.agenda.domain.records import (
 )
 from server.contexts.agenda.domain.timing import retry_delay
 from server.contexts.agenda.events import SyncFailed, SyncRecovered
-from server.kernel.connectors.sources import EventDraft, TodoDraft
+from server.kernel.connectors.sources import (
+    EventDraft,
+    EventPatch,
+    ExternalEvent,
+    ExternalTodo,
+    TodoDraft,
+    TodoPatch,
+)
 from server.kernel.errors import NotFoundError
 from server.kernel.gate.ports import Origin
 from server.kernel.notify.ports import Notification
@@ -92,17 +101,29 @@ class Placed:
     failure: WriteFailure | None
 
 
-async def _create_external(gateway: SourceGateway, scope: Scope, source_id: str,
-                           record: Record, label: Label) -> str:
-    """在正本那边建一条（只有主人自己），返回外部 id。"""
+async def owner_timezone(ports: AgendaPorts, scope: Scope) -> str:
+    """主人资料里的时区（IANA 名）：交给来源的日程没写时区时用它。"""
+    return (await ports.profiles.profile(scope)).timezone
+
+
+async def _create_external(ports: AgendaPorts, gateway: SourceGateway, scope: Scope,
+                           source_id: str, record: Record,
+                           label: Label) -> ExternalTodo | ExternalEvent:
+    """在正本那边建一条（只有主人自己），交回来源的那一条。
+
+    带稳定的 ``client_id``（本地 id，重试时不变：来源去重时再建交回已有的那条）、主人写的描述
+    （``notes``）；日程还带时区（没写取主人的）。
+    """
+    notes = record.description or None
     if isinstance(record, TodoRecord):
-        todo = await gateway.todos(source_id).create_todo(
-            scope, TodoDraft(record.title, due=record.due_at, label=label))
-        return todo.external_id
-    event = await gateway.calendar(source_id).create_event(
+        return await gateway.todos(source_id).create_todo(
+            scope, TodoDraft(record.title, due=record.due_at, label=label, client_id=record.id,
+                             notes=notes))
+    timezone = record.timezone or await owner_timezone(ports, scope)
+    return await gateway.calendar(source_id).create_event(
         scope, EventDraft(record.title, record.start, record.end, all_day=record.all_day,
-                          attendees=(), label=label))
-    return event.external_id
+                          attendees=(), label=label, client_id=record.id, notes=notes,
+                          timezone=timezone))
 
 
 def _link(record: Record, ref: str, source_id: str, external_id: str,
@@ -153,13 +174,13 @@ async def create_or_park(ports: AgendaPorts, scope: Scope, *, record: Record, la
                      emits=events)
         return Placed(record.id, None, None)
     written = await gateway.write(
-        primary, lambda: _create_external(gateway, scope, primary, record, label))
+        primary, lambda: _create_external(ports, gateway, scope, primary, record, label))
     if isinstance(written, WriteFailure):
         await park(ports, scope, record=record, label=label, failure=written,
                    emits=emits(record.id, None))
         return Placed(record.id, None, written)
-    ref = external_ref(primary, written)
-    link = _link(record, ref, primary, written, None)
+    ref = external_ref(primary, written.external_id)
+    link = _link(record, ref, primary, written.external_id, None)
     puts, events = _split(emits(ref, primary))
     await commit(ports.storage, scope,
                  puts=[Put("link", ref, link.to_body(), label, None), *puts], emits=events)
@@ -249,17 +270,40 @@ async def push(ports: AgendaPorts, scope: Scope, kind: SyncKind,
 
 async def _landed_or_create(ports: AgendaPorts, gateway: SourceGateway, scope: Scope,
                             target: str, record: Record, label: Label) -> str:
-    """重试前先在正本里找上一次可能已经写进去的那一份，找到就认它，找不到才新建。
+    """重试：上一次写超时（或回执丢了）时来源那边可能其实已经建好了，不能再多建一份。
 
-    上一次写超时（或回执丢了）时，来源那边可能其实已经建好了；来源协议没有幂等键（见设计稿
-    第 8 节 B4），只能按内容认：待办按（标题，截止），日程按（标题，开始，结束），且这一条还没有
-    被别的链接认领过。
+    - 来源按 ``client_id`` 去重（``dedupes_client_id``）：带同一个 ``client_id``（本地 id）再建，来源
+      交回已有的那条——那边被改过也认得出；等写进正本期间主人在玄圃改过的，再补写一次（``_catch_up``）。
+    - 不去重的（如 Google Tasks）：只能按内容认——待办按（标题，截止），日程按（标题，开始，结束），
+      且这一条还没有被别的链接认领过；找不到才新建。
     """
+    source = gateway.todos(target) if isinstance(record, TodoRecord) \
+        else gateway.calendar(target)
+    if source.dedupes_client_id:
+        made = await _create_external(ports, gateway, scope, target, record, label)
+        await _catch_up(ports, gateway, scope, record, made)
+        return made.external_id
     landed = await _find_landed(ports, gateway, scope, target, record)
     if landed is not None:
         logger.info("重试前在 %s 找到上次已写进去的 %s，直接认领", target, record.id)
         return landed
-    return await _create_external(gateway, scope, target, record, label)
+    return (await _create_external(ports, gateway, scope, target, record, label)).external_id
+
+
+async def _catch_up(ports: AgendaPorts, gateway: SourceGateway, scope: Scope, record: Record,
+                    made: ExternalTodo | ExternalEvent) -> None:
+    """来源交回的那一条与本地记录的标题、时间不一样（主人在等写进正本时改过）：按本地的补写一次。"""
+    if isinstance(record, TodoRecord) and isinstance(made, ExternalTodo):
+        if (made.title, made.due) != (record.title, record.due_at):
+            await gateway.todos(made.source_id).update_todo(
+                scope, made.external_id, TodoPatch(title=record.title, due=record.due_at))
+        return
+    if isinstance(record, EventRecord) and isinstance(made, ExternalEvent):
+        if (made.title, made.start, made.end) != (record.title, record.start, record.end):
+            timezone = record.timezone or await owner_timezone(ports, scope)
+            await gateway.calendar(made.source_id).update_event(
+                scope, made.external_id, EventPatch(title=record.title, start=record.start,
+                                                    end=record.end, timezone=timezone))
 
 
 async def _find_landed(ports: AgendaPorts, gateway: SourceGateway, scope: Scope, target: str,
@@ -346,6 +390,7 @@ __all__ = [
     "create_or_park",
     "kind_of_record",
     "on_sync_timer",
+    "owner_timezone",
     "park",
     "push",
     "resettle",

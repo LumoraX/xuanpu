@@ -86,6 +86,10 @@ class FakeCalendar(_FakeSource):
         self.owner_addresses = frozenset(owner_addresses)
         self._events: dict[str, dict[str, ExternalEvent]] = {}
         self._by_client: dict[tuple[str, str], str] = {}
+        self.drafts: list[EventDraft] = []
+        """收到过的新建草稿（测试看 ``client_id``、描述、时区）。"""
+        self.patches: list[tuple[str, EventPatch]] = []
+        """收到过的修改（外部 id，补丁）。"""
 
     def _only_owner(self, attendees: tuple[str, ...], organizer_is_owner: bool) -> bool:
         """参与人只有主人自己，且组织者是主人。"""
@@ -123,6 +127,7 @@ class FakeCalendar(_FakeSource):
     async def create_event(self, scope: Scope, draft: EventDraft) -> ExternalEvent:
         """新建主人一个人的日程；同一主人同一 ``client_id`` 交回已有的那条。"""
         self._enter()
+        self.drafts.append(draft)
         if draft.client_id is not None:
             known = self._by_client.get((scope.owner_id, draft.client_id))
             if known is not None:
@@ -143,6 +148,7 @@ class FakeCalendar(_FakeSource):
                            patch: EventPatch) -> ExternalEvent:
         """改主人一个人的日程；改完也必须只有主人一个人。"""
         self._enter()
+        self.patches.append((external_id, patch))
         current = self._get(scope, external_id)
         if not self._only_owner(current.attendees, current.organizer_is_owner):
             raise OutwardNotAllowed("这个日程还有别人参与，第一版不替你改")
@@ -174,6 +180,10 @@ class FakeTodos(_FakeSource):
         super().__init__(source_id)
         self._by_client: dict[tuple[str, str], str] = {}
         self._todos: dict[str, dict[str, ExternalTodo]] = {}
+        self.drafts: list[TodoDraft] = []
+        """收到过的新建草稿。"""
+        self.patches: list[tuple[str, TodoPatch]] = []
+        """收到过的修改（外部 id，补丁）。"""
 
     def seed(self, scope: Scope, *, title: str, due: datetime | None = None, done: bool = False,
              assigned_to_owner_only: bool = True) -> ExternalTodo:
@@ -202,6 +212,7 @@ class FakeTodos(_FakeSource):
     async def create_todo(self, scope: Scope, draft: TodoDraft) -> ExternalTodo:
         """新建只派给主人的待办；同一主人同一 ``client_id`` 交回已有的那条。"""
         self._enter()
+        self.drafts.append(draft)
         if not draft.assigned_to_owner_only:
             raise OutwardNotAllowed("第一版只建派给你自己的待办")
         if draft.client_id is not None:
@@ -216,6 +227,7 @@ class FakeTodos(_FakeSource):
     async def update_todo(self, scope: Scope, external_id: str, patch: TodoPatch) -> ExternalTodo:
         """改；不能改成派给别人。"""
         self._enter()
+        self.patches.append((external_id, patch))
         current = self._mine(scope, external_id)
         if patch.assigned_to_owner_only is False:
             raise OutwardNotAllowed("第一版不替你把待办派给别人")

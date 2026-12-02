@@ -15,12 +15,12 @@
 
 ## 存储
 
-全部是通用文档：`agenda.matter`、`agenda.todo`、`agenda.event`、`agenda.reminder`、`agenda.commitment`、`agenda.invitation`、`agenda.link`。本地 id 是前缀加 ULID（`td_`、`ev_`、`rm_`、`mt_`、`cm_`、`iv_`）；写进外部正本的条目引用是 `ext:<source_id>:<external_id>`，本地只留一份同 id 的链接文档（事项归属、占位草稿、写进去之前的本地 id，以及来源的草稿装不下的描述与日程时区——合并视图里照样给出）。时间一律存 UTC ISO 字符串。每份文档带标签：主人说的 `trust="owner"`，由外来内容引出的新建 `trust="external"`（列表里每条带 `trust`，界面标「来自外部，待核实」）。删除是真删，恢复靠撤回记录里的快照。
+全部是通用文档：`agenda.matter`、`agenda.todo`、`agenda.event`、`agenda.reminder`、`agenda.commitment`、`agenda.invitation`、`agenda.link`。本地 id 是前缀加 ULID（`td_`、`ev_`、`rm_`、`mt_`、`cm_`、`iv_`）；写进外部正本的条目引用是 `ext:<source_id>:<external_id>`，本地只留一份同 id 的链接文档（事项归属、占位草稿、写进去之前的本地 id，以及描述与日程时区——来源交回的条目不带这两样，合并视图从链接里给出）。时间一律存 UTC ISO 字符串。每份文档带标签：主人说的 `trust="owner"`，由外来内容引出的新建 `trust="external"`（列表里每条带 `trust`，界面标「来自外部，待核实」）。删除是真删，恢复靠撤回记录里的快照。
 
 ## 以哪一家为准
 
 - 新建待办、日程：`SourceDirectory.primary` 为空只存本地；有正本就限时（`v1.agenda.source_write_timeout_seconds`，缺省 10 秒）写进去，参与人只传主人自己。
-- 写不进去（来源报写失败、要重新授权、超时、已断开）：整份存本地 `sync="pending_push"`，同一事务发 `agenda.SyncFailed`；先排重试定时器 `agenda.sync:<id>`，按 1 分、5 分、30 分、2 时、6 时退避，之后每天一次；提交后经 `Notifier` 告诉主人「先记在玄圃这边了」（`kind="result"`、`proactive=False`，不占每天三次）。到点的重试经命令总线派发 `agenda.retry_sync`（写第三方也过闸、留痕）；写进去后同一事务删本地、存链接、发 `agenda.SyncRecovered`，旧的本地 id 仍认得。重试中途主人改了内容，写进去的是改过的。超时记成 `last_error_code="timeout"`：来源那边可能其实已经建好了，所以每次重试先在正本里按内容找（待办按标题与截止，日程按标题与起止，且还没被别的链接认领），找到就认领、不再新建。重试被闸门拦下时不再自动排，告诉主人去「更多」里手动再写一次。
+- 写不进去（来源报写失败、要重新授权、超时、已断开）：整份存本地 `sync="pending_push"`，同一事务发 `agenda.SyncFailed`；先排重试定时器 `agenda.sync:<id>`，按 1 分、5 分、30 分、2 时、6 时退避，之后每天一次；提交后经 `Notifier` 告诉主人「先记在玄圃这边了」（`kind="result"`、`proactive=False`，不占每天三次）。到点的重试经命令总线派发 `agenda.retry_sync`（写第三方也过闸、留痕）；写进去后同一事务删本地、存链接、发 `agenda.SyncRecovered`，旧的本地 id 仍认得。重试中途主人改了内容，写进去的是改过的。超时记成 `last_error_code="timeout"`：来源那边可能其实已经建好了。新建一律带 `client_id`（本地 id，重试时不变）、主人写的描述（`notes`）与时区（日程没写取主人资料里的）；来源声明按 `client_id` 去重（`dedupes_client_id`，飞书两家、Google 日历）时，重试带同一个 `client_id` 再建，来源交回已有的那条（那边被改过也认得出），交回的标题、时间与本地记录不一样（主人在等的期间改过）就按本地的补写一次；不去重的（Google Tasks）先在正本里按内容找（待办按标题与截止，日程按标题与起止，且还没被别的链接认领），找到就认领、不再新建。重试被闸门拦下时不再自动排，告诉主人去「更多」里手动再写一次。
 - 读：本地文档加每一家已连来源（各限时 `source_read_timeout_seconds`，缺省 3 秒），按引用去重、补上链接里的事项归属；某一家读不到时照样返回其余的，并在 `unavailable_sources` 里写明。
 - 改、删外部条目：外部日程有别的参与人或组织者不是主人、外部待办不只派给主人的，一律不调来源（日程改期时拟一份改期草稿）；写不进去就这次不办，不存本地。
 
@@ -57,7 +57,9 @@
 
 `AgendaApi` 交回的 `Todo`、`CalendarEvent`、`CommitmentDue` 带 `label`：本地条目是文档上存着的标签，外部条目是来源条目的标签（合并视图 `EventView`、`TodoView` 带着它，命令与查询结果的 JSON 里是 `label: {compartment, trust, sensitivity}`）；管家据此给撞车、晨报里的标题定标签。
 
-`AgendaService` 的写方法经命令总线：主人本人调不传来源；别的执行者调 `create_*`、`set_reminder` 时按标签定来源（含外部内容为 `external_derived`），`update_*`、`complete_todo` 的冻结签名里没有标签，命令总线按含外部内容算，会被闸门拒——带来历的修改直接调命令总线。
+`AgendaService` 的写方法经命令总线：主人本人调不传来源；别的执行者调 `create_*`、`set_reminder` 时按标签定来源（含外部内容为 `external_derived`，否则 `butler_drafted`）。`update_todo`、`update_event`、`complete_todo` 收关键字参数 `labels`、`origin`（第 2 波 I1，B2），原样交给命令总线：没给 `origin` 的非主人调用按标签定来源；没给 `labels` 时命令总线按含外部内容算。外部内容引出的修改（`change="modify"`）被闸门 R1 拒。
+
+改、删外部日程前按外部 id 取那一条（`CalendarSource.get_event`，多远的都取得到），看有没有别人参与；外部待办在这一家的全部待办里按 id 找。改外部日程、待办的描述也写进来源（`notes`），同时记在链接上；外部日程起止都改时带上时区（链接上的，没有取主人的）。
 
 ## 恢复与闸门
 
@@ -65,16 +67,16 @@
 
 ## 已知缺口
 
-- 来源协议没有幂等键：写超时之后按内容认领只能防住常见的重复；内容恰好一样的两条、或认领前主人在来源那边改过，仍可能多一份或认错（契约变更请求 B4）。
-- 来源的草稿没有备注与时区字段（B5）：描述与时区只记在玄圃的链接上，飞书、Google 那边看不到。
-- 外部待办的截止清不掉；外部日程只改标题、起止与（玄圃这边的）描述，不改参与人。
-- 改、删外部日程前要在「前一年到后两年」的窗口里按区间找这一条（B1）。
+- 不按 `client_id` 去重的来源（Google Tasks）：写超时之后只能按内容认领，内容恰好一样的两条、或认领前主人在来源那边改过，仍可能多一份或认错。
+- 按 `client_id` 认领后按本地记录补写：写超时到重试之间主人若在来源那边改了标题或时间，会被玄圃这边的改回去。
+- 来源交回的条目不带描述：读外部条目时描述只取玄圃链接上的，主人在飞书、Google 那边改的描述看不到。
+- 外部待办的截止清不掉；外部日程只改标题、起止与描述，不改参与人。
 - 恢复外部条目是在当前正本重建一条（新的外部引用），不是复原原来那条。
 - 提醒到点先送通知再改文档：处理中途失败会重送一次（宁重不漏）。
 - 合并视图每次都去各来源读（每家 3 秒），没有缓存与本地镜像；本地日程先按开始时间从存储取再在内存里过滤，历史很多时会慢。
-- 管家经 `AgendaApi` 改条目会被闸门拒（冻结签名里没有来历，B2）；`create_*` 不给 `label` 时缺省是主人标签。
+- `create_*` 不给 `label` 时缺省是主人标签；`update_*`、`complete_todo` 不给 `labels` 时非主人调用按含外部内容算（宁可多拒）。
 - 不核对 `matter_id` 指向的事项是否存在。
 
 ## 测试
 
-`tests/server/agenda/`（夹具 `harness.py`：一整套假端口与假时钟）与 `tests/contracts/test_agenda_real.py`（真实现跑 `AgendaContract`）。
+`tests/server/agenda/`（夹具 `harness.py`：一整套假端口与假时钟；`test_source_additions.py` 验 `client_id`、描述、时区、`get_event` 与带来历的修改）与 `tests/contracts/test_agenda_real.py`（真实现跑 `AgendaContract`）。

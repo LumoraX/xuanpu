@@ -233,15 +233,17 @@ class TodoCommands:
 
     async def _update_remote(self, scope: Scope, target: _Remote, changes: dict[str, Any],
                              label: Label) -> CommandResult:
-        """改正本那边的待办：标题、截止写进来源，事项归属与描述记在本地链接上。"""
+        """改正本那边的待办：标题、截止与描述写进来源；事项归属与描述记在本地链接上（来源交回的
+        待办不带描述，视图从链接取）。"""
         if not target.todo.assigned_to_owner_only:
             return refused(_SHARED, refused="others")
         if "due_at" in changes and changes["due_at"] is None:
             raise AgendaRuleError("外部待办的截止时间第一版清不掉，请在原处改")
         ports, old = self._ports(), target.todo
         todo = old
-        if "title" in changes or "due_at" in changes:
-            patch = TodoPatch(title=changes.get("title"), due=changes.get("due_at"))
+        if {"title", "due_at", "description"} & changes.keys():
+            patch = TodoPatch(title=changes.get("title"), due=changes.get("due_at"),
+                              notes=changes.get("description"))
             gateway = gateway_for(ports)
             written = await gateway.write(old.source_id, lambda: gateway.todos(
                 old.source_id).update_todo(scope, old.external_id, patch))
