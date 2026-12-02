@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -595,3 +596,39 @@ async def test_get_contact_rejects_malformed_id_without_request() -> None:
     h = _ContactHarness()
     assert await h.source.get_contact(A, "../etc") is None
     assert h.env.fake.calls == []
+
+
+async def test_calendar_create_idempotency_key_notes_timezone_and_get() -> None:
+    """飞书日历：client_id 进查询串 idempotency_key（sha256，64 位）；notes 进 description；timezone 进两端；get_event 取回。"""
+    h = _CalHarness()
+    draft = EventDraft("会", T0, T0 + HOUR, attendees=("ou_a",), client_id="cli-7",
+                       notes="议程：预算", timezone="Asia/Shanghai")
+    created = await h.source.create_event(A, draft)
+    post = next(r for r in h.env.fake.requests if r.method == "POST" and "/events" in r.url.path)
+    body = json.loads(post.content)
+    assert post.url.params["idempotency_key"] == hashlib.sha256(b"cli-7").hexdigest()
+    assert body["description"] == "议程：预算"
+    assert body["start_time"]["timezone"] == "Asia/Shanghai"
+    assert body["end_time"]["timezone"] == "Asia/Shanghai"
+    got = await h.source.get_event(A, created.external_id)
+    assert got is not None and got.external_id == created.external_id
+    h.env.fake.box("ou_a").events[created.external_id]["status"] = "cancelled"
+    assert await h.source.get_event(A, created.external_id) is None
+    assert await h.source.get_event(A, "nope") is None
+    with pytest.raises(ValueError, match="时区"):
+        EventDraft("会", T0, T0 + HOUR, timezone="Mars/Olympus")
+
+
+async def test_task_create_client_token_and_description() -> None:
+    """飞书任务：client_id 进请求体 client_token（sha256，64 位）；notes 进 description（建与改）。"""
+    h = _TodoHarness()
+    created = await h.source.create_todo(A, TodoDraft("交报告", client_id="cli-3", notes="含附录"))
+    await h.source.update_todo(A, created.external_id, TodoPatch(notes="改了"))
+    post = next(r for r in h.env.fake.requests if r.method == "POST")
+    patch = next(r for r in h.env.fake.requests if r.method == "PATCH")
+    body = json.loads(post.content)
+    assert body["client_token"] == hashlib.sha256(b"cli-3").hexdigest()
+    assert body["description"] == "含附录"
+    assert json.loads(patch.content) == {"task": {"description": "改了"},
+                                         "update_fields": ["description"]}
+    assert FeishuTasks.dedupes_client_id is True

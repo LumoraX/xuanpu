@@ -348,3 +348,48 @@ async def test_cancel_during_call_recorded_unknown(world: World) -> None:
             key_payload={"n": 1}, call=slow)
     assert scope_.cancelled_caught
     assert next(iter(rig.gate.decisions.values())).outcome == "unknown"
+
+
+async def test_get_event_is_read_external(world: World) -> None:
+    """get_event：一条 READ_EXTERNAL 判定，没有幂等键，摘要不含外部 id。"""
+    await seed(world.storage, OWNER)
+    rig = make_rig(world)
+    created = await rig.gcal.create_event(OWNER, draft())
+    got = await rig.gcal.get_event(OWNER, created.external_id)
+    assert got is not None and await rig.gcal.get_event(OWNER, "nope") is None
+    reads = [r for r in rig.gate.decisions.values()
+             if r.request.action.endswith(".get_event")]
+    assert len(reads) == 2
+    for rec in reads:
+        assert rec.request.effect == EffectClass.READ_EXTERNAL and rec.request.change == "none"
+        assert rec.request.idempotency_key is None and rec.outcome == "done"
+        assert created.external_id not in rec.request.summary
+
+
+async def test_create_with_client_id_has_no_gate_key_when_source_dedupes(world: World) -> None:
+    """带 client_id 且来源去重：不给闸门幂等键；不带仍给；不去重的来源（Google Tasks）照给。"""
+    await seed(world.storage, OWNER)
+    rig = make_rig(world)
+    await rig.gcal.create_event(OWNER, EventDraft("甲", T0, T0 + timedelta(hours=1),
+                                                  client_id="c1", notes="机密备注"))
+    await rig.gcal.create_event(OWNER, draft("乙"))
+    await rig.gtodos.create_todo(OWNER, TodoDraft("丙", client_id="c2"))
+    rig.todos.dedupes_client_id = False
+    await rig.gtodos.create_todo(OWNER, TodoDraft("丁", client_id="c3"))
+    keys = [r.request.idempotency_key for r in rig.gate.decisions.values()]
+    assert keys[0] is None and keys[1] is not None
+    assert keys[2] is None and keys[3] is not None
+    for rec in rig.gate.decisions.values():
+        assert "机密" not in rec.request.summary
+
+
+async def test_retry_with_client_id_not_blocked_by_unclear_result(world: World) -> None:
+    """带 client_id 的建日程结果不明后再来一次：不被 R0 挡（重发由对方去重）。"""
+    await seed(world.storage, OWNER)
+    rig = make_rig(world)
+    rig.cal.fail_next(UncertainWriteFailed(True, "超时"))
+    d = EventDraft("甲", T0, T0 + timedelta(hours=1), client_id="c1")
+    with pytest.raises(UncertainWriteFailed):
+        await rig.gcal.create_event(OWNER, d)
+    again = await rig.gcal.create_event(OWNER, d)
+    assert again.external_id

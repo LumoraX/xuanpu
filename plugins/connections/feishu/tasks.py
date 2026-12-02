@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
@@ -40,6 +41,8 @@ class FeishuTasks:
     """飞书任务（实现 ``TodoSource``）。"""
 
     source_id = "feishu.todo"
+    dedupes_client_id = True
+    """给了 ``client_id`` 时带 ``client_token``，重发由飞书去重。"""
 
     def __init__(self, http: httpx.AsyncClient, grants: GrantSource, *,
                  clock: Callable[[], datetime]) -> None:
@@ -69,6 +72,11 @@ class FeishuTasks:
             "members": [{"id": grant.owner_ids[0], "type": "user", "role": "assignee"}]}
         if draft.due is not None:
             body["due"] = _due(draft.due)
+        if draft.notes is not None:
+            body["description"] = draft.notes
+        if draft.client_id is not None:
+            # client_token 限 10 到 100 个字符；sha256 十六进制恒为 64 位
+            body["client_token"] = hashlib.sha256(draft.client_id.encode()).hexdigest()
         if draft.done:
             body["completed_at"] = _millis(self._clock())
         data = await session.request("POST", TASKS, write=True, params=_OPEN_ID, body=body)
@@ -102,6 +110,8 @@ class FeishuTasks:
         fields: dict[str, Any] = {}
         if patch.title is not None:
             fields["summary"] = patch.title
+        if patch.notes is not None:
+            fields["description"] = patch.notes
         if patch.due is not None:
             fields["due"] = _due(patch.due)
         if patch.done is not None:

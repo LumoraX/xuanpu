@@ -161,6 +161,29 @@ class CalendarContract:
         await h.source.delete_event(A, created.external_id)
         assert await h.source.list_events(A, start=T0 - HOUR, end=T0 + 4 * HOUR) == []
 
+    async def test_get_event(self) -> None:
+        """自己的取得到；不存在返回 None；别的主人的返回 None。"""
+        h = await self.make_calendar()
+        mine = await h.source.create_event(A, EventDraft("取一条", T0, T0 + HOUR,
+                                                         attendees=(h.me,)))
+        got = await h.source.get_event(A, mine.external_id)
+        assert got is not None
+        assert got.external_id == mine.external_id
+        assert got.title == "取一条"
+        assert got.label == EXTERNAL_LABEL
+        assert await h.source.get_event(A, "no-such-event") is None
+        assert await h.source.get_event(B, mine.external_id) is None
+
+    async def test_create_same_client_id_returns_existing(self) -> None:
+        """同一主人同一 client_id 建两次：交回同一条，列表里只有一条；换主人各是各的。"""
+        h = await self.make_calendar()
+        draft = EventDraft("幂等", T0, T0 + HOUR, attendees=(h.me,), client_id="cli-1")
+        first = await h.source.create_event(A, draft)
+        second = await h.source.create_event(A, draft)
+        assert second.external_id == first.external_id
+        events = await h.source.list_events(A, start=T0 - HOUR, end=T0 + 3 * HOUR)
+        assert [e.external_id for e in events] == [first.external_id]
+
     async def test_isolation(self) -> None:
         """B 列不到 A 的日程，B 按 id 改抛 ``NotFoundError``。"""
         h = await self.make_calendar()
@@ -175,6 +198,9 @@ class CalendarContract:
 
 class TodoContract:
     """待办契约：只碰只派给主人的。"""
+
+    supports_client_id: bool = True
+    """来源是否按 client_id 去重；不支持的（如 Google Tasks）子类写 ``False``。"""
 
     async def make_todos(self) -> TodoHarness:
         """造一个新的待办 harness。"""
@@ -195,6 +221,17 @@ class TodoContract:
         todos = await h.source.list_todos(A)
         assert [t.title for t in todos] == ["团队待办"]
         assert not todos[0].done
+
+    async def test_create_same_client_id_returns_existing(self) -> None:
+        """同一主人同一 client_id 建两次：交回同一条，列表里只有一条。"""
+        if not self.supports_client_id:
+            pytest.skip("这家来源没有幂等创建接口，不按 client_id 去重")
+        h = await self.make_todos()
+        draft = TodoDraft("幂等待办", client_id="cli-1")
+        first = await h.source.create_todo(A, draft)
+        second = await h.source.create_todo(A, draft)
+        assert second.external_id == first.external_id
+        assert [t.external_id for t in await h.source.list_todos(A)] == [first.external_id]
 
     async def test_create_complete_delete(self) -> None:
         """只派给主人的待办：建、完成、删；读回的标签、来源对。"""

@@ -239,6 +239,8 @@ class FakeGoogle:
                 return httpx.Response(200, json=self._paginate(items, params, "items") or
                                       {"items": []})
             body = json.loads(request.content)
+            if body.get("id") in box.events:  # 自定义 id 已被占用（含已取消的）
+                return httpx.Response(409, json={"error": {"code": 409}})
             for att in body.get("attendees", []):
                 att["self"] = att["email"].lower() == owner
             return httpx.Response(200, json=self.put_event(owner, body))

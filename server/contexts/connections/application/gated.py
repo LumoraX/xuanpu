@@ -251,13 +251,22 @@ class _Gated:
     async def _write[T](self, scope: Scope, op: str, verb: str, change: Change,
                         payload: Mapping[str, Any], label: Label | None,
                         call: Callable[[], Awaitable[T]],
-                        receipt: Callable[[T], str | None] = lambda _: None) -> T:
-        """过闸写一次：改主人自己地盘（``OWNER_DOMAIN``），带幂等键。"""
+                        receipt: Callable[[T], str | None] = lambda _: None,
+                        *, keyed: bool = True) -> T:
+        """过闸写一次：改主人自己地盘（``OWNER_DOMAIN``），默认带幂等键。
+
+        ``keyed=False`` 用于带 ``client_id`` 且来源自己去重的新建：重发由对方去重、安全，
+        不给闸门键，免得 R0 挡住正是要的那次重试。
+        """
         return await self._call.run(
             scope, provider=self._provider, kind=self.kind, op=op,
             effect=EffectClass.OWNER_DOMAIN, summary=f"{verb}{self._what()}里的一项",
-            change=change, labels=None if label is None else (label,), key_payload=payload,
-            call=call, receipt=receipt)
+            change=change, labels=None if label is None else (label,),
+            key_payload=payload if keyed else None, call=call, receipt=receipt)
+
+    def _keyed(self, client_id: str | None) -> bool:
+        """这次新建要不要给闸门幂等键：带 ``client_id`` 且来源去重的不给。"""
+        return client_id is None or not getattr(self._inner, "dedupes_client_id", False)
 
 
 class GatedCalendar(_Gated):
@@ -272,12 +281,18 @@ class GatedCalendar(_Gated):
         return await self._read(scope, "list_events", f"（{_span(start, end)}）",
                                 lambda: inner.list_events(scope, start=start, end=end))
 
+    async def get_event(self, scope: Scope, external_id: str) -> ExternalEvent | None:
+        """取一条日程；摘要不含外部 id。"""
+        inner: CalendarSource = self._inner
+        return await self._read(scope, "get_event", "里的一项",
+                                lambda: inner.get_event(scope, external_id))
+
     async def create_event(self, scope: Scope, draft: EventDraft) -> ExternalEvent:
-        """新建日程。"""
+        """新建日程；带 ``client_id`` 且来源去重时不给闸门幂等键。"""
         inner: CalendarSource = self._inner
         return await self._write(scope, "create_event", "在", "create", {"draft": draft},
                                  draft.label, lambda: inner.create_event(scope, draft),
-                                 lambda ev: ev.external_id)
+                                 lambda ev: ev.external_id, keyed=self._keyed(draft.client_id))
 
     async def update_event(self, scope: Scope, external_id: str,
                            patch: EventPatch) -> ExternalEvent:
@@ -308,11 +323,11 @@ class GatedTodos(_Gated):
                                 lambda: inner.list_todos(scope, include_done=include_done))
 
     async def create_todo(self, scope: Scope, draft: TodoDraft) -> ExternalTodo:
-        """新建待办。"""
+        """新建待办；带 ``client_id`` 且来源去重时不给闸门幂等键（Google Tasks 不去重，照给）。"""
         inner: TodoSource = self._inner
         return await self._write(scope, "create_todo", "在", "create", {"draft": draft},
                                  draft.label, lambda: inner.create_todo(scope, draft),
-                                 lambda t: t.external_id)
+                                 lambda t: t.external_id, keyed=self._keyed(draft.client_id))
 
     async def update_todo(self, scope: Scope, external_id: str, patch: TodoPatch) -> ExternalTodo:
         """改待办。"""

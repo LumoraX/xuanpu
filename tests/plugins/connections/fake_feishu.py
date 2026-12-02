@@ -42,6 +42,8 @@ class _Box:
     docs: dict[str, Json] = field(default_factory=dict)
     chats: dict[str, str] = field(default_factory=dict)
     messages: dict[str, Json] = field(default_factory=dict)
+    event_keys: dict[str, str] = field(default_factory=dict)
+    task_tokens: dict[str, str] = field(default_factory=dict)
 
 
 def _bounds(item: Json) -> tuple[datetime, datetime]:
@@ -310,9 +312,14 @@ class FakeFeishu:
                 items.sort(key=lambda e: _bounds(e)[0])
                 return ok(self._paginate(items, params))
             body = json.loads(request.content)
+            key = params.get("idempotency_key")
+            if key and key in box.event_keys and box.event_keys[key] in box.events:
+                return ok({"event": self._public(box.events[box.event_keys[key]])})
             item = self.put_event(owner, title=body.get("summary", ""),
                                   start=datetime.now(UTC), end=datetime.now(UTC))
             item.update({k: v for k, v in body.items() if k != "attendees"})
+            if key:
+                box.event_keys[key] = item["event_id"]
             return ok({"event": self._public(item)})
         item = box.events.get(parts[2])
         if item is None:
@@ -344,8 +351,13 @@ class FakeFeishu:
                          if params.get("completed") != "false" or t["completed_at"] == "0"]
                 return ok(self._paginate(items, params))
             body = json.loads(request.content)
+            token = body.get("client_token")
+            if token and token in box.task_tokens and box.task_tokens[token] in box.tasks:
+                return ok({"task": box.tasks[box.task_tokens[token]]})
             created = self.put_task(owner, body["summary"])
             created.update({k: v for k, v in body.items()})
+            if token:
+                box.task_tokens[token] = created["guid"]
             return ok({"task": created})
         item = box.tasks.get(guid)
         if item is None:

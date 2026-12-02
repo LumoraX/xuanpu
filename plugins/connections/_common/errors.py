@@ -44,6 +44,10 @@ class UncertainWriteFailed(SourceWriteFailed):
     uncertain = True
 
 
+class WriteConflict(SourceWriteFailed):
+    """写时对方回 409（如自定义 id 已被占用）；仍是不可重试的 ``SourceWriteFailed``。"""
+
+
 def _write_failed(retryable: bool, message: str, *, uncertain: bool) -> SourceWriteFailed:
     """造写失败异常，按需用结果不明的子类。"""
     if uncertain:
@@ -61,6 +65,8 @@ def raise_for_status(resp: httpx.Response, *, write: bool) -> None:
     if status in (404, 410):
         raise NotFoundError("对方已没有这条")
     transient = status == 429 or status >= 500
+    if write and status == 409:
+        raise WriteConflict(False, "对方说这条已存在（HTTP 409）")
     if write:
         raise _write_failed(transient, f"对方拒绝了写入（HTTP {status}）",
                             uncertain=status >= 500)

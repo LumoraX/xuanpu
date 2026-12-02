@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
+from plugins.connections._common.errors import WriteConflict
 from plugins.connections.google.client import GoogleApi
 from plugins.connections.google.mapping import event_from_google
-from server.kernel.connectors.sources import OutwardNotAllowed
+from server.kernel.connectors.sources import OutwardNotAllowed, SourceWriteFailed, check_timezone
+from server.kernel.errors import NotFoundError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -36,12 +39,24 @@ def _aware(moment: datetime) -> datetime:
     return moment
 
 
-def _time_body(start: datetime, end: datetime, all_day: bool) -> dict[str, Any]:
-    """日程的 ``start``/``end`` 字段；全天按日期写，结束日期至少是开始日期的次日（Google 的结束是开区间）。"""
+def event_id_for(client_id: str) -> str:
+    """``client_id`` 对应的 Google 自定义事件 id：sha256 十六进制（只含 0-9a-f，合 base32hex 规则）。"""
+    return hashlib.sha256(client_id.encode()).hexdigest()
+
+
+def _time_body(start: datetime, end: datetime, all_day: bool,
+               timezone: str | None = None) -> dict[str, Any]:
+    """日程的 ``start``/``end`` 字段；全天按日期写，结束日期至少是开始日期的次日（Google 的结束是开区间）。
+
+    ``timezone`` 给了就写进 ``timeZone``（全天日程没有时区概念，不写）。
+    """
     _aware(start)
     _aware(end)
+    check_timezone(timezone)
     if not all_day:
-        return {"start": {"dateTime": start.isoformat()}, "end": {"dateTime": end.isoformat()}}
+        zone = {} if timezone is None else {"timeZone": timezone}
+        return {"start": {"dateTime": start.isoformat(), **zone},
+                "end": {"dateTime": end.isoformat(), **zone}}
     first = start.date()
     last = max(end.date(), first + timedelta(days=1))
     return {"start": {"date": first.isoformat()}, "end": {"date": last.isoformat()}}
@@ -66,6 +81,8 @@ class GoogleCalendar:
     """Google 日历（实现 ``CalendarSource``）。"""
 
     source_id = "google.calendar"
+    dedupes_client_id = True
+    """给了 ``client_id`` 时用自定义事件 id，重发由 Google 回 409 去重。"""
 
     def __init__(self, http: httpx.AsyncClient, grants: GrantSource, *,
                  clock: Callable[[], datetime]) -> None:
@@ -90,13 +107,48 @@ class GoogleCalendar:
         grant = await session.grant()
         if not draft.organizer_is_owner or not _only_owner(draft.attendees, grant.owner_ids):
             raise OutwardNotAllowed("第一版只建主人一个人的日程")
-        body = {"summary": draft.title,
-                "transparency": "opaque" if draft.busy else "transparent",
-                **_time_body(draft.start, draft.end, draft.all_day)}
-        resp = await session.request("POST", EVENTS_URL, write=True,
-                                     params=_NO_NOTIFY, body=body)
+        body: dict[str, Any] = {
+            "summary": draft.title, "transparency": "opaque" if draft.busy else "transparent",
+            **_time_body(draft.start, draft.end, draft.all_day, draft.timezone)}
+        if draft.notes is not None:
+            body["description"] = draft.notes
+        if draft.client_id is not None:
+            body["id"] = event_id_for(draft.client_id)
+        try:
+            resp = await session.request("POST", EVENTS_URL, write=True,
+                                         params=_NO_NOTIFY, body=body)
+        except WriteConflict:
+            if draft.client_id is None:
+                raise
+            return await self._existing(session, body["id"], grant.owner_ids)
         return event_from_google(resp.json(), source_id=self.source_id,
                                  owner_ids=grant.owner_ids)
+
+    async def _existing(self, session: GoogleSession, event_id: str,
+                        owner_ids: Sequence[str]) -> ExternalEvent:
+        """409 之后读回已有的那条；读回是已取消的，说明主人删过，不悄悄复活。"""
+        item = await self._fetch(session, event_id)
+        if item is None:
+            raise SourceWriteFailed(False, "这个 client_id 对应的日程已被删除")
+        return event_from_google(item, source_id=self.source_id, owner_ids=owner_ids)
+
+    async def _fetch(self, session: GoogleSession, event_id: str) -> dict[str, Any] | None:
+        """读一条原始日程；404 或已取消返回 None。"""
+        try:
+            resp = await session.request("GET", f"{EVENTS_URL}/{quote(event_id, safe='')}")
+        except NotFoundError:
+            return None
+        item: dict[str, Any] = resp.json()
+        return None if item.get("status") == "cancelled" else item
+
+    async def get_event(self, scope: Scope, external_id: str) -> ExternalEvent | None:
+        """取一条；404 或已取消返回 None。"""
+        session = self._api.session(scope)
+        grant = await session.grant()
+        item = await self._fetch(session, external_id)
+        if item is None:
+            return None
+        return event_from_google(item, source_id=self.source_id, owner_ids=grant.owner_ids)
 
     async def _owned(self, session: GoogleSession,
                      external_id: str) -> tuple[str, Sequence[str]]:
@@ -120,8 +172,10 @@ class GoogleCalendar:
             body["summary"] = patch.title
         if patch.busy is not None:
             body["transparency"] = "opaque" if patch.busy else "transparent"
+        if patch.notes is not None:
+            body["description"] = patch.notes
         if patch.start is not None and patch.end is not None:
-            body.update(_time_body(patch.start, patch.end, bool(patch.all_day)))
+            body.update(_time_body(patch.start, patch.end, bool(patch.all_day), patch.timezone))
         elif patch.start is not None or patch.end is not None:
             raise ValueError("改时间要同时给开始与结束")
         resp = await session.request("PATCH", url, write=True, params=_NO_NOTIFY, body=body)

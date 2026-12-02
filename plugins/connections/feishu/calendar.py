@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -9,7 +10,8 @@ from urllib.parse import quote
 from plugins.connections._common.errors import SourceUnavailable
 from plugins.connections.feishu.client import FeishuApi
 from plugins.connections.feishu.mapping import attendee_ids, event_from_feishu
-from server.kernel.connectors.sources import OutwardNotAllowed
+from server.kernel.connectors.sources import OutwardNotAllowed, check_timezone
+from server.kernel.errors import NotFoundError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -33,16 +35,24 @@ def _aware(moment: datetime) -> datetime:
     return moment
 
 
-def _time_body(start: datetime, end: datetime, all_day: bool) -> dict[str, Any]:
+def idempotency_key_for(client_id: str) -> str:
+    """``client_id`` 对应的飞书 ``idempotency_key``：sha256 十六进制（64 位，合 32 到 128 的限制）。"""
+    return hashlib.sha256(client_id.encode()).hexdigest()
+
+
+def _time_body(start: datetime, end: datetime, all_day: bool,
+               timezone: str | None = None) -> dict[str, Any]:
     """日程的 ``start_time``/``end_time``：全天按日期写（结束日期至少是开始次日），否则秒级时间戳。"""
     _aware(start)
     _aware(end)
+    check_timezone(timezone)
     if all_day:
         first = start.date()
         last = max(end.date(), first + timedelta(days=1))
         return {"start_time": {"date": first.isoformat()}, "end_time": {"date": last.isoformat()}}
-    return {"start_time": {"timestamp": str(int(start.timestamp())), "timezone": "UTC"},
-            "end_time": {"timestamp": str(int(end.timestamp())), "timezone": "UTC"}}
+    zone = timezone or "UTC"
+    return {"start_time": {"timestamp": str(int(start.timestamp())), "timezone": zone},
+            "end_time": {"timestamp": str(int(end.timestamp())), "timezone": zone}}
 
 
 def _only_owner(ids: Sequence[str], owner_ids: Sequence[str]) -> bool:
@@ -55,6 +65,8 @@ class FeishuCalendar:
     """飞书日历（实现 ``CalendarSource``）。"""
 
     source_id = "feishu.calendar"
+    dedupes_client_id = True
+    """给了 ``client_id`` 时带 ``idempotency_key``，重发由飞书去重。"""
 
     def __init__(self, http: httpx.AsyncClient, grants: GrantSource, *,
                  clock: Callable[[], datetime]) -> None:
@@ -100,11 +112,30 @@ class FeishuCalendar:
         cid = await self._calendar_id(session)
         body = {"summary": draft.title, "attendee_ability": "none",
                 "free_busy_status": "busy" if draft.busy else "free",
-                **_time_body(draft.start, draft.end, draft.all_day)}
+                **_time_body(draft.start, draft.end, draft.all_day, draft.timezone)}
+        if draft.notes is not None:
+            body["description"] = draft.notes
+        params = (None if draft.client_id is None
+                  else {"idempotency_key": idempotency_key_for(draft.client_id)})
         data = await session.request("POST", f"/calendar/v4/calendars/{cid}/events",
-                                     write=True, body=body)
+                                     write=True, params=params, body=body)
         return event_from_feishu(data["event"], source_id=self.source_id, calendar_id=cid,
                                  attendees=())
+
+    async def get_event(self, scope: Scope, external_id: str) -> ExternalEvent | None:
+        """取一条；找不到或已取消返回 None。"""
+        session = self._api.session(scope)
+        cid = await self._calendar_id(session)
+        eid = quote(external_id, safe="")
+        try:
+            item = (await session.request("GET", f"/calendar/v4/calendars/{cid}/events/{eid}")
+                    )["event"]
+        except NotFoundError:
+            return None
+        if item.get("status") == "cancelled":
+            return None
+        return event_from_feishu(item, source_id=self.source_id, calendar_id=cid,
+                                 attendees=await self._attendees(session, cid, eid))
 
     async def _owned(self, session: FeishuSession,
                      external_id: str) -> tuple[str, str, tuple[str, ...]]:
@@ -133,8 +164,10 @@ class FeishuCalendar:
             body["summary"] = patch.title
         if patch.busy is not None:
             body["free_busy_status"] = "busy" if patch.busy else "free"
+        if patch.notes is not None:
+            body["description"] = patch.notes
         if patch.start is not None and patch.end is not None:
-            body.update(_time_body(patch.start, patch.end, bool(patch.all_day)))
+            body.update(_time_body(patch.start, patch.end, bool(patch.all_day), patch.timezone))
         elif patch.start is not None or patch.end is not None:
             raise ValueError("改时间要同时给开始与结束")
         data = await session.request("PATCH", path, write=True, params=_NO_NOTIFY, body=body)

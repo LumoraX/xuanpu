@@ -62,6 +62,10 @@ class _CountingCalendar:
         """转给假日历。"""
         return await self._inner.list_events(scope, start=start, end=end)
 
+    async def get_event(self, scope: Scope, external_id: str) -> ExternalEvent | None:
+        """转给假日历。"""
+        return await self._inner.get_event(scope, external_id)
+
     async def create_event(self, scope: Scope, draft: EventDraft) -> ExternalEvent:
         """转给假日历，成功才计数。"""
         event = await self._inner.create_event(scope, draft)

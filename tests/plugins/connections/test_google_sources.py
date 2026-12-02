@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -165,6 +167,8 @@ class _TodoHarness:
 
 class TestGoogleTasks(TodoContract):
     """待办过契约。"""
+
+    supports_client_id = False  # Google Tasks 没有幂等创建接口
 
     async def make_todos(self) -> TodoHarness:
         """造 harness。"""
@@ -419,3 +423,73 @@ async def test_single_grant_lookup_per_operation() -> None:
     src = GoogleCalendar(h.env.http, counting, clock=_clock)
     await src.update_event(A, created.external_id, EventPatch(title="改"))
     assert calls == 1
+
+
+async def test_create_with_client_id_uses_custom_id_notes_and_timezone() -> None:
+    """带 client_id：请求体的 id 是它的 sha256 十六进制；notes 进 description；timezone 进 start/end.timeZone。"""
+    h = _CalHarness()
+    draft = EventDraft("会", T0, T0 + HOUR, attendees=("a@x.com",), client_id="cli-9",
+                       notes="议程：预算", timezone="Asia/Shanghai")
+    created = await h.source.create_event(A, draft)
+    body = json.loads(next(r for r in h.env.fake.requests if r.method == "POST").content)
+    expected = hashlib.sha256(b"cli-9").hexdigest()
+    assert body["id"] == expected and created.external_id == expected
+    assert body["description"] == "议程：预算"
+    assert body["start"]["timeZone"] == "Asia/Shanghai"
+    assert body["end"]["timeZone"] == "Asia/Shanghai"
+
+
+async def test_create_without_client_id_has_no_custom_id() -> None:
+    """不带 client_id：请求体没有 id，也没有 description 与 timeZone。"""
+    h = _CalHarness()
+    await h.source.create_event(A, EventDraft("会", T0, T0 + HOUR))
+    body = json.loads(next(r for r in h.env.fake.requests if r.method == "POST").content)
+    assert "id" not in body and "description" not in body
+    assert "timeZone" not in body["start"]
+
+
+async def test_create_409_reads_back_and_cancelled_raises() -> None:
+    """409：读回已有的那条交回；读回是已取消的：不可重试的 SourceWriteFailed，写明已被删除。"""
+    h = _CalHarness()
+    draft = EventDraft("会", T0, T0 + HOUR, client_id="cli-1")
+    first = await h.source.create_event(A, draft)
+    again = await h.source.create_event(A, draft)
+    assert again.external_id == first.external_id
+    assert [m for m, p in h.env.fake.calls if m == "POST" and "/events" in p] == ["POST"] * 2
+    h.env.fake.box("a@x.com").events[first.external_id]["status"] = "cancelled"
+    with pytest.raises(SourceWriteFailed) as exc:
+        await h.source.create_event(A, draft)
+    assert exc.value.retryable is False
+    assert "已被删除" in str(exc.value)
+
+
+async def test_get_event_cancelled_or_404_is_none() -> None:
+    """get_event：404 与 status=cancelled 都是 None。"""
+    h = _CalHarness()
+    seeded = await h.seed(A, title="x", start=T0, end=T0 + HOUR)
+    h.env.fake.box("a@x.com").events[seeded.external_id]["status"] = "cancelled"
+    assert await h.source.get_event(A, seeded.external_id) is None
+    assert await h.source.get_event(A, "nope") is None
+
+
+async def test_invalid_timezone_never_reaches_google() -> None:
+    """不认识的时区：构造草稿就抛 ValueError，对方一个请求都没有。"""
+    h = _CalHarness()
+    with pytest.raises(ValueError, match="时区"):
+        EventDraft("会", T0, T0 + HOUR, timezone="Mars/Olympus")
+    with pytest.raises(ValueError, match="时区"):
+        EventPatch(timezone="Nope")
+    assert h.env.fake.calls == []
+
+
+async def test_tasks_notes_in_create_and_patch() -> None:
+    """Google Tasks：notes 写进任务的 notes（建与改）。"""
+    h = _TodoHarness()
+    created = await h.source.create_todo(A, TodoDraft("交报告", notes="含附录"))
+    await h.source.update_todo(A, created.external_id, TodoPatch(notes="改了"))
+    post = next(r for r in h.env.fake.requests if r.method == "POST")
+    patch = next(r for r in h.env.fake.requests if r.method == "PATCH")
+    assert json.loads(post.content)["notes"] == "含附录"
+    assert json.loads(patch.content) == {"notes": "改了"}
+    assert GoogleTasks.dedupes_client_id is False
+    assert GoogleCalendar.dedupes_client_id is True

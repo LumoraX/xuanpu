@@ -34,6 +34,8 @@ class GoogleTasks:
     """Google Tasks（实现 ``TodoSource``）。"""
 
     source_id = "google.todo"
+    dedupes_client_id = False
+    """Google Tasks 没有幂等创建接口：``client_id`` 不去重，重发要靠过闸的幂等键拦住。"""
 
     def __init__(self, http: httpx.AsyncClient, grants: GrantSource, *,
                  clock: Callable[[], datetime]) -> None:
@@ -55,6 +57,8 @@ class GoogleTasks:
         body: dict[str, Any] = {"title": draft.title}
         if draft.due is not None:
             body["due"] = _due(draft.due)
+        if draft.notes is not None:
+            body["notes"] = draft.notes
         if draft.done:
             body["status"] = "completed"
         resp = await self._api.request(scope, "POST", TASKS_URL, write=True, body=body)
@@ -79,6 +83,8 @@ class GoogleTasks:
             body["title"] = patch.title
         if patch.due is not None:
             body["due"] = _due(patch.due)
+        if patch.notes is not None:
+            body["notes"] = patch.notes
         if patch.done is not None:
             body["status"] = "completed" if patch.done else "needsAction"
         resp = await session.request("PATCH", url, write=True, body=body)
