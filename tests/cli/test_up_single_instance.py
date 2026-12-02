@@ -7,11 +7,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from cli import main as cli_main
 from cli.commands import _up_run
 from cli.commands._up_init import ensure_initialized
 from server import bootstrap
@@ -95,3 +97,29 @@ async def test_reset_link_refuses_while_serving(tmp_path: Path) -> None:
 
     assert await _up_run.serve(config, modules=MODULES, announce=lambda _: None,
                                run_server=drive) == 0
+
+
+def test_migrate_refuses_while_serving(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    """有实例拿着单实例锁时 ``xuanpu migrate`` 拒绝、退出码 1、说清要先停服务，一张表都不迁。"""
+    data_dir, config = _config(tmp_path)
+    touched: list[str] = []
+
+    async def no_migrate(_: ServerConfig) -> None:
+        """不该走到迁移。"""
+        touched.append("migrate")
+
+    monkeypatch.setattr(cli_main, "_migrate_control_plane", no_migrate)
+    monkeypatch.setattr(cli_main, "_migrate_core", no_migrate)
+    guard = bootstrap.instance_guard(config)
+    asyncio.run(guard.acquire())
+    try:
+        assert cli_main.main(["migrate", "--config", str(data_dir / "config.yaml")]) == 1
+    finally:
+        asyncio.run(guard.close())
+    assert touched == []
+    err = capsys.readouterr().err
+    assert str(data_dir) in err and "先停" in err
+
+    assert cli_main.main(["migrate", "--config", str(data_dir / "config.yaml")]) == 0
+    assert touched == ["migrate", "migrate"]

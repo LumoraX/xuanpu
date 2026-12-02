@@ -162,6 +162,13 @@ $ xuanpu migrate --config <数据目录>/config.yaml
 核心存储（sqlite，集合 core、connections、governance、memory、owner）表结构已是最新
 ```
 
+`xuanpu migrate` 与 `xuanpu up` 拿同一把单实例锁：服务开着时它拒绝、退出码 1、一张表都不迁，先停服务再迁。本机实际跑过（另一个进程拿着锁时）：
+
+```console
+$ xuanpu migrate --config <数据目录>/config.yaml
+错误：数据目录 <数据目录> 已有一个玄圃实例在运行（锁文件 <数据目录>/instance.lock）；第一版只支持单实例，先停掉那个实例再启动（迁移要先停掉正在跑的服务）
+```
+
 ## 旧功能在这个模式下不可用
 
 SQLite 模式只提供第一版的功能。旧的按企业名单开的功能的数据只放在内存里、重启即丢，所以只要配置里打开了下面任何一项，`xuanpu up` 在启动时就**直接失败**并说出是哪一项，不会悄悄丢数据：

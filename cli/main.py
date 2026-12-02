@@ -133,9 +133,24 @@ def _load(args: argparse.Namespace) -> ServerConfig:
 
 
 async def _migrate(config: ServerConfig) -> int:
-    """迁移控制面的表结构，再迁核心存储与各线声明的迁移集合（按 ``v1.core`` 的后端）。"""
-    await _migrate_control_plane(config)
-    await _migrate_core(config)
+    """迁移控制面的表结构，再迁核心存储与各线声明的迁移集合（按 ``v1.core`` 的后端）。
+
+    先拿单实例锁（与 ``xuanpu up`` 同一把）：服务开着时拒绝，不在正在跑的实例脚下改表。
+    """
+    from server.bootstrap import instance_guard
+    from server.kernel.runtime.instance_guard import InstanceLockHeld
+
+    guard = instance_guard(config)
+    try:
+        await guard.acquire()
+    except InstanceLockHeld as exc:
+        print(f"错误：{exc}（迁移要先停掉正在跑的服务）", file=sys.stderr)
+        return 1
+    try:
+        await _migrate_control_plane(config)
+        await _migrate_core(config)
+    finally:
+        await guard.close()
     return EXIT_OK
 
 
