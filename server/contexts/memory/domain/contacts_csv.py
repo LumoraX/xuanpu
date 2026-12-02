@@ -187,6 +187,7 @@ def _parse_csv_row(headers: list[str], row: list[str], row_index: int) -> Parsed
         cells.setdefault(header, val)
 
     def pick(*keys: str) -> str:
+        """按顺序取第一个有值的列；都没有交回空串（空串即「这一项没填」）。"""
         for k in keys:
             if k in cells and cells[k]:
                 return cells[k]

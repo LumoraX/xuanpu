@@ -279,6 +279,7 @@ async def commit_import_op(
     payload = {"op": "import_people", "items": [i.model_dump() for i in batch.items]}
 
     async def guard() -> None:
+        """事务里再核一次：调用者仍是这家租户的员工。"""
         await service._workspace.require_employee(who)
 
     async with service._store.transaction(tenant, user, guard) as state:

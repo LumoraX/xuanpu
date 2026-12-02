@@ -5,7 +5,7 @@
 （第一版只用通用文档存储，集合留空）。上限取配置段 ``v1.memory``。
 
 资料库（``VaultApi``）是可选的：主干上还没有它的真实现时照样组合得起来，只有「从资料库的文件导入」
-（vCard / CSV、笔记）用到它时明说没接上（``RuntimeError``），不悄悄当作空。
+（vCard / CSV、笔记）用到它时抛 ``VaultUnavailable``（HTTP 503，给主人看的一句话），不悄悄当作空。
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from server.contexts.memory.application import Limits
 from server.contexts.memory.application.commands import MemoryCommands
 from server.contexts.memory.application.handlers import DISCARD_ACTOR, DiscardForgotten
 from server.contexts.memory.application.service import MemoryService
+from server.contexts.memory.domain.errors import VaultUnavailable
 from server.contexts.memory.forms import command_specs, query_specs
 from server.contexts.vault.api import VaultApi
 from server.kernel.connectors.sources import SourceDirectory
@@ -42,13 +43,13 @@ def _now() -> datetime:
 
 
 def _optional_vault(composer: Composer) -> Callable[[], VaultApi]:
-    """资料库的延迟取法：用到时才看组合根里有没有；没有抛 ``RuntimeError``。"""
+    """资料库的延迟取法：用到时才看组合根里有没有；没有抛 ``VaultUnavailable``。"""
 
     def get() -> VaultApi:
         """当前组合根里的资料库。"""
         port = composer.ports().get(VaultApi)
         if port is None:
-            raise RuntimeError("资料库（VaultApi）还没接上，用不了从文件导入")
+            raise VaultUnavailable
         return cast("VaultApi", port)
 
     return get

@@ -74,7 +74,7 @@
 4. `owner_said` 必须带 `source_ref` **只在命令层强制**：命令没给时记成这次表单提交 `form:<判定号>`。`MemoryApi.record` 不强制，因为冻结的记忆契约用 `source_ref=None` 记偏好（见设计稿第 8 节的契约变更请求）。
 5. `source_kind` 收 `owner_message`、`conversation`（契约用，与前者同义，原样存）、`form`、`observation`、`inference`、`import`。
 6. 谓词必须在谓词表里，或是 `rel.` / `pref.` 加非空的 `[a-z0-9_.]+`、`note.` 加 1–40 个字（不含控制字符、首尾不是空白）；否则抛 `UnknownPredicate`。命令 `memory.record` 先经 `normalize_predicate` 把随手写的谓词归到表里（表里谓词的中英文名与「公司」「role」「手机」这类常见写法，偏好除外），归不上的记成 `note.<原文>`；`MemoryApi.record` 不归，只收合法谓词。
-7. 同主语、同谓词、同值的一条已在用时，`record` 交回已有的那条（幂等）。同主语同谓词、值不同：新的是 `owner_said` 时，同主语同谓词最新的一条非主人出处的在用断言被它取代（转进修订历史，id 不变）；其余情况并存。
+7. 同主语、同谓词、同值的一条已在用时，`record` 交回已有的那条（幂等）；但新的是 `owner_said` 或 `verified` 且出处比已有的高时（主人亲口说了一条外面来的线索或推演），给那条加一次带新出处与新标签的修订（升上来，id 不变，撤回回到原来的线索）。同主语同谓词、值不同：新的是 `owner_said` 时，同主语同谓词最新的一条非主人出处的在用断言被它取代（转进修订历史，id 不变）；其余情况并存。
 8. 关于别人的敏感谓词（住址、健康、家庭、财务）标签至少 `private`，只升不降；`find` 原样带出标签，由 L8 决定拼搜索词时剔除。
 9. 上限：每位主人 `max_entities` 个实体、`max_assertions` 条断言；超了抛 `MemoryLimitReached`（409），不丢弃；忘掉后腾出名额。
 
@@ -118,7 +118,14 @@
 
 全部命令在「更多」的 `people`（人与关系）一栏，`effect` 都是 `OWNER_DOMAIN`，表单由入参模型导出，入参模型都 `extra="forbid"`。命令标题就是交给闸门的摘要，撤回摘要也一样，**只写动作，不含值与名字**。`change="create"` 的命令入参里没有新记录的 id，一律由处理函数生成（闸门 R1 只拦外部内容的修改与删除，不让「新建」按调用方给的 id 覆盖已有记录）。
 
-改正与偏好会落成「主人说的」：`memory.correct`、`memory.set_preference` 要求这次用到的数据都是主人可信度（管家转述主人亲口说的可以），用到推演或外部内容抛 `ProvenanceViolation`——外部内容的改正除了闸门 R1，处理函数里还有这一道。「已证实」只能由主人定：`memory.confirm`、以 `verified` 记一条，以及撤回专用的 `memory.restore_revision`、`memory.restore_entity`，都要求执行者是主人本人或来源是「主人自己说的」（撤回登记处派发反向命令时就是这样），且没用到外部内容；管家自己拟的（`butler_drafted`）抛 `ProvenanceViolation`。`memory.record` 的主语没给 `subject_kind` 时：`ent_` 开头是实体 id，「我」「主人」「self」是主人自己，其余按名字在全部种类里精确找唯一的一个，同名多个抛 `AmbiguousSubject`，没有就新建一个人；以 `inferred` 记时标签可信度降成 `inferred`。`memory.correct` 的新值也收 `value` 这个字段名。
+主人闸（`application/_owner_gate.py`，违反抛 `ProvenanceViolation`）：
+
+- **要主人可信度的数据**（这次用到的标签都是 `owner`；管家转述主人亲口说的可以，推演、外部、已证实的不行）：`memory.correct`、`memory.set_preference`；`memory.retract`、`memory.forget` 的目标是 `owner_said` 或 `verified` 时；`memory.forget_entity`、`memory.merge_entities`、`memory.update_entity` 动到的实体是主人建的（标签 `owner` / `verified`）或身上有主人说过、证实过的断言时。外部内容的改动除了闸门 R1，处理函数里还有这一道。
+- **要主人定**（执行者是主人本人或来源 `owner_said`，**且**标签都是 `owner`——来源是调用方自报的，只看来源会被伪造）：`memory.confirm`、以 `verified` 记一条、撤回专用的 `memory.restore_revision`、`memory.restore_entity`（撤回登记处派发反向命令时带的就是来源 `owner_said` 加主人标签）。
+- **从资料库的文件导入只收主人本人**（`memory.import_contacts` 的 `source="file"`、`memory.import_notes`）：`VaultApi.get` 还不交回文件的标签，分不清文件是主人上传的还是从邮件附件存来的（契约变更请求见设计稿第 8 节第 5 条）。
+- 资料库没接上时，这两种文件导入抛 `VaultUnavailable`（503，`vault_unavailable`，「资料库还没接上，暂时不能从文件导入」）。
+
+`memory.record` 的主语没给 `subject_kind` 时：`ent_` 开头是实体 id，「我」「主人」「self」是主人自己，其余按名字在全部种类里精确找唯一的一个，同名多个抛 `AmbiguousSubject`，没有就新建一个人；以 `inferred` 记时标签可信度降成 `inferred`。`memory.correct` 的新值也收 `value` 这个字段名。
 
 处理函数先只读算好反向命令，再 `UndoRegistry.register` 拿句柄，把句柄号交给服务方法在同一个事务里挂到被改的记录上；改的时候抛错（含被取消）就屏蔽取消 `discard` 句柄，异常原样抛出。
 

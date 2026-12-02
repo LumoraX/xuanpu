@@ -12,12 +12,14 @@
 - 两种导入一律拒绝：外面来的内容不能导入成主人说的；
 - 新记录的 id 一律在这里生成，入参里没有（见 ``forms.py``）。
 
-改正与偏好会落成「主人说的」：``memory.correct``、``memory.set_preference`` 要求这次用到的数据都是
-主人可信度（管家转述主人亲口说的可以，推演、外部的不行）。
+主人闸（见 ``_owner_gate.py``）：
 
-「已证实」只能由主人定：``memory.confirm``、以 ``verified`` 记一条，以及撤回专用的
-``memory.restore_revision``、``memory.restore_entity``，都要求执行者是主人本人或来源是「主人自己说的」
-（撤回登记处派发反向命令时就是这样），且这次用到的数据里没有外部内容；管家自己拟的一律拒绝。
+- 要主人可信度的数据：``memory.correct``、``memory.set_preference``（落成主人说的）；
+  ``memory.retract``、``memory.forget`` 的目标是主人说的或已证实的时；``memory.forget_entity``、
+  ``memory.merge_entities``、``memory.update_entity`` 动到的实体是主人建的或身上有主人说过、证实过的断言时；
+- 要主人定（主人本人或来源「主人自己说的」，且数据都是主人可信度）：``memory.confirm``、以
+  ``verified`` 记一条、撤回专用的 ``memory.restore_revision``、``memory.restore_entity``；
+- 从资料库的文件导入只收主人本人：资料库还不交回文件的标签，分不清文件是不是从邮件附件存来的。
 """
 
 from __future__ import annotations
@@ -33,8 +35,15 @@ from server.contexts.memory.api import (
     ProvenanceViolation,
     SubjectRef,
 )
+from server.contexts.memory.application._owner_gate import (
+    has_external,
+    record_label,
+    require_owner,
+    require_owner_words,
+)
 from server.contexts.memory.application.entities import new_entity_id
 from server.contexts.memory.application.imports import new_batch_id
+from server.contexts.memory.application.ledger import OWNER_STATED
 from server.contexts.memory.domain.errors import AmbiguousSubject
 from server.contexts.memory.domain.model import SELF_ID, to_api_entity
 from server.contexts.memory.domain.predicates import is_preference, normalize_predicate
@@ -59,7 +68,7 @@ from server.contexts.memory.forms import (
 )
 from server.kernel.commands import CommandResult
 from server.kernel.errors import InvalidRequestError, NotFoundError
-from server.kernel.gate.ports import EffectClass, Origin
+from server.kernel.gate.ports import EffectClass
 from server.kernel.scope import Label
 
 if TYPE_CHECKING:
@@ -79,9 +88,6 @@ __all__ = ["MemoryCommands", "join_aliases", "record_label", "split_aliases"]
 
 type _Apply = Callable[[str], Awaitable[dict[str, Any]]]
 
-_TRUST_RANK = {"owner": 0, "verified": 1, "inferred": 2, "external": 3}
-"""可信度从高到低；新记录取这次用到的数据里最不可信的。"""
-_SENSITIVITY_RANK = {"normal": 0, "private": 1, "secret": 2}
 _ALIAS_SPLIT = re.compile(r"[,，、\n]")
 """别名文本的分隔符：半角、全角逗号，顿号，换行。"""
 
@@ -96,49 +102,8 @@ def join_aliases(aliases: Sequence[str]) -> str:
     return ",".join(aliases)
 
 
-def has_external(labels: Sequence[Label]) -> bool:
-    """这次用到的数据里有没有外部内容。"""
-    return any(label.trust == "external" for label in labels)
-
-
-def record_label(scope: Scope, labels: Sequence[Label]) -> Label:
-    """新记录的标签：本隔间；可信度取最不可信的一个（有外部就是 external），敏感度取最高的。
-
-    没有标签时（不会发生：总线对主人缺省主人标签，对别人缺省外部标签）用主人标签。
-    """
-    if not labels:
-        return Label(scope.compartment, "owner")
-    trust = max((label.trust for label in labels), key=_TRUST_RANK.__getitem__)
-    sensitivity = max((label.sensitivity for label in labels),
-                      key=_SENSITIVITY_RANK.__getitem__)
-    return Label(scope.compartment, trust, sensitivity)
-
-
 _SELF_NAMES = frozenset({"self", "我", "主人", "me", "owner"})
 """当作主人自己的主语写法（比较前去空白、转小写）。"""
-
-
-def owner_decides(scope: Scope, ctx: CommandContext) -> bool:
-    """这次是不是主人自己定的：执行者是主人本人或来源是「主人自己说的」，且没用到外部内容。"""
-    actor = scope.actor
-    owner = (actor.kind == "owner" and actor.id == scope.owner_id) \
-        or ctx.origin == Origin.OWNER_SAID
-    return owner and not has_external(ctx.labels)
-
-
-def _require_owner(scope: Scope, ctx: CommandContext) -> None:
-    """只有主人能定的改动：不是主人定的抛 ``ProvenanceViolation``。"""
-    if not owner_decides(scope, ctx):
-        raise ProvenanceViolation("只有主人能证实或还原记忆")
-
-
-def _require_owner_words(scope: Scope, ctx: CommandContext) -> None:
-    """改正与偏好落成「主人说的」：这次用到的数据必须都是主人可信度，否则抛 ``ProvenanceViolation``。
-
-    管家转述主人在对话里亲口说的（标签是主人的）可以；用到推演、外部或已证实（不是主人亲口）的不行。
-    """
-    if record_label(scope, ctx.labels).trust != "owner":
-        raise ProvenanceViolation("只有主人亲口说的才能改正记忆或记成偏好")
 
 
 def _draft_label(scope: Scope, labels: Sequence[Label], provenance: str) -> Label:
@@ -187,6 +152,26 @@ class MemoryCommands:
             raise
         return CommandResult(ok=True, data=data, undo=handle)
 
+    async def _guard_entities(self, scope: Scope, ctx: CommandContext,
+                              *entity_ids: str) -> None:
+        """动到的实体是主人建的、或身上有主人说过证实过的断言时，要主人可信度的数据。"""
+        svc = self._service()
+        for entity_id in entity_ids:
+            e = await svc.entities_svc.get(scope, entity_id, follow=False)
+            if e is None:
+                continue  # 不存在的交给服务方法报 NotFoundError
+            if e.label.trust in ("owner", "verified") \
+                    or await svc.ledger.owner_stated_about(scope, e.id):
+                require_owner_words(scope, ctx)
+                return
+
+    async def _guard_assertion(self, scope: Scope, ctx: CommandContext,
+                               assertion_id: str) -> None:
+        """目标断言是主人说的或已证实的，要主人可信度的数据。"""
+        rec = await self._service().ledger.get(scope, assertion_id)
+        if rec.current.provenance in OWNER_STATED:
+            require_owner_words(scope, ctx)
+
     # ---- 实体 ----
 
     async def create_entity(self, scope: Scope, payload: BaseModel,
@@ -215,6 +200,7 @@ class MemoryCommands:
         assert isinstance(payload, UpdateEntityInput)
         if payload.name is None and payload.aliases is None:
             raise InvalidRequestError("名字与别名至少改一样")
+        await self._guard_entities(scope, ctx, payload.entity_id)
         svc = self._service()
         old = await svc.entities_svc.get(scope, payload.entity_id, follow=False)
         if old is None:
@@ -235,7 +221,7 @@ class MemoryCommands:
                              ctx: CommandContext) -> CommandResult:
         """撤回用：还原名字与别名（不可再撤）。"""
         assert isinstance(payload, RestoreEntityInput)
-        _require_owner(scope, ctx)
+        require_owner(scope, ctx)
         e = await self._service().entities_svc.update(
             scope, payload.entity_id, name=payload.name, aliases=split_aliases(payload.aliases))
         return CommandResult(ok=True, data=_entity_data(e))
@@ -244,6 +230,7 @@ class MemoryCommands:
                              ctx: CommandContext) -> CommandResult:
         """合并重复的；撤回就是拆开。"""
         assert isinstance(payload, MergeInput)
+        await self._guard_entities(scope, ctx, payload.keep_id, payload.merge_id)
 
         async def apply(undo_id: str) -> dict[str, Any]:
             """合并并把句柄挂到保留者上。"""
@@ -266,6 +253,7 @@ class MemoryCommands:
                             ctx: CommandContext) -> CommandResult:
         """忘掉一个实体连同它的全部断言（真删，不可撤回）。"""
         assert isinstance(payload, EntityTarget)
+        await self._guard_entities(scope, ctx, payload.entity_id)
         await self._service().lifecycle.forget_entity(scope, payload.entity_id)
         return CommandResult(ok=True, data={"entity_id": payload.entity_id, "forgotten": True})
 
@@ -276,7 +264,7 @@ class MemoryCommands:
         """记一条断言；外部内容只能待核实、不能改已有的。"""
         assert isinstance(payload, RecordInput)
         if payload.provenance == "verified":
-            _require_owner(scope, ctx)
+            require_owner(scope, ctx)
         subject = await self._subject(scope, payload.subject, payload.subject_kind)
         # 外部内容声称主人说的：草稿构造时就抛 ProvenanceViolation，什么都没登记、没写
         draft = AssertionDraft(
@@ -342,7 +330,7 @@ class MemoryCommands:
                       ctx: CommandContext) -> CommandResult:
         """改正一条；撤回恢复上一个修订。"""
         assert isinstance(payload, CorrectInput)
-        _require_owner_words(scope, ctx)
+        require_owner_words(scope, ctx)
         ledger = self._service().ledger
         return await self._change(
             scope, payload.assertion_id, summary="改正一条记忆", state=None,
@@ -354,7 +342,7 @@ class MemoryCommands:
                       ctx: CommandContext) -> CommandResult:
         """证实一条待核实或推演的；证据缺省是这次表单提交。"""
         assert isinstance(payload, ConfirmInput)
-        _require_owner(scope, ctx)
+        require_owner(scope, ctx)
         ledger = self._service().ledger
         evidence = payload.evidence_ref or _form_ref(ctx)
         return await self._change(
@@ -366,6 +354,7 @@ class MemoryCommands:
                       ctx: CommandContext) -> CommandResult:
         """撤回一条（留在账本里、不再用）；撤回这次操作让它重新在用。"""
         assert isinstance(payload, AssertionTarget)
+        await self._guard_assertion(scope, ctx, payload.assertion_id)
         ledger = self._service().ledger
         return await self._change(
             scope, payload.assertion_id, summary="撤回一条记忆", state="active",
@@ -376,7 +365,7 @@ class MemoryCommands:
                                ctx: CommandContext) -> CommandResult:
         """撤回用：把断言指回某次修订（不可再撤）。"""
         assert isinstance(payload, RestoreRevisionInput)
-        _require_owner(scope, ctx)
+        require_owner(scope, ctx)
         if payload.nothing_changed:
             # 记的时候已有同值的：那次没改任何东西，撤回也不动它（之后主人的改动要留着）
             current = await self._service().ledger.get(scope, payload.assertion_id)
@@ -390,6 +379,7 @@ class MemoryCommands:
                      ctx: CommandContext) -> CommandResult:
         """忘掉一条（真删，不可撤回）。"""
         assert isinstance(payload, AssertionTarget)
+        await self._guard_assertion(scope, ctx, payload.assertion_id)
         await self._service().ledger.forget(scope, payload.assertion_id)
         return CommandResult(ok=True, data={"assertion_id": payload.assertion_id,
                                             "forgotten": True})
@@ -400,7 +390,7 @@ class MemoryCommands:
                              ctx: CommandContext) -> CommandResult:
         """设一条偏好：没有就新记（撤回即忘掉），有就改正（撤回回到旧值）。"""
         assert isinstance(payload, SetPreferenceInput)
-        _require_owner_words(scope, ctx)
+        require_owner_words(scope, ctx)
         if not is_preference(payload.predicate):
             raise InvalidRequestError("偏好的谓词是 prefers 或 pref. 开头")
         if payload.applies_to != EffectClass.OWNER_DOMAIN:
@@ -442,6 +432,7 @@ class MemoryCommands:
             file_id = payload.file_id
             if file_id is None:
                 raise InvalidRequestError("从文件导入要给资料库里的文件")
+            _require_owner_actor(scope)
 
             async def apply(undo_id: str) -> dict[str, Any]:
                 """从 vCard / CSV 导。"""
@@ -457,6 +448,7 @@ class MemoryCommands:
         """导入一份笔记；撤回就是整批忘掉。"""
         assert isinstance(payload, ImportNotesInput)
         _refuse_external(ctx)
+        _require_owner_actor(scope)
         imports = self._service().imports
         batch_id = new_batch_id()
 
@@ -485,6 +477,13 @@ def _record_inverse(plan: RecordPlan) -> tuple[str, dict[str, Any]]:
                                        "revision_id": plan.prior_revision_id,
                                        "state": plan.prior_state,
                                        "nothing_changed": plan.kind == "existing"}
+
+
+def _require_owner_actor(scope: Scope) -> None:
+    """从资料库的文件导入只收主人本人：资料库还不交回文件的标签，文件可能是从邮件附件存来的。"""
+    actor = scope.actor
+    if not (actor.kind == "owner" and actor.id == scope.owner_id):
+        raise ProvenanceViolation("从文件导入只能由主人本人发起")
 
 
 def _refuse_external(ctx: CommandContext) -> None:

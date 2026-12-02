@@ -39,7 +39,10 @@ if TYPE_CHECKING:
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import DocumentStore, Storage, UnitOfWork
 
-__all__ = ["Ledger", "RecordPlan"]
+OWNER_STATED = frozenset({"owner_said", "verified"})
+"""主人说过或证实过的出处：改、撤、忘它们要主人亲口。"""
+
+__all__ = ["OWNER_STATED", "Ledger", "RecordPlan"]
 
 
 class Ledger(Finder):
@@ -287,6 +290,12 @@ class Ledger(Finder):
         return to_api(new)
 
     # ---- 忘 ----
+
+    async def owner_stated_about(self, scope: Scope, entity_id: str) -> bool:
+        """以 ``entity_id`` 为主语的断言里（任何状态）有没有主人说的或已证实的。"""
+        rows = await self._docs.all_assertions(self._storage().documents, scope,
+                                               where={"subject_id": entity_id})
+        return any(a.current.provenance in OWNER_STATED for a, _ in rows)
 
     async def forget(self, scope: Scope, assertion_id: str) -> None:
         """真删一条断言：修订、文档、检索一个事务删光，配额减一，发 ``AssertionForgotten``。

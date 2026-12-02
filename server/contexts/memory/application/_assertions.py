@@ -54,8 +54,9 @@ CHANGE_EVENTS: dict[str, type[BaseModel]] = {
 class RecordPlan:
     """``record`` 要怎么做（只读算出，命令层据此先登记撤回）。
 
-    - ``existing``：同主语、同谓词、同值的一条已在用，交回它；
+    - ``existing``：同主语、同谓词、同值的一条已在用且出处不低于草稿，交回它；
     - ``supersede``：新的主人说的让同主语同谓词的一条非主人出处的在用断言转入修订历史；
+      同值而草稿（主人说的或已证实）出处更高时也是它：加一次带草稿出处与标签的新修订；
     - ``new``：新断言，``assertion_id`` 是预先分好的 id。
 
     ``prior_revision_id``、``prior_state`` 是被交回或被取代那条在计划时的当前修订与状态。
@@ -77,11 +78,23 @@ def new_revision_id() -> str:
     return f"rev_{ULID()}"
 
 
+_UPGRADING = frozenset({"owner_said", "verified"})
+"""能把同值的旧断言升上来的出处。"""
+
+
+def _upgrades(new: str, old: str) -> bool:
+    """同值时新草稿是否把旧断言的出处升上来：只有主人说的、已证实的能升，且要比旧的高。"""
+    return new in _UPGRADING and PROVENANCE_RANK[new] < PROVENANCE_RANK[old]
+
+
 def plan_from(active: Iterable[AssertionRecord], draft: AssertionDraft) -> RecordPlan:
     """由同主语、同谓词的在用断言算出记录计划（设计稿 5.3 第 4、5 条）。"""
     rows = sorted(active, key=lambda a: (-a.current.recorded_at.timestamp(), a.id))
     for a in rows:
         if a.current.value == draft.value:
+            if _upgrades(draft.provenance, a.current.provenance):
+                # 主人亲口说（或证实）了一条外面来的线索、推演：新修订带上主人的出处与标签
+                return RecordPlan("supersede", a.id, a.current.id, a.state)
             return RecordPlan("existing", a.id, a.current.id, a.state)
     if draft.provenance == "owner_said":
         # 取最新那条非主人出处的；其余出处并存，矛盾留给 N5
