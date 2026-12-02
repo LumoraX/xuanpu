@@ -17,6 +17,7 @@ from server.contexts.vault.api import VaultApi
 from server.contexts.workshop.adapters.sandbox_runner import _remove_tree, _stage_inputs
 from server.contexts.workshop.api import JobSpec
 from server.contexts.workshop.application.ports import JobExecutor, JobInput
+from server.contexts.workshop.domain.labels import model_input_labels
 from server.kernel.config import ServerConfig
 from server.kernel.scope import OWNER_LABEL, Label
 from tests.server.test_v1_wiring import config
@@ -209,6 +210,16 @@ def test_data_outside_readable_roots_composes(tmp_path: Path) -> None:
 
 
 # ---- 2：成果标签不高于推断 ----
+
+
+@pytest.mark.parametrize("inputs", [(), (OWNER_LABEL,), (Label(A.compartment, "external"),)])
+def test_model_input_labels_always_carry_job_label(inputs: tuple[Label, ...]) -> None:
+    """交给模型的输入标签总带着派工文档自己的标签，从不交回空的（空的会被当成外部内容）。"""
+    job = Label(A.compartment, "owner")
+    got = model_input_labels(inputs, job)
+    assert job in got and got
+    assert all(label in got for label in inputs)
+    assert len(got) == len(set(got))
 
 
 async def test_artifact_label_never_above_inferred() -> None:

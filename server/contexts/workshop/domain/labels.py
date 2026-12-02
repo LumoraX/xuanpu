@@ -45,12 +45,10 @@ def artifact_label(labels: Iterable[Label], *, compartment: Compartment) -> Labe
 
 
 def model_input_labels(inputs: Iterable[Label], job_label: Label) -> tuple[Label, ...]:
-    """交给模型的输入标签：输入文件各自的标签，派工文档的标签比它们都严时再补上它。
+    """交给模型的输入标签：输入文件各自的标签，再加上派工文档自己的标签（已在里面就不重复）。
 
-    派工文档的标签含交代本身的标签（如外来）：模型调用要看得到，闸门才能按外部内容判；
-    比输入都不严（只是输入合并出来的）就不重复补。
+    派工文档的标签含交代本身的标签（如外来）：模型调用要看得到，闸门才能按外部内容判。
+    总带着它，所以从不交回空的——没有输入文件的活也有交代，空标签会被当成外部内容。
     """
-    items = tuple(inputs)
-    if strictest(items, compartment=job_label.compartment) == job_label:
-        return items
-    return (*items, job_label)
+    items = tuple(dict.fromkeys(inputs))
+    return items if job_label in items else (*items, job_label)

@@ -84,7 +84,7 @@ queued ──> running ──> accepting ──> accepted
 
 `Execution` 用调度器的系统作用域读写，匠人干的事换成匠人作用域 `scope.as_actor(Actor("artisan", artisan_id))`：
 
-1. **先看标签再读字节**：经 `VaultArtifacts.info` / `artifact` 列出每份输入的出处与标签。主人的文件钉在查标签时看到的最新版（之后读字节读的就是这一版，期间再加的版本不会混进来）；上游成果钉在交付时那一版，名字用成果名。输入或派工文档（含交代本身）里有 `secret` 标签 → `failed(secret_input)`，一个字节都不读、执行器不调。交给执行器与模型的输入标签是各输入的标签，派工文档的标签比它们都严时（交代外来）再补上它，网关据此按外部内容判。文件已删或上游不在了 → `failed(input_missing)`。
+1. **先看标签再读字节**：经 `VaultArtifacts.info` / `artifact` 列出每份输入的出处与标签。主人的文件钉在查标签时看到的最新版（之后读字节读的就是这一版，期间再加的版本不会混进来）；上游成果钉在交付时那一版，名字用成果名。输入或派工文档（含交代本身）里有 `secret` 标签 → `failed(secret_input)`，一个字节都不读、执行器不调。交给执行器与模型的输入标签是各输入的标签再加上派工文档自己的标签（已在里面就不重复，所以从不为空；交代外来时网关据此按外部内容判）。文件已删或上游不在了 → `failed(input_missing)`。
 2. 写 `running`，匠人作用域发 `JobStarted`。
 3. 限时调执行器（见下节）。`ModelError` → `failed(model_unavailable)`；`RuntimeUnavailableError` → `failed(sandbox_unavailable)`；其他异常 → `failed(executor_error)`。
 4. 执行器交回 `needs` → `blocked`（`blocker=needs`、`reason_code=needs_input`），匠人作用域发 `JobBlocked`。
