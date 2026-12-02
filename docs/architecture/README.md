@@ -40,6 +40,7 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 - 事务（L4）：事项、待办、日程、提醒、承诺与邀请草稿，`AgendaApi` 的真实现，以连上的那一家为准、写不进去先存本地并重试、撞车纯代码判定、到点经 `Scheduler`（见[第一版事务](agenda.md)）；
 - 边界报告：`scripts/ci/boundaries.sh` 用 import-linter 报告跨上下文 import 与反向依赖，先只报告并记基线（见[边界报告](boundaries.md)）。
 - 模型与用量（L10）：主人自己的模型密钥、一次调用的预算与闸门、计量与月上限、`/v2/usage` 与 `/v2/models`，见[模型与用量](models-usage.md)；
+- 通知（L11）：静默时段、每天次数、同类合并、月上限、页面关了经闸门发邮件或发到自己的飞书、事务邮件、`/v2/notifications`，见[通知](notify.md)；
 
 ## 闸门与撤回（L6）
 
