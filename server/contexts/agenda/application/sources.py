@@ -43,8 +43,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-WriteFailureCode = Literal["source_write_failed", "reauth_required", "timeout", "not_connected"]
-"""写不进正本的原因。"""
+WriteFailureCode = Literal["source_write_failed", "reauth_required", "timeout", "not_connected",
+                           "gate_denied"]
+"""写不进正本的原因；``gate_denied`` 只由同步重试给出（闸门没放行，不再自动重试），``write`` 不给。"""
 
 _READ_ERRORS: tuple[type[BaseException], ...] = (PlatformError, TimeoutError, OSError)
 """读一家来源时算「这次没读到」的异常：平台错误（含要重新授权、没接上）、超时、网络错误。"""
@@ -56,7 +57,8 @@ class WriteFailure:
 
     Attributes:
         code: ``source_write_failed``（来源说写失败）、``reauth_required``（授权失效）、
-            ``timeout``（超时）、``not_connected``（来源没接上或取不到）。
+            ``timeout``（超时）、``not_connected``（来源没接上或取不到）、``gate_denied``（同步重试
+            时闸门没放行）。
         source_id: 写的是哪一家。
     """
 

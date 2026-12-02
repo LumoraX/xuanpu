@@ -8,8 +8,15 @@
   2 时、6 时退避，之后每天一次）再提交；提交后告诉主人「先记在玄圃这边了」（交代过的事的回报，
   不占每天三次）。``OutwardNotAllowed`` 不算写不进去，照常往外抛。
 - 重试（``push``）：写超时不等于没写进去——来源按 ``client_id`` 去重的，带同一个 ``client_id`` 再建
-  （交回已有的那条）；不去重的先按内容核对正本里是否已有。写进去后同一事务删本地文档、存链接
-  （记下原本地 id，旧 id 仍认得）、发 ``agenda.SyncRecovered``；确认写进去之前本地那份不删。
+  （交回已有的那条）；不去重的先按内容核对正本里是否已有（与交过去的任一版一样、还没被认领）。
+  写进去后同一事务删本地文档、存链接（记下原本地 id，旧 id 仍认得）、发 ``agenda.SyncRecovered``；
+  确认写进去之前本地那份不删。
+- 认领到的那一份与本地不一样时（``_catch_up``）：本地文档记着等写进正本期间交给过来源的每一版内容
+  指纹（``sent``）。那一份还是交过去的某一版（正本那边没人动过）才按本地补写一次，补写带条目的标签；
+  不是（主人在原处改过）就以正本为准，不再补写，只把描述、时区、事项归属这些来源存不下的记在链接上。
+- 重试时闸门没放行（建或补写被拒，如外来内容引出的那条要补写，R1 不放行修改）：不吞、也不再自动
+  重试——本地那份留着（``last_error_code="gate_denied"``）、取消定时器、发 ``agenda.SyncFailed``，
+  命令交回不办（``refused="gate_denied"``），到点的重试据此告诉主人自动重试停了。
 
 到点的重试经命令总线派发 ``agenda.retry_sync``（写第三方也要过闸），见 ``on_sync_timer``。
 """
@@ -18,6 +25,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
 
 from server.contexts.agenda.application.sources import WriteFailure, gateway_for
@@ -39,7 +47,7 @@ from server.kernel.connectors.sources import (
     TodoDraft,
     TodoPatch,
 )
-from server.kernel.errors import NotFoundError
+from server.kernel.errors import NotFoundError, PermissionDeniedError
 from server.kernel.gate.ports import Origin
 from server.kernel.notify.ports import Notification
 
@@ -79,6 +87,33 @@ def _split(items: list[Emit | Put]) -> tuple[list[Put], list[Emit]]:
 def sync_key(item_id: str) -> str:
     """同步重试定时器的 key。"""
     return f"{SYNC_TOPIC}:{item_id}"
+
+
+SENT_KEEP = 20
+"""本地文档最多记多少版交给过来源的内容指纹（只留最近的）。"""
+
+
+def fingerprint(item: Record | ExternalTodo | ExternalEvent) -> str:
+    """内容指纹：待办是（标题，截止），日程是（标题，开始，结束）；时间一律折成 UTC。
+
+    本地记录与来源交回的条目算法相同，重试时据此比对正本那边是否还是交过去的那一版。
+    """
+    def at(value: datetime | None) -> str:
+        """时间折成 UTC ISO；没有为空串。"""
+        return "" if value is None else value.astimezone(UTC).isoformat()
+
+    if isinstance(item, (TodoRecord, ExternalTodo)):
+        due = item.due_at if isinstance(item, TodoRecord) else item.due
+        return "\x1f".join(("todo", item.title, at(due)))
+    return "\x1f".join(("event", item.title, at(item.start), at(item.end)))
+
+
+def _with_sent(record: Record) -> Record:
+    """把这一次要交给来源的内容（记录当前的样子）记进 ``sent``；已记过的不重复记。"""
+    mark = fingerprint(record)
+    if mark in record.sent:
+        return record
+    return replace(record, sent=(*record.sent, mark)[-SENT_KEEP:])
 
 
 def kind_of_record(record: Record) -> SyncKind:
@@ -191,8 +226,8 @@ async def park(ports: AgendaPorts, scope: Scope, *, record: Record, label: Label
                failure: WriteFailure, emits: list[Emit | Put]) -> None:
     """写不进去：存本地 ``pending_push``、排重试、发 ``SyncFailed``，提交后告诉主人。"""
     kind = kind_of_record(record)
-    parked = replace(record, sync="pending_push", target_source=failure.source_id, attempts=1,
-                     last_error_code=failure.code)
+    parked = replace(_with_sent(record), sync="pending_push", target_source=failure.source_id,
+                     attempts=1, last_error_code=failure.code)
     # 先排定时器再提交：定时器排不上就整条失败；文档没落时到点的处理找不到它会跳过
     await ports.scheduler.schedule(scope, key=sync_key(record.id),
                                    at=ports.clock() + retry_delay(1), topic=SYNC_TOPIC,
@@ -218,7 +253,8 @@ async def resettle[R: (TodoRecord, EventRecord)](ports: AgendaPorts, scope: Scop
                                                  record: R) -> R:
     """恢复本地条目时不信快照里的同步字段：一律先当只在本地；快照说它在等写进正本，且现在连着
     正本，就按当前正本（不是快照里写的那一家）重新排一次重试。"""
-    clean = replace(record, sync="local", target_source=None, attempts=0, last_error_code=None)
+    clean = replace(record, sync="local", target_source=None, attempts=0, last_error_code=None,
+                    sent=())
     if record.sync != "pending_push":
         return clean
     kind = kind_of_record(record)
@@ -252,9 +288,14 @@ async def push(ports: AgendaPorts, scope: Scope, kind: SyncKind,
     if record.sync != "pending_push" or record.target_source is None:
         raise AgendaRuleError("这条没有在等写进正本")
     target = record.target_source
+    record = _with_sent(record)
     gateway = gateway_for(ports)
-    written = await gateway.write(
-        target, lambda: _landed_or_create(ports, gateway, scope, target, record, doc.label))
+    try:
+        written = await gateway.write(
+            target, lambda: _landed_or_create(ports, gateway, scope, target, record, doc.label))
+    except PermissionDeniedError as exc:
+        # 闸门没放行：再排也是同样的判定，不再自动重试，交回去让主人知道
+        return await _stop(ports, scope, record, doc.version, doc.label, target, exc)
     if isinstance(written, WriteFailure):
         await _retry_later(ports, scope, record, doc.version, doc.label, written)
         return written
@@ -281,48 +322,82 @@ async def _landed_or_create(ports: AgendaPorts, gateway: SourceGateway, scope: S
         else gateway.calendar(target)
     if source.dedupes_client_id:
         made = await _create_external(ports, gateway, scope, target, record, label)
-        await _catch_up(ports, gateway, scope, record, made)
+        await _catch_up(ports, gateway, scope, record, made, label)
         return made.external_id
     landed = await _find_landed(ports, gateway, scope, target, record)
     if landed is not None:
         logger.info("重试前在 %s 找到上次已写进去的 %s，直接认领", target, record.id)
-        return landed
+        await _catch_up(ports, gateway, scope, record, landed, label)
+        return landed.external_id
     return (await _create_external(ports, gateway, scope, target, record, label)).external_id
 
 
 async def _catch_up(ports: AgendaPorts, gateway: SourceGateway, scope: Scope, record: Record,
-                    made: ExternalTodo | ExternalEvent) -> None:
-    """来源交回的那一条与本地记录的标题、时间不一样（主人在等写进正本时改过）：按本地的补写一次。"""
+                    made: ExternalTodo | ExternalEvent, label: Label) -> None:
+    """认领到的那一份与本地不一样时：正本那边没动过才按本地补写一次（带条目标签），被人在原处
+    改过就以正本为准、不补写（见模块文档）。``record.sent`` 已含这一次交过去的内容。"""
+    remote = fingerprint(made)
+    if remote == fingerprint(record):
+        return
+    if remote not in record.sent:
+        logger.info("%s 在正本那边被改过，以正本为准，不再补写本地的修改", record.id)
+        return
     if isinstance(record, TodoRecord) and isinstance(made, ExternalTodo):
-        if (made.title, made.due) != (record.title, record.due_at):
-            await gateway.todos(made.source_id).update_todo(
-                scope, made.external_id, TodoPatch(title=record.title, due=record.due_at))
+        await gateway.todos(made.source_id).update_todo(
+            scope, made.external_id, TodoPatch(title=record.title, due=record.due_at,
+                                               label=label))
         return
     if isinstance(record, EventRecord) and isinstance(made, ExternalEvent):
-        if (made.title, made.start, made.end) != (record.title, record.start, record.end):
-            timezone = record.timezone or await owner_timezone(ports, scope)
-            await gateway.calendar(made.source_id).update_event(
-                scope, made.external_id, EventPatch(title=record.title, start=record.start,
-                                                    end=record.end, timezone=timezone))
+        timezone = record.timezone or await owner_timezone(ports, scope)
+        await gateway.calendar(made.source_id).update_event(
+            scope, made.external_id, EventPatch(title=record.title, start=record.start,
+                                                end=record.end, timezone=timezone, label=label))
 
 
 async def _find_landed(ports: AgendaPorts, gateway: SourceGateway, scope: Scope, target: str,
-                       record: Record) -> str | None:
-    """正本里与这条内容一样、还没被认领的那一份的外部 id；没有返回 None。"""
+                       record: Record) -> ExternalTodo | ExternalEvent | None:
+    """正本里与交过去的某一版内容一样、还没被认领的那一份；没有返回 None。"""
+    sent = set(record.sent)
+    candidates: list[ExternalTodo | ExternalEvent]
     if isinstance(record, TodoRecord):
         todos = await gateway.todos(target).list_todos(scope, include_done=True)
-        candidates = [t.external_id for t in todos
-                      if t.title == record.title and t.due == record.due_at]
+        candidates = [t for t in todos if fingerprint(t) in sent]
     else:
-        events = await gateway.calendar(target).list_events(scope, start=record.start,
-                                                            end=record.end)
-        candidates = [e.external_id for e in events if e.title == record.title
-                      and e.start == record.start and e.end == record.end]
+        events = await _events_around(gateway, scope, target, record)
+        candidates = [e for e in events if fingerprint(e) in sent]
     store = AgendaStore(ports.storage)
-    for external_id in candidates:
-        if await store.get(scope, "link", external_ref(target, external_id)) is None:
-            return external_id
+    for item in candidates:
+        if await store.get(scope, "link", external_ref(target, item.external_id)) is None:
+            return item
     return None
+
+
+async def _events_around(gateway: SourceGateway, scope: Scope, target: str,
+                         record: EventRecord) -> list[ExternalEvent]:
+    """交过去的各版日程覆盖的时间段里正本那边的日程（各版起止取并集，读一次）。"""
+    spans = [(record.start, record.end)]
+    for mark in record.sent:
+        parts = mark.split("\x1f")
+        if len(parts) == 4:
+            spans.append((datetime.fromisoformat(parts[2]), datetime.fromisoformat(parts[3])))
+    return await gateway.calendar(target).list_events(
+        scope, start=min(s for s, _ in spans), end=max(e for _, e in spans))
+
+
+async def _stop(ports: AgendaPorts, scope: Scope, record: Record, version: int, label: Label,
+                target: str, exc: PermissionDeniedError) -> WriteFailure:
+    """重试被闸门拦下：本地那份留着、记下原因、取消定时器、发 ``SyncFailed``，不再自动重试。"""
+    kind = kind_of_record(record)
+    logger.warning("同步重试 %s 被闸门拦下：%s", record.id, exc)
+    attempts = record.attempts + 1
+    stopped = replace(record, attempts=attempts, last_error_code="gate_denied")
+    failed = SyncFailed(item_id=record.id, kind=kind, source_id=target, attempts=attempts,
+                        error_code="gate_denied")
+    await commit(ports.storage, scope, puts=[Put(kind, record.id, stopped.to_body(), label,
+                                                 version)],
+                 emits=[Emit("agenda.SyncFailed", failed, label)])
+    await ports.scheduler.cancel(scope, key=sync_key(record.id))
+    return WriteFailure("gate_denied", target)
 
 
 async def _retry_later(ports: AgendaPorts, scope: Scope, record: Record, version: int,
@@ -364,12 +439,18 @@ async def on_sync_timer(ports: AgendaPorts, owner_id: OwnerId,
         await _rearm(ports, scope, kind, item_id, int(doc.body["attempts"]) + 1)
         return
     if not result.ok and result.decision_id is not None:
-        # 闸门没放行：不再自动重试（再排也是同样的判定），告诉主人去「更多」里手动再写一次
+        # 命令本身没过闸：不再自动重试（再排也是同样的判定），告诉主人去「更多」里手动再写一次
         logger.warning("同步重试被闸门拦下（%s）：%s", item_id, result.reason)
         await ports.notifier.notify(scope, Notification(
             kind="result", urgency="digest", title="自动重试停了",
             body=f"这条{_NOUN[kind]}自动写进正本被拦下了（{result.reason}），"
                  "可以在「更多」里手动再写一次。", ref=item_id, proactive=False))
+    elif not result.ok and result.data.get("refused") == "gate_denied":
+        # 写正本（建或补写）没过闸：``push`` 已停掉定时器，本地那份留着；告诉主人去原处核对
+        await ports.notifier.notify(scope, Notification(
+            kind="result", urgency="digest", title="自动重试停了",
+            body=f"这条{_NOUN[kind]}写进正本时被闸门拦下了，先留在玄圃这边、不再自动重试；"
+                 "正本那边可能已经有一份，请到原处核对。", ref=item_id, proactive=False))
 
 
 async def _rearm(ports: AgendaPorts, scope: Scope, kind: SyncKind, item_id: str,
