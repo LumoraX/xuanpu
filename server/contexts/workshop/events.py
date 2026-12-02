@@ -1,4 +1,4 @@
-"""工坊的事件类型：导入本模块即登记。载荷只放 id、状态码与一句话，不放文件内容。"""
+"""工坊的事件类型：导入本模块即登记。载荷只放 id、状态码与一句话，不放文件内容；委托号走事件信封。"""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ class JobStarted(BaseModel):
     artisan_id: str
     relay_from: list[str]
     attempt: int
-    commission_id: str | None = None
 
 
 @event_type("workshop.JobBlocked")
@@ -29,7 +28,6 @@ class JobBlocked(BaseModel):
     job_id: str
     reason_code: str
     needs: str
-    commission_id: str | None = None
 
 
 @event_type("workshop.JobAccepted")
@@ -41,7 +39,6 @@ class JobAccepted(BaseModel):
     job_id: str
     artifact_ids: list[str]
     checks_passed: list[str]
-    commission_id: str | None = None
 
 
 @event_type("workshop.JobFailed")
@@ -53,7 +50,6 @@ class JobFailed(BaseModel):
     job_id: str
     reason_code: str
     alternatives: list[str]
-    commission_id: str | None = None
 
 
 @event_type("workshop.JobCancelled")
@@ -63,4 +59,3 @@ class JobCancelled(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     job_id: str
-    commission_id: str | None = None

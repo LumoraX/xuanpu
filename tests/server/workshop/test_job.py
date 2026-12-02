@@ -89,7 +89,7 @@ def test_body_roundtrip() -> None:
 def test_event_payloads_forbid_extra() -> None:
     """事件载荷不收多余字段。"""
     ok = events.JobStarted(job_id="j", artisan_id="document", relay_from=[], attempt=1)
-    assert ok.commission_id is None
+    assert "commission_id" not in ok.model_dump()
     for cls, kw in [
         (events.JobStarted, {"job_id": "j", "artisan_id": "a", "relay_from": [], "attempt": 1}),
         (events.JobBlocked, {"job_id": "j", "reason_code": "r", "needs": "n"}),

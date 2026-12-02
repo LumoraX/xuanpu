@@ -160,6 +160,7 @@ def check(
     delivered: list[Delivered] = []
     found: set[str] = set()
     docs_read = 0
+    docs_listed = sum(1 for e in manifest.artifacts if e.kind in _SECTION_KINDS)
     for entry in manifest.artifacts:
         data = files.get(entry.path)
         if data is None:
@@ -179,6 +180,10 @@ def check(
         elif entry.kind == "xlsx":
             problems += _check_xlsx(entry.name, data)
         delivered.append(Delivered(entry.path, entry.name, entry.kind, data))
-    if docs_read:  # 章节在所有读得出的文档合起来里找；没有可读文档时不重复报
+    if docs_read:  # 章节在所有读得出的文档合起来里找
         problems += [f"缺少章节「{s}」" for s in required_sections if _squash(s) not in found]
+    elif required_sections and docs_listed:  # 交了文档却都读不出：格式问题已说明原因，只补一条
+        problems.append("没有交付可读的文档，无法核对章节")
+    elif required_sections:  # 根本没交文档：每个必需章节都算缺
+        problems += [f"缺少章节「{s}」" for s in required_sections]
     return AcceptanceReport(not problems, tuple(problems)), tuple(delivered)

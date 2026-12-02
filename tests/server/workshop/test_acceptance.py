@@ -88,7 +88,7 @@ def test_fake_docx_fails_format() -> None:
     m = manifest(("outputs/a.docx", "docx"))
     rep, _ = run(m, {"outputs/a.docx": b"just text"}, ("docx",), ("摘要",))
     assert not rep.passed
-    assert not any("章节" in p for p in rep.problems)
+    assert not any("缺少章节" in p for p in rep.problems)
 
 
 def test_oversize_fails() -> None:
@@ -140,3 +140,16 @@ def test_png_magic() -> None:
     assert rep.passed
     rep, _ = run(m, {"outputs/a.png": b"GIF89a....."}, ("png",))
     assert not rep.passed
+
+
+def test_required_sections_without_readable_document_fails() -> None:
+    """要求章节但没有可读文档：只交 xlsx 时逐个报缺；文档损坏时报一条无法核对。"""
+    m = manifest(("outputs/a.xlsx", "xlsx"))
+    rep, _ = run(m, {"outputs/a.xlsx": xlsx_bytes({"A1": 1})}, ("xlsx",), ("摘要",))
+    assert not rep.passed and "缺少章节「摘要」" in rep.problems
+
+    m = manifest(("outputs/a.docx", "docx"))
+    rep, _ = run(m, {"outputs/a.docx": b"just text"}, ("docx",), ("摘要", "结论"))
+    assert not rep.passed
+    assert "没有交付可读的文档，无法核对章节" in rep.problems
+    assert not any("缺少章节" in p for p in rep.problems)
