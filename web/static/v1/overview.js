@@ -5,7 +5,7 @@
 // - 通知只在「通知」这一块：kind 里带 interrupt 或 urgency="interrupt" 的置顶高亮，数量写进顶栏徽标；不弹窗、不另做通知中心。
 // - unavailable 里的块说「暂时取不到」，不说「没有」；整份取不到时说明并给「重试」，不画空列表。
 // - 回来时：localStorage 记的上次离开时间（一个时间点，不是秘密）之后新增的「等我」与通知排在最前；取不到就不排。
-// - me.model_configured === false 时顶部提示并链接 /me/model-key。
+// - me.model_configured === false 时顶部提示并链接 /me/model-key；主壳 reloadMe 后经 meChanged 收起或补上。
 (function (root) {
   "use strict";
   const XV1 = root.XV1 = root.XV1 || {};
@@ -287,7 +287,7 @@
     const view = { root: rootEl, deps, doc, data: null, failed: false, disposed: false, seq: 0, timer: null, dirty: false, decided: new Map(), bodies: {}, leftAt: readLeftAt() };
     rootEl.setAttribute("aria-label", t("overview_label"));
     const parts = [];
-    if (deps.me && deps.me.model_configured === false) parts.push(keyBanner(view));
+    if (deps.me && deps.me.model_configured === false) { view.banner = keyBanner(view); parts.push(view.banner); }
     view.status = el(doc, "p", "xv1-error xv1-ov-status-line");
     view.status.setAttribute("role", "status");
     view.retry = button(doc, t("retry"), "xv1-button--quiet");
@@ -327,6 +327,12 @@
     fire(view);
     return {
       get ready() { return view.ready; },
+      /** 主人资料变了（如刚设好模型密钥）：密钥提示跟着出现或收起。 */
+      meChanged(me) {
+        const missing = Boolean(me) && me.model_configured === false;
+        if (missing && !view.banner) { view.banner = keyBanner(view); rootEl.prepend(view.banner); }
+        if (!missing && view.banner) { view.banner.remove(); view.banner = null; }
+      },
       /** 立刻重取一次（不经节流）。 */
       refresh: () => (view.ready = load(view)),
       /** 卸下：退订、停计时、记离开时间、收起徽标；迟到的响应不再画。 */

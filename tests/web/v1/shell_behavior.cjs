@@ -18,6 +18,7 @@ const HOME_ROUTES = {
   "GET /v2/stage": { events: [], last_seq: 0 },
   // 「更多」（Task 8 起按表单生成）：没有表单
   "GET /v2/forms": { forms: [] },
+  "GET /v2/usage": () => h.loadFixture("usage"),
 };
 const ME = {
   owner_id: "owner-1", email: "owner@example.com", display_name: "Owner", locale: "zh-CN", timezone: "Asia/Shanghai",
@@ -189,10 +190,10 @@ test("/more/todos lazily loads more.js by its manifest fingerprint and mounts th
   assert.equal(env.location.pathname, "/more/files");
 });
 
-test("/me/usage loads me/index.js", async () => {
+test("/me/usage loads me/index.js, which then loads me/usage.js", async () => {
   const env = boot({ url: "/me/usage" });
   await h.startShell(env);
-  assert.deepEqual(env.scripts, ["/assets/v1/me/index.js?v=" + fingerprint("me/index.js")]);
+  assert.deepEqual(env.scripts, ["/assets/v1/me/index.js?v=" + fingerprint("me/index.js"), "/assets/v1/me/usage.js?v=" + fingerprint("me/usage.js")]);
   assert.ok(h.allText($(env, "#xv1-page")).includes(env.window.XV1.locales.zh.me_title));
 });
 

@@ -1,0 +1,155 @@
+// 「我 · 导出与注销」：POST /v2/me/export（202 {export_id}）后用注入的计时器轮询 GET /v2/me/export/{id}，
+// 到 ready 给下载链接 /v2/me/export/{id}?download=1；离开本页即停。
+// 注销：输入的邮箱（去空白、不分大小写）与自己的一致才可点，二次确认后 POST /v2/me/delete {email_confirmation}，202 后整页去 /login；
+// 400（如十分钟内没登录过）显示服务端的话。另有「退出登录」：POST /v2/auth/logout 后整页去 /login。
+(function (root) {
+  "use strict";
+  const XV1 = root.XV1 = root.XV1 || {};
+  XV1.mePages = XV1.mePages || {};
+  const POLL_MS = 2000;
+
+  /** 邮箱比较用的样子：去空白、转小写。 */
+  function normalEmail(value) {
+    return String(value || "").trim().toLowerCase();
+  }
+
+  /** 问一次导出状态：ready 给链接，failed 说明，其余过一会儿再问。 */
+  async function poll(view, exportId) {
+    const { ctx, kit } = view;
+    view.timer = null;
+    let res;
+    try {
+      res = await ctx.api.get("/v2/me/export/" + encodeURIComponent(exportId));
+    } catch (err) {
+      if (ctx.alive()) { view.exportStatus.textContent = kit.errorText(ctx.t, err); view.exportBtn.disabled = false; }
+      return;
+    }
+    if (!ctx.alive()) return;
+    if (res.status === "ready") {
+      const link = kit.el(ctx.doc, "a", "xv1-button xv1-button--primary", ctx.t("me_export_download"));
+      link.setAttribute("href", "/v2/me/export/" + encodeURIComponent(exportId) + "?download=1");
+      link.setAttribute("download", "");
+      link.setAttribute("data-role", "export-download");
+      view.exportStatus.textContent = ctx.t("me_export_ready");
+      view.exportLink.replaceChildren(link);
+      view.exportBtn.disabled = false;
+      return;
+    }
+    if (res.status === "failed") { view.exportStatus.textContent = ctx.t("me_export_failed"); view.exportBtn.disabled = false; return; }
+    view.exportStatus.textContent = ctx.t("me_export_pending");
+    view.timer = ctx.setTimeout(() => kit.report(poll(view, exportId)), POLL_MS);
+  }
+
+  /** 开始导出：拿到导出号就开始轮询。 */
+  async function startExport(view) {
+    const { ctx, kit } = view;
+    view.exportBtn.disabled = true;
+    view.exportLink.replaceChildren();
+    view.exportStatus.textContent = ctx.t("me_export_pending");
+    let res;
+    try {
+      res = await ctx.api.post("/v2/me/export");
+    } catch (err) {
+      if (ctx.alive()) { view.exportStatus.textContent = kit.errorText(ctx.t, err); view.exportBtn.disabled = false; }
+      return;
+    }
+    if (!ctx.alive()) return;
+    await poll(view, res.export_id);
+  }
+
+  /** 注销（确认之后）：202 整页去登录页；没办成显示服务端的话。 */
+  async function deleteAccount(view) {
+    const { ctx, kit } = view;
+    view.deleteStatus.textContent = ctx.t("more_submitting");
+    view.deleteBtn.disabled = true;
+    try {
+      await ctx.api.post("/v2/me/delete", { email_confirmation: view.email.value.trim() });
+    } catch (err) {
+      if (!ctx.alive()) return;
+      view.deleteStatus.textContent = kit.errorText(ctx.t, err);
+      view.deleteBtn.disabled = !matches(view);
+      return;
+    }
+    ctx.assign("/login");
+  }
+
+  /** 退出登录：整页去登录页。 */
+  async function logout(view) {
+    const { ctx, kit } = view;
+    try {
+      await ctx.api.post("/v2/auth/logout");
+    } catch (err) {
+      if (ctx.alive()) view.logoutStatus.textContent = kit.errorText(ctx.t, err);
+      return;
+    }
+    ctx.assign("/login");
+  }
+
+  /** 输入的邮箱与自己的是否一致。 */
+  function matches(view) {
+    const own = normalEmail(view.ctx.me && view.ctx.me.email);
+    return own !== "" && normalEmail(view.email.value) === own;
+  }
+
+  /** 导出一块。 */
+  function exportBlock(view) {
+    const { ctx, kit } = view;
+    const block = kit.section(ctx.doc, ctx.t("me_export_title"), "export");
+    view.exportBtn = kit.button(ctx.doc, "xv1-button--primary", ctx.t("me_export_start"), "export");
+    view.exportStatus = kit.status(ctx.doc, "export-status");
+    view.exportLink = kit.el(ctx.doc, "div", "xv1-me-actions");
+    view.exportBtn.addEventListener("click", () => kit.report(startExport(view)));
+    const foot = kit.el(ctx.doc, "div", "xv1-me-foot");
+    foot.append(view.exportBtn, view.exportStatus, view.exportLink);
+    block.append(kit.el(ctx.doc, "p", "xv1-muted", ctx.t("me_export_hint")), foot);
+    return block;
+  }
+
+  /** 注销一块：输邮箱、按钮（对上才可点）、二次确认。 */
+  function deleteBlock(view) {
+    const { ctx, kit } = view;
+    const { doc, t } = ctx;
+    const block = kit.section(doc, t("me_delete_title"), "delete");
+    view.email = kit.input(doc, "email", "email_confirmation");
+    view.email.setAttribute("autocomplete", "off");
+    view.deleteBtn = kit.button(doc, "xv1-button--danger", t("me_delete_submit"), "delete");
+    view.deleteBtn.disabled = true;
+    view.deleteStatus = kit.status(doc, "delete-status");
+    const foot = kit.el(doc, "div", "xv1-me-foot");
+    foot.append(view.deleteBtn, view.deleteStatus);
+    const sync = () => { view.deleteBtn.disabled = !matches(view); };
+    view.email.addEventListener("input", sync);
+    view.email.addEventListener("change", sync);
+    view.deleteBtn.addEventListener("click", () => {
+      if (!matches(view)) return;
+      kit.confirmPanel(ctx, foot, t("me_delete_confirm"), t("me_delete_confirm_yes"), () => deleteAccount(view));
+    });
+    block.append(kit.el(doc, "p", "xv1-muted", t("me_delete_hint")), kit.field(doc, "xv1-me-delete-email", t("me_delete_email"), view.email), foot);
+    return block;
+  }
+
+  /** 退出登录一块。 */
+  function logoutBlock(view) {
+    const { ctx, kit } = view;
+    const block = kit.section(ctx.doc, ctx.t("me_logout_title"), "logout");
+    const out = kit.button(ctx.doc, null, ctx.t("me_logout"), "logout");
+    view.logoutStatus = kit.status(ctx.doc, "logout-status");
+    out.addEventListener("click", () => kit.report(logout(view)));
+    block.append(out, view.logoutStatus);
+    return block;
+  }
+
+  /** 画导出与注销页；离开时停掉轮询。 */
+  function mount(host, ctx) {
+    const view = { ctx, kit: ctx.kit, timer: null };
+    host.replaceChildren(exportBlock(view), logoutBlock(view), deleteBlock(view));
+    return {
+      unmount() {
+        if (view.timer !== null) ctx.clearTimeout(view.timer);
+        view.timer = null;
+      },
+    };
+  }
+
+  XV1.mePages.account = { mount };
+})(globalThis);

@@ -9,6 +9,7 @@
   const SECTIONS = ["files", "matters", "todos", "calendar", "reminders", "people", "connections", "grants", "records", "settings"];
   const RECORDS_SECTION = "records";
   const GRANTS_SECTION = "grants";
+  const CONNECTIONS_SECTION = "connections";
   const RECORDS_PAGE = 50;
 
   /** 建一个元素，可带类名与文字。 */
@@ -351,8 +352,21 @@
     host.replaceChildren(drawNav(state, sections, active), drawSection(state, active));
   }
 
+  /**
+   * 连接授权回来落在 /more/connections?status=…（服务端的缺省回跳地址）：原样带着查询串转到 /me/connections，
+   * 由那一页说明结果、问以哪家为准；不留历史。是这种回跳时返回 true。
+   */
+  function forwardCallback(deps) {
+    const route = deps.route;
+    if (!route || route.rest[0] !== CONNECTIONS_SECTION || !route.query || !route.query.status) return false;
+    const search = new URLSearchParams(route.query).toString();
+    report(deps.navigate("/me/connections?" + search, { replace: true }));
+    return true;
+  }
+
   /** 挂载「更多」：/more 是第一栏，/more/<栏> 是那一栏。 */
   function mount(root_, deps) {
+    if (forwardCallback(deps)) return null;
     const doc = root_.ownerDocument;
     const state = {
       doc, t: deps.t, api: deps.api, loader: deps.loader, locale: deps.locale, formatDateTime: deps.formatDateTime,

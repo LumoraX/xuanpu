@@ -5,7 +5,7 @@
 //         name 取自路由：login、signup、setup、verify、reset（首屏脚本 auth.js 登记）、more（按需加载 more.js）、me（按需加载 me/index.js）。
 //   首页：XV1.home.<part> = { mount(el, deps) }，part 为 stage / overview / conversation / composer，el 是 #xv1-<part>。
 //         第一次显示首页时各挂一次，之后切页只显隐、不重挂；模块缺席时挂载点留空。
-//   deps：{ api, t, me, locale, navigate(path, {replace}), refresh(path), route, stream, badge, formatDateTime(iso), loader, document,
+//   deps：{ api, t, me, locale, navigate(path, {replace}), refresh(path), reloadMe(), route, stream, badge, formatDateTime(iso), loader, document,
 //           takeToken(), assign(url) }
 //         takeToken() 取地址片段里的 #token=<令牌>（邮件与开通链接把令牌放在片段里，浏览器不会发给服务端），
 //         取后立即用 history.replaceState 把片段从地址栏去掉，令牌只留在调用方的内存里；没有时给 null。
@@ -14,7 +14,8 @@
 //         （XV1.stream 不在时为 null，接口由事件流模块定义）；badge.set(count) 设顶栏通知计数（0 隐藏）；
 //         formatDateTime 按主人时区与当前语言格式化；refresh(path) 重取 /v2/me 并重画（给了 path 时先换到该地址，
 //         不留历史，登录成功后用 refresh(next) 回到原来想去的页），resolve 为新的 me；给了 path 却仍未登录时
-//         不换地址、不重画，resolve 为 null，由调用方说明。
+//         不换地址、不重画，resolve 为 null，由调用方说明。reloadMe() 只重取 /v2/me、不重画当前页，
+//         同一位主人时调首页模块句柄上的 meChanged(me)（可选），resolve 为新的 me。
 //         mount 可以是 async（返回 Promise）；mount 抛错或 Promise 拒绝时页面上显示 page_load_failed 并记控制台。
 //   事件流：stream 实例若有 close()，会话失效或换了主人时调用它并丢弃，下次登录后重建。
 //   会话失效：任何请求回 401（登录、注册页除外）时清掉 me、事件流、首页模块（有 unmount 的调用它）与当前页，
@@ -311,6 +312,7 @@
         return {
           api: shell.api, t: XV1.i18n.t, me: shell.me, locale: shell.locale, navigate: shell.navigate, route,
           refresh: path => shell.refresh(path),
+          reloadMe: () => shell.reloadMe(),
           stream: shell.stream, badge: shell.badge, loader: shell.loader, document: env.document,
           formatDateTime: iso => XV1.i18n.formatDateTime(iso, shell.me && shell.me.timezone, shell.locale),
           takeToken: () => takeToken(env),
@@ -335,6 +337,20 @@
         }
         await shell.render();
         return shell.me;
+      },
+      /**
+       * 只重取 /v2/me、不重画当前页（「我」里改了模型密钥之后用）：同一位主人时换上新的 me，
+       * 并告诉首页模块（有 meChanged(me) 的调用它，如概览收起密钥提示）；换了主人或没登录时退回 refresh()。
+       */
+      async reloadMe() {
+        const me = await loadMe(shell.api);
+        if (!me || !shell.me || me.owner_id !== shell.me.owner_id) return shell.refresh();
+        shell.me = me;
+        for (const handle of shell.homeHandles) {
+          if (typeof handle.meChanged !== "function") continue;
+          try { handle.meChanged(me); } catch (err) { root.console.error("xv1: home module failed to take the new me", err); }
+        }
+        return me;
       },
       /** 会话失效（请求回 401）：丢掉旧会话、收起顶栏入口，转登录页并记下原路径。 */
       lostSession() {

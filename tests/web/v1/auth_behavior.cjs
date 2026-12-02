@@ -28,6 +28,8 @@ async function boot(url, opts = {}) {
     "GET /v2/stage": { events: [], last_seq: 0 },
     // 「更多」（Task 8 起按表单生成）：没有表单
     "GET /v2/forms": { forms: [] },
+    // 「我 · 用量」（Task 9 起取真数据）：夹具里的这个月
+    "GET /v2/usage": () => h.loadFixture("usage"),
     "GET /v2/me": () => (state.session ? ME : h.apiError(401, "unauthenticated", "not signed in")),
     "POST /v2/auth/login": req => {
       if (req.body.email === ME.email && req.body.password === "right-password") { state.session = true; return { owner_id: ME.owner_id }; }
