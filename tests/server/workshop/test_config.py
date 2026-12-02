@@ -26,9 +26,10 @@ def test_workshop_section_defaults() -> None:
 
 
 def test_workshop_section_bounds() -> None:
-    """并行数、秒数、保留天数有取值范围。"""
+    """并行数、秒数、保留天数、输出上限、解释器有取值范围。"""
     for bad in ({"max_parallel_jobs": 0}, {"max_parallel_jobs": 17},
-                {"max_job_seconds": 0}, {"purge_after_days": 0}):
+                {"max_job_seconds": 0}, {"purge_after_days": 0},
+                {"max_output_bytes": 0}, {"sandbox_python": ""}):
         with pytest.raises(ValidationError):
             WorkshopSection(**bad)
     assert WorkshopSection(workspace_dir=Path("/x")).workspace_dir == Path("/x")

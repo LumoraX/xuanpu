@@ -29,11 +29,11 @@ class WorkshopSection(LaneSection):
     max_parallel_jobs: int = Field(default=3, ge=1, le=16)
     max_job_seconds: float = Field(default=900, gt=0)
     purge_after_days: int = Field(default=30, ge=1)
-    sandbox_python: str = "python3"
+    sandbox_python: str = Field(default="python3", min_length=1)
     extra_readable_roots: tuple[Path, ...] = ()
     workspace_dir: Path | None = None
     artisans_dir: Path | None = None
-    max_output_bytes: int = 20 * 1024 * 1024
+    max_output_bytes: int = Field(default=20 * 1024 * 1024, ge=1)
 
 
 __all__ = ["WorkshopSection"]

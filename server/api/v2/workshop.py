@@ -1,0 +1,68 @@
+"""文件与成果的 HTTP 接口（L9，W0b 契约第 9 节）。
+
+- ``GET /v2/files/{file_id}?version=``：文件某一版的字节；``Content-Type`` 取那一版的，
+  ``Content-Disposition: attachment; filename*=UTF-8''<百分号编码的名字>``；
+- ``GET /v2/artifacts/{artifact_id}``：一份成果的概况与它所在文件的全部版本。
+
+只读，经组合根里的 ``VaultApi`` / ``VaultArtifacts`` 端口，带主人的作用域读。别人的、没有的、已删的
+都抛 ``NotFoundError``，应用统一回 404，不说它在不在。
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Annotated, Any, cast
+from urllib.parse import quote
+
+from fastapi import APIRouter, Query, Response
+
+from server.api.v2.forms import ScopeDep  # noqa: TC001 —— FastAPI 运行时要解析依赖
+from server.contexts.vault.api import VaultApi, VaultArtifacts
+from server.kernel.errors import NotFoundError
+
+if TYPE_CHECKING:
+    from server.composition import Composer
+
+__all__ = ["router"]
+
+
+def content_disposition(name: str) -> str:
+    """下载头：按 RFC 6266 / 5987 写 ``filename*``，名字整个百分号编码（中文、引号都安全）。"""
+    return f"attachment; filename*=UTF-8''{quote(name, safe='')}"
+
+
+def router(composer: Composer) -> APIRouter:
+    """文件字节与成果概况两条接口。"""
+    api = APIRouter()
+
+    def vault() -> VaultApi:
+        """组合根里的资料库。"""
+        return cast("VaultApi", composer.port(VaultApi))
+
+    def artifacts() -> VaultArtifacts:
+        """组合根里的成果入口。"""
+        return cast("VaultArtifacts", composer.port(VaultArtifacts))
+
+    @api.get("/files/{file_id}")
+    async def get_file(file_id: str, scope: ScopeDep,
+                       version: Annotated[int | None, Query(ge=1)] = None) -> Response:
+        """文件某一版（不给取最新）的字节；已删的与不存在的一样 404。"""
+        content = await vault().get(scope, file_id, version=version)
+        return Response(content=content.data, media_type=content.ref.content_type,
+                        headers={"Content-Disposition": content_disposition(content.ref.name)})
+
+    @api.get("/artifacts/{artifact_id}")
+    async def get_artifact(artifact_id: str, scope: ScopeDep) -> dict[str, Any]:
+        """一份成果；所在文件已删也当作没有。"""
+        info = await artifacts().artifact(scope, artifact_id)
+        if (await artifacts().info(scope, info.file_id)).deleted_at is not None:
+            raise NotFoundError(f"没有成果 {artifact_id}")
+        return {
+            "id": info.id, "file_id": info.file_id, "version": info.version, "name": info.name,
+            "content_type": info.content_type, "job_id": info.job_id,
+            "commission_id": info.commission_id, "artisan_id": info.artisan_id,
+            "created_at": info.created_at.isoformat(),
+            "versions": [{"version": v.version, "name": v.name,
+                          "content_type": v.content_type, "size": v.size}
+                         for v in info.versions]}
+
+    return api

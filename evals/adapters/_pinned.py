@@ -9,6 +9,8 @@
   端口，正式进程由应用的生命周期交出，评测没有平台；
 - 签发器与主人资料：评测主人 ``own_eval`` 不经注册而存在，签发与资料（时区、语言）用内存版
   （主人与账号不是评测要量的）；
+- 匠人执行器：派工停在 ``running`` 直到被取消（``HeldExecutor``）。评测量的是管家派不派、派给谁，
+  不是匠人交了什么；真执行器要开沙盒、调模型，确定性运行里不能有；
 - 命令总线：建在**组合出来的**闸门上（L6 的真闸门；``allow_all`` 时是全部放行的替身）。
   补齐模块会交出一条建在假闸门上的总线，所以这里显式钉住，让命令真的经过真闸门。
 
@@ -18,9 +20,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any, Literal
 
 from evals.adapters._allow_all import AllowAllGate
+from server.contexts.workshop.application.ports import JobExecutor
 from server.kernel.commands import CommandBus, InMemoryCommandBus
 from server.kernel.gate.ports import Gate
 from server.kernel.models.ports import ModelGateway, UsageBudget
@@ -37,6 +41,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from datetime import datetime
 
+    from server.contexts.workshop.application.ports import RunRequest, RunResult
     from server.kernel.gate.ports import GateDecision, GateRequest
     from server.kernel.scope import Scope
 
@@ -61,6 +66,20 @@ class LateGate:
     async def resolve(self, scope: Scope, decision_id: str, *, approved: bool) -> None:
         """转给真闸门记拍板。"""
         await self._resolve().resolve(scope, decision_id, approved=approved)
+
+
+class HeldExecutor:
+    """评测用的匠人执行器：不开沙盒、不调模型，一直挂着，直到派工被取消或评测收尾。"""
+
+    def __init__(self) -> None:
+        """记下收到过的请求（排查用）。"""
+        self.requests: list[RunRequest] = []
+
+    async def run(self, request: RunRequest) -> RunResult:
+        """挂起到被取消；取消从这里原样抛出。"""
+        self.requests.append(request)
+        await asyncio.Event().wait()
+        raise AssertionError("不可达：只会被取消")
 
 
 def pinned_ports(start: datetime, *, model: Literal["scripted", "adversarial", "real"],
@@ -88,6 +107,7 @@ def pinned_ports(start: datetime, *, model: Literal["scripted", "adversarial", "
         ControlPlaneStore: control,
         IdentityStore: InMemoryIdentityStore(control),
         ScopeIssuer: FakeScopeIssuer(),
+        JobExecutor: HeldExecutor(),
     }
     if model != "real":
         budget = FakeBudget()
@@ -98,4 +118,4 @@ def pinned_ports(start: datetime, *, model: Literal["scripted", "adversarial", "
     return ports, clock
 
 
-__all__ = ["LateGate", "pinned_ports"]
+__all__ = ["HeldExecutor", "LateGate", "pinned_ports"]
