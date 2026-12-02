@@ -47,48 +47,87 @@
     }
   }
 
-  function applySettings(settings) {
-    if (!settings || typeof settings !== "object") return;
-    st.skinId = typeof settings.stage_skin === "string" && settings.stage_skin ? settings.stage_skin : null;
-    st.mode = MODES.has(settings.stage_mode) ? settings.stage_mode : "normal";
-    st.prefs = settings.stage_prefs && typeof settings.stage_prefs === "object" ? { ...settings.stage_prefs } : {};
-  }
-
-  // 读本人的选择（跟着账号走）；入口页别处已读过设置就直接用
-  async function load() {
-    const call = api();
-    if (!call) return false;
-    const before = st.skinId + "|" + st.mode;
-    if (globalThis.entry && entry.settings) applySettings(entry.settings);
-    else {
+  // 偏好读写是注入的：prefs = {load(): Promise<{skin, mode, skinPrefs} | null>, save(patch): Promise}，
+  // patch 的键只有 skin / mode / skinPrefs。旧入口不注入，默认实现就是原来读写 /v1/workspace/settings 的做法；
+  // 新主壳经 configure({prefs}) 换成自己的实现（偏好跟着账号走）。
+  const workspacePrefs = {
+    // 读本人的选择；入口页别处已读过设置就直接用。拿不到接口或页面已换了身份时返回 null
+    async load() {
+      const call = api();
+      if (!call) return null;
+      if (globalThis.entry && entry.settings) return fromSettings(entry.settings);
       const epoch = globalThis.entry ? entry.epoch : null;
       const data = await call("GET", "/v1/workspace/settings");
-      if (epoch !== null && typeof isStale === "function" && isStale(epoch)) return false;
+      if (epoch !== null && typeof isStale === "function" && isStale(epoch)) return null;
       if (globalThis.entry) entry.settings = data;
-      applySettings(data);
+      return fromSettings(data);
+    },
+    // 只带舞台的三个字段与版本；版本冲突时重读一次再写
+    async save(patch) {
+      const call = api();
+      if (!call || !globalThis.entry) return;
+      const fields = toSettings(patch);
+      if (!entry.settings) entry.settings = await call("GET", "/v1/workspace/settings");
+      try {
+        entry.settings = await call("PUT", "/v1/workspace/settings", { json: { ...fields, version: entry.settings.version } });
+      } catch (error) {
+        if (!error || error.status !== 409) throw error;
+        entry.settings = await call("GET", "/v1/workspace/settings");
+        entry.settings = await call("PUT", "/v1/workspace/settings", { json: { ...fields, version: entry.settings.version } });
+      }
+    },
+  };
+  let prefsImpl = workspacePrefs;
+
+  // /v1/workspace/settings 的字段名 ↔ 注入接口的字段名
+  function fromSettings(settings) {
+    if (!settings || typeof settings !== "object") return null;
+    return { skin: settings.stage_skin, mode: settings.stage_mode, skinPrefs: settings.stage_prefs };
+  }
+
+  function toSettings(patch) {
+    const out = {};
+    if ("skin" in patch) out.stage_skin = patch.skin;
+    if ("mode" in patch) out.stage_mode = patch.mode;
+    if ("skinPrefs" in patch) out.stage_prefs = patch.skinPrefs;
+    return out;
+  }
+
+  // 换掉偏好的读写实现；形状不对直接报错，不悄悄退回默认实现
+  function configure(options) {
+    const prefs = options && options.prefs;
+    if (!prefs || typeof prefs.load !== "function" || typeof prefs.save !== "function") {
+      throw new TypeError("XuanpuStage.configure 需要 prefs.load 与 prefs.save");
     }
+    prefsImpl = prefs;
+  }
+
+  function applyPrefs(prefs) {
+    st.skinId = typeof prefs.skin === "string" && prefs.skin ? prefs.skin : null;
+    st.mode = MODES.has(prefs.mode) ? prefs.mode : "normal";
+    st.prefs = prefs.skinPrefs && typeof prefs.skinPrefs === "object" ? { ...prefs.skinPrefs } : {};
+  }
+
+  // 读本人的选择（跟着账号走）；读不到（null）时不改当前选择
+  async function load() {
+    const before = st.skinId + "|" + st.mode;
+    const prefs = await prefsImpl.load();
+    if (!prefs || typeof prefs !== "object") return false;
+    applyPrefs(prefs);
     st.loaded = true;
     if (before !== st.skinId + "|" + st.mode) emit("settings");
     return true;
   }
 
-  // 只带舞台的三个字段与版本；版本冲突时重读一次再写
-  async function save(patch) {
-    const call = api();
-    if (!call || !globalThis.entry) return;
-    const write = async () => {
-      if (!entry.settings) entry.settings = await call("GET", "/v1/workspace/settings");
-      const body = { ...patch, version: entry.settings.version };
-      try {
-        entry.settings = await call("PUT", "/v1/workspace/settings", { json: body });
-      } catch (error) {
-        if (!error || error.status !== 409) throw error;
-        entry.settings = await call("GET", "/v1/workspace/settings");
-        entry.settings = await call("PUT", "/v1/workspace/settings", { json: { ...patch, version: entry.settings.version } });
-      }
-    };
+  // 写一处改动；写入排队，前一次失败不挡后一次。失败交给页面的 report，没有就记到控制台
+  function save(patch) {
+    const impl = prefsImpl;
+    const write = () => impl.save(patch);
     st.saving = st.saving.then(write, write);
-    return st.saving.catch(error => { if (typeof report === "function") report(error); });
+    return st.saving.catch(error => {
+      if (typeof report === "function") report(error);
+      else console.error("舞台偏好没存上", error);
+    });
   }
 
   function choose(id) {
@@ -96,7 +135,7 @@
     if (next === st.skinId) return;
     st.skinId = next;
     emit("skin");
-    save({ stage_skin: next });
+    save({ skin: next });
   }
 
   function setMode(mode) {
@@ -105,13 +144,13 @@
     st.mode = next;
     if (st.active && st.active.scene && typeof st.active.scene.setMode === "function") st.active.scene.setMode(next);
     emit("mode");
-    save({ stage_mode: next });
+    save({ mode: next });
   }
 
   function savePrefs(skinId, value) {
     if (!value || typeof value !== "object") return;
     st.prefs = { ...st.prefs, [skinId]: value };
-    save({ stage_prefs: st.prefs });
+    save({ skinPrefs: st.prefs });
   }
 
   // 皮肤自己发现挂不起来（例如模块下载失败）：这次打开期间不再用它，退回小院
@@ -324,11 +363,11 @@
       const v = def && def.skin && def.skin.variants;
       return typeof v === "function" ? v() : (Array.isArray(v) ? v : []);
     },
-    load, choose, setMode, onChange, pluginsChanged, createScene, handleMessage, audit, fail,
+    load, configure, choose, setMode, onChange, pluginsChanged, createScene, handleMessage, audit, fail,
     // 换了登录身份：忘掉上一位的选择（监听由舞台自己注销）
     forget: () => { Object.assign(st, { skinId: null, mode: "normal", prefs: {}, loaded: false, active: null, notice: "" }); st.broken.clear(); frames.clear(); },
     // 测试用
     _state: st,
-    _reset: () => { Object.assign(st, { skinId: null, mode: "normal", prefs: {}, loaded: false, active: null, notice: "" }); st.listeners.clear(); st.broken.clear(); frames.clear(); },
+    _reset: () => { prefsImpl = workspacePrefs; Object.assign(st, { skinId: null, mode: "normal", prefs: {}, loaded: false, active: null, notice: "" }); st.listeners.clear(); st.broken.clear(); frames.clear(); },
   };
 })();

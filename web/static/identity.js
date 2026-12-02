@@ -47,7 +47,7 @@ function applyPermissions() {
   $("feishu-login").classList.toggle("hidden", !!conn.me?.user_id || !sameOrigin());
   $("password-login").classList.toggle("hidden", !!conn.me || !sameOrigin());
   $("change-password-toggle").classList.toggle("hidden", !conn.me?.user_id || !!conn.apiKey);
-  for (const node of document.querySelectorAll("[data-admin]")) node.classList.toggle("hidden", !isAdmin());
+  for (const node of document.querySelectorAll("[data-admin]")) node.classList.toggle("hidden", !isAdmin() || !featureOpen(node));
   $("current-user").classList.toggle("hidden", !conn.me);
   const courtyardLink = $("switch-courtyard");
   if (courtyardLink) courtyardLink.classList.toggle("hidden", !(conn.me?.entry === "minimal" && !conn.apiKey));
@@ -76,6 +76,7 @@ function resetIdentity() {
   conn.epoch += 1;
   conn.me = null;
   conn.ready = false;
+  conn.features = {};
   $("new-package").innerHTML = '<option value="">登录后自动加载</option>';
   $("new-package").disabled = true;
   $("new-session-btn").disabled = true;
@@ -151,6 +152,7 @@ async function connectIdentity({ automatic = false } = {}) {
     if (current) await openSession(current);
     else startConversation();
     if (isAdmin()) await loadPackages();
+    await probeConsoleFeatures();
     if (epoch !== conn.epoch) return false;
     conn.ready = true;
     applyPermissions();

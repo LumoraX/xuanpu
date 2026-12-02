@@ -11,17 +11,17 @@
   <main>
     <div class="mark" aria-hidden="true">玄</div>
     <h1>玄圃</h1>
-    <p class="tagline">从一句话，开始你的工作</p>
+    <p class="tagline">属于你的管家，从一句话开始</p>
     <section aria-live="polite" aria-busy="true" id="connection">
-      <p id="status">正在连接你的工作站…</p>
+      <p id="status">正在连接你的玄圃…</p>
       <p id="detail">请稍候</p>
       <button id="retry" type="button" hidden>重新连接</button>
     </section>
-    <p class="server">服务器：<span id="server">读取中…</span> <button id="toggle" type="button" class="link">设置</button></p>
+    <p class="server">服务器：<span id="server">读取中…</span> <button id="toggle" type="button" class="link" aria-label="修改服务器地址">设置</button></p>
     <form id="settings" hidden>
-      <label for="url">玄圃服务器地址</label>
+      <label for="url">玄圃服务器地址（云服务或自托管）</label>
       <input id="url" name="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://xuanpu.example.com">
-      <p class="hint">保存到 <code id="config-path">~/.xuanpu/desktop.json</code>，只对本机生效。需使用 HTTPS（本机调试可用 http://127.0.0.1）。</p>
+      <p class="hint">随时可以改：填你的玄圃服务器地址，可以只填域名。保存到 <code id="config-path">~/.xuanpu/desktop.json</code>，只对本机生效。需使用 HTTPS（本机调试可用 http://127.0.0.1）。</p>
       <p id="form-error" role="alert" hidden></p>
       <div class="actions">
         <button type="submit">保存并连接</button>
@@ -29,7 +29,7 @@
         <button id="logs" type="button" class="secondary">打开日志</button>
       </div>
     </form>
-    <p class="footer">你的企业工作，尽在玄圃</p>
+    <p class="footer">你的事，交给玄圃</p>
   </main>
 </body>
 </html>

@@ -28,17 +28,33 @@
       stage.caption.replaceChildren(
         el("span", "管家在管家台待命；当前暂未启用企业匠人，私人事务与资料整理可直接交代给管家。")
       );
-      if (globalThis.entry && entry.me && entry.me.role === "tenant_admin") {
-        const link = el("a", "去能力市场添匠人", "cy-caption-link");
-        link.href = "/workspace/marketplace";
-        stage.caption.append(link);
-      }
+      if (globalThis.entry && entry.me && entry.me.role === "tenant_admin") offerMarketplaceLink(stage.caption);
       return;
     }
     stage.caption.textContent = IDLE;
   }
 
+  // 能力市场第一版默认关（L14，接口 404）：先探测，开着才给管理员「去能力市场添匠人」；
+  // 探测回来时小院已换身份、换了焦点或有了匠人，就不再补链接
+  function offerMarketplaceLink(caption) {
+    if (typeof entryFeature !== "function") return;
+    const epoch = entry.epoch;
+    entryFeature("marketplace").then((open) => {
+      if (!open || isStale(epoch) || stage.caption !== caption || stage.focus || stage.roster.length > 0) return;
+      if (caption.querySelector && caption.querySelector(".cy-caption-link")) return;
+      const link = el("a", "去能力市场添匠人", "cy-caption-link");
+      link.href = "/workspace/marketplace";
+      caption.append(link);
+    });
+  }
+
   function mounted() { return stage.scene !== null; }
+
+  // 天眼（mode === "dev"）才看执行编排 DAG；普通视图只看结果。没有皮肤宿主时按普通视图
+  function devView() {
+    const S = globalThis.XuanpuStage;
+    return Boolean(S && typeof S.mode === "function" && S.mode() === "dev");
+  }
 
   function reducedMotion() {
     try { return Boolean(globalThis.matchMedia && globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch { return false; }
@@ -232,7 +248,8 @@
     entry.cleanups.add(unmount);
     const S = globalThis.XuanpuStage;
     if (S && typeof S.onChange === "function") {
-      stage.unsubSkin = S.onChange(reason => { if (reason === "mode") { buildSkinControls(); pushFeed(); } else remountScene(); });
+      // 视图一变（天眼开关，或读到的设置换了视图）主面板跟着重画：DAG 页签只在天眼里
+      stage.unsubSkin = S.onChange(reason => { if (reason === "mode") { buildSkinControls(); pushFeed(); } else remountScene(); renderMainHub(); });
       S.load().catch(() => {});
     }
     loadRoster();
@@ -541,9 +558,12 @@
     const running = spans.length > 0 && C().model && !C().model.finished(spans);
     const openTodosCount = (wd.todos || []).filter(t => String((t.data && t.data.status) || "open").toLowerCase() !== "done").length;
 
+    const dev = devView();
+    // 回到普通视图时还停在 DAG 页签：换到「最新成果」
+    if (!dev && stage.hubTab === "dag") { stage.hubTab = "outcome"; stage.hubAudit = null; }
     const defs = [
       ["outcome", "最新成果" + (wd.notes.length ? " (" + wd.notes.length + ")" : "")],
-      ["dag", "执行编排 DAG" + (running ? " · 进行中" : spans.length ? " (" + spans.length + "步)" : "")],
+      ...(dev ? [["dag", "执行编排 DAG" + (running ? " · 进行中" : spans.length ? " (" + spans.length + "步)" : "")]] : []),
       ["assets", "待办与文档" + (openTodosCount || wd.files.length ? ` (${openTodosCount}/${wd.files.length})` : "")],
     ];
     stage.hubTabs.replaceChildren(...defs.map(([id, label]) => {
@@ -945,8 +965,8 @@
     stage.played.set(state, next);
     const isNowFinished = model.finished(next);
     if (!isNowFinished && next.length > 0) {
-      // 任务执行中自动把宽屏主面板切到 DAG 编排图，与上方小院动画实时联动
-      stage.hubTab = "dag";
+      // 天眼开着时，任务执行中自动把宽屏主面板切到 DAG 编排图，与上方小院动画实时联动
+      if (devView()) stage.hubTab = "dag";
     } else if (isNowFinished && (!before || !model.finished(before))) {
       // 刚完成时切回「最新成果」并立刻刷新数据，让最终成果直接呈现在主界面
       stage.hubTab = "outcome";

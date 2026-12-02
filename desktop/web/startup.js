@@ -29,12 +29,12 @@ function showFailure(message) {
 async function connect() {
   retry.disabled = true;
   $("#connection").setAttribute("aria-busy", "true");
-  status.textContent = "正在连接你的工作站…";
+  status.textContent = "正在连接你的玄圃…";
   detail.textContent = "请稍候";
   try {
     await invoke("connect_service");
   } catch (error) {
-    showFailure(typeof error === "string" ? error : "请稍后重试，或联系企业管理员。");
+    showFailure(typeof error === "string" ? error : "请稍后重试，或检查服务器地址是否正确。");
   }
 }
 

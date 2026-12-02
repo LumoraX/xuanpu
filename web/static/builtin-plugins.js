@@ -268,7 +268,8 @@
       const statusLine = el("p", "正在加载微内核前后端插件清单…", "meta");
       box.appendChild(statusLine);
       container.appendChild(box);
-      const isAdmin = Boolean(entry.me && (entry.me.role === "tenant_admin" || entry.me.role === "platform_admin"));
+      // 插件宿主是进程级的，卸载对所有租户生效：只给平台管理员（L14 起租户管理员调用得 403）
+      const canUnmount = Boolean(entry.me && entry.me.role === "platform_admin");
       Promise.all([
         entryApi("GET", "/v1/plugins").catch(() => ({ items: [] })),
         entryApi("GET", "/v1/plugins/ui").catch(() => ({ items: [] })),
@@ -292,7 +293,7 @@
             if (Array.isArray(p.routes) && p.routes.length) {
               card.appendChild(el("p", "动态路由：" + p.routes.join(" · "), "meta"));
             }
-            if (isAdmin && p.state === "mounted") {
+            if (canUnmount && p.state === "mounted") {
               const actions = el("div", null, "wb-actions");
               actions.appendChild(button("干净卸载", async () => {
                 await entryApi("POST", "/v1/plugins/" + encodeURIComponent(p.plugin_id) + "/unmount");

@@ -1,5 +1,6 @@
 // 进展卡里的小院（R7）：订阅到的执行记录 → 取派工与编组细节 → 场景动画 + 「经过」 + 执行树页签。
-// 所有文字走 textContent；SVG 只放常量画法。浏览器不支持 SVG 时进展卡照旧只显示执行树。
+// 所有文字走 textContent；SVG 只放常量画法。浏览器不支持 SVG 时进展卡不挂小院（执行树仍只在天眼里给）。
+// 执行树页签只在天眼（XuanpuStage.mode() === "dev"）里出现；普通视图只看「经过」与结果。
 "use strict";
 
 (function () {
@@ -15,6 +16,19 @@
   function supported() {
     const c = C();
     return typeof document.createElementNS === "function" && Boolean(c && c.scene && c.model && c.art);
+  }
+
+  // 天眼开着才给执行树；没有皮肤宿主时按普通视图
+  function devView() {
+    const S = globalThis.XuanpuStage;
+    return Boolean(S && typeof S.mode === "function" && S.mode() === "dev");
+  }
+
+  // 按当前视图显隐执行树页签；回到普通视图时正看着执行树就换回「经过」
+  function applyMode(state) {
+    const dev = devView();
+    for (const b of state.nodes.tabs.children) if (b.dataset.tab === "tree") b.classList.toggle("hidden", !dev);
+    if (!dev && state.tab === "tree") showTab(state, "story");
   }
 
   function reducedMotion() {
@@ -82,6 +96,7 @@
     live.add(state);
     entry.cleanups.add(() => { live.delete(state); if (state.scene) state.scene.destroy(); });
     showTab(state, "story");
+    applyMode(state);
     return tree;
   }
 
@@ -315,6 +330,10 @@
   function refreshStory(progress) {
     if (progress && progress.court) renderStory(progress.court);
   }
+
+  // 天眼开关一变，所有开着的进展卡跟着显隐执行树页签
+  const S = globalThis.XuanpuStage;
+  if (S && typeof S.onChange === "function") S.onChange(reason => { if (reason === "mode" || reason === "settings") for (const state of live) applyMode(state); });
 
   globalThis.Courtyard.card = { supported, mount, update, select, busyStates, refreshStory };
 })();
