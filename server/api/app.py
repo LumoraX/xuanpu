@@ -171,7 +171,8 @@ def create_app(  # noqa: PLR0915, C901 —— 路由登记的平铺清单
 
     Args:
         platform: 装配好的平台。
-        console_dir: 前端静态页面的目录；给了就挂在根路径（``/``、``/workspace/*``、``/admin/*``、``/assets/*``）。
+        console_dir: 前端静态页面的目录；给了就挂在根路径（``/``、``/workspace/*``、``/admin/*``、``/assets/*``），
+            第一版开着时 ``/`` 与主壳页面改由 ``v1/index.html`` 承接。
         composer: 第一版的组合根（``compose_all`` 的结果）；不给就是开关关着，``/v2`` 一律 404。
     """
     # 没给组合根就是开关关着：显式写 enabled=False，不随 V1Config 的默认值变
@@ -199,6 +200,7 @@ def create_app(  # noqa: PLR0915, C901 —— 路由登记的平铺清单
         openapi_url=None,
     )
     app.state.platform = platform
+    app.state.v1_enabled = v1.enabled  # 旧入口据此对主人隐藏（legacy_entry）
     _install_error_handlers(app)
 
     app.add_middleware(InstanceMiddleware, platform=platform)
@@ -539,7 +541,7 @@ def create_app(  # noqa: PLR0915, C901 —— 路由登记的平铺清单
         return result
 
     if console_dir is not None:
-        register_console_routes(app, console_dir)
+        register_console_routes(app, console_dir, v1_shell=v1.enabled)
 
     # 第一版的 /v2 挂在现有路由之后；开关关着时 /v2 下一律 404
     mount_v2(app, v1)

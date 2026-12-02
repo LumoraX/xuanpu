@@ -37,6 +37,7 @@
 - **安全**：v1 下没有 `innerHTML`，外来内容一律 `textContent`；匠人产出的 html、svg、xml、js 这类成果不交给任何查看器、不在页内渲染，只给 `/v2/files/{file_id}?version=` 的下载链接；本地存储只有两个不是秘密的键：`xv1.overview.left_at`（上次离开的时间，用来把之后新增的排在前面）与 `xv1.stage.skin_prefs`（皮肤自己的设置）；前端插件只经 `plugin-host.js` 的沙盒 iframe。
 - **资源指纹**：资源地址 `/assets/v1/...?v=<sha256 前 16 位>`，按需加载的脚本经 `index.html` 里 `#xv1-manifest` 的清单拼地址；`python -m web.v1_assets` 按字节刷新（含首屏复用的旧小院与皮肤脚本）。
 - **假服务**：`tests/web/v1/mock_v2.py`（Starlette，内存状态，读 `tests/web/v1/fixtures/*.json`），实现 W0b 第 9 节与 HTTP 接口第一版一节列出的全部路径，形状照主干的真实现；L9 的成果与文件已在主干上，假服务照真实现（`/v2/files` 把 html、svg、xml、js 改成纯文本附件并带 `nosniff`，规则直接用 `server/api/v2/workshop.py` 的 `served_type`）；L8 的对话、魂、名字还没合入，按 W0b 第 9 节冻结的契约。`/__mock/config` 可改回执与回复的延迟，`/__mock/outbox` 读发出的邮件链接，演示令牌 `setup-demo`、`invite-demo`。
+- **页面路由（I1 第 2 波，`server/api/console.py`）**：`v1.enabled` 打开时，`/`、`/login`、`/signup`、`/setup`、`/verify-email`、`/reset-password`、`/more` 与 `/more/*`、`/me` 与 `/me/*` 都返回 `web/static/v1/index.html`（禁嵌入、`no-cache`），与 `shell.js` 的路由表一致，前端按路径分页；新注册的主人登录后落在 `/`，即第一版主壳（OAuth 回调的 `return_to` 缺省也是 `/`）。`/workspace/*`、`/admin/*` 与旧 `/console/*` 跳转留给旧租户与运营方；`/assets/v1/...` 由同一个 `/assets` 挂载提供。开关关着时这些路由一条都不注册，`/` 仍是 `entry.html`。
 - **旧入口下线清单**（I1 打开开关之后的下一次合并删）：`entry.html`、`entry*.js`、`index.html` 与 `app.js`、`dashboard.js`、`board-drawer.js`、`workbench-drawer.js`、`contacts-drawer.js`、`notification-center.js`、`progress-card.js`、`courtyard-stage.js`、`courtyard-model.js` 与全部功能页脚本、`/v1/workspace/*` 的页面调用；第一版主壳仍复用的 `courtyard-art.js`、`courtyard-scene.js`、`courtyard-card.js`、`stage-skins.js`、`skins/control-center/`、`vendor/three`、`plugin-host.js`、`bubble-format.js`、`courtyard.css` 保留。
 - **测试**：`tests/web/v1/*_behavior.cjs`（Node `vm` 里用假 DOM 跑真脚本，`test_*.py` 包装）、`test_fixtures.py`（夹具过 `spec/` 的 schema）、`test_mock_v2.py`（假服务覆盖每一条路径）、`test_static.py`（指纹、除 `locales/` 外没有中日韩字面量、中英键一致、没有 `innerHTML`）、`tests/e2e/v1_journey.cjs`（真浏览器，见[使用手册](../guides/minimal-entry.md#第一版主壳对着假服务看页面与验收)）。
 
@@ -56,7 +57,7 @@
 - **换角色**：管家与本次出场的匠人可换样子、颜色、配饰；管家可改称呼（6 字内），匠人名字是包名。存本设备（`localStorage`），存储不可用时只是不记住。
 - **降级**：没有 `document.createElementNS` 或小院脚本没加载时，进展卡照旧；派工细节读不到时不出信纸、交代方式按当面说。
 - **身份**：退出或切换身份时代际加一，中止在途请求与流，清空概览、卡片、提示与输入；旧代际的异步结果不回填。
-- **入口选择**：根路径 `/` 直接返回极简入口页；`GET /v1/me` 的 `entry` 不是 `minimal` 时自动切到 `/workspace`。显式访问 `/workspace`（含 `/workspace/<tab>`）与管理后台 `/admin`（含 `/admin/<tab>`）停留在完整控制台，并通过 History API 同步页签路径。旧 `/console/*`、`entry.html`、`index.html`、`?classic=1`、`?admin=1` 均由服务端 307 重定向到对应干净路径。
+- **入口选择**：根路径 `/` 直接返回极简入口页（`v1.enabled` 打开时改为第一版主壳，见上文「页面路由」）；`GET /v1/me` 的 `entry` 不是 `minimal` 时自动切到 `/workspace`。显式访问 `/workspace`（含 `/workspace/<tab>`）与管理后台 `/admin`（含 `/admin/<tab>`）停留在完整控制台，并通过 History API 同步页签路径。旧 `/console/*`、`entry.html`、`index.html`、`?classic=1`、`?admin=1` 均由服务端 307 重定向到对应干净路径。
 - **点击概览摘要**在对话里展开对应卡片：今天 → 列表卡；等我处理 → 确认卡、答复卡或按钮卡；进行中 → 进展卡；未读 → 通知卡。
 
 ## 提示（`dashboard/tips.py`）

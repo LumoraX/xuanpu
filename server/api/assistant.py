@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 
 from server.api import schemas
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
+from server.api.legacy_entry import closed_to_owners
 from server.contexts.steward.assistant.service import RouteBody  # noqa: TC001 —— FastAPI 运行时解析
 
 if TYPE_CHECKING:
@@ -20,7 +21,9 @@ def assistant_router(platform: Platform) -> APIRouter:
     """只转交给平台分流服务，不绕过会话权限和配额。"""
     router = APIRouter()
 
-    @router.post("/v1/assistant/route", response_model=None)
+    # 一次分流：第一版开着时对主人隐藏（见 legacy_entry）
+    @router.post("/v1/assistant/route", response_model=None,
+                 dependencies=[Depends(closed_to_owners)])
     async def route(body: RouteBody, who: Caller, request: Request) -> dict[str, Any] | Response:
         """选择已开通业务、提出澄清，或说明未开通。"""
         work = asyncio.create_task(platform.assistant.route(who, body))

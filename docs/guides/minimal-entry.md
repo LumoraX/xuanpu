@@ -42,7 +42,7 @@ minimal_entry:
 
 ## 第一版主壳：对着假服务看页面与验收
 
-第一版主壳（`web/static/v1/`，见[架构](../architecture/minimal-entry.md#第一版主壳webstaticv1)）在第 2 波打开 `v1.enabled` 并接上页面路由之前，只对着假服务跑。以下命令在仓库根目录执行。
+第一版主壳（`web/static/v1/`，见[架构](../architecture/minimal-entry.md#第一版主壳webstaticv1)）在服务端打开 `v1.enabled` 时由真服务托管（`/`、`/login`、`/signup`、`/more/*`、`/me/*` 等都返回主壳页面，见[架构](../architecture/minimal-entry.md#第一版主壳webstaticv1)）；开关关着时只对着假服务跑。以下命令在仓库根目录执行。
 
 **起假服务看页面**（只绑 `127.0.0.1`）：
 

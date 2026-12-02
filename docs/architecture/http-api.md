@@ -908,7 +908,7 @@ xuanpu_connector_calls_total{decision="allowed",transport="http"} 1.0
 
 ## 员工直接对话与自动业务分流
 
-`POST /v1/assistant/route` 使用与会话相同的员工登录或 API 凭据认证。输入 `text`（1–8000字符）、可选 `session_id` 和 `context`（最近6条 `{role: user|assistant, text}`，每条1–2000字符）。服务端先检查会话归属，读取本租户生效业务及入口描述，再通过已配置模型识别。客户端澄清文本仅为不可信语义参考，不决定权限；已有会话历史从服务端读取。
+`POST /v1/assistant/route` 使用与会话相同的员工登录或 API 凭据认证。`v1.enabled` 打开时，主人的影子租户调它（以及 `POST /v1/assistant/messages`）一律 `404 not_found`，主人走 `/v2`；旧租户不受影响。输入 `text`（1–8000字符）、可选 `session_id` 和 `context`（最近6条 `{role: user|assistant, text}`，每条1–2000字符）。服务端先检查会话归属，读取本租户生效业务及入口描述，再通过已配置模型识别。客户端澄清文本仅为不可信语义参考，不决定权限；已有会话历史从服务端读取。
 
 返回 `{session: 会话对象或null, message: 说明或null}`。命中相同业务、版本、入口的活动会话则复用，否则新建本人会话；前端再用原 `/messages` 发送需求。无匹配或信息不足时返回中文说明或问题；不强行选择第一项，不声称已执行业务。切换流程保留原会话和待审批。
 
