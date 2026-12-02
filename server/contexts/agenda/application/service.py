@@ -5,8 +5,9 @@
 - 主人本人调：不传 ``origin``（命令总线定为 ``owner_said``）。
 - 别的执行者（管家、匠人……）调：``create_*``、``set_reminder`` 带 ``labels=[label]``；``update_*``、
   ``complete_todo`` 把调用方给的 ``labels``、``origin`` 原样交上（第 2 波 I1，设计稿第 8 节 B2）。
-  没给 ``origin`` 时按标签定——含外部内容为 ``external_derived``，否则 ``butler_drafted``；修改没给
-  标签时命令总线按「含外部内容」算，会被闸门 R1 拒。
+  没给 ``origin`` 时按标签定——含外部内容、或没给标签（含空的，命令总线也按含外部内容算）为
+  ``external_derived``，否则 ``butler_drafted``；修改没给标签会被闸门 R1 拒。别的执行者报
+  ``origin=owner_said`` 直接抛 ``PermissionDeniedError``、不派发（「主人说的」只有主人本人能报）。
 
 结果怎么还原：成功时用 ``data["item"]`` 还原值类型；被闸门拒抛 ``PermissionDeniedError``；因为有别人
 参与而不办抛 ``OutwardNotAllowed``；其余不办（入参不合、来源写不进去）抛 ``AgendaRuleError``。
@@ -86,8 +87,13 @@ class AgendaService:
                         origin: Origin | None = None) -> dict[str, Any]:
         """经命令总线办一件事；不办就按模块文档抛错。"""
         is_owner = scope.actor.kind == "owner" and scope.actor.id == scope.owner_id
+        if origin == Origin.OWNER_SAID and not is_owner:
+            # 「主人说的」只有主人本人能报：别的执行者报了，留痕就成了主人没说过的话
+            raise PermissionDeniedError(
+                f"执行者 {scope.actor.kind}:{scope.actor.id} 不是主人本人，不能以「主人说的」办事")
         if origin is None and not is_owner:
-            external = any(label.trust == "external" for label in labels or ())
+            # 没给标签（含空的）与命令总线一样按含外部内容算
+            external = not labels or any(label.trust == "external" for label in labels)
             origin = Origin.EXTERNAL_DERIVED if external else Origin.BUTLER_DRAFTED
         result = await self._ports().bus.dispatch(
             scope, name, payload, labels=None if labels is None else list(labels), origin=origin)

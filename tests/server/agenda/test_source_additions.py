@@ -191,6 +191,30 @@ async def test_update_todo_records_label_and_origin(h: Harness) -> None:
         assert (request.input_labels, request.origin) == ((OWNER_LABEL,), Origin.BUTLER_DRAFTED)
 
 
+async def test_non_owner_cannot_claim_owner_said(h: Harness) -> None:
+    """管家经 ``AgendaApi`` 报「主人说的」：直接拒绝、不派发，留痕里不会出现主人没说过的话。"""
+    agenda = h.install()
+    todo = await agenda.create_todo(A, "写周报")
+    before = len(h.gate.decisions)
+    with pytest.raises(PermissionDeniedError, match="主人本人"):
+        await agenda.update_todo(BUTLER, todo.id, title="改了", labels=[OWNER_LABEL],
+                                 origin=Origin.OWNER_SAID)
+    assert len(h.gate.decisions) == before
+    (kept,) = await agenda.list_todos(A)
+    assert kept.title == "写周报"
+
+
+async def test_empty_labels_count_as_external(h: Harness) -> None:
+    """管家给了空标签：与命令总线一样按含外部内容算，来源记 ``external_derived``，修改被 R1 拦下。"""
+    agenda = h.install()
+    todo = await agenda.create_todo(A, "写周报")
+    with pytest.raises(PermissionDeniedError):
+        await agenda.update_todo(BUTLER, todo.id, title="改了", labels=[])
+    request = _last_request(h, "agenda.update_todo")
+    assert (request.input_labels, request.origin) == ((EXTERNAL_LABEL,),
+                                                       Origin.EXTERNAL_DERIVED)
+
+
 async def test_external_update_stopped_by_gate(h: Harness) -> None:
     """外部内容引出的修改（只给标签，来源按标签定为 ``external_derived``）：闸门 R1 拦下，待办不变。"""
     agenda = h.install()

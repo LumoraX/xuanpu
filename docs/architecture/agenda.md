@@ -57,7 +57,7 @@
 
 `AgendaApi` 交回的 `Todo`、`CalendarEvent`、`CommitmentDue` 带 `label`：本地条目是文档上存着的标签，外部条目是来源条目的标签（合并视图 `EventView`、`TodoView` 带着它，命令与查询结果的 JSON 里是 `label: {compartment, trust, sensitivity}`）；管家据此给撞车、晨报里的标题定标签。
 
-`AgendaService` 的写方法经命令总线：主人本人调不传来源；别的执行者调 `create_*`、`set_reminder` 时按标签定来源（含外部内容为 `external_derived`，否则 `butler_drafted`）。`update_todo`、`update_event`、`complete_todo` 收关键字参数 `labels`、`origin`（第 2 波 I1，B2），原样交给命令总线：没给 `origin` 的非主人调用按标签定来源；没给 `labels` 时命令总线按含外部内容算。外部内容引出的修改（`change="modify"`）被闸门 R1 拒。
+`AgendaService` 的写方法经命令总线：主人本人调不传来源；别的执行者调 `create_*`、`set_reminder` 时按标签定来源（含外部内容为 `external_derived`，否则 `butler_drafted`）。`update_todo`、`update_event`、`complete_todo` 收关键字参数 `labels`、`origin`（第 2 波 I1，B2），原样交给命令总线：没给 `origin` 的非主人调用按标签定来源（没给或给了空标签与命令总线一样按含外部内容算，记 `external_derived`）；没给 `labels` 时命令总线按含外部内容算。非主人报 `origin=owner_said` 直接抛 `PermissionDeniedError`、不派发——「主人说的」经 `AgendaApi` 只有主人本人能报（命令总线本身不拦：管家逐字转述主人原话、撤回登记处代主人派发反向命令时合法地以非主人身份报 `owner_said`）。外部内容引出的修改（`change="modify"`）被闸门 R1 拒。
 
 改、删外部日程前按外部 id 取那一条（`CalendarSource.get_event`，多远的都取得到），看有没有别人参与；外部待办在这一家的全部待办里按 id 找。改外部日程、待办的描述也写进来源（`notes`），同时记在链接上；外部日程起止都改时带上时区（链接上的，没有取主人的）。
 

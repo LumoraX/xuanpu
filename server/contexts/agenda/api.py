@@ -125,8 +125,9 @@ class AgendaApi(Protocol):
         """改待办；``UNSET`` 表示不动，``None`` 清空（``due``、``matter_id``）。
 
         ``labels``、``origin`` 是这次修改的来历（第 2 波 I1 加，L4 B2），原样交给命令总线：非主人
-        执行者没给 ``origin`` 时按标签定（含外部内容为 ``external_derived``，否则 ``butler_drafted``）；
-        没给 ``labels`` 时命令总线按「含外部内容」算。外部内容引出的修改被闸门 R1 拒。
+        执行者没给 ``origin`` 时按标签定（含外部内容、或没给标签——含空的——为 ``external_derived``，
+        否则 ``butler_drafted``）；没给 ``labels`` 时命令总线按「含外部内容」算。外部内容引出的修改
+        被闸门 R1 拒。非主人执行者报 ``origin=owner_said`` 抛 ``PermissionDeniedError``、不派发。
         """
         ...
 
