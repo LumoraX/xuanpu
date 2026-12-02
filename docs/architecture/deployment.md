@@ -55,7 +55,7 @@ Ubuntu 24.04 的全局非特权 user namespace 限制保持开启。仅对玄圃
 
 **计数与拦截。** 对 B 层的每次调用都计数，键为 `<子存储名>.<方法名>`，存在 `SqliteControlPlane.legacy_calls`（`Counter`）；`holds_tenant`（探查）、`erase_tenant`（注销清理）与 `bind_*`（装配）不计。打开时打一行警告列出这 17 个子存储。旧功能的配置开关（`LEGACY_FEATURES` 共 12 项）任何一项为真，`check_legacy_features` 在打开时抛 `ConfigError`，所以第一版的 `/v2` 流程不会碰到 B 层。
 
-**后台轮询的例外。** 平台自己的旧后台循环在 SQLite 模式下照样轮询 B 层，计数不为 0：`workspace_store.configure_activity`（平台构造时）、`workspace_store.task_owners`（任务登记表打开时）、`workspace_store.owners`（主动检查循环）、`reminder_store.due` 与 `reminder_store.claim_deliveries`（提醒扫描）。它们读到的是空的 B 层，不丢数据；清单在 `tests/server/test_selfhost_legacy_untouched.py` 的 `BACKGROUND_LEGACY_CALLS`，测试断言「第一版流程之外只有这几个方法」。
+**旧的后台循环不起。** SQLite 控制面下 `server/bootstrap.py` 给平台传 `legacy_background=False`：平台不给工作区子存储配工作动态、不打开旧任务执行器（`TaskRegistry.open`）、不起提醒扫描与投递、不起主动检查（它们的 B 层只在内存里、旧功能全关）。所以第一版流程加平台后台，B 层的计数都是 0；`tests/server/test_selfhost_legacy_untouched.py` 断言 `legacy_calls` 为空（`test_sqlite_mode_starts_no_legacy_loops` 只起平台，`test_v1_flow_never_touches_legacy_sub_stores` 走完 `/v2` 流程）。内存与 Postgres 控制面照旧起这些循环。
 
 **租户镜像。** B 层的内存子存储要查租户是否存在、是否 active，所以租户写进 SQLite 后同步镜像进 `legacy`，打开时把库里全部租户镜像进去。身份存储（`InMemoryIdentityStore`）绑在 `legacy` 上，同样不跨重启，因此这个模式下没有旧的 `/v1` 登录。
 

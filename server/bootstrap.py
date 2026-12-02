@@ -322,6 +322,8 @@ async def open_platform(config: ServerConfig) -> AsyncIterator[Platform]:
             proactive_interval=config.proactive_interval_seconds,
             proactive_scan_seconds=config.proactive_scan_seconds,
             baseline=config.v1.baseline,
+            # SQLite 控制面（单人自托管）的 B 层只在内存里、旧功能全关：不起旧的后台循环
+            legacy_background=config.control_plane.backend != "sqlite",
         )
         stack.push_async_callback(platform.close)
         yield platform
