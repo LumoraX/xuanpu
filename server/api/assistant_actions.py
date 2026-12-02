@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
+from server.api.legacy_entry import closed_to_owners
 from server.contexts.agenda.reminders.models import ReminderInput
 from server.contexts.agenda.workspace.models import validate_data
 from server.kernel.errors import InvalidRequestError, NotFoundError
@@ -24,7 +25,8 @@ class ConfirmBody(BaseModel):
 
 def assistant_actions_router(platform: Platform) -> APIRouter:
     """恢复、确认、取消草稿都须通过当前员工身份。"""
-    router = APIRouter(prefix="/v1/assistant/proposals")
+    router = APIRouter(prefix="/v1/assistant/proposals",
+                       dependencies=[Depends(closed_to_owners)])
     service = platform.workspace
 
     async def proposal(who: Principal, request_id: str) -> dict[str, Any]:

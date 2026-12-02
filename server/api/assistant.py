@@ -19,11 +19,10 @@ if TYPE_CHECKING:
 
 def assistant_router(platform: Platform) -> APIRouter:
     """只转交给平台分流服务，不绕过会话权限和配额。"""
-    router = APIRouter()
+    # 整个旧分流入口第一版开着时对主人隐藏（见 legacy_entry）
+    router = APIRouter(dependencies=[Depends(closed_to_owners)])
 
-    # 一次分流：第一版开着时对主人隐藏（见 legacy_entry）
-    @router.post("/v1/assistant/route", response_model=None,
-                 dependencies=[Depends(closed_to_owners)])
+    @router.post("/v1/assistant/route", response_model=None)
     async def route(body: RouteBody, who: Caller, request: Request) -> dict[str, Any] | Response:
         """选择已开通业务、提出澄清，或说明未开通。"""
         work = asyncio.create_task(platform.assistant.route(who, body))

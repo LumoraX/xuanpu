@@ -96,11 +96,10 @@ class TopicWatchEvaluateBody(BaseModel):
 
 def butler_router(platform: Platform) -> APIRouter:
     """注册管家入口与待处理项接口。"""
-    router = APIRouter()
+    router = APIRouter(dependencies=[Depends(closed_to_owners)])
 
-    # 旧管家接新消息：第一版开着时对主人隐藏（见 legacy_entry）
-    @router.post("/v1/assistant/messages", response_model=None,
-                 dependencies=[Depends(closed_to_owners)])
+    # 旧管家接新消息（整个旧管家入口第一版开着时对主人隐藏，见 legacy_entry）
+    @router.post("/v1/assistant/messages", response_model=None)
     async def message(body: ButlerMessageBody, who: Caller,
                       request: Request) -> dict[str, Any] | StreamingResponse:
         """员工对管家说一句话；返回回执（``mode`` 为 butler 或 route），要流时以 SSE 推送。"""

@@ -3,8 +3,8 @@
 - 开关开着：``/``、``/login``、``/signup``、``/more/*``、``/me/*`` 等主壳路由返回
   ``v1/index.html``；旧租户与运营方用的 ``/workspace/*``、``/admin/*`` 照旧。
 - 开关关着：前端路由与原来逐字节一致。
-- 主人（影子租户）调旧的 ``/v1/assistant/route`` 与 ``/v1/assistant/messages``：404；
-  旧租户不受影响。
+- 主人（影子租户）调旧的 ``/v1/assistant/route``、``/v1/assistant/messages`` 与旧管家的其余入口
+  （话题关注、待答、收敛授权、撤回、提议）：404；旧租户不受影响。
 """
 
 from __future__ import annotations
@@ -125,6 +125,48 @@ async def test_owner_cannot_reach_legacy_one_shot_route(world: World, path: str,
         response = await http.post(path, json=body)
     assert response.status_code == 404, response.text
     assert response.json()["error"]["code"] == "not_found"
+
+
+OLD_SURFACE = [
+    ("POST", "/v1/assistant/topic-watches", {"topic": "报销"}),
+    ("DELETE", "/v1/assistant/topic-watches/w1", None),
+    ("POST", "/v1/assistant/topic-watches/w1/evaluate", {}),
+    ("POST", "/v1/assistant/pending/p1/answer", {"text": "好"}),
+    ("POST", "/v1/assistant/pending/p1/decide", {"decision": "approve"}),
+    ("POST", "/v1/assistant/traces/t1/converge-grant", {}),
+    ("POST", "/v1/assistant/actions/r1/a1/undo", {}),
+    ("POST", "/v1/assistant/proposals/r1/confirm", {}),
+    ("POST", "/v1/assistant/proposals/r1/cancel", {}),
+    ("GET", "/v1/assistant/pending", None),
+    ("GET", "/v1/assistant/proposals", None),
+]
+"""旧管家的其余入口（写的为主，读的也一并）：主人一律当作不存在。"""
+
+
+@pytest.mark.parametrize(("method", "path", "body"), OLD_SURFACE)
+async def test_owner_cannot_reach_old_butler_surface(world: World, method: str, path: str,
+                                                     body: dict[str, Any] | None) -> None:
+    """开关开着：主人碰旧管家的其余入口（话题关注、待答、收敛授权、撤回、提议……）也是 404。"""
+    async with _client(_as(OWNER, world, enabled=True)) as http:
+        response = await http.request(method, path, json=body)
+    assert response.status_code == 404, response.text
+    assert response.json()["error"]["code"] == "not_found"
+
+
+@pytest.mark.parametrize(("method", "path", "body"), OLD_SURFACE)
+async def test_old_butler_surface_open_to_legacy_tenant(world: World, method: str, path: str,
+                                                        body: dict[str, Any] | None) -> None:
+    """开关开着：旧租户碰旧管家入口不被这道门挡（路由照常匹配，结果交给原处理函数）。"""
+    async with _client(_as(world.admin, world, enabled=True)) as http:
+        response = await http.request(method, path, json=body)
+    assert response.json().get("error", {}).get("message") != "这个入口已下线：请用第一版的对话"
+
+
+async def test_old_butler_surface_open_to_owner_when_switch_off(world: World) -> None:
+    """开关关着：主人照旧碰得到旧入口（这道门只在第一版开着时关）。"""
+    async with _client(_as(OWNER, world, enabled=False)) as http:
+        response = await http.get("/v1/assistant/pending")
+    assert response.json().get("error", {}).get("message") != "这个入口已下线：请用第一版的对话"
 
 
 async def test_legacy_tenant_unchanged_when_switch_on(world: World,
