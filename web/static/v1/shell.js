@@ -1,11 +1,15 @@
-// 主壳：启动（取 /v2/me、定语言）、顶栏、路由（/、/login、/signup、/more/<栏>、/me/<页>）、首页四个挂载点与按需页面、拒绝被嵌入。
+// 主壳：启动（取 /v2/me、定语言）、顶栏、路由（/、/login、/signup、/setup、/verify-email、/reset-password、/more/<栏>、/me/<页>）、首页四个挂载点与按需页面、拒绝被嵌入。
 //
 // 模块契约（后续任务照这里写）：
 //   页面：XV1.pages.<name> = { mount(el, deps) }。el 是 #xv1-page；mount 可返回 { unmount() }，离开该页时调用。
-//         name 取自路由：login、signup（首屏脚本登记）、more（按需加载 more.js）、me（按需加载 me/index.js）。
+//         name 取自路由：login、signup、setup、verify、reset（首屏脚本 auth.js 登记）、more（按需加载 more.js）、me（按需加载 me/index.js）。
 //   首页：XV1.home.<part> = { mount(el, deps) }，part 为 stage / overview / conversation / composer，el 是 #xv1-<part>。
 //         第一次显示首页时各挂一次，之后切页只显隐、不重挂；模块缺席时挂载点留空。
-//   deps：{ api, t, me, locale, navigate(path, {replace}), refresh(path), route, stream, badge, formatDateTime(iso), loader, document }
+//   deps：{ api, t, me, locale, navigate(path, {replace}), refresh(path), route, stream, badge, formatDateTime(iso), loader, document,
+//           takeToken(), assign(url) }
+//         takeToken() 取地址片段里的 #token=<令牌>（邮件与开通链接把令牌放在片段里，浏览器不会发给服务端），
+//         取后立即用 history.replaceState 把片段从地址栏去掉，令牌只留在调用方的内存里；没有时给 null。
+//         令牌永远不进查询串。assign(url) 整页跳转（第三方授权页这类不归主壳管的地址）。
 //         route = { name, path, rest: [路径余下的段], query: {参数} }；stream 是 XV1.stream.create({api, fetch, root}) 的实例
 //         （XV1.stream 不在时为 null，接口由事件流模块定义）；badge.set(count) 设顶栏通知计数（0 隐藏）；
 //         formatDateTime 按主人时区与当前语言格式化；refresh(path) 重取 /v2/me 并重画（给了 path 时先换到该地址，
@@ -26,6 +30,10 @@
     { name: "home", path: "/" },
     { name: "login", path: "/login", auth: true },
     { name: "signup", path: "/signup", auth: true },
+    // 邮件与开通链接落在这三页，令牌在片段（#token=）里，见 takeToken
+    { name: "setup", path: "/setup", auth: true },
+    { name: "verify", path: "/verify-email", auth: true },
+    { name: "reset", path: "/reset-password", auth: true },
     { name: "more", prefix: "/more", lazy: "more.js" },
     { name: "me", prefix: "/me", lazy: "me/index.js" },
   ];
@@ -111,6 +119,15 @@
         else node.removeAttribute("aria-label");
       },
     };
+  }
+
+  /** 取地址片段里的 token 并立即把片段从地址栏去掉（不留历史）；没有给 null。 */
+  function takeToken(env) {
+    const hash = String(env.location.hash || "");
+    if (!hash || hash === "#") return null;
+    const token = new URLSearchParams(hash.slice(1)).get("token");
+    env.history.replaceState(env.history.state, "", String(env.location.pathname) + String(env.location.search || ""));
+    return token || null;
   }
 
   /** 当前地址的站内路径（含查询与锚点）。 */
@@ -296,6 +313,8 @@
           refresh: path => shell.refresh(path),
           stream: shell.stream, badge: shell.badge, loader: shell.loader, document: env.document,
           formatDateTime: iso => XV1.i18n.formatDateTime(iso, shell.me && shell.me.timezone, shell.locale),
+          takeToken: () => takeToken(env),
+          assign: url => env.location.assign(url),
         };
       },
       /**

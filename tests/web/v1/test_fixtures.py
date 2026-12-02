@@ -197,27 +197,56 @@ def test_governance_seed_is_consistent() -> None:
 
 
 def test_account_and_settings_shapes() -> None:
-    """「我」用到的夹具形状与接口表一致。"""
+    """「我」用到的夹具形状与 http-api.md 第一版接口一致（主干上还没有的魂、名字照 W0b 第 9 节）。"""
     me = load("me")
     assert set(me) == {"owner_id", "email", "display_name", "locale", "timezone",
                        "model_configured", "login_methods", "preferences"}
+    assert me["login_methods"] and all(set(m) == {"kind", "email", "verified"}
+                                       and m["kind"] in {"password", "google", "feishu"}
+                                       for m in me["login_methods"])
     assert set(me["preferences"]) == {"skin", "tianyan"}
     assert set(load("soul")) == {"text", "version", "is_default"}
     assert set(load("profile")) == {"name", "public_name"}
     assert set(load("provider")) == {"configured", "provider", "display_name", "models",
                                      "supports_web_search", "key_hint", "base_url_host"}
     usage = load("usage")
-    assert {"month", "timezone", "state", "cap", "totals", "by_purpose"} <= set(usage)
+    assert set(usage) == {"month", "timezone", "state", "cap", "totals", "by_purpose", "search",
+                          "by_day", "priced"}
+    assert set(usage["by_purpose"]) == {"owner_task", "proactive", "verification", "artisan",
+                                        "onboarding"}
     # 照真服务 ``server/kernel/models/usage.py`` 的 ``_totals_view``：金额字段叫 cost_estimate
     bucket_keys = {"input_tokens", "output_tokens", "calls", "cost_estimate"}
     assert set(usage["totals"]) == bucket_keys
     assert all(set(b) == bucket_keys for b in usage["by_purpose"].values())
     assert all(set(d) == {"date"} | bucket_keys for d in usage["by_day"])
+    assert set(usage["search"]) == {"calls", "cost_estimate"}
+
+
+NOTIFICATION_KEYS = {"notification_id", "kind", "urgency", "title", "body", "ref", "state",
+                     "reason", "read", "merged_count", "at"}
+SETTINGS_KEYS = {"brief_time", "quiet_start", "quiet_end", "daily_limit", "email_enabled",
+                 "self_message_enabled", "email_available", "self_message_available",
+                 "remaining_today"}
+
+
+def test_notification_shapes() -> None:
+    """通知夹具：列表项十一个字段、翻页游标、设置九个字段（照 ``server/kernel/notify``）。"""
     notifications = load("notifications")
-    assert set(notifications) == {"notifications", "settings", "remaining_today",
+    assert set(notifications) == {"items", "next_after", "settings", "remaining_today",
                                   "email_available"}
-    assert set(notifications["settings"]) == {"brief_local_time", "quiet_start", "quiet_end",
-                                              "daily_limit"}
+    for item in notifications["items"]:
+        assert set(item) == NOTIFICATION_KEYS, item["notification_id"]
+        assert item["urgency"] in {"interrupt", "digest"}
+        assert item["state"] in {"delivered", "deferred"}
+    assert set(notifications["settings"]) == SETTINGS_KEYS
+    assert notifications["remaining_today"] == notifications["settings"]["remaining_today"]
+
+
+CONNECTION_KEYS = {"id", "provider", "account", "status", "connected_at", "last_ok_at",
+                   "capabilities"}
+ASSERTION_KEYS = {"id", "subject", "predicate", "predicate_text", "value", "provenance",
+                  "source_kind", "source_ref", "confidence", "recorded_at", "state",
+                  "revision_id", "label", "valid_from", "valid_to", "applies_to"}
 
 
 def test_connections_memory_artifacts_shapes() -> None:
@@ -225,11 +254,19 @@ def test_connections_memory_artifacts_shapes() -> None:
     connections = load("connections")
     assert set(connections) == {"connections", "primary", "search"}
     for item in connections["connections"]:
-        assert set(item) == {"id", "provider", "account", "state", "can_read", "can_do"}
-    assert set(connections["primary"]) == {"calendar", "todos", "contacts"}
+        assert set(item) == CONNECTION_KEYS
+        assert item["provider"] in {"google", "feishu", "search-key"}
+        assert item["status"] in {"active", "needs_reauth"}
+        for cap in item["capabilities"]:
+            assert set(cap) == {"kind", "reads", "writes", "enabled", "granted"}
+            assert cap["writes"] in {"none", "self_only"}
+    assert set(connections["primary"]) == {"calendar", "todo", "contact"}
+    assert set(connections["search"]) == {"enabled", "provider", "key_connection_id"}
     for item in load("memory")["assertions"]:
-        assert set(item) == {"id", "subject", "predicate", "value", "provenance", "state",
-                             "recorded_at"}
+        assert set(item) == ASSERTION_KEYS, item["id"]
+        assert set(item["label"]) == {"trust", "sensitivity"}
+        assert item["provenance"] in {"owner_said", "verified", "pending", "inferred"}
+        assert item["state"] in {"active", "corrected", "retracted"}
     artifacts = load("artifacts")
     for artifact in artifacts["artifacts"]:
         assert {"id", "file_id", "version", "name", "content_type", "job_id", "commission_id",

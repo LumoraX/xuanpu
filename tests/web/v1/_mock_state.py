@@ -29,6 +29,12 @@ DEMO_PASSWORD = "xuanpu-demo-2026"
 SESSION_COOKIE = "xp_session"
 """会话 cookie 的名字。"""
 
+SETUP_TOKEN = "setup-demo"
+"""假服务预置的首位主人开通令牌（真服务由 ``xuanpu up`` 打出 ``/setup#token=…``）；用一次就作废。"""
+
+INVITE_TOKEN = "invite-demo"
+"""假服务预置的邀请令牌（``/signup#token=…``）；用一次就作废。"""
+
 DEFAULT_BASE = datetime(2026, 12, 1, 9, 0, tzinfo=timezone(timedelta(hours=8)))
 """假时钟的默认起点。"""
 
@@ -184,7 +190,13 @@ class MockState:
     receipts: dict[str, asyncio.Future[dict[str, Any]]] = field(default_factory=dict)
     undos: dict[str, UndoEntry] = field(default_factory=dict)
     files: dict[str, dict[str, Any]] = field(default_factory=dict)
-    exports: dict[str, int] = field(default_factory=dict)
+    exports: dict[str, dict[str, Any]] = field(default_factory=dict)
+    links: dict[str, tuple[str, str | None]] = field(default_factory=dict)
+    """一次性链接令牌 → （用途，邮箱）：``setup``、``invite``、``verify_email``、``reset``。"""
+    outbox: list[dict[str, str]] = field(default_factory=list)
+    """假服务「发出」的邮件：``{to, purpose, link}``，链接里的令牌在 ``#token=`` 片段里。"""
+    oauth: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """进行中的第三方登录尝试：``state`` → ``{provider, return_to, setup_token}``。"""
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
     counter: itertools.count[int] = field(default_factory=lambda: itertools.count(1))
     log: EventLog = field(default_factory=lambda: EventLog([]))
@@ -198,6 +210,7 @@ class MockState:
         self.data["soul_default"] = copy.deepcopy(self.data["soul"])
         me = self.data["me"]
         self.accounts[me["email"]] = Account(DEMO_PASSWORD, me)
+        self.links = {SETUP_TOKEN: ("setup", None), INVITE_TOKEN: ("invite", None)}
         self.log = EventLog(load_fixture(self.fixtures_dir, "stream"))
         self.messages = build_history(load_fixture(self.fixtures_dir, "messages-seed"),
                                       self.message_total)

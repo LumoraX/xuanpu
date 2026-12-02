@@ -5,6 +5,9 @@
   "locale": "zh-CN",
   "timezone": "Asia/Shanghai",
   "model_configured": false,
-  "login_methods": ["email", "google"],
+  "login_methods": [
+    {"kind": "password", "email": "lin.zhou@example.com", "verified": true},
+    {"kind": "google", "email": "lin.zhou@gmail.com", "verified": true}
+  ],
   "preferences": {"skin": "courtyard", "tianyan": false}
 }

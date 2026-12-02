@@ -1,8 +1,17 @@
 {
   "connections": [
-    {"id": "conn-g1", "provider": "google", "account": "lin.zhou@gmail.com", "state": "active", "can_read": ["calendar", "contacts", "email"], "can_do": ["calendar.write"]},
-    {"id": "conn-f1", "provider": "feishu", "account": "林舟 · 星河设计", "state": "needs_reauth", "can_read": ["calendar", "todos"], "can_do": []}
+    {"id": "conn-g1", "provider": "google", "account": "lin.zhou@gmail.com", "status": "active", "connected_at": "2026-10-02T09:00:00Z", "last_ok_at": "2026-12-01T00:30:00Z",
+     "capabilities": [
+       {"kind": "calendar", "reads": true, "writes": "self_only", "enabled": true, "granted": true},
+       {"kind": "contact", "reads": true, "writes": "none", "enabled": true, "granted": true},
+       {"kind": "mail", "reads": true, "writes": "none", "enabled": false, "granted": false}
+     ]},
+    {"id": "conn-f1", "provider": "feishu", "account": "林舟 · 星河设计", "status": "needs_reauth", "connected_at": "2026-09-12T02:00:00Z", "last_ok_at": "2026-11-20T08:10:00Z",
+     "capabilities": [
+       {"kind": "calendar", "reads": true, "writes": "none", "enabled": true, "granted": true},
+       {"kind": "todo", "reads": true, "writes": "self_only", "enabled": true, "granted": true}
+     ]}
   ],
-  "primary": {"calendar": "conn-g1", "todos": null, "contacts": "conn-g1"},
-  "search": {"mode": "model", "enabled": true}
+  "primary": {"calendar": "conn-g1", "todo": null, "contact": "conn-g1"},
+  "search": {"enabled": true, "provider": "search-model", "key_connection_id": null}
 }

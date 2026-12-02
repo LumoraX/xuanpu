@@ -92,7 +92,7 @@ test("requests carry X-Requested-By, Accept-Language and same-origin credentials
   const env = boot({ language: "en-US", routes: { "GET /v2/me": () => ME, "GET /v2/overview": () => ({ ok: 1 }) } });
   const shell = await h.startShell(env);
   const [first] = env.callsTo("GET /v2/me");
-  assert.equal(first.headers["x-requested-by"], "xuanpu-web");
+  assert.equal(first.headers["x-requested-by"], "xuanpu", "the exact value the server's CSRF check requires");
   assert.equal(first.headers["accept-language"], "en", "before /v2/me answers, the browser language is used");
   assert.equal(first.credentials, "same-origin");
   assert.deepEqual(await shell.api.get("/v2/overview", { after: 3, q: "a b", skip: null }), { ok: 1 });
@@ -139,7 +139,7 @@ test("401 sends the owner to /login without a full page load", async () => {
 });
 
 test("401 on the login or signup page does not redirect again", async () => {
-  for (const url of ["/login", "/signup"]) {
+  for (const url of ["/login", "/signup", "/setup", "/verify-email", "/reset-password"]) {
     let redirected = 0;
     const env = boot({ url, routes: { "GET /v2/me": h.apiError(401, "unauthenticated", "login") } });
     const api = env.window.XV1.api.create({ fetch: env.window.fetch, locale: "en", location: env.location, onUnauthorized: () => { redirected += 1; } });
@@ -301,7 +301,7 @@ test("safeNext only accepts same-origin relative paths; loginPath carries next e
   const { shell } = boot().window.XV1;
   for (const ok of ["/more/todos", "/me/usage?month=2026-11#top", "/"]) assert.equal(shell.safeNext(ok), ok);
   for (const bad of [undefined, null, "", "more", "//evil.example/x", "/\\evil.example", "/\t/evil.example", "https://evil.example/",
-    "javascript:alert(1)", "/login", "/login?next=/x", "/signup", "/signup/"]) {
+    "javascript:alert(1)", "/login", "/login?next=/x", "/signup", "/signup/", "/setup", "/verify-email", "/reset-password"]) {
     assert.equal(shell.safeNext(bad), "/", String(bad));
   }
   assert.equal(shell.loginPath("/"), "/login");

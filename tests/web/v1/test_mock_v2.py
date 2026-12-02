@@ -1,4 +1,5 @@
-"""假服务：按 W0b 第 9 节实现全部 /v2 路径，登录、发消息、翻页、事件流、命令与撤回、托管主壳。
+"""假服务：http-api.md 第一版接口与 W0b 第 9 节的全部 /v2 路径，形状照主干；登录、防跨站头、发消息、翻页、
+事件流、命令与撤回、连接、通知、记忆、托管主壳。
 
 全部经 ``httpx.ASGITransport`` 调用，不监听端口。ASGITransport 会等应用把响应写完才交回，
 所以事件流的用例给假服务开「空闲即收」（``stream_idle_exit``），每次等待都套 ``anyio.fail_after``。
@@ -16,6 +17,7 @@ import httpx
 import pytest
 from starlette.routing import Route
 
+from tests.web.v1._mock_state import INVITE_TOKEN, SETUP_TOKEN
 from tests.web.v1.mock_v2 import DEMO_PASSWORD, create_app
 
 if TYPE_CHECKING:
@@ -25,7 +27,9 @@ if TYPE_CHECKING:
 
 CONTRACTS = (Path(__file__).resolve().parents[3]
              / "docs/superpowers/specs/2026-11-30-w0-contracts.md")
+HTTP_API = Path(__file__).resolve().parents[3] / "docs/architecture/http-api.md"
 FIXTURES = Path(__file__).with_name("fixtures")
+CSRF = {"X-Requested-By": "xuanpu"}
 SHELL_HTML = "<!doctype html><html><body><div id=\"xv1-page\"></div></body></html>"
 EMAIL = json.loads((FIXTURES / "me.json").read_text(encoding="utf-8"))["email"]
 
@@ -39,6 +43,25 @@ def _contract_paths() -> set[tuple[str, str]]:
         match = re.match(r"(GET|POST|PUT|PATCH|DELETE) (/v2/[^\s?`]*)", span)
         if match:
             found.add((match.group(1), re.sub(r"\{[^}]*\}", "{}", match.group(2))))
+    return found
+
+
+def _http_api_paths() -> set[tuple[str, str]]:
+    """从 http-api.md 的「第一版接口 /v2」与「第一版 /v2：主人与账号」两节抽出全部「方法 路径」。
+
+    先去掉围栏代码块（里面的反引号会打乱配对）；路径参数与 ``owner.*`` 这类通配段都归一成 ``{}``。
+    """
+    text = HTTP_API.read_text(encoding="utf-8")
+    rest = text[text.index("## 第一版接口 `/v2`"):]
+    owner = rest.index("## 第一版 /v2：主人与账号")
+    end = rest.find("\n## ", owner + 1)
+    section = re.sub(r"```.*?```", "", rest if end < 0 else rest[:end], flags=re.S)
+    found: set[tuple[str, str]] = set()
+    for span in re.findall(r"`([^`]+)`", section):
+        match = re.match(r"(GET|POST|PUT|PATCH|DELETE) (/v2/[^\s?`]*)", span)
+        if match:
+            path = re.sub(r"\{[^}]*\}|[^/]*\*[^/]*", "{}", match.group(2))
+            found.add((match.group(1), path))
     return found
 
 
@@ -68,7 +91,9 @@ def app(tmp_path: Path) -> Starlette:
 async def client(app: Starlette) -> AsyncIterator[httpx.AsyncClient]:
     """没登录的客户端。"""
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http:
+    # 页面的每个请求都带 X-Requested-By: xuanpu；测防跨站检查的用例显式改掉它
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver",
+                                 headers=CSRF) as http:
         yield http
 
 
@@ -115,6 +140,39 @@ def test_mock_covers_every_v2_path(app: Starlette) -> None:
     assert not missing, sorted(missing)
 
 
+def test_mock_covers_every_http_api_path(app: Starlette) -> None:
+    """http-api.md 第一版两节表里的每一条「方法 路径」假服务都有（主干上有的，假服务一条不缺）。"""
+    documented = _http_api_paths()
+    assert len(documented) >= 39, sorted(documented)  # 2026-12 主干上共 39 条；抽少了别让用例空过
+    missing = documented - _mock_paths(app)
+    assert not missing, sorted(missing)
+
+
+async def test_cookie_writes_without_requested_by_are_csrf_rejected(
+        client: httpx.AsyncClient) -> None:
+    """带会话 cookie 的写请求缺 ``X-Requested-By: xuanpu`` 一律 403 ``csrf_rejected``，先于会话检查；读不查。"""
+    await _login(client)
+    for wrong in ("", "xuanpu-web"):
+        rejected = await client.put("/v2/me/preferences", json={"tianyan": True},
+                                    headers={"X-Requested-By": wrong})
+        assert rejected.status_code == 403, wrong
+        assert rejected.json()["error"]["code"] == "csrf_rejected"
+    assert (await client.get("/v2/me", headers={"X-Requested-By": ""})).status_code == 200
+    oauth = await client.post("/v2/auth/oauth/google/start", json={},
+                              headers={"X-Requested-By": ""})
+    assert oauth.status_code == 403
+    client.cookies.set("xp_session", "sess-stale")
+    stale = await client.post("/v2/commands/agenda.create_todo", json={"title": "x"},
+                              headers={"X-Requested-By": ""})
+    assert stale.json()["error"]["code"] == "csrf_rejected", "checked before the session"
+    assert (await client.post("/v2/commands/agenda.create_todo",
+                              json={"title": "x"})).status_code == 401
+    client.cookies.clear()
+    login = await client.post("/v2/auth/login", json={"email": EMAIL, "password": DEMO_PASSWORD},
+                              headers={"X-Requested-By": ""})
+    assert login.status_code == 200, "no cookie yet: nothing to forge"
+
+
 async def test_unauthenticated_is_401_and_login_gives_me(client: httpx.AsyncClient) -> None:
     """没登录 401（错误信封）；口令不对 401；登录后 ``GET /v2/me`` 形状对。"""
     response = await client.get("/v2/me")
@@ -127,41 +185,100 @@ async def test_unauthenticated_is_401_and_login_gives_me(client: httpx.AsyncClie
     assert set(me) == {"owner_id", "email", "display_name", "locale", "timezone",
                        "model_configured", "login_methods", "preferences"}
     assert me["email"] == EMAIL
+    assert all(set(m) == {"kind", "email", "verified"} for m in me["login_methods"])
     prefs = await client.put("/v2/me/preferences", json={"tianyan": True})
     assert prefs.json()["preferences"]["tianyan"] is True
     assert (await client.post("/v2/auth/logout")).status_code == 204
     assert (await client.get("/v2/me")).status_code == 401
 
 
+def _token_of(link: str) -> str:
+    """邮件链接里的令牌：只在 ``#token=`` 片段里，查询串里没有。"""
+    url = httpx.URL(link)
+    assert not url.query, link
+    assert url.fragment.startswith("token="), link
+    return url.fragment.removeprefix("token=")
+
+
 async def test_signup_and_password_recovery(client: httpx.AsyncClient) -> None:
-    """注册 202；找回口令总是 202；验证邮箱与重置口令 200；注册的账号能登录。"""
+    """注册 202 并「发」验证信（令牌在片段里）；验证即登录；找回总是 202；重设后旧会话失效、新口令能登录。"""
     signup = await client.post("/v2/auth/signup", json={
         "email": "new@example.com", "password": "long-enough-1", "display_name": "Ada",
         "locale": "en"})
     assert signup.status_code == 202 and signup.json() == {"status": "verification_sent"}
-    assert (await client.post("/v2/auth/password/forgot",
-                              json={"email": "nobody@example.com"})).status_code == 202
-    assert (await client.post("/v2/auth/verify-email", json={"token": "t-1"})).status_code == 200
-    assert (await client.post("/v2/auth/password/reset",
-                              json={"token": "t-2", "password": "another-long-1"})).status_code == 200
-    login = await client.post("/v2/auth/login",
-                              json={"email": "new@example.com", "password": "long-enough-1"})
-    assert login.status_code == 200
+    taken = await client.post("/v2/auth/signup", json={"email": EMAIL, "password": "long-enough-1"})
+    assert taken.status_code == 202, "an existing email is not disclosed"
+    weak = await client.post("/v2/auth/signup", json={"email": "w@example.com", "password": "short-pw"})
+    assert (weak.status_code, weak.json()["error"]["code"]) == (400, "invalid_request")
+    extra = await client.post("/v2/auth/signup", json={"email": "x@example.com",
+                                                        "password": "long-enough-1", "x": 1})
+    assert extra.status_code == 400
+    mail = (await client.get("/__mock/outbox")).json()["mail"]
+    verify_link = next(m["link"] for m in mail if m["to"] == "new@example.com")
+    assert httpx.URL(verify_link).path == "/verify-email"
+    bad = await client.post("/v2/auth/verify-email", json={"token": "nope"})
+    assert (bad.status_code, bad.json()["error"]["code"]) == (400, "invalid_request")
+    verified = await client.post("/v2/auth/verify-email", json={"token": _token_of(verify_link)})
+    assert verified.status_code == 200 and "owner_id" in verified.json()
     me = (await client.get("/v2/me")).json()
     assert me["display_name"] == "Ada" and me["locale"] == "en"
+    assert (await client.post("/v2/auth/password/forgot",
+                              json={"email": "nobody@example.com"})).json() == {
+        "status": "sent_if_registered"}
+    await client.post("/v2/auth/password/forgot", json={"email": "new@example.com"})
+    mail = (await client.get("/__mock/outbox")).json()["mail"]
+    reset_link = [m["link"] for m in mail if m["purpose"] == "reset"][-1]
+    assert httpx.URL(reset_link).path == "/reset-password"
+    reset = await client.post("/v2/auth/password/reset",
+                              json={"token": _token_of(reset_link), "password": "another-long-1"})
+    assert (reset.status_code, reset.json()) == (200, {"ok": True})
+    assert (await client.get("/v2/me")).status_code == 401, "all sessions end on reset"
+    again = await client.post("/v2/auth/password/reset",
+                              json={"token": _token_of(reset_link), "password": "another-long-2"})
+    assert again.status_code == 400, "a reset link works once"
+    login = await client.post("/v2/auth/login",
+                              json={"email": "new@example.com", "password": "another-long-1"})
+    assert login.status_code == 200
+
+
+async def test_signup_with_setup_or_invite_token_logs_in(client: httpx.AsyncClient) -> None:
+    """带开通或邀请令牌注册：201 并登录；令牌用一次就作废；无效令牌 400。"""
+    body = {"email": "first@example.com", "password": "long-enough-1", "setup_token": SETUP_TOKEN}
+    created = await client.post("/v2/auth/signup", json=body)
+    assert created.status_code == 201 and "owner_id" in created.json()
+    assert (await client.get("/v2/me")).json()["email"] == "first@example.com"
+    reused = await client.post("/v2/auth/signup", json={**body, "email": "second@example.com"})
+    assert (reused.status_code, reused.json()["error"]["code"]) == (400, "invalid_request")
+    invited = await client.post("/v2/auth/signup", json={
+        "email": "friend@example.com", "password": "long-enough-1", "setup_token": INVITE_TOKEN})
+    assert invited.status_code == 201
 
 
 async def test_oauth_start_and_callback_log_in(client: httpx.AsyncClient) -> None:
-    """OAuth：start 302 到自己的 callback，callback 设会话并 302 回 ``return_to``。"""
+    """OAuth：GET start 302、POST start 回 ``{location}``，都写 ``xp_oauth``；callback 核对后设会话、302 回 ``return_to``。"""
     start = await client.get("/v2/auth/oauth/feishu/start",
                              params={"intent": "login", "return_to": "/me/usage"})
-    assert start.status_code == 302
+    assert start.status_code == 302 and "xp_oauth" in start.cookies
     location = start.headers["location"]
     assert location.startswith("/v2/auth/oauth/feishu/callback")
     callback = await client.get(location)
     assert callback.status_code == 302 and callback.headers["location"] == "/me/usage"
     assert (await client.get("/v2/me")).status_code == 200
     assert (await client.get("/v2/auth/oauth/myspace/start")).status_code == 404
+    await client.post("/v2/auth/logout")
+    posted = await client.post("/v2/auth/oauth/google/start",
+                               json={"intent": "login", "return_to": "//evil.example/x"})
+    assert posted.status_code == 200 and set(posted.json()) == {"location"}
+    landed = await client.get(posted.json()["location"])
+    assert landed.headers["location"] == "/", "an off-site return_to falls back to /"
+    assert (await client.get("/v2/me")).status_code == 200
+    replay = await client.get(posted.json()["location"])
+    assert replay.status_code == 401, "a callback state works once"
+    extra = await client.post("/v2/auth/oauth/google/start", json={"next": "/"})
+    assert extra.status_code == 400
+    await client.post("/v2/auth/logout")
+    link = await client.post("/v2/auth/oauth/google/start", json={"intent": "link"})
+    assert link.status_code == 401
 
 
 async def test_message_working_then_reply_and_same_receipt(client: httpx.AsyncClient) -> None:
@@ -297,38 +414,158 @@ async def test_forms_follow_locale_and_multipart(client: httpx.AsyncClient) -> N
 
 
 async def test_settings_endpoints(client: httpx.AsyncClient) -> None:
-    """魂、名字、用量上限、模型密钥（不回显）、连接、记忆、通知设置、成果与导出。"""
+    """魂、用量上限（金额是字符串，不合法 422 / 400）、模型密钥（不回显）、成果与文件。"""
     await _login(client)
     soul = (await client.put("/v2/soul", json={"text": "说话简短"})).json()
     assert soul["is_default"] is False and soul["undo"]
-    negative = await client.put("/v2/usage/cap", json={"amount": -1, "unit": "usd"})
-    assert negative.status_code == 422
+    for bad_cap, status in (({"amount": -1, "unit": "usd"}, 422),
+                            ({"amount": 5, "near_ratio": 1.5}, 422),
+                            ({"amount": "x"}, 400), ({"amount": 5, "unit": "eur"}, 400),
+                            ({"unit": "usd"}, 400)):
+        response = await client.put("/v2/usage/cap", json=bad_cap)
+        assert response.status_code == status, bad_cap
+        if status == 422:
+            assert response.json()["error"]["code"] == "invalid_cap"
     cap = (await client.put("/v2/usage/cap", json={"amount": 30, "unit": "usd"})).json()
-    assert cap["cap"]["amount"] == "30" and cap["undo"]
+    assert cap["cap"] == {"amount": "30", "unit": "usd", "near_ratio": "0.8"} and cap["undo"]
     removed = (await client.put("/v2/usage/cap", json={"amount": None})).json()
     assert removed["cap"] == {"amount": None, "unit": None, "near_ratio": None}
-    assert (await client.get("/v2/usage")).json()["cap"] is None
+    usage = (await client.get("/v2/usage")).json()
+    assert usage["cap"] is None
+    assert set(usage["by_purpose"]) == {"owner_task", "proactive", "verification", "artisan",
+                                        "onboarding"}
+    assert {"search", "by_day", "priced"} <= set(usage)
     assert "cost" not in (await client.get("/v2/usage", params={"month": "2026-01"})).json()["totals"]
     bad = await client.put("/v2/models/key", json={"provider": "openai", "api_key": "nope"})
     assert bad.status_code == 422 and bad.json()["error"]["code"] == "key_invalid"
+    missing = await client.put("/v2/models/key", json={"provider": "openai"})
+    assert missing.json()["error"]["code"] == "key_required"
     secret = "sk-test-0123456789abcd"
     key = await client.put("/v2/models/key", json={"provider": "openai", "api_key": secret})
     assert key.status_code == 200 and secret not in key.text and key.json()["configured"]
+    assert key.json()["undo"]["undo_id"]
     assert secret not in (await client.get("/v2/models/provider")).text
     assert (await client.get("/v2/me")).json()["model_configured"] is True
-    start = (await client.post("/v2/connections/google/start")).json()
-    assert start["redirect_url"].startswith("/v2/connections/google/callback")
-    memory = (await client.get("/v2/memory", params={"q": "高铁"})).json()["assertions"]
-    patched = await client.patch(f"/v2/memory/{memory[0]['id']}", json={"state": "retracted"})
-    assert patched.json()["ok"] is True
-    settings = await client.put("/v2/notifications/settings", json={"daily_limit": 2})
-    assert settings.json()["daily_limit"] == 2
     artifact = (await client.get("/v2/artifacts/art-301")).json()
     first = await client.get(f"/v2/files/{artifact['file_id']}", params={"version": 1})
     assert first.status_code == 200 and "attachment" in first.headers["content-disposition"]
-    export = (await client.post("/v2/me/export")).json()
-    assert (await client.get(f"/v2/me/export/{export['export_id']}")).json()["state"] in {
-        "pending", "ready"}
+
+
+async def test_export_and_delete_account(client: httpx.AsyncClient) -> None:
+    """导出：202 导出号，状态 JSON 走到 ready，``?download=1`` 是 zip 附件；注销要邮箱对上，202 ``erasing`` 并退出。"""
+    await _login(client)
+    export_id = (await client.post("/v2/me/export")).json()["export_id"]
+    assert (await client.post("/v2/me/export")).json()["export_id"] == export_id
+    early = await client.get(f"/v2/me/export/{export_id}", params={"download": 1})
+    assert early.status_code == 404, "nothing to download before it is ready"
+    statuses = [(await client.get(f"/v2/me/export/{export_id}")).json() for _ in range(2)]
+    assert set(statuses[0]) == {"export_id", "status", "requested_at", "finished_at",
+                                "failed_exportable"}
+    assert [s["status"] for s in statuses] == ["running", "ready"]
+    package = await client.get(f"/v2/me/export/{export_id}", params={"download": 1})
+    assert package.headers["content-type"] == "application/zip"
+    assert package.headers["content-disposition"].startswith("attachment")
+    assert package.content.startswith(b"PK")
+    assert (await client.get("/v2/me/export/exp-nope")).status_code == 404
+    wrong = await client.post("/v2/me/delete", json={"email_confirmation": "x@example.com"})
+    assert (wrong.status_code, wrong.json()["error"]["code"]) == (400, "invalid_request")
+    gone = await client.post("/v2/me/delete", json={"email_confirmation": EMAIL.upper()})
+    assert (gone.status_code, gone.json()) == (202, {"status": "erasing"})
+    assert (await client.get("/v2/me")).status_code == 401
+
+
+async def test_connections_follow_the_real_shapes(client: httpx.AsyncClient) -> None:
+    """连接：总览形状；Google 起步给 ``data.authorize_url``，回调 303 回 ``/more/connections``；
+    搜索两家改搜索设置；定正本带撤回；断开回 ``{provider, revoked, notice?}``。"""
+    await _login(client)
+    overview = (await client.get("/v2/connections")).json()
+    assert set(overview) == {"connections", "primary", "search"}
+    assert set(overview["primary"]) == {"calendar", "todo", "contact"}
+    start = await client.post("/v2/connections/google/start")
+    url = start.json()["data"]["authorize_url"]
+    assert start.json()["ok"] is True and "xp_conn_nonce" in start.cookies
+    back = await client.get(url)
+    assert back.status_code == 303
+    landing = httpx.URL(back.headers["location"])
+    assert landing.path == "/more/connections"
+    assert landing.params["status"] == "connected" and landing.params["connection"]
+    assert landing.params["ask_primary"] == "calendar,contact"
+    assert (await client.get(url)).headers["location"].endswith("reason=expired")
+    denied = await client.get("/v2/connections/feishu/callback",
+                              params={"error": "access_denied", "state": "x"})
+    assert httpx.URL(denied.headers["location"]).params["reason"] == "denied"
+    key = (await client.post("/v2/connections/search-key/start", json={"api_key": "k-1"})).json()
+    assert key["ok"] and key["data"]["provider"] == "search-key" and key["data"]["key_connection_id"]
+    assert (await client.post("/v2/connections/search-key/start", json={})).status_code == 400
+    model = (await client.post("/v2/connections/search-model/start")).json()
+    assert set(model["data"]) == {"enabled", "provider", "key_connection_id"}
+    primary = (await client.put("/v2/connections/primary",
+                                json={"kind": "todo", "connection_id": "conn-f1"})).json()
+    assert primary["data"] == {"kind": "todo", "connection_id": "conn-f1", "previous": None}
+    assert primary["undo"]["undo_id"]
+    assert (await client.put("/v2/connections/primary",
+                             json={"kind": "todos", "connection_id": None})).status_code == 400
+    assert (await client.put("/v2/connections/primary",
+                             json={"kind": "todo"})).status_code == 400
+    assert (await client.put("/v2/connections/primary",
+                             json={"kind": "todo", "connection_id": "c-x"})).status_code == 404
+    feishu = (await client.delete("/v2/connections/conn-f1")).json()
+    assert feishu["data"]["provider"] == "feishu" and feishu["data"]["revoked"] is False
+    assert feishu["data"]["notice"] and feishu["undo"] is None
+    google = (await client.delete("/v2/connections/conn-g1")).json()
+    assert google["data"] == {"provider": "google", "revoked": True}
+    assert (await client.delete("/v2/connections/conn-g1")).status_code == 404
+
+
+async def test_notifications_follow_the_real_shapes(client: httpx.AsyncClient) -> None:
+    """通知：列表 ``items`` 加游标与设置；改设置回设置加 ``undo``；不合法 422。"""
+    await _login(client)
+    listing = (await client.get("/v2/notifications", params={"limit": 2})).json()
+    assert set(listing) == {"items", "next_after", "settings", "remaining_today",
+                            "email_available"}
+    assert len(listing["items"]) == 2 and listing["next_after"] == "ntf-402"
+    rest = (await client.get("/v2/notifications", params={"after": "ntf-402"})).json()
+    assert [i["notification_id"] for i in rest["items"]] == ["ntf-398"]
+    assert rest["next_after"] is None
+    unread = (await client.get("/v2/notifications", params={"unread": "true"})).json()
+    assert all(not item["read"] for item in unread["items"])
+    changed = (await client.put("/v2/notifications/settings", json={"daily_limit": 12})).json()
+    assert changed["daily_limit"] == 12 and changed["undo"]["undo_id"]
+    assert set(changed) - {"undo"} == set((await client.get(
+        "/v2/notifications/settings")).json())
+    for body, code in (({"daily_limit": 21}, "invalid_settings"),
+                       ({"brief_time": "8am"}, "invalid_settings"),
+                       ({"brief_local_time": "08:00"}, "invalid_settings"),
+                       ({}, "nothing_to_change")):
+        response = await client.put("/v2/notifications/settings", json=body)
+        assert (response.status_code, response.json()["error"]["code"]) == (422, code), body
+    feishu = await client.put("/v2/notifications/settings", json={"self_message_enabled": True})
+    assert (feishu.status_code, feishu.json()["error"]["code"]) == (409, "self_message_unavailable")
+
+
+async def test_memory_follows_the_real_shapes(client: httpx.AsyncClient) -> None:
+    """记忆：断言字段同 ``assertion_json``；PATCH 体 ``{value}`` 与 ``{state}`` 只给一个，否则 400；撤回后默认查不到。"""
+    await _login(client)
+    found = (await client.get("/v2/memory", params={"q": "高铁"})).json()["assertions"]
+    assert len(found) == 1 and {"predicate_text", "label", "revision_id"} <= set(found[0])
+    target = found[0]["id"]
+    for body in ({}, {"value": "a", "state": "verified"}, {"state": "active"}, {"value": 3},
+                 {"value": "a", "x": 1}):
+        assert (await client.patch(f"/v2/memory/{target}", json=body)).status_code == 400, body
+    corrected = (await client.patch(f"/v2/memory/{target}", json={"value": "坐高铁选过道"})).json()
+    assert corrected["ok"] and corrected["undo"] and corrected["data"]["value"] == "坐高铁选过道"
+    assert corrected["data"]["revision_id"] != found[0]["revision_id"]
+    long = (await client.patch(f"/v2/memory/{target}", json={"value": "x" * 2001})).json()
+    assert long["ok"] is False and long["reason"]
+    retracted = (await client.patch(f"/v2/memory/{target}", json={"state": "retracted"})).json()
+    assert retracted["data"]["state"] == "retracted"
+    assert (await client.get("/v2/memory", params={"q": "高铁"})).json()["assertions"] == []
+    inactive = await client.get("/v2/memory", params={"q": "高铁", "include_inactive": "true"})
+    assert len(inactive.json()["assertions"]) == 1
+    assert (await client.get("/v2/memory", params={"q": " "})).status_code == 400
+    forgot = (await client.delete(f"/v2/memory/{target}")).json()
+    assert forgot["ok"] and forgot["undo"] is None
+    assert (await client.delete(f"/v2/memory/{target}")).status_code == 404
 
 
 async def test_mock_config_changes_delays(app: Starlette, client: httpx.AsyncClient) -> None:
@@ -344,7 +581,8 @@ async def test_mock_config_changes_delays(app: Starlette, client: httpx.AsyncCli
 
 async def test_shell_html_has_anti_embedding_headers(client: httpx.AsyncClient) -> None:
     """``/me/usage`` 等主壳路由回 ``v1/index.html`` 且带防嵌入头；``/assets`` 读静态目录。"""
-    for path in ("/", "/login", "/signup", "/more/todos", "/me/usage"):
+    for path in ("/", "/login", "/signup", "/setup", "/verify-email", "/reset-password",
+                 "/more/todos", "/me/usage"):
         response = await client.get(path)
         assert response.status_code == 200, path
         assert response.text == SHELL_HTML

@@ -5,7 +5,7 @@
 - 命令名含 ``outward``：停在门前，回 ``ok=false`` 与 ``decision_id``，并推 ``DecisionRequested``；
 - ``*.forget`` 与 ``governance.*``：不带撤回句柄；
 - 动词以 ``create`` / ``add`` 开头且表单有列表查询：把入参作为一项加进那个查询的列表，撤回时拿掉；
-- 其余：``ok=true`` 带撤回句柄。少数命令（撤回、拍板、恢复魂、通知设置、搜索密钥）改对应的状态。
+- 其余：``ok=true`` 带撤回句柄。少数命令（撤回、拍板、恢复魂、通知设置、联网搜索）改对应的状态。
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from starlette.datastructures import UploadFile
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from tests.web.v1 import _mock_links as links
 from tests.web.v1._mock_state import MockError, command_result, json_object, mock_of
 
 if TYPE_CHECKING:
@@ -130,15 +131,22 @@ def _special(state: MockState, request: Request, name: str,
         settings.update({k: v for k, v in payload.items() if v not in (None, "")})
         undo = state.new_undo("notification settings", lambda: settings.update(old))
         return command_result(True, dict(settings), undo=undo)
-    if name == "connections.set_search_key":
-        connection = {"id": state.next_id("conn"), "provider": "search-key",
-                      "account": str(payload["provider"]), "state": "active",
-                      "can_read": ["web"], "can_do": []}
-        items = state.data["connections"]["connections"]
-        items.append(connection)
-        undo = state.new_undo("search key", lambda: items.remove(connection))
-        return command_result(True, {"connection": connection}, undo=undo)
+    if name == "connections.set_search":
+        return _set_search(state, payload)
     return None
+
+
+def _set_search(state: MockState, payload: dict[str, Any]) -> dict[str, Any]:
+    """``connections.set_search``：切到哪一家（``search-key`` 要密钥）并开关，与 ``POST …/start`` 同一份状态。"""
+    provider = payload.get("provider") or "search-model"
+    fields = {"api_key": payload["api_key"]} if provider == "search-key" else {}
+    if provider == "search-key" and not payload.get("api_key"):
+        return command_result(False, {}, reason="search-key needs an API key")
+    result = links.set_search(state, provider, fields)
+    enabled = payload["enabled"] in (True, "true", "on", "1")
+    state.data["connections"]["search"]["enabled"] = enabled
+    result["data"]["enabled"] = enabled
+    return result
 
 
 def dispatch(state: MockState, request: Request, name: str, form: dict[str, Any],
@@ -195,7 +203,7 @@ def query_data(state: MockState, name: str) -> Any:
     if name == "governance.undoables":
         return {"undoables": state.undoables()}
     if name == "connections.list":
-        return {"connections": state.data["connections"]["connections"]}
+        return state.data["connections"]
     if name not in queries:
         raise MockError(404, "query_not_found", f"query {name} is not registered")
     return queries[name]

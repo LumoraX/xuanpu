@@ -1,9 +1,11 @@
-// 请求：同源、带 X-Requested-By 与 Accept-Language；JSON 与 FormData 两种体；错误信封转 ApiError；401 转登录（登录、注册页除外）。
+// 请求：同源、带 X-Requested-By: xuanpu 与 Accept-Language；JSON 与 FormData 两种体；错误信封转 ApiError；401 转登录（登录、注册页除外）。
 (function (root) {
   "use strict";
   const XV1 = root.XV1 = root.XV1 || {};
-  // 这些页面本身就是登录入口：401 在这里是正常结果，不再跳转
-  const AUTH_PATHS = ["/login", "/signup"];
+  // 这些页面本身就是登录入口（含邮件里的验证、重设、开通链接）：401 在这里是正常结果，不再跳转
+  const AUTH_PATHS = ["/login", "/signup", "/setup", "/verify-email", "/reset-password"];
+  // 防跨站请求伪造：服务端要求用登录 cookie 的写请求带这个头，值必须正好是 "xuanpu"
+  const REQUESTED_BY = "xuanpu";
 
   /** 接口错误：HTTP 状态、错误码与说明（取自 {"error": {code, message}} 信封）。 */
   class ApiError extends Error {
@@ -16,7 +18,7 @@
     }
   }
 
-  /** 当前路径是不是登录、注册页。 */
+  /** 当前路径是不是登录、注册一类的入口页。 */
   function isAuthPath(pathname) {
     return AUTH_PATHS.includes(String(pathname || "").replace(/\/+$/, "") || "/");
   }
@@ -89,7 +91,7 @@
     /** 发一次请求，返回原生 Response（已检查状态）。 */
     async function raw(method, path, options) {
       const o = options || {};
-      const headers = { "X-Requested-By": "xuanpu-web", "Accept-Language": XV1.i18n.tag(currentLocale()), ...(o.headers || {}) };
+      const headers = { "X-Requested-By": REQUESTED_BY, "Accept-Language": XV1.i18n.tag(currentLocale()), ...(o.headers || {}) };
       const init = { method, headers, credentials: "same-origin" };
       if (o.signal) init.signal = o.signal;
       if (o.body !== undefined && o.body !== null) {
@@ -121,5 +123,5 @@
   }
 
   XV1.ApiError = ApiError;
-  XV1.api = { create, isAuthPath, withQuery, ApiError };
+  XV1.api = { create, isAuthPath, withQuery, ApiError, REQUESTED_BY };
 })(globalThis);
