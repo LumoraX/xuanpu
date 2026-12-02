@@ -1,4 +1,8 @@
-"""首期单实例持有权：生产使用专用数据库连接，试用使用文件锁。"""
+"""单实例持有权：Postgres 控制面用专用连接上的会话级咨询锁，数据目录（内存、SQLite）用文件锁。
+
+第一版只支持单实例（两个实例会把对方正在跑的派工当成干到一半重新排队）：平台启动时最先拿它，
+拿不到抛 ``InstanceLockHeld`` 拒绝启动；第一版的组合根在平台启动之后才运行。
+"""
 from __future__ import annotations
 
 import asyncio
@@ -13,6 +17,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     import asyncpg
+
+
+class InstanceLockHeld(ConflictError):
+    """同一数据目录或同一控制面库上已有一个实例拿着单实例锁：本实例拒绝启动。"""
 
 
 class InstanceGuard(Protocol):
@@ -48,12 +56,16 @@ class FileInstanceGuard:
     def _acquire(self) -> None:
         """执行文件系统操作，不阻塞事件循环。"""
         self._directory.mkdir(parents=True, exist_ok=True)
-        handle = (self._directory / "instance.lock").open("a+b")
+        path = self._directory / "instance.lock"
+        handle = path.open("a+b")
         try:
+            # 非阻塞排他锁：锁随打开的文件走，进程退出（含被杀）时由操作系统释放
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             handle.close()
-            raise ConflictError("该数据目录已有运行中的单实例") from exc
+            raise InstanceLockHeld(
+                f"数据目录 {self._directory} 已有一个玄圃实例在运行（锁文件 {path}）；"
+                "第一版只支持单实例，先停掉那个实例再启动") from exc
         self._file = handle
 
     async def acquire(self) -> None:
@@ -118,7 +130,10 @@ class PostgresInstanceGuard:
             digest = hashlib.sha256(f"xuanpu:instance:{database}:{self._scope}".encode()).digest()
             key = int.from_bytes(digest[:8], "big", signed=True)
             if not await connection.fetchval("SELECT pg_try_advisory_lock($1)", key):
-                raise ConflictError("该控制面已有运行中的单实例")
+                # 只报库名与命名空间，不带连接串里的凭据
+                raise InstanceLockHeld(
+                    f"控制面数据库 {database}（命名空间 {self._scope}）已有一个玄圃实例在运行；"
+                    "第一版只支持单实例，先停掉那个实例再启动")
             self._connection = connection
             connection.add_termination_listener(self._terminated)
         except BaseException:

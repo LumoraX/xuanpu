@@ -31,7 +31,7 @@ curl -fsSL https://github.com/LumoraX/xuanpu/releases/latest/download/install.sh
 | `--public-url <地址>` | 浏览器访问用的对外地址，首次缺省 `http://<host>:<port>` |
 | `--check` | 只检查本机，不初始化、不起服务 |
 | `--service` | 装成开机自启，不前台跑 |
-| `--reset-password <邮箱>` | 本机找回口令：打出一条只能用一次的重置链接 |
+| `--reset-password <邮箱>` | 本机找回口令：打出一条只能用一次的重置链接；要先停掉正在跑的服务（同一数据目录只许一个实例，服务开着时报错退出） |
 
 `--host`、`--port`、`--public-url` 只在**首次**初始化时写进 `config.yaml`；之后再给只覆盖这一次运行，不改文件（和 `--service` 一起给时带进服务命令，开机后照样生效）。要永久改，直接改 `config.yaml`。监听全部网卡（`--host 0.0.0.0`）而对外地址还是本机时，会提醒你配 `--public-url`。
 
@@ -122,7 +122,7 @@ macOS 装成 launchd 用户代理 `~/Library/LaunchAgents/ai.xuanpu.up.plist`；
 xuanpu up --reset-password 你的邮箱
 ```
 
-打出一条只能用一次的重置链接，尽快在浏览器里打开。数据目录没初始化完时报错（先 `xuanpu up`）。注意：这一条需要主人线（L1）的 `OwnerBootstrap`，在它合并前会报缺端口。
+打出一条只能用一次的重置链接，尽快在浏览器里打开。数据目录没初始化完时报错（先 `xuanpu up`）。服务正开着时报「数据目录 … 已有一个玄圃实例在运行」并退出：同一数据目录只许一个实例，先停服务（装成了开机自启的，先停掉那个服务），拿到链接后再起。注意：这一条需要主人线（L1）的 `OwnerBootstrap`，在它合并前会报缺端口。
 
 ## 备份与恢复
 
