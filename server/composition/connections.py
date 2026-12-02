@@ -187,14 +187,13 @@ def _http_resource(section: ConnectionsSection, transport: httpx.AsyncBaseTransp
 
 
 def connections_section(composer: Composer) -> ConnectionsSection:
-    """本线配置段，回调地址缺省取平台的 ``server.public_url``。"""
+    """本线配置段，回调地址缺省取平台的 ``server.public_url``。
+
+    要完整配置：组合根没拿到它（``composer.server`` 抛 ``RuntimeError``）就照样抛出，不悄悄只认
+    本段——回调地址错了，主人连不上还不知道为什么。
+    """
     section = cast("ConnectionsSection", composer.config_section("connections"))
-    try:
-        server = composer.server
-    except RuntimeError:
-        # 只有测试里的组合根没有完整配置：此时只认本段自己写的回调地址
-        return section
-    return section.with_public_url(server.public_url)
+    return section.with_public_url(composer.server.public_url)
 
 
 def compose(composer: Composer, *, transport: httpx.AsyncBaseTransport | None = None) -> None:

@@ -48,10 +48,10 @@
 - `connections.connect` 造一次性授权尝试：`state` 只存哈希，PKCE 的 `code_verifier` 进保管库，尝试绑定主人与浏览器 Cookie `xp_conn_nonce` 的哈希，过期时长 `attempt_ttl_seconds`。回调经 `connections.complete` 核对三者，取出即删；重放、过期、换主人、换浏览器一律 `oauth_attempt_invalid`，对方的换令牌接口零次调用。
 - 对方回调带着 `error`（主人拒绝、要管理员批准）时，回调经 `connections.complete`（带 `error`）把这次尝试与校验串当场作废，不换令牌；从没回调的尝试过期后由这位主人下一次发起连接时清掉。
 - 换来令牌后认不出是谁（对方的用户信息接口失败）：这份令牌向对方撤销，不建连接。
-- 回调地址是 `<redirect_base_url>/v2/connections/{provider}/callback`，`redirect_base_url` 不写时取平台的 `server.public_url`；只从配置来，不看请求的 Host 头。
+- 回调地址是 `<redirect_base_url>/v2/connections/{provider}/callback`，`redirect_base_url` 不写时取平台的 `server.public_url`；只从配置来，不看请求的 Host 头。组合根没有完整配置时接线直接报错，不悄悄只认本段。
 - 访问令牌、刷新令牌、搜索密钥只进 `SecretVault`（租户传主人 id），密钥名 `conn-<连接 id 去掉 con_ 前缀、小写>-access|refresh|apikey`，文档里只存名字。插件每次调用时由上下文交给它当下的令牌。
 - 刷新用连接文档上的租约（`refresh_lease_until` + 版本号比较交换）做单飞：同一连接同时只有一次刷新，别的调用等新令牌。对方回 `invalid_grant` → 连接标 `needs_reauth`、发 `connections.ConnectionNeedsReauth`、调用方收到 `ReauthRequired`，不返回空。
-- 断开：先在一个事务里把连接标成 `revoked`，再撤销对方的授权（Google 调撤销接口；飞书没有，回 `revoked=false` 并提醒主人去飞书移除），按名字规则删光本地密钥，最后删连接文档与占位。撤销失败不挡断开。正在进行的刷新或重新授权看到 `revoked` 或文档已删，就不留下刚换来的令牌：向对方撤销、自己删掉，刷新抛 `SourceNotConnected`，重新授权回 `oauth_attempt_invalid`（请主人重连）。重新授权写连接撞上别处的改动会重读重写，不白花一次性的授权码。
+- 断开：先在一个事务里把连接标成 `revoked`，再撤销对方的授权（Google 调撤销接口；飞书没有，回 `revoked=false` 并提醒主人去飞书移除），按名字规则删光本地密钥，最后删连接文档与占位。撤销失败不挡断开。正在进行的刷新或重新授权看到 `revoked` 或文档已删，就不留下刚换来的令牌：向对方撤销、自己删掉，刷新抛 `SourceNotConnected`，重新授权回 `oauth_attempt_invalid`（请主人重连）；重连时读到的连接已标 `revoked`（断开正在进行）也一样，不把它改回 `active`。断开中途失败留下的 `revoked` 连接，再断开一次即可清掉。重新授权写连接撞上别处的改动会重读重写，不白花一次性的授权码。
 - `erase` 同样撤销并删光本主人的密钥与文档；对方没撤成（含飞书没有撤销接口）的留痕记 `failed`。
 - 访问日志：`xuanpu serve` 的 `CallbackQueryFilter` 把 `/v2/connections/*/callback` 的查询串抹成 `?…`，授权码与 `state` 不进日志。
 

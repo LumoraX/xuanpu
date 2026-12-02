@@ -57,7 +57,7 @@ logger = logging.getLogger(__name__)
 
 CODE_REJECTED = "授权码已失效或已用过，请重新连接"
 """对方拒绝换令牌（``invalid_grant``）时给主人看的话；不带对方的原话。"""
-DISCONNECTED_DURING = "授权期间这个连接被断开了，请重新连接"
+DISCONNECTED_DURING = "这个连接正在断开或刚被断开，请重新连接（一直这样就先再断开一次）"
 """重新授权与断开撞在一起时给主人看的话。"""
 TXN_TRIES = 3
 """写连接撞版本冲突时重读重来的次数上限。"""
@@ -235,14 +235,18 @@ class OAuthFlow:
         """令牌进保管库，再在一个事务里写连接、占位、正本与事件；撞版本就重读重来（有上限）。
 
         新建这一次没写成：删掉按新 id 写的令牌，重读——并发的另一个回调先建好了，就合并进它。
-        合并进已有连接这一次没写成，而重读发现它已被断开（标了 ``revoked``、删了或换了一个）：
-        刚写的令牌撤销并删掉，抛 ``AttemptInvalid``，请主人重新连接。
+        读到的连接正在断开（已标 ``revoked``），或合并进已有连接这一次没写成、重读发现它已被断开
+        （标了 ``revoked``、删了或换了一个）：刚换来的令牌撤销、按它的 id 写过的删掉，抛
+        ``AttemptInvalid``，请主人重新连接（断开没做完留下的 ``revoked`` 连接，先再断开一次）。
         """
         target: tuple[str, str] | None = None
         for _ in range(TXN_TRIES):
             found = await _DOCS.by_provider(self._storage().documents, scope, provider)
-            if target is not None and _gone_since(target, found):
-                await self._abandon_tokens(scope, provider, target[0], tokens)
+            if (target is not None and _gone_since(target, found)) or (
+                    found is not None and found[0].status == "revoked"):
+                # 连接在授权期间被断开，或正在断开（已标 revoked、文档还没删）：不复活它
+                await self._abandon_tokens(scope, provider, None if target is None else target[0],
+                                           tokens)
                 raise AttemptInvalid(DISCONNECTED_DURING)
             conn, version = self._planned(found, provider, kinds, tokens, identity)
             conn = await self._tokens.save(scope, conn, tokens)
@@ -286,12 +290,13 @@ class OAuthFlow:
         if cleanup.cancelled_caught:
             logger.warning("新建连接 %s 没写成后删令牌超时", conn.id)
 
-    async def _abandon_tokens(self, scope: Scope, provider: OAuthProvider, cid: str,
+    async def _abandon_tokens(self, scope: Scope, provider: OAuthProvider, cid: str | None,
                               tokens: TokenSet) -> None:
-        """连接在授权期间被断开：屏蔽取消，撤销刚换来的令牌并删掉按它的 id 写的密钥。"""
+        """连接在授权期间被断开：屏蔽取消，撤销刚换来的令牌，删掉按 ``cid`` 写过的密钥（写过才有）。"""
         with anyio.move_on_after(CLEANUP_SECONDS, shield=True) as cleanup:
             await self._tokens.discard(scope, provider, tokens)
-            await self._tokens.forget_ids(scope, cid)
+            if cid is not None:
+                await self._tokens.forget_ids(scope, cid)
         if cleanup.cancelled_caught:
             logger.warning("连接 %s 授权期间被断开，收拾令牌超时", cid)
 

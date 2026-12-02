@@ -188,3 +188,26 @@ async def test_erase_records_failed_when_not_revoked(env: Env) -> None:
     erased = [d for d in env.gate.decisions.values() if d.request.action.endswith(".erase")]
     assert [d.outcome for d in erased] == ["failed"]
     assert await _conn_secrets(w) == []
+
+
+async def test_reconnect_inside_disconnect_window_is_refused(env: Env, monkeypatch: Any) -> None:
+    """断开已把连接标成 revoked、还没删文档时主人重连：不复活它，新令牌撤销，断开照常做完不留令牌。"""
+    w = env.world
+    done = await w.connect(A, "google")
+    real_revoke = env.settings._revoke  # noqa: SLF001 —— 卡在「已标 revoked、还没删」这一刻
+    refused: list[AttemptInvalid] = []
+
+    async def reconnect_then_revoke(scope: Any, conn: Any) -> bool:
+        """断开撤销之前，重连插进来。"""
+        try:
+            await w.connect(A, "google")
+        except AttemptInvalid as exc:
+            refused.append(exc)
+        return await real_revoke(scope, conn)
+
+    monkeypatch.setattr(env.settings, "_revoke", reconnect_then_revoke)
+    await env.settings.disconnect(A, done.connection_id)
+    assert len(refused) == 1
+    assert await _docs(w, "connections.connection") == []
+    assert await _conn_secrets(w) == []
+    assert "google-refresh-2" in w.google.revoked  # 重连换来的那份也撤了
