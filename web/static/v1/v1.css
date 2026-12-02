@@ -407,3 +407,31 @@ a:hover { color: var(--xv1-accent); }
 .xv1-ty-payload { margin: 4px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; }
 .xv1-ty-payload dt { color: var(--xv1-ink-soft); }
 .xv1-ty-payload dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+/* ---------- 「更多」：十栏导航、列表、命令卡片与表单 ---------- */
+.xv1-more-nav { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 4px 0 12px; }
+.xv1-more-nav a { padding: 6px 12px; border-radius: 999px; color: var(--xv1-ink-soft); border: 1px solid var(--xv1-line); }
+.xv1-more-nav a[aria-current="page"] { color: var(--xv1-accent-ink); background: var(--xv1-accent); border-color: var(--xv1-accent); }
+.xv1-more-section { display: flex; flex-direction: column; gap: 12px; }
+.xv1-more-listbox, .xv1-more-records { background: var(--xv1-surface); border: 1px solid var(--xv1-line); border-radius: var(--xv1-radius); padding: 12px 16px; }
+.xv1-more-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.xv1-more-item { padding: 8px 0; border-top: 1px solid var(--xv1-line); overflow-wrap: anywhere; }
+.xv1-more-item:first-child { border-top: none; }
+.xv1-more-kv { display: grid; grid-template-columns: minmax(80px, max-content) 1fr; gap: 2px 12px; margin: 0; font-size: 14px; }
+.xv1-more-kv dt { color: var(--xv1-ink-soft); }
+.xv1-more-kv dd { margin: 0; }
+.xv1-more-record { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 14px; }
+.xv1-more-record-action { font-size: 12px; color: var(--xv1-ink-soft); }
+.xv1-more-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.xv1-more-card h3 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+.xv1-form { display: flex; flex-direction: column; gap: 10px; }
+.xv1-field { display: flex; flex-direction: column; gap: 4px; }
+.xv1-field--check { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; }
+.xv1-field-label { font-size: 13px; color: var(--xv1-ink-soft); }
+.xv1-field-label--required::after { content: " *"; color: var(--xv1-attention); }
+.xv1-field-error { margin: 0; font-size: 12px; }
+.xv1-field-error:empty { display: none; }
+.xv1-field--check .xv1-field-error { flex-basis: 100%; }
+.xv1-more-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.xv1-more-status { margin: 0; font-size: 13px; color: var(--xv1-ink-soft); overflow-wrap: anywhere; }
+.xv1-more-actions { display: flex; gap: 8px; }

@@ -16,6 +16,8 @@ const HOME_ROUTES = {
   "GET /v2/overview": { today: [], waiting: [], in_progress: [], notifications: [] },
   // 首页舞台（Task 6 起首页挂舞台）：没有事件
   "GET /v2/stage": { events: [], last_seq: 0 },
+  // 「更多」（Task 8 起按表单生成）：没有表单
+  "GET /v2/forms": { forms: [] },
 };
 const ME = {
   owner_id: "owner-1", email: "owner@example.com", display_name: "Owner", locale: "zh-CN", timezone: "Asia/Shanghai",
@@ -164,7 +166,8 @@ test("401 on the login or signup page does not redirect again", async () => {
 test("/more/todos lazily loads more.js by its manifest fingerprint and mounts the page", async () => {
   const env = boot({ url: "/more/todos" });
   await h.startShell(env);
-  assert.deepEqual(env.scripts, ["/assets/v1/more.js?v=" + fingerprint("more.js")]);
+  // more.js 再按需拉表单渲染脚本 forms.js
+  assert.deepEqual(env.scripts, ["/assets/v1/more.js?v=" + fingerprint("more.js"), "/assets/v1/forms.js?v=" + fingerprint("forms.js")]);
   assert.equal($(env, "#xv1-home").hidden, true);
   assert.equal($(env, "#xv1-page").hidden, false);
   assert.ok(h.allText($(env, "#xv1-page")).includes(env.window.XV1.locales.zh.more_title));
@@ -174,7 +177,7 @@ test("/more/todos lazily loads more.js by its manifest fingerprint and mounts th
   const shell = env.window.XV1.shell.current;
   await shell.navigate("/more/files");
   await env.flush();
-  assert.equal(env.scripts.length, 1);
+  assert.equal(env.scripts.length, 2);
   assert.equal(seen.length, 1);
   const { el, deps } = seen[0];
   assert.equal(el, $(env, "#xv1-page"));
@@ -206,7 +209,7 @@ test("top bar links navigate in place; back returns home without remounting home
   await env.flush();
   assert.deepEqual(env.pageLoads, []);
   assert.equal(env.location.pathname, "/more");
-  assert.equal(env.scripts.length, 1);
+  assert.ok(env.scripts[0].startsWith("/assets/v1/more.js?v="));
   assert.equal($(env, "#xv1-home").hidden, true);
   env.history.back();
   await env.flush();
