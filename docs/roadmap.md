@@ -14,6 +14,7 @@
 | --- | --- | --- | --- |
 | 5 | **上线前吊销旧的代调用 key；运营方仍能代旧租户的员工调用**：签发一侧已收紧（只有平台管理员能授予 `act_as_users`，主人的影子租户经 `/v1` 管理入口当作不存在），但收紧前租户管理员签出的代调用 key 仍有效，要按运维手册查出吊销；平台管理员仍能给旧租户签代调用 key，到 `/v1` 下线为止。另：注册时用别人邮箱抢注、受害人点了没申请过的验证链接后攻击者知道口令（预劫持）；注销迁移来的主人时旧飞书绑定与本地用户名的行删不掉（缺 `IdentityStore.erase_user_identities`、`CredentialStore.erase_credential`，L1 契约变更请求 3） | [运维手册 · 租户管理](guides/operations.md#租户管理)；`server/kernel/owner/accounts.py`；`server/kernel/owner/identity/` | [0030](decisions/0030-owner-compartments-and-accounts.md) 第 3 条；发版前置 |
 | 6 | **留痕的旁路写者**（主路径已由 L6 修掉：经 `AuditLog` 写入的外部内容在落库前换成摘要）：直接调 `store.append_audit` 的写者没有覆盖，仍可能存外部原文 | 各线里绕过 `AuditLog._append` 的写者（见[架构审计一节](architecture/README.md#审计)） | [0035](decisions/0035-gates-labels-and-records.md) 第 5 条；各线处理 |
+| 9 | **旧持久执行把进程内文件工具交给引擎**：`file_read`/`file_write` 在服务端进程里按 `LocalWorkspaceFS` 读写工作区，沙盒里的进程能在路径检查与打开之间把目录换成符号链接，读写工作区外的文件（L9 评审复现；第一版工坊已改成只经沙盒内的进程读写） | `server/contexts/workshop/work_tasks/tools.py` | 红线 1、2；[0034](decisions/0034-unified-plugins.md) |
 
 ## 2. 生产现状
 
