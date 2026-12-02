@@ -41,7 +41,7 @@ async def test_job_accepted_result_card() -> None:
     _listen(r)
     cid = await _dispatched(r, "做一份竞品对比表")
     await emit(r, A, "workshop.JobAccepted",
-               {"job_id": "job_1", "artifact_ids": ["art_1"], "checks_passed": True},
+               {"job_id": "job_1", "artifact_ids": ["art_1"], "checks_passed": ["sections"]},
                commission_id=cid)
     c = await r.w.commission.get(A, cid)
     assert c is not None and c.state == "closed" and c.outcome == "办成了"
@@ -60,7 +60,7 @@ async def test_job_accepted_redelivered_once() -> None:
     r = rig()
     _listen(r)
     cid = await _dispatched(r, "做一份竞品对比表")
-    payload = {"job_id": "job_1", "artifact_ids": ["art_1"], "checks_passed": True}
+    payload = {"job_id": "job_1", "artifact_ids": ["art_1"], "checks_passed": ["sections"]}
     await emit(r, A, "workshop.JobAccepted", payload, commission_id=cid)
     r.w.events.redeliver(OwnerId("own_a"))
     await r.w.events.idle()
@@ -74,7 +74,7 @@ async def test_job_without_commission_skipped() -> None:
     r = rig()
     _listen(r)
     await emit(r, A, "workshop.JobAccepted",
-               {"job_id": "job_1", "artifact_ids": [], "checks_passed": True})
+               {"job_id": "job_1", "artifact_ids": [], "checks_passed": ["sections"]})
     assert await r.docs.recent(A, limit=5) == []
 
 

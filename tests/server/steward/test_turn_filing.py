@@ -105,11 +105,11 @@ class Rig:
     w: World
     docs: StewardDocuments
     runner: TurnRunner
-    workshop: FakeWorkshop
+    workshop: Any
 
 
-def rig(*, artisans: Sequence[ArtisanInfo] = ()) -> Rig:
-    """造世界、登记假 agenda 命令，接好 ``TurnRunner``。"""
+def rig(*, artisans: Sequence[ArtisanInfo] = (), workshop: Any = None) -> Rig:
+    """造世界、登记假 agenda 命令，接好 ``TurnRunner``；``workshop`` 缺省用假工坊。"""
     w = make_world()
     register_agenda_commands(w)
     now = lambda: w.clock.now  # noqa: E731
@@ -121,7 +121,8 @@ def rig(*, artisans: Sequence[ArtisanInfo] = ()) -> Rig:
     filing = Filing(actions=actions, bus=lambda: w.bus, vault=lambda: w.vault,
                     memory=lambda: w.memory, storage=lambda: w.storage, docs=docs)
     storage: MemoryStorage = w.storage  # type: ignore[assignment]
-    workshop = FakeWorkshop(storage, artisans=artisans)
+    if workshop is None:
+        workshop = FakeWorkshop(storage, artisans=artisans)
     runner = TurnRunner(
         docs=docs, souls=souls, filing=filing, actions=actions, catalog=catalog,
         model=lambda: w.model, commission=lambda: w.commission, workshop=lambda: workshop,

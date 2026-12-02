@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -64,6 +65,8 @@ _log = logging.getLogger(__name__)
 
 _A = TypeVar("_A", bound=BaseModel)
 _TRUSTED = frozenset({"owner", "verified"})
+_EXT_HANDLE = re.compile(r"\$ext|\bext:\d")
+"""外来值的句柄或引用；出现在给匠人的交代里就不派。"""
 _SEARCH_LIMIT = 10
 """``search_conversation`` 一次最多交回几条。"""
 
@@ -319,6 +322,11 @@ class TurnTools:
             return "这一轮没有委托，不能派工。"
         if state.job_id is not None:
             return f"这件委托本轮已经派出去了（{state.job_id}），不再重复派。"
+        # JobSpec 还带不了交代的标签（L9 契约请求未落地）：只派出自主人原话与可信数据的交代。
+        # 这一轮读过外来内容，或交代里出现外来句柄，一律不派，免得外来内容以可信身份进匠人。
+        if state.read_external or _EXT_HANDLE.search(args.brief):
+            return ("这一轮用到了外来内容，交代里可能夹着外面来的话；匠人暂时分不清来源，"
+                    "这件不派，请主人用自己的话再交代一遍。")
         job_id = await self._workshop().dispatch(state.butler_scope, JobSpec(
             artisan_id=args.artisan_id, brief=args.brief, commission_id=state.commission_id,
             matter_id=state.matter_id))

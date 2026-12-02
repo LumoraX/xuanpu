@@ -43,7 +43,7 @@ async def test_result_card_not_repeated_when_close_failed_once() -> None:
         return await close(scope, cid, outcome)
 
     r.w.commission.close = flaky  # type: ignore[method-assign]
-    payload = {"job_id": "job_1", "artifact_ids": ["art_1"], "checks_passed": True}
+    payload = {"job_id": "job_1", "artifact_ids": ["art_1"], "checks_passed": ["sections"]}
     for _ in range(2):
         # 事件总线把处理器的错抛回来时，等同于这次投递失败、之后重投
         with contextlib.suppress(RuntimeError):

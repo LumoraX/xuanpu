@@ -66,13 +66,13 @@ REASONS: dict[str, str] = {
 
 
 class _Accepted(BaseModel):
-    """``workshop.JobAccepted`` 里本线读的字段（L9 未登记前按 progress 里定的字段读）。"""
+    """``workshop.JobAccepted`` 里本线读的字段（字段同 L9 的 workshop.events）。"""
 
     model_config = ConfigDict(extra="ignore")
 
     job_id: str
     artifact_ids: list[str]
-    checks_passed: bool
+    checks_passed: list[str]
 
 
 class _Blocked(BaseModel):
