@@ -363,9 +363,12 @@ a:hover { color: var(--xv1-accent); }
 /* low 档：小院只对齐不播动画 */
 .xv1-stage-host[data-tier="low"] .xv1-stage-canvas * { animation: none !important; transition: none !important; }
 .xv1-stage-host[data-tier="flat"] .xv1-stage-canvas { display: none; }
+/* 控件浮在画面右上角；天眼打开时画面缩到上半区、会顶到控件底下，所以给控件一层底色，免得字压在画上 */
 .xv1-stage-controls {
   position: absolute; top: 10px; right: 10px; z-index: 3;
   display: flex; gap: 8px; align-items: center;
+  padding: 4px 4px 4px 10px; border-radius: var(--xv1-radius-sm);
+  background: color-mix(in srgb, var(--xv1-surface) 88%, transparent);
 }
 .xv1-stage-pick { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--xv1-ink-soft); }
 .xv1-stage-pick select {
