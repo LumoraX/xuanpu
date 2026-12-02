@@ -627,7 +627,9 @@ class SelfMessenger(Protocol):
 
 
 class WebSearch(Protocol):
-    async def search(self, scope: Scope, query: str, *, purpose: UsagePurpose) -> list[Observation]: ...
+    async def search(self, scope: Scope, query: str, *, purpose: UsagePurpose,
+                     labels: Sequence[Label] | None = None) -> list[Observation]: ...
+    # labels 是第 1 波加法（L5 契约变更请求 1）：引出这次搜索的输入带的标签，调用方如实传；不传＝来源不明
 
 
 SourceKind = Literal["calendar", "todo", "contact", "mail", "doc", "message", "self_message"]
@@ -811,6 +813,7 @@ W0b 只写协议、值类型与假实现；真实现归各线。值类型一律�
 | L3 C7：概览的 `unavailable` | 第 8 节 |
 | L1 5、L12 1–3、L8 4、L9 4、L11 N6：接口表新增的行与形状 | 第 9 节 |
 | L2 1–4、L5 1、L5 6、L13 1、2：SQLite 配置与后端登记、命令行发现、夹具登记、单方言集合、`SecretVault` 进组合根、`plugins` 与 `evals` 进打包与门禁 | 第 10 节 |
+| 第 1 波 L5 1：`WebSearch.search` 加可选 `labels`（加法，协调者 2026-12-02 落在主干） | 第 7.4 节 |
 
 W0b 终审（2026-11-30）补进冻结前的：`CommandContext` 与处理函数的第三个参数、`CommandSpec.undoable` 与撤回强制、只读效应的 `change="none"`、留痕结果规则（第 6 节）；`AgendaApi` 的 `label`、`GovernanceApi.undo` 交回 `CommandResult`（第 7.7 节）；`SecretInputRefused`（第 7.2 节）；`as_actor` 不能换成主人（第 2 节）；平台端口、核心存储、迁移集合登记、事件模块发现、各线命令的 CI 检查（第 10 节）；各端口的 `XxxContract`（第 7 节开头的表）。
 

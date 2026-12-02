@@ -20,6 +20,8 @@ from server.kernel.errors import ConflictError, PermissionDeniedError, PlatformE
 from server.kernel.scope import EXTERNAL_LABEL, Label
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from server.kernel.models.ports import UsagePurpose
     from server.kernel.scope import Scope
 
@@ -314,9 +316,14 @@ class SelfMessenger(Protocol):
 class WebSearch(Protocol):
     """联网搜索。"""
 
-    async def search(self, scope: Scope, query: str, *,
-                     purpose: UsagePurpose) -> list[Observation]:
-        """搜一次；结果一律是外部内容。"""
+    async def search(self, scope: Scope, query: str, *, purpose: UsagePurpose,
+                     labels: Sequence[Label] | None = None) -> list[Observation]:
+        """搜一次；结果一律是外部内容。
+
+        ``labels`` 是引出这次搜索的输入带的标签（第 1 波加法，L5 契约变更请求 1）：搜索词由外面
+        读来的内容引出时，调用方如实传上，闸门的 R2 据此拒绝；不传表示来源不明，实现不得把它当成
+        主人本人说的。
+        """
         ...
 
 

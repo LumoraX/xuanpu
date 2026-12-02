@@ -25,7 +25,7 @@ from server.kernel.errors import NotFoundError
 from server.kernel.scope import EXTERNAL_LABEL
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping, Sequence
     from datetime import datetime
 
     from server.kernel.connectors.sources import (
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
         TodoPatch,
     )
     from server.kernel.models.ports import UsagePurpose
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
     from tests.fakes.clock import Clock
 
 _PRIMARY_KINDS = frozenset({"calendar", "todo", "contact"})
@@ -378,14 +378,17 @@ class FakeWebSearch(_FakeSource):
         self.unavailable = unavailable
         self._clock = clock
         self.queries: list[tuple[str, str, UsagePurpose]] = []
+        self.labels: list[tuple[Label, ...] | None] = []
+        """每次搜索调用方传来的标签（没传记 None），按调用先后。"""
 
-    async def search(self, scope: Scope, query: str, *,
-                     purpose: UsagePurpose) -> list[Observation]:
-        """搜一次；结果一律外部内容。"""
+    async def search(self, scope: Scope, query: str, *, purpose: UsagePurpose,
+                     labels: Sequence[Label] | None = None) -> list[Observation]:
+        """搜一次；结果一律外部内容；记下调用方传来的标签。"""
         self._enter()
         if self.unavailable is not None:
             raise SearchUnavailable(self.unavailable)
         self.queries.append((scope.owner_id, query, purpose))
+        self.labels.append(None if labels is None else tuple(labels))
         return [Observation(self.source_id, f"{query}#{i}", "web", summary, url, self._clock.now,
                             EXTERNAL_LABEL)
                 for i, (summary, url) in enumerate(self._results.get(query, []), start=1)]

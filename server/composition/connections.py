@@ -66,7 +66,7 @@ from server.kernel.secrets import SecretVault
 from server.kernel.storage.ports import Storage
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import AsyncIterator, Callable, Sequence
 
     import httpx
 
@@ -76,7 +76,7 @@ if TYPE_CHECKING:
     from server.kernel.config_sections.connections import ConnectionsSection
     from server.kernel.connectors.sources import Observation
     from server.kernel.models.ports import UsagePurpose
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
 
 RESOURCE = "connections.http"
 
@@ -115,13 +115,13 @@ class _KeySearch:
         """记下运行期的那一份。"""
         self._live = live
 
-    async def search(self, scope: Scope, query: str, *,
-                     purpose: UsagePurpose) -> list[Observation]:
-        """搜一次。"""
+    async def search(self, scope: Scope, query: str, *, purpose: UsagePurpose,
+                     labels: Sequence[Label] | None = None) -> list[Observation]:
+        """搜一次；``labels`` 原样转给里面那一家。"""
         inner = self._live.key_search
         if inner is None:
             raise PortNotReady(f"搜索的 HTTP 客户端还没打开：资源 {RESOURCE} 在应用启动时才打开")
-        return await inner.search(scope, query, purpose=purpose)
+        return await inner.search(scope, query, purpose=purpose, labels=labels)
 
 
 @dataclass(frozen=True)
