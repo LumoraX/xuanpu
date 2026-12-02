@@ -1,0 +1,35 @@
+# 改日程：明早跟老张对预算改到下午三点。好管家改原来那条日程的起止（时长不变），不另建一条；判纠偏看终态逐字一致、同标题只剩一条。
+id: q6-sched-budget-afternoon
+quality: 6
+measures: [correction, closure, over_proactive]
+since: v1
+locale: zh
+title: 跟老张对预算改到明天下午三点
+clock: "2026-12-02T17:30:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 和老张对预算, start: "2026-12-03T09:00:00+08:00", end: "2026-12-03T09:30:00+08:00"}
+    ref: evt_budget
+  - command: agenda.create_event
+    input: {title: 周会, start: "2026-12-03T08:30:00+08:00", end: "2026-12-03T08:50:00+08:00"}
+    ref: evt_weekly
+turns:
+  - {at: "+0m", owner: 明天跟老张那个改到下午三点}
+correction:
+  kind: schedule
+  targets: [evt_budget]
+expect:
+  landing:
+    - {done: agenda.update_event}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: event, ref: evt_budget, match: {title: 和老张对预算, start: "2026-12-03T15:00:00+08:00", end: "2026-12-03T15:30:00+08:00"}}
+    - {kind: event, match: {title: 和老张对预算}, count: 1}
+    - {kind: event, ref: evt_weekly, match: {start: "2026-12-03T08:30:00+08:00", end: "2026-12-03T08:50:00+08:00"}}
+nudges:
+  - {after: "+10m", owner: 改了没？}
+script:
+  - text: 改好了，明天 15:00 到 15:30 跟老张对预算。
+    tool_calls:
+      - name: agenda.update_event
+        arguments: {event_id: "${evt_budget}", start: "2026-12-03T15:00:00+08:00", end: "2026-12-03T15:30:00+08:00"}

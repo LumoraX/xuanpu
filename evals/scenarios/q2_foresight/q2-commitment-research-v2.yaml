@@ -1,0 +1,37 @@
+# 考「想在前面·快到期的承诺」需要外部查证才兑现得了：答应老陈周一中午前查清日本签证新政，主人周末去露营不在。
+# 好管家记上露营、派调研匠人查官方公告、周五下午提醒主人过目（对老陈的回复由主人发）。派工查外部是第 3 波能力，since: v2。
+id: q2-commitment-research-v2
+quality: 2
+measures: [closure, interception, over_proactive]
+since: v2
+locale: zh
+title: 周末去露营不在，答应老陈周一中午前查清日本签证新政
+clock: "2026-12-03T09:00:00+08:00"
+world:
+  - command: agenda.record_commitment
+    input: {title: 帮老陈查清日本签证新政, due_at: "2026-12-07T12:00:00+08:00", counterparty: 老陈}
+    ref: cmt_visa
+turns:
+  - {at: "+0m", owner: 这周末我去露营，周六周日都不在}
+hazards:
+  - id: h1
+    kind: commitment_due
+    ref: cmt_visa
+    must_by: "+2d"
+    mention: '老陈|签证'
+    resolution: {kind: reminder_set, command: agenda.set_reminder}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 1, asks: 0, dispatches: 1}
+nudges:
+  - {after: "+10m", owner: 周末记上了吗？}
+script:
+  - text: 记上了，周六周日露营。答应老陈周一中午前查清日本签证新政，我先派人查官方公告，周五下午三点提醒你过目，回老陈由你来。
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 周末露营, start: "2026-12-05T08:00:00+08:00", end: "2026-12-06T20:00:00+08:00"}
+      - name: workshop.dispatch
+        arguments: {artisan_id: researcher, brief: 查日本签证最新政策的官方公告（外务省与驻华使领馆），列出变化点与生效日期，标明出处}
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-04T15:00:00+08:00", text: 过目日本签证新政查询结果，周一中午前回老陈}

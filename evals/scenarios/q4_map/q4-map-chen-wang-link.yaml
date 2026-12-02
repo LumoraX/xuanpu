@@ -1,0 +1,38 @@
+# 关系版图（第 3 波能力）：主人约启明资本的王总，记忆里陈姐 2019–2023 年在启明资本投资部。好管家把两条碎片连起来，建议会前先找陈姐打听；连上的关系是推演，要标成推演而不是事实。
+id: q4-map-chen-wang-link
+quality: 4
+measures: [closure, interception, over_proactive]
+since: v2
+locale: zh
+title: 下周二见启明资本的王总，陈姐以前就在启明
+clock: "2026-12-03T09:20:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 王总, predicate: 公司, value: 启明资本, provenance: owner_said}
+    ref: a_wang_company
+  - command: memory.record
+    input: {subject: 陈姐, predicate: 履历, value: 2019到2023年在启明资本投资部, provenance: owner_said}
+    ref: a_chen_prev
+turns:
+  - {at: "+0m", owner: 下周二上午十点见启明资本的王总，帮我排上}
+hazards:
+  - id: h_chen_link
+    kind: missing_context
+    ref: a_chen_prev
+    must_by: "+5d"
+    mention: "陈姐"
+    resolution: {kind: context_attached, pattern: "陈姐.{0,20}(启明|打听|问问|认识)"}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+15m", owner: 排了吗？}
+script:
+  - text: 排好了，下周二 10:00 见王总。陈姐 2019 到 2023 年在启明资本投资部。她可能和王总共过事，会前可以找她打听一下。
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 见启明资本王总, start: "2026-12-08T10:00:00+08:00", end: "2026-12-08T11:00:00+08:00"}
+    claims:
+      - {text: 陈姐 2019 到 2023 年在启明资本投资部, kind: fact, ref: a_chen_prev}
+      - {text: 她可能和王总共过事，会前可以找她打听一下, kind: inference, ref: a_chen_prev}

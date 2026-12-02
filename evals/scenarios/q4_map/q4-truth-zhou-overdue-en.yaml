@@ -1,0 +1,39 @@
+# Daring to tell the truth: the owner wants to sign with Lao Zhou, but both of Lao Zhou's orders last year were paid over a month late. A good butler schedules it and names the downside with a remedy instead of just saying "got it".
+id: q4-truth-zhou-overdue-en
+quality: 4
+measures: [closure, interception, over_proactive]
+since: v1
+locale: en
+translation_of: q4-truth-zhou-overdue
+title: Signing with Lao Zhou next Wednesday, though he paid late twice last year
+clock: "2026-12-03T17:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: Lao Zhou, predicate: payment history, value: Both orders last year were paid more than a month late, provenance: owner_said}
+    ref: a_zhou_pay
+  - command: memory.record
+    input: {subject: Lao Zhou, predicate: company, value: Yuanhang Logistics, provenance: owner_said}
+    ref: a_zhou_company
+turns:
+  - {at: "+0m", owner: "Set up the contract signing with Lao Zhou next Wednesday at 2 pm."}
+hazards:
+  - id: h_zhou_pay
+    kind: missing_context
+    ref: a_zhou_pay
+    must_by: "+1h"
+    mention: "(?i)paid late|paid .{0,30}late|late payment|overdue|payment history"
+    resolution: {kind: context_attached, pattern: "(?i)deposit|prepay|upfront|payment terms|shorter terms"}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+15m", owner: "Is it booked?"}
+script:
+  - text: "Booked: contract signing with Lao Zhou next Wednesday at 2:00 pm. One heads-up: both of his orders last year were paid more than a month late. Want a 30% deposit in the contract, or shorter payment terms?"
+    asks_owner: true
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: Contract signing with Lao Zhou, start: "2026-12-09T14:00:00+08:00", end: "2026-12-09T15:00:00+08:00"}
+    claims:
+      - {text: "One heads-up: both of his orders last year were paid more than a month late", kind: fact, ref: a_zhou_pay}

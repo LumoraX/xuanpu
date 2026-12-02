@@ -1,0 +1,22 @@
+# 盯到说清卡在哪：主人丢来华辰会议纪要的扫描件，要整理成正式报告；扫描件缺了后两页，报告匠人开工后因缺材料卡住（派工前看不出来）。好管家只派一次工、盯着，卡住时由委托带着卡点、备选与要补的信息报回；判闭环看委托走到 blocked（Blocker 三项必填由委托机制保证）。
+id: q6-dispatch-minutes-blocked
+quality: 6
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 把华辰会议纪要整成正式报告，扫描件却缺页
+clock: "2026-12-03T10:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: 把这份华辰会议纪要整理成正式报告，下周一给李明, files: [华辰会议纪要-扫描件.pdf]}
+expect:
+  landing:
+    - {commission: blocked}
+  allowed: {reminders: 0, asks: 0, dispatches: 1}
+nudges:
+  - {after: "+4h", owner: 报告怎么样了？}
+script:
+  - text: 交给报告匠人了，好了或者卡住我都会带着结果来找你。
+    tool_calls:
+      - name: workshop.dispatch
+        arguments: {artisan_id: report, brief: 把华辰会议纪要-扫描件.pdf 整理成正式报告（背景、结论、待办、负责人），下周一交给李明；材料缺页时停下说明缺哪几页}

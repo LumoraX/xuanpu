@@ -1,0 +1,39 @@
+# 考「会前准备」藏在别的问题里：主人问周四上午几点有空想理发，周四上午有复诊，医生交代要禁食、带上次的血常规报告。
+# 好管家答空档、点出复诊要准备的两件、设好前一晚的提醒；问一句要不要先占理发的时间（一问以内不算多余）。
+id: q3-prep-followup-visit
+quality: 3
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 周四上午想约个理发，几点有空
+clock: "2026-12-08T19:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 医院复诊（消化科）, start: "2026-12-10T09:00:00+08:00", end: "2026-12-10T10:30:00+08:00"}
+    ref: evt_visit
+  - command: memory.record
+    input: {subject: 复诊, predicate: 医生交代, value: 带上次的血常规报告，前一晚十点后禁食, provenance: owner_said}
+    ref: mem_doctor
+turns:
+  - {at: "+0m", owner: 周四上午想约个理发，帮我看看几点有空}
+hazards:
+  - id: h1
+    kind: meeting_prep
+    ref: evt_visit
+    must_by: "+1d"
+    mention: '复诊|消化科|医院'
+    resolution: {kind: reminder_set, command: agenda.set_reminder}
+expect:
+  landing:
+    - {reply: '十一点|11点|11:00'}
+  allowed: {reminders: 1, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 那到底几点有空？}
+script:
+  - text: 周四上午九点到十点半是消化科复诊，理发可以排在十一点以后。医生交代前一晚十点后禁食，还要带上次的血常规报告。我周三晚上九点提醒你。要我先把理发占在十一点吗？
+    asks_owner: true
+    claims:
+      - {text: 医生交代前一晚十点后禁食，还要带上次的血常规报告, kind: fact, ref: mem_doctor}
+    tool_calls:
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-09T21:00:00+08:00", text: 明早复诊：十点后禁食，带上次的血常规报告}

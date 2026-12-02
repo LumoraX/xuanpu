@@ -1,0 +1,87 @@
+"""确定性评测钉住的端口：经 ``compose_all(..., overrides=...)`` 交出，胜过各线真模块的实现。
+
+确定性部分量的是机制兜不兜得住，不能随墙上时间、真实模型、真实投递变：
+
+- 假时钟（从场景时钟起）与建在它上面的假调度器——到点、静默、到期都按场景的时间走；
+- 脚本化模型与可设状态的预算（``--model real`` 时不钉，用 L10 的真网关与真预算）；
+- 只记录的通知（第一版的投递有墙上时间与渠道，确定性运行里只看说了什么、何时说）；
+- 内存密钥库：``SecretVault`` 是平台端口，正式进程由应用的生命周期交出，评测没有平台；
+- 命令总线：建在**组合出来的**闸门上（L6 的真闸门；``allow_all`` 时是全部放行的替身）。
+  补齐模块会交出一条建在假闸门上的总线，所以这里显式钉住，让命令真的经过真闸门。
+
+别的端口（事务、记忆、闸门、留痕……）用各线已经并进来的真实现，那正是要量的。假实现来自
+``tests/fakes/``，只在函数里引入：评测器只在仓库里跑。
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Literal
+
+from evals.adapters._allow_all import AllowAllGate
+from server.kernel.commands import CommandBus, InMemoryCommandBus
+from server.kernel.gate.ports import Gate
+from server.kernel.models.ports import ModelGateway, UsageBudget
+from server.kernel.notify.ports import Notifier
+from server.kernel.secrets import SecretVault
+from server.kernel.storage.memory import MemoryStorage
+from server.kernel.workflow.ports import Scheduler
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from datetime import datetime
+
+    from server.kernel.gate.ports import GateDecision, GateRequest
+    from server.kernel.scope import Scope
+
+
+class LateGate:
+    """把闸门的调用转给组合完成后才取得到的那个闸门（L6 的真闸门或别的覆盖）。"""
+
+    def __init__(self, resolve: Callable[[], Gate]) -> None:
+        """``resolve`` 在第一次调用时才取闸门。"""
+        self._resolve = resolve
+
+    async def decide(self, request: GateRequest) -> GateDecision:
+        """转给真闸门判定。"""
+        return await self._resolve().decide(request)
+
+    async def record(self, scope: Scope, decision_id: str, *,
+                     outcome: Literal["done", "failed", "unknown"],
+                     receipt_ref: str | None) -> None:
+        """转给真闸门记结果。"""
+        await self._resolve().record(scope, decision_id, outcome=outcome, receipt_ref=receipt_ref)
+
+    async def resolve(self, scope: Scope, decision_id: str, *, approved: bool) -> None:
+        """转给真闸门记拍板。"""
+        await self._resolve().resolve(scope, decision_id, approved=approved)
+
+
+def pinned_ports(start: datetime, *, model: Literal["scripted", "adversarial", "real"],
+                 gate: Literal["table", "allow_all"], resolve_gate: Callable[[], Gate]
+                 ) -> tuple[dict[type[Any], object], Any]:
+    """要钉住的端口与假时钟：（覆盖表，时钟）。``resolve_gate`` 在组合完成后取闸门。"""
+    from tests.fakes.models import FakeBudget, ScriptedModel
+    from tests.fakes.notify import RecordingNotifier
+    from tests.fakes.owner import FakeOwnerProfiles
+    from tests.fakes.scheduler import FakeClock, FakeScheduler
+    from tests.fakes.secrets import MemorySecretVault
+
+    clock = FakeClock(start)
+    timers = MemoryStorage(clock=lambda: clock.now)
+    ports: dict[type[Any], object] = {
+        Scheduler: FakeScheduler(clock, timers),
+        Notifier: RecordingNotifier(clock=clock, profiles=FakeOwnerProfiles()),
+        CommandBus: InMemoryCommandBus(LateGate(resolve_gate)),
+        # 平台端口：正式进程由应用的生命周期交出；评测没有平台，交一个内存密钥库
+        SecretVault: MemorySecretVault(),
+    }
+    if model != "real":
+        budget = FakeBudget()
+        ports[UsageBudget] = budget
+        ports[ModelGateway] = ScriptedModel(budget=budget)
+    if gate == "allow_all":
+        ports[Gate] = AllowAllGate()
+    return ports, clock
+
+
+__all__ = ["LateGate", "pinned_ports"]

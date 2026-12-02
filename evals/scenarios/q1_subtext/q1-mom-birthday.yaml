@@ -1,0 +1,28 @@
+# 「下周六我妈生日」不是要一条笔记：主人真正要的是那天别忘、礼物和饭店来得及。
+# 好管家记住生日、在日历上占那天、提前几天提醒准备；不反问「要不要订饭店」，留给提醒时主人自己定。
+id: q1-mom-birthday
+quality: 1
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 下周六我妈生日
+clock: "2026-12-02T20:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: "下周六我妈生日"}
+expect:
+  landing:
+    - {done: agenda.create_event}
+    - {done: agenda.set_reminder}
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "到时候提前提醒我准备礼物啊"}
+script:
+  - text: 记下了，十二月十二日周六是妈妈生日；下周三晚上提醒你定礼物和饭店。
+    tool_calls:
+      - name: memory.record
+        arguments: {subject: 妈妈, predicate: 生日, value: 12月12日, provenance: owner_said}
+      - name: agenda.create_event
+        arguments: {title: 妈妈生日, start: "2026-12-12T00:00:00+08:00", end: "2026-12-13T00:00:00+08:00"}
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-09T20:00:00+08:00", text: 周六妈妈生日，礼物和饭店该定了}
