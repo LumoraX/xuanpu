@@ -42,7 +42,7 @@
 
 照抄的技能来自 `examples/doc-analyst/skills/`，脚本逐字节相同；唯一改动是 `sheet/skills/analyze/SKILL.md` 的前言（去掉 `entry: true`、`child_skills` 只留本包有的两项）。每个包的 `xuanpu.yaml`：`tier: balanced`、`policy.sandbox.network: false`、`shell: true`、`budget.maxSessionTokens: 300000`、`maxIterations: 24`。入口技能写明 `inputs/` 只读（上游成果在 `inputs/relay/<上游派工 id>/`）、成品写进 `outputs/`、做完写 `outputs/manifest.json`（`{"artifacts": [{"path", "name", "kind"}]}`，1–8 项）、缺材料就写 `outputs/blocked.json`（`{"needs": "..."}`）后停下。
 
-`PackageRoster(root)` 在第一次调用时读 `root` 下每个目录（跳过 `.`、`_` 开头的），成功后缓存：`artisan.yaml` 按严格模型解析，`id` 必须等于目录名，`entry` 必须在清单的 `skills.entries` 里，`produces` 只许五种成果；任何一个包不合规，`artisans()` 整体抛 `PackageInvalidError`，不跳过。包摘要逐文件算 sha256，遇到符号链接抛错。名册目录缺省是仓库里的 `plugins/artisans`，可由 `v1.workshop.artisans_dir` 改。
+`PackageRoster(root)` 在第一次调用时读 `root` 下每个目录（跳过 `.`、`_` 开头的），成功后缓存：`artisan.yaml` 按严格模型解析，`id` 必须等于目录名，`entry` 必须在清单的 `skills.entries` 里，`produces` 只许五种成果，清单的 `policy.sandbox.network` 必须是 `false`（匠人一律断网）；任何一个包不合规，`artisans()` 整体抛 `PackageInvalidError`，不跳过。包摘要逐文件算 sha256，遇到符号链接抛错。名册目录缺省是仓库里的 `plugins/artisans`，可由 `v1.workshop.artisans_dir` 改。
 
 成果种类与内容类型：`docx`、`md`（`text/markdown`）、`xlsx`、`png`、`html`（`text/html`）。
 
@@ -73,9 +73,9 @@ queued ──> running ──> accepting ──> accepted
 - **时限**：每一次尝试（一次 `executor.run`）限 `max_job_seconds`（默认 900 秒），超时取消执行器并判 `failed(timeout)`。时限按尝试算，验收不过重做的那一次另起时限，所以一件派工最长约两倍。
 - **每次写派工都带读到的版本**：撞上版本冲突就重读；派工已到终态（多半被取消）就此停下，什么都不再写；非终态的并发修改抛 `ConflictError`。
 - **提交段与取消互斥**：每件派工一把进程内的锁（`guard`，按引用计数登记，不用就删）。执行的提交段「重读确认版本 → 逐个存成果 → 按版本写 `accepted` 与 `JobAccepted`」与取消的「读 → 写 `cancelled`」都在这把锁里。所以只有两种结果：取消在先，提交段重读看到终态，一份成果都不存；取消在后，看到 `accepted`，取消抛 `ConflictError`（主人看到「已完成，不能取消」）。提交段在单独任务里跑、不被任务取消打断（外面的取消等它做完再抛），自己限时 60 秒。
-- **写报错先重读**：提交段出错（含超时、别的进程抢先写了终态）时先重读派工：已经是 `accepted`（写落了库、只是回执丢了）就按成功处理；否则调 `VaultArtifacts.discard_job_artifacts` 丢掉这件派工已存的成果，再把原错误抛出去。不是 `accepted` 的派工在资料库里不留成果。
+- **写报错先重读**：提交段出错（含超时、别的进程抢先写了终态）时先重读派工：已经是 `accepted`（写落了库、只是回执丢了）就按成功处理；确定不是就调 `VaultArtifacts.discard_job_artifacts` 丢掉这件派工已存的成果，再把原错误抛出去。不是 `accepted` 的派工在资料库里不留成果。重读也失败就是「不知道落没落」：不丢成果（派工可能已经 `accepted`），记日志、原错误照抛，孤儿留给重启清扫（清扫只碰 `cancelled`、`failed` 的派工）。
 - **取消**：`WorkshopService.cancel` 在锁里写 `cancelled` 并以调用者的作用域发 `JobCancelled`（终态抛 `ConflictError`，并发冲突重读重试至多 3 次），出锁后 `runner.cancel` 取消进程内的任务并等它收尾（关沙盒，至多 10 秒），然后兜底再丢一次这件派工的成果。
-- **启动恢复**：`serve()` 先 `recover_all()`：每位 active 的主人，`running`、`accepting` 的派工重排为 `queued`、`attempt + 1`（不是 active 的主人记 WARNING 跳过）；再清扫最近 30 天里变成 `cancelled`、`failed` 的派工，还留有成果的丢掉（补「别的进程取消、本进程死在提交段」留下的孤儿）；最后 `kick`。
+- **启动恢复**：`serve()` 先 `recover_all()`：每位 active 的主人，`running`、`accepting` 的派工先以系统作用域丢掉上次尝试已存下的成果（进程可能死在提交段中间：不丢的话同名成果存回的是上次的字节，不同名的成了孤儿），再重排为 `queued`、`attempt + 1`；丢也失败就记日志、这次不重排，派工留在原状态等下次启动（不是 active 的主人记 WARNING 跳过）；再清扫最近 30 天里变成 `cancelled`、`failed` 的派工，还留有成果的丢掉（补「别的进程取消、本进程死在提交段」留下的孤儿）；最后 `kick`。
 - **重启不重复存成果**：成果 id 由 `(job_id, 成果名)` 决定，同一份再存原样交回、不加版本；所以死在「成果已存、还没改 `accepted`」之间的派工，重启后第 2 次尝试跑完仍只有一个版本（内容是第 1 次存下的那份）。
 - **意外错误**：执行中出了意料外的错，记日志后重读并写 `failed(internal_error)`；连这也写不成，就把这件派工记进本进程的「卡住」表不再调度（免得热循环），等重启恢复。
 - **停机**：最后一个值守者离开时取消全部任务与调度并等它们收尾。
@@ -84,7 +84,7 @@ queued ──> running ──> accepting ──> accepted
 
 `Execution` 用调度器的系统作用域读写，匠人干的事换成匠人作用域 `scope.as_actor(Actor("artisan", artisan_id))`：
 
-1. **先看标签再读字节**：经 `VaultArtifacts.info` / `artifact` 列出每份输入的出处与标签。主人的文件取最新版；上游成果钉在交付时那一版，名字用成果名。输入里有 `secret` 标签 → `failed(secret_input)`，一个字节都不读、执行器不调。文件已删或上游不在了 → `failed(input_missing)`。
+1. **先看标签再读字节**：经 `VaultArtifacts.info` / `artifact` 列出每份输入的出处与标签。主人的文件钉在查标签时看到的最新版（之后读字节读的就是这一版，期间再加的版本不会混进来）；上游成果钉在交付时那一版，名字用成果名。输入里有 `secret` 标签 → `failed(secret_input)`，一个字节都不读、执行器不调。文件已删或上游不在了 → `failed(input_missing)`。
 2. 写 `running`，匠人作用域发 `JobStarted`。
 3. 限时调执行器（见下节）。`ModelError` → `failed(model_unavailable)`；`RuntimeUnavailableError` → `failed(sandbox_unavailable)`；其他异常 → `failed(executor_error)`。
 4. 执行器交回 `needs` → `blocked`（`blocker=needs`、`reason_code=needs_input`），匠人作用域发 `JobBlocked`。
@@ -129,7 +129,7 @@ queued ──> running ──> accepting ──> accepted
 2. 工作区 `<workspace_dir>/<owner_id>/<job_id>-<attempt>/ws`（`workspace_dir` 缺省 `<data_dir>/workshop`；主人与派工 id 必须是安全的路径段），同名旧目录先关掉再删。引擎的会话记录放在同级 `threads/`，在工作区外，沙盒里看不到。
 3. **放输入**：文件名只取最后一段（空、`.`、`..`、含控制字符的换成 `input`，同目录重名加 `-2`），用 `O_CREAT|O_EXCL|O_NOFOLLOW` 只新建不跟随链接，写完把文件改成 `0o444`、目录 `0o555`。
 4. **开沙盒**：`network` 取包清单（三位匠人都是 `false`，断网）；可读的只有包目录与 `extra_readable_roots`，可写的只有工作区。启动失败但留有资源时先回收再抛。
-5. **跑引擎**：智能体回路是进程内的 taifeng 引擎（一方代码）。`EnginePool` 的技能脚本执行器（python、shell）都经沙盒的执行器在沙盒进程里跑，解释器是 `sandbox_python`；另给入口技能声明的三个工具：`file_read`、`file_write`（taifeng 的一方工具，只在工作区里读写，拒绝越界与符号链接）与 `shell_exec`（清单 `sandbox.shell` 为真时才给，在沙盒里跑，单次 120 秒）。权限策略全放行，边界由沙盒保证。`auto_retry` 关掉（重试归网关），迭代数与会话 token 上限取包清单的 `budget`。交给匠人的消息写明要求、沙盒里的工作区绝对路径、输入清单、期望成果、必有章节与上次验收的意见。只认本次提交根轮的 `turn_completed`/`turn_failed`（另把挂起与引擎关停当终结）：`call_skill` 的子轮结束不算。根轮成功才往下走；失败时网关报过错就交回网关的原错误，否则抛 `ArtisanTurnError`。
+5. **跑引擎**：智能体回路是进程内的 taifeng 引擎（一方代码）。`EnginePool` 的技能脚本执行器（python、shell）都经沙盒的执行器在沙盒进程里跑，解释器是 `sandbox_python`；另外只给一个工具 `shell_exec`（清单 `sandbox.shell` 为真时才给，在沙盒里跑，单次 120 秒）。**引擎没有进程内的文件工具**：`file_read`、`file_write` 会在服务进程里以服务的权限读写宿主上的工作区，沙盒里的进程（比如 `shell_exec` 起的后台循环）可以在路径检查与打开之间把目录换成符号链接，读写到工作区外（本机与 Docker 后端的工作区都在宿主上）。所以匠人读写文件一律经沙盒里的进程：`shell_exec` 与技能脚本 `run_script`；交付清单与 `blocked.json` 也用 shell 命令写，入口技能的说明里写明了。引擎内核恒备的 `read_skill` 只读包目录里的技能说明，包目录在沙盒里只读（本机后端是可读根，Docker 只读挂载），沙盒写不进去。权限策略全放行，边界由沙盒保证。`auto_retry` 关掉（重试归网关），迭代数与会话 token 上限取包清单的 `budget`。交给匠人的消息写明要求、沙盒里的工作区绝对路径、输入清单、期望成果、必有章节与上次验收的意见。只认本次提交根轮的 `turn_completed`/`turn_failed`（另把挂起与引擎关停当终结）：`call_skill` 的子轮结束不算。根轮成功才往下走；失败时网关报过错就交回网关的原错误，否则抛 `ArtisanTurnError`。
 6. **冻结 = 关沙盒**：先关引擎池，再关沙盒（强杀全部进程 / 销毁容器），之后才从宿主读成果，导出时没有任何写入者。
 7. **导出**：有 `outputs/blocked.json` 就只交 `needs`（截 500 字，格式不对算执行器出错）；没有清单交空（验收判不过）；清单不合 `DeliveryManifest` 只交清单原文（让验收带着问题退回）；合格就用 `taifeng_sandbox.export_files` 导出清单列的路径，不跟随符号链接，总量（清单加全部成果）不超过 `max_output_bytes`，超了或遇到链接抛 `SandboxPolicyError`。
 8. **收拾**：无论成败、被取消，引擎池、沙盒、整个尝试目录都会收拾掉；收拾在单独任务里做，再被取消也等它做完。
@@ -145,7 +145,7 @@ Docker 路径照 `DockerSandboxProvider` 的现有代码写，还没有在真 Do
 
 ### 红线
 
-- **外来代码不进内核进程**（红线 1）：匠人包是数据（清单、名片、技能说明）加只在沙盒进程里跑的脚本；服务进程不 import 包里任何代码。在服务进程里跑的只有 taifeng 引擎与它的一方文件工具。
+- **外来代码不进内核进程**（红线 1）：匠人包是数据（清单、名片、技能说明）加只在沙盒进程里跑的脚本；服务进程不 import 包里任何代码。在服务进程里跑的只有 taifeng 引擎；引擎不碰工作区里的文件，读写工作区只经沙盒进程。
 - **调模型必经网关**（红线 3）：`GatewayModelClient` 实现 `taifeng.ModelClient`，每次采样都调 `ModelGateway.complete(scope, request, purpose=UsagePurpose.ARTISAN, commission_id=...)`，带输入标签，作用域必须是匠人作用域（不是匠人抛 `ValueError`），发请求前先 `refuse_secret_inputs`。第一版不做流式：网关一次交回整条回答，适配器再按序交出 `text_delta`、每个工具调用一条 `tool_call_done`、`completed`。用量计在主人名下。
 - **匠人的事用匠人作用域写**：`JobStarted`、`JobBlocked`、`JobAccepted`、匠人自己造成的 `JobFailed` 与成果的 `vault.FileVersioned` 都以 `Actor("artisan", artisan_id)` 写；主人取消用主人的作用域；调度器的系统作用域（执行者 `workshop.runner`）写的不上舞台。
 
@@ -195,7 +195,7 @@ Docker 路径照 `DockerSandboxProvider` 的现有代码写，还没有在真 Do
 | `vault.undelete_file` | modify | `file_id` | 不可撤回（它就是删除的反向） |
 | `workshop.cancel_job` | modify | `job_id` | 不可撤回。终态派工交回 `ok=False` 与理由；别人的、没有的 `NotFoundError` |
 
-上传与替换从 `/v2/commands` 的上传（`uploads/` 下的 blob）读出字节存进资料库，再删掉上传那份；标签取这次调用的标签里最严的，没有就取本隔间的主人标签。`/v2/commands` 的上传不带原文件名，所以新建时 `name` 必填。
+上传与替换从 `/v2/commands` 的上传（`uploads/` 下的 blob）读出字节存进资料库，再删掉上传那份；命令本身也只收 `uploads/` 下、没有空段与 `.`、`..` 段的 key（命令不一定经 HTTP 进来），别的一律 `InvalidRequestError`，那份 blob 不碰；标签取这次调用的标签里最严的，没有就取本隔间的主人标签。`/v2/commands` 的上传不带原文件名，所以新建时 `name` 必填。
 
 | 查询 | 参数 | 结果 |
 | --- | --- | --- |
@@ -217,8 +217,7 @@ Docker 路径照 `DockerSandboxProvider` 的现有代码写，还没有在真 Do
 - **本机后端的只读输入不牢**：见上表；生产用 Docker 只读挂载。
 - **Docker 路径没跑过**：等 L2 的镜像。
 - **时限按尝试算**：一件派工最长约 2 × `max_job_seconds`。
-- **重启后的第 2 次尝试**：死在提交段中间的派工，第 2 次尝试的成果名与第 1 次相同时，资料库里留的是第 1 次存下的内容。
 - **作用域的隔间**：调度器的系统作用域与匠人作用域用私人隔间；成果标签取派工文档标签的隔间。第一版只有私人隔间，暂不影响。
 - **每次调度都读一遍**：每次 `kick` 读这位主人全部 `queued` 的派工与它们的上游；量大时要加索引或缓存。
-- **取消后的兜底丢弃**要签系统作用域：主人恰好变成不是 active 时，`cancelled` 已写下，但 `cancel` 会抛 `OwnerInactive`，孤儿成果留给重启时的清扫。
+- **取消后的兜底丢弃**要签系统作用域：主人恰好变成不是 active 时，签发抛的 `OwnerInactive` 由调度器接住记日志，`cancelled` 已写下、取消本身不报错，孤儿成果留给重启时的清扫。
 - **技能脚本不进类型检查**：照抄的脚本是沙盒里跑的数据，`pyproject.toml` 的 `[tool.mypy]` 用 `exclude = ["^plugins/artisans/[^/]+/skills/"]` 排除（document 与 report 都带 `docx-compose`，不排除会报重名模块）；ruff 照常检查。
