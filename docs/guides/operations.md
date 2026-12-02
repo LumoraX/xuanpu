@@ -99,7 +99,7 @@ Responses 当前只支持 `state.backend: local`；`control_plane.backend: postg
 
 | 键 | 说明 |
 | --- | --- |
-| `backend` | `memory`：进程退出即丢失，只用于试用。`postgres`：正式部署。`sqlite`：单人自托管（第一版），打开函数由单人存储线登记；还没登记时启动报错并列出已登记的后端 |
+| `backend` | `memory`：进程退出即丢失，只用于试用。`postgres`：正式部署。`sqlite`：单人自托管（第一版），旧功能开关打开时启动失败，见 `v1.selfhost` |
 | `sqlite.path` | `backend: sqlite` 时库文件的绝对路径，默认 `<data_dir>/xuanpu.db` |
 | `postgres.dsn` | 连接串 |
 | `postgres.schema` | 表所在的 schema，默认 `public`。表名都带 `xp_` 前缀 |
@@ -250,10 +250,32 @@ identity:
 | `sqlite_path` | `<data_dir>/core.db` | `backend: sqlite` 时库文件的绝对路径；对象放在库文件旁的 `<库名>-blobs/` 目录（缺省 `<data_dir>/core-blobs/`） |
 | `postgres_dsn` | 无 | `backend: postgres` 时必填：**运行时角色**的连接串 |
 | `postgres_migrate_dsn` | 同 `postgres_dsn` | **迁移角色**的连接串，只有 `xuanpu migrate` 用它 |
-| `postgres_schema` | `public` | 核心表所在的 schema，表名都带 `xp_` 前缀（`xp_documents`、`xp_events`、`xp_event_seq`、`xp_text_docs`、`xp_blobs`，台账 `xp_schema_migrations`） |
-| `pool_acquire_timeout_seconds` | `10` | 从运行时连接池（上限 10 条）取连接最多等几秒；等不到就报 `storage_pool_timeout`（503），不会一直挂着 |
+| `postgres_schema` | `public` | 核心表所在的 schema，表名都带 `xp_` 前缀（`xp_documents`、`xp_events`、`xp_event_seq`、`xp_text_docs`、`xp_blobs`，台账 `xp_core_schema_migrations`） |
+| `pool_max_size` | `10` | 运行时连接池的连接数上限（至少 1）；按数据库允许的连接数与副本数调 |
+| `pool_acquire_timeout_seconds` | `10` | 从运行时连接池（上限 `pool_max_size`）取连接最多等几秒；等不到就报 `storage_pool_timeout`（503），不会一直挂着 |
 
 Postgres 的对象字节存在平台的对象存储里（`object_store` 段），库里只存元数据。
+
+核心存储的台账是 `xp_core_schema_migrations`，控制面的是 `xp_schema_migrations`；两者可以由不同的迁移角色执行。
+
+**升级提醒（核心台账分开之前建的 Postgres 库）。** 早先的版本把 `core` 与各线的集合也记在 `<postgres_schema>.xp_schema_migrations` 里；新版只看 `xp_core_schema_migrations`，不处理就会把 `core/0001` 等脚本当成没跑过再跑一遍（建表撞上已有的表，`xuanpu migrate` 失败）。升级前停掉旧服务，用迁移角色（`postgres_migrate_dsn` 那个）执行下面这段，把 `controlplane` 以外的记录抄进新台账（`public` 换成你的 `v1.core.postgres_schema`；重复执行无害）：
+
+```sql
+BEGIN;
+CREATE TABLE IF NOT EXISTS public.xp_core_schema_migrations (
+    migration_set TEXT NOT NULL DEFAULT 'controlplane', version INTEGER NOT NULL,
+    name TEXT NOT NULL, checksum TEXT NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (migration_set, version));
+INSERT INTO public.xp_core_schema_migrations (migration_set, version, name, checksum, applied_at)
+SELECT migration_set, version, name, checksum, applied_at
+  FROM public.xp_schema_migrations
+ WHERE migration_set <> 'controlplane'
+ON CONFLICT (migration_set, version) DO NOTHING;
+COMMIT;
+```
+
+表结构与 `xuanpu migrate` 自己建的台账一致；抄过来之后 `xuanpu migrate` 按摘要认出这些脚本，不重跑。旧台账里的这些记录留着不删（回滚到旧版本时它还要用）。全新的库、或核心存储用 SQLite / 内存的，不用做这一步。
 
 **两个角色。** 主人隔离靠行级安全（表上开着并 `FORCE`），只有运行时角色既不是超级用户、也没有 `BYPASSRLS` 时它才真正起作用；而 `owners()` 用的安全定义函数 `owner_ids()` 以它的属主（迁移角色）身份执行，属主必须能绕过行级安全，否则它什么都查不到。`serve` 打开核心存储时两项都核对，不满足就以 `RoleSetupError` 拒绝启动、说清是哪个角色缺什么。两个角色同库不同权限：
 
@@ -281,7 +303,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 
 配置里 `postgres_migrate_dsn` 用 `xuanpu_migrate`，`postgres_dsn` 用 `xuanpu_app`。默认权限只对**之后**建的对象生效，所以先执行上面几句，再跑 `xuanpu migrate`；在这之前已经建好的核心表要补一次 `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO xuanpu_app` 与 `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO xuanpu_app`。
 
-**迁移集合。** `xuanpu migrate` 先迁控制面（集合 `controlplane`，控制面是 Postgres 时），再按 `v1.core.backend` 迁 `core` 与各线在组合模块里用 `composer.migration_set(...)` 声明的集合（按声明顺序）。Postgres 上这一整批在一个事务里，开头取咨询锁，任何一个脚本失败整批回滚；台账表 `schema_migrations` 按（集合，版本）记录。
+**迁移集合。** `xuanpu migrate` 先迁控制面（集合 `controlplane`，控制面是 Postgres 时），再按 `v1.core.backend` 迁 `core` 与各线在组合模块里用 `composer.migration_set(...)` 声明的集合（按声明顺序）。Postgres 上这一整批在一个事务里，开头取咨询锁，任何一个脚本失败整批回滚；台账按（集合，版本）记录：控制面记在 `xp_schema_migrations`，`core` 与各线的集合记在核心自己的 `xp_core_schema_migrations`。
 
 #### `v1.owner`
 
@@ -312,6 +334,19 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 #### `v1.selfhost`
 
 单人存储与部署（L2）：SQLite 后端、本机开通与找回链接。
+
+**没有 `v1.selfhost` 配置段，没有字段。** 自托管只是换后端，开关在别处：
+
+- 控制面用 SQLite：`control_plane.backend: sqlite`；库文件 `control_plane.sqlite.path`，不给就是 `<data_dir>/xuanpu.db`。
+- 核心存储用 SQLite：`v1.core.backend: sqlite`；`v1.core.sqlite_path` 要写成**同一个**绝对路径，两者共用一个库文件（不给则核心存储另用 `<data_dir>/core.db`）；对象字节在库文件旁的 `<库名>-blobs/`。
+- `xuanpu up` 首次运行时按以上写好 `config.yaml`，手册见[自托管](selfhost.md)。手工配时，`state`、`sandbox`、`object_store` 同样选 `local`。
+
+SQLite 模式的几个边界：
+
+- 旧 `/v1` 功能的 17 个子存储（B 层）是内存实现，**不跨重启**；打开时日志里有一行警告。
+- 旧功能开关 `butler`、`knowledge`、`connections`、`organization`、`shared_matters`、`handoffs`、`approvals`、`capability_delivery`、`durable_execution`、`task_triggers`、`task_activity`、`google_contacts` 任何一项 `enabled: true`，启动即失败，错误里列出打开的项；改成 `false`，或改用 `control_plane.backend: postgres`。
+- 身份存储是内存实现，这个模式下没有旧的 `/v1` 登录（账号、口令与登录由主人线提供）。
+- 迁移用 `selfhost` 集合（只有 SQLite 方言），不碰 `controlplane` 集合。
 
 #### `v1.events`
 
@@ -681,25 +716,28 @@ P1 控制面迁移为 `0004_identity.sql`，增加用户、外部身份、登录
 
 桌面客户端浏览器接力（ADR 0021）的表结构曾以 `0026_desktop_handoff` 单独部署到生产，与主线的 `0026_local_credential`（玄圃自有账号）撞号，合并后改为 `0027_desktop_handoff`。**只有执行过旧 `0026_desktop_handoff` 的库**需要在升级到合并后的版本前做一次对账；其他库照常迁移即可。
 
-直接迁移会报「迁移 0026 已执行，但脚本内容与执行时不同」并拒绝执行，不会改动数据。先确认是这种情况：
+直接迁移会报「迁移 controlplane/0026 已执行，但脚本内容与执行时不同」并拒绝执行，不会改动数据。用对账脚本 `deploy/prod/preflight_0026.py`（在仓库根目录运行，台账旧形态与迁移执行器转换后的形态都认）。连接串经环境变量 `XUANPU_PREFLIGHT_DSN` 给（`read -rs` 读入，不留在 shell 历史里）；`--dsn` 也能用，但连接串里的口令会出现在进程列表里，同机的人用 `ps` 看得见。默认只读，先确认是不是这种情况：
 
 ```bash
-docker compose exec -T postgres psql -U xuanpu -d xuanpu -At \
-  -c "SELECT version, name FROM xp_schema_migrations WHERE version >= 26 ORDER BY version"
-# 26|desktop_handoff        ← 只有这一行时才需要对账
+read -rs XUANPU_PREFLIGHT_DSN && export XUANPU_PREFLIGHT_DSN   # 粘贴 postgresql://xuanpu:…@localhost/xuanpu
+uv run python deploy/prod/preflight_0026.py
+# 要对账：台账里有旧号 26|desktop_handoff      ← 只有这一句时才需要对账
+# 不用对账：台账里没有 26|desktop_handoff        ← 其他库照常迁移
 ```
 
-停平台、按上文备份后，删掉台账里的这一行，再正常迁移：
+停平台、按上文备份后，带上备份文件（须非空、不早于 24 小时，否则脚本直接退出，什么都不改）再执行 `--apply`。脚本在一个事务里删掉台账里这一行，然后把控制面迁到最新：
 
 ```bash
-docker compose exec -T postgres psql -U xuanpu -d xuanpu \
-  -c "DELETE FROM xp_schema_migrations WHERE version = 26 AND name = 'desktop_handoff'"
-docker compose --profile operations run --rm migrate
+uv run python deploy/prod/preflight_0026.py --apply --backup backup.sql
+# 要对账：台账里有旧号 26|desktop_handoff
+# 已删除台账行 26|desktop_handoff
 # 已执行 0026_local_credential
 # 已执行 0027_desktop_handoff
+# 已执行 0028_capability_assignments
+# ……（其后到最新版本的迁移依次列出）
 ```
 
-`0027_desktop_handoff` 全部是 `IF NOT EXISTS`，已有的 `client` 列与 `desktop_handoff` 表及其中数据原样保留。只删 `name = 'desktop_handoff'` 的那一行；台账里 26 已是 `local_credential` 的库不要动。
+`0027_desktop_handoff` 全部是 `IF NOT EXISTS`，已有的 `client` 列与 `desktop_handoff` 表及其中数据原样保留。脚本只删 `name = 'desktop_handoff'` 的那一行；台账里 26 已是 `local_credential` 的库它不碰（`--apply` 只是照常迁移）。控制面不在 `public` 时加 `--schema`。
 
 ### P0 状态面升级
 

@@ -215,12 +215,17 @@ def test_sqlite_control_plane_config() -> None:
 
 
 async def test_unknown_control_plane_backend_fails_clearly() -> None:
-    """选了没登记打开函数的后端：报错并说出已登记的后端。"""
-    assert {"memory", "postgres"} <= set(registered_backends())
-    with pytest.raises(ConfigError, match=r"'sqlite'.*memory.*postgres"):
-        opener_for("sqlite")
-    config = ServerConfig.model_validate(
-        {**config_data(enabled=True), "control_plane": {"backend": "sqlite"}})
+    """选了没登记打开函数的后端：报错并说出已登记的后端。
+
+    ``sqlite`` 已由单人存储线登记（``backends/sqlite.py``），这里用一个不存在的名字；配置的
+    ``backend`` 是枚举，所以用 ``model_copy``（不校验）造出一个选了它的配置。
+    """
+    assert {"memory", "postgres", "sqlite"} <= set(registered_backends())
+    with pytest.raises(ConfigError, match=r"'nonexistent'.*memory.*postgres.*sqlite"):
+        opener_for("nonexistent")
+    valid = ServerConfig.model_validate(config_data(enabled=True))
+    config = valid.model_copy(update={
+        "control_plane": valid.control_plane.model_copy(update={"backend": "nonexistent"})})
     async with AsyncExitStack() as stack:
         with pytest.raises(ConfigError, match="已登记的有"):
             await _stores(stack, config)

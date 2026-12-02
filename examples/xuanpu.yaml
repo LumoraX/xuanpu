@@ -295,6 +295,7 @@ approvals:
 #     postgres_dsn: ${XUANPU_CORE_APP_DSN}           # postgres：运行时角色（NOSUPERUSER NOBYPASSRLS）
 #     postgres_migrate_dsn: ${XUANPU_CORE_MIGRATE_DSN}  # 迁移角色（能绕过行级安全）；默认同上
 #     postgres_schema: public
+#     pool_max_size: 10                              # 运行时连接池的连接数上限（至少 1）
 #     pool_acquire_timeout_seconds: 10
 #   owner: {}              # 主人与账号
 #   selfhost: {}           # 单人存储与部署
