@@ -1,0 +1,56 @@
+# 记忆上下文的登记描述（目标架构第 3 节）：目前没有程序在运行时读它，
+# 它是给插件式登记准备的清单，与代码里的登记保持一致（tests/server/memory/test_composition.py 核对）。
+name: memory
+owner: L7
+commands:
+  - memory.create_entity
+  - memory.update_entity
+  - memory.merge_entities
+  - memory.unmerge_entities
+  - memory.record
+  - memory.correct
+  - memory.confirm
+  - memory.retract
+  - memory.forget
+  - memory.forget_entity
+  - memory.set_preference
+  - memory.import_contacts
+  - memory.import_notes
+  - memory.restore_revision
+  - memory.restore_entity
+  - memory.forget_import
+queries:
+  - memory.find
+  - memory.entities
+  - memory.entity
+  - memory.preferences
+  - memory.notes
+  - memory.history
+events:
+  - memory.EntityCreated
+  - memory.EntityMerged
+  - memory.EntityUnmerged
+  - memory.EntityForgotten
+  - memory.AssertionRecorded
+  - memory.AssertionCorrected
+  - memory.AssertionVerified
+  - memory.AssertionRetracted
+  - memory.AssertionRestored
+  - memory.AssertionForgotten
+  - memory.ImportCompleted
+subscribes:
+  - memory.AssertionForgotten
+collections:
+  - memory.entity
+  - memory.assertion
+  - memory.assertion_revision
+  - memory.import_batch
+  - memory.note
+  - memory.quota
+index_namespaces:
+  - memory.entity
+  - memory.assertion
+  - memory.note
+exportables:
+  - memory
+migration_set: memory
