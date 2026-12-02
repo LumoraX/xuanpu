@@ -821,6 +821,9 @@ W0b 只写协议、值类型与假实现；真实现归各线。值类型一律�
 | 第 2 波 I1：`AgendaApi.update_todo`、`update_event`、`complete_todo` 加关键字参数 `labels: Sequence[Label] \| None = None`、`origin: Origin \| None = None`（加法，放在最后；L4 B2）：管家经 `AgendaApi` 的修改如实带上来历交给命令总线，外部内容引出的被 R1 拦下，主人标签的照常办成 | 第 7.7 节 |
 | 第 2 波 I1：时钟端口 `WallClock`（`server/kernel/clock.py`，加法；L9 6）：组合模块 `core` 交出墙上时间，各组合模块经 `require(WallClock)` 取时，测试经 `overrides` 换钟，不再 monkeypatch 模块里的时钟 | 第 10 节 |
 | 第 2 波 I1：`FileContent.label: Label \| None = None`（加法，放在最后）：资料库 `get` 交回文件标签；记忆的文件导入据此收非主人调用者，没有标签仍只许主人 | 第 7.7 节 |
+| 第 2 波 I1：`Record.verdict: str \| None = None`（加法，放在最后），`GET /v2/records` 每条多一个 `verdict`：留痕看得出哪次被闸门拒（端到端场景三：邮件里的指令引出的改动被拒，主人在留痕里看得到） | 第 7.7、9 节 |
+| 第 2 波 I1：`MemoryApi.record` 的谓词按契约是任意字串，真实现先像 `memory.record` 命令那样归到谓词表（归不上的落成 `note.<原文>`），不再拒；字符串主语只认实体 id（`self` 是主人自己），契约套件补这两条（只放宽、写明既有约定，不改签名） | 第 7.7 节 |
+| 第 2 波 I1：模型网关收的 `ModelRequest.messages` 里，assistant 消息的工具调用可以就是 `ModelResponse.tool_calls` 的形状 `{call_id, name, arguments}`，网关换成供应商的线上形状（加法：以前只认线上形状） | 第 7.2 节 |
 
 W0b 终审（2026-11-30）补进冻结前的：`CommandContext` 与处理函数的第三个参数、`CommandSpec.undoable` 与撤回强制、只读效应的 `change="none"`、留痕结果规则（第 6 节）；`AgendaApi` 的 `label`、`GovernanceApi.undo` 交回 `CommandResult`（第 7.7 节）；`SecretInputRefused`（第 7.2 节）；`as_actor` 不能换成主人（第 2 节）；平台端口、核心存储、迁移集合登记、事件模块发现、各线命令的 CI 检查（第 10 节）；各端口的 `XxxContract`（第 7 节开头的表）。
 
