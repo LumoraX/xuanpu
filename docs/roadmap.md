@@ -14,7 +14,7 @@
 | --- | --- | --- | --- |
 | 5 | **上线前吊销旧的代调用 key；运营方仍能代旧租户的员工调用**：签发一侧已收紧（只有平台管理员能授予 `act_as_users`，主人的影子租户经 `/v1` 管理入口当作不存在），但收紧前租户管理员签出的代调用 key 仍有效，要按运维手册查出吊销；平台管理员仍能给旧租户签代调用 key，到 `/v1` 下线为止。另：注册时用别人邮箱抢注、受害人点了没申请过的验证链接后攻击者知道口令（预劫持）；注销迁移来的主人时旧飞书绑定与本地用户名的行删不掉（缺 `IdentityStore.erase_user_identities`、`CredentialStore.erase_credential`，L1 契约变更请求 3） | [运维手册 · 租户管理](guides/operations.md#租户管理)；`server/kernel/owner/accounts.py`；`server/kernel/owner/identity/` | [0030](decisions/0030-owner-compartments-and-accounts.md) 第 3 条；发版前置 |
 | 6 | **留痕的旁路写者**（主路径已由 L6 修掉：经 `AuditLog` 写入的外部内容在落库前换成摘要）：直接调 `store.append_audit` 的写者没有覆盖，仍可能存外部原文 | 各线里绕过 `AuditLog._append` 的写者（见[架构审计一节](architecture/README.md#审计)） | [0035](decisions/0035-gates-labels-and-records.md) 第 5 条；各线处理 |
-| 8 | **还有两处不能逐个开放**（其余已由 L14 修掉）：人物的旧接口没有开关（L7 加 `people_enabled`）；持久执行等三个开关的 `allows` 仍把空名单当作全部租户——L14 已在启动时拒绝「开着而名单为空」，L9、L4 改成严格名单后删掉这道检查（L4 的 `task_triggers` 已改成严格名单） | `server/api/people.py`；`server/contexts/workshop/work_tasks/config.py`、`activity.py` | [0034](decisions/0034-unified-plugins.md) 第 4 条 |
+| 8 | **还有一处不能逐个开放**（其余已由 L14 修掉；人物的旧接口已由 L7 挂在 `v1.memory.people_enabled` 后面、默认关；L4 的 `task_triggers` 已改成严格名单）：持久执行等三个开关的 `allows` 仍把空名单当作全部租户——L14 已在启动时拒绝「开着而名单为空」，L9 改成严格名单后删掉这道检查 | `server/contexts/workshop/work_tasks/config.py`、`activity.py` | [0034](decisions/0034-unified-plugins.md) 第 4 条 |
 
 ## 2. 生产现状
 
@@ -60,7 +60,7 @@
   - [L4 事务](superpowers/specs/2026-11-30-v1-l04-agenda.md)（[计划](superpowers/plans/2026-11-30-v1-l04-agenda.md)）
   - [L5 连接](superpowers/specs/2026-11-30-v1-l05-connections.md)（[计划](superpowers/plans/2026-11-30-v1-l05-connections.md)）
   - [L6 闸门与撤回](superpowers/specs/2026-11-30-v1-l06-gate-undo.md)（[计划](superpowers/plans/2026-11-30-v1-l06-gate-undo.md)）
-  - [L7 记忆](superpowers/specs/2026-11-30-v1-l07-memory.md)
+  - [L7 记忆](superpowers/specs/2026-11-30-v1-l07-memory.md)（[计划](superpowers/plans/2026-11-30-v1-l07-memory.md)）
   - [L8 管家](superpowers/specs/2026-11-30-v1-l08-steward.md)
   - [L9 匠人](superpowers/specs/2026-11-30-v1-l09-artisans.md)
   - [L10 模型与用量](superpowers/specs/2026-11-30-v1-l10-models-usage.md)（[计划](superpowers/plans/2026-11-30-v1-l10-models-usage.md)）
