@@ -12,6 +12,9 @@
 - 两种导入一律拒绝：外面来的内容不能导入成主人说的；
 - 新记录的 id 一律在这里生成，入参里没有（见 ``forms.py``）。
 
+改正与偏好会落成「主人说的」：``memory.correct``、``memory.set_preference`` 要求这次用到的数据都是
+主人可信度（管家转述主人亲口说的可以，推演、外部的不行）。
+
 「已证实」只能由主人定：``memory.confirm``、以 ``verified`` 记一条，以及撤回专用的
 ``memory.restore_revision``、``memory.restore_entity``，都要求执行者是主人本人或来源是「主人自己说的」
 （撤回登记处派发反向命令时就是这样），且这次用到的数据里没有外部内容；管家自己拟的一律拒绝。
@@ -127,6 +130,15 @@ def _require_owner(scope: Scope, ctx: CommandContext) -> None:
     """只有主人能定的改动：不是主人定的抛 ``ProvenanceViolation``。"""
     if not owner_decides(scope, ctx):
         raise ProvenanceViolation("只有主人能证实或还原记忆")
+
+
+def _require_owner_words(scope: Scope, ctx: CommandContext) -> None:
+    """改正与偏好落成「主人说的」：这次用到的数据必须都是主人可信度，否则抛 ``ProvenanceViolation``。
+
+    管家转述主人在对话里亲口说的（标签是主人的）可以；用到推演、外部或已证实（不是主人亲口）的不行。
+    """
+    if record_label(scope, ctx.labels).trust != "owner":
+        raise ProvenanceViolation("只有主人亲口说的才能改正记忆或记成偏好")
 
 
 def _draft_label(scope: Scope, labels: Sequence[Label], provenance: str) -> Label:
@@ -307,8 +319,9 @@ class MemoryCommands:
         command, inverse = _record_inverse(plan)
 
         async def apply(undo_id: str) -> dict[str, Any]:
-            """按计划记下（已有同值的原样交回、只挂句柄）。"""
-            return assertion_json(await ledger.record(scope, draft, plan=plan, undo_id=undo_id))
+            """按计划记下；已有同值的原样交回，不挂句柄（这次什么都没改，撤回也不该改它）。"""
+            attach = None if plan.kind == "existing" else undo_id
+            return assertion_json(await ledger.record(scope, draft, plan=plan, undo_id=attach))
 
         return await self._with_undo(scope, command=command, inverse=inverse, summary=summary,
                                      apply=apply)
@@ -329,6 +342,7 @@ class MemoryCommands:
                       ctx: CommandContext) -> CommandResult:
         """改正一条；撤回恢复上一个修订。"""
         assert isinstance(payload, CorrectInput)
+        _require_owner_words(scope, ctx)
         ledger = self._service().ledger
         return await self._change(
             scope, payload.assertion_id, summary="改正一条记忆", state=None,
@@ -363,6 +377,10 @@ class MemoryCommands:
         """撤回用：把断言指回某次修订（不可再撤）。"""
         assert isinstance(payload, RestoreRevisionInput)
         _require_owner(scope, ctx)
+        if payload.nothing_changed:
+            # 记的时候已有同值的：那次没改任何东西，撤回也不动它（之后主人的改动要留着）
+            current = await self._service().ledger.get(scope, payload.assertion_id)
+            return CommandResult(ok=True, data={"assertion_id": current.id, "unchanged": True})
         a = await self._service().ledger.restore(scope, payload.assertion_id,
                                                  revision_id=payload.revision_id,
                                                  state=payload.state)
@@ -382,6 +400,7 @@ class MemoryCommands:
                              ctx: CommandContext) -> CommandResult:
         """设一条偏好：没有就新记（撤回即忘掉），有就改正（撤回回到旧值）。"""
         assert isinstance(payload, SetPreferenceInput)
+        _require_owner_words(scope, ctx)
         if not is_preference(payload.predicate):
             raise InvalidRequestError("偏好的谓词是 prefers 或 pref. 开头")
         if payload.applies_to != EffectClass.OWNER_DOMAIN:
@@ -459,12 +478,13 @@ class MemoryCommands:
 
 
 def _record_inverse(plan: RecordPlan) -> tuple[str, dict[str, Any]]:
-    """记一条的反向命令：新的忘掉它；已有或取代的恢复到计划时的修订与状态。"""
+    """记一条的反向命令：新的忘掉它；取代的恢复到计划时的修订与状态；已有同值的什么都不改。"""
     if plan.kind == "new":
         return "memory.forget", {"assertion_id": plan.assertion_id}
     return "memory.restore_revision", {"assertion_id": plan.assertion_id,
                                        "revision_id": plan.prior_revision_id,
-                                       "state": plan.prior_state}
+                                       "state": plan.prior_state,
+                                       "nothing_changed": plan.kind == "existing"}
 
 
 def _refuse_external(ctx: CommandContext) -> None:

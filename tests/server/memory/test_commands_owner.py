@@ -13,7 +13,7 @@ import pytest
 from server.contexts.memory.api import ProvenanceViolation
 from server.contexts.memory.domain.model import SELF_ID
 from server.kernel.gate.ports import Origin
-from server.kernel.scope import OWNER_LABEL
+from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL, Label
 
 from ._env import BUTLER, A, Env
 
@@ -120,3 +120,39 @@ async def test_correct_accepts_value_field() -> None:
                                           "value": "经理"})
     fixed = await env.ok("memory.correct", {"assertion_id": made.data["id"], "value": "总监"})
     assert fixed.data["value"] == "总监"
+
+
+async def test_inferred_caller_cannot_correct_or_set_preference() -> None:
+    """改正与偏好落成主人说的：用到推演内容的管家调用被拒，值不变；转述主人亲口说的照常。"""
+    env = Env()
+    first = await _pending(env)
+    inferred = {"origin": Origin.BUTLER_DRAFTED,
+                "labels": [Label(OWNER_LABEL.compartment, "inferred")]}
+    with pytest.raises(ProvenanceViolation):
+        await env.run("memory.correct", {"assertion_id": first["id"], "new_value": "总监"},
+                      BUTLER, **inferred)
+    with pytest.raises(ProvenanceViolation):
+        await env.run("memory.set_preference", {"predicate": "pref.briefing", "value": "8点"},
+                      BUTLER, **inferred)
+    [still] = await env.mem.find(A, subject=first["subject"])
+    assert (still.value, still.provenance) == ("经理", "pending")
+    assert await env.mem.preferences(A) == []
+    fixed = await env.ok("memory.correct", {"assertion_id": first["id"], "new_value": "总监"},
+                         BUTLER, **DRAFTED)
+    assert fixed.data["provenance"] == "owner_said"
+
+
+async def test_undo_of_duplicate_record_keeps_later_owner_edit() -> None:
+    """外部内容记了一条与已有同值的：不改已有的那条；撤回它也不会抹掉主人之后的改正。"""
+    env = Env()
+    made = await env.ok("memory.record", {"subject": "张三", "predicate": "works_at",
+                                          "value": "腾讯"})
+    dup = await env.ok("memory.record", {"subject": made.data["subject"],
+                                         "predicate": "works_at", "value": "腾讯",
+                                         "provenance": "pending"},
+                       BUTLER, origin=Origin.EXTERNAL_DERIVED, labels=[EXTERNAL_LABEL])
+    assert dup.data["id"] == made.data["id"]
+    await env.ok("memory.correct", {"assertion_id": made.data["id"], "new_value": "字节"})
+    await env.undo_it(dup)
+    [now] = await env.mem.find(A, subject=made.data["subject"])
+    assert now.value == "字节"

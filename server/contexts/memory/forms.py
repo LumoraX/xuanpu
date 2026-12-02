@@ -205,6 +205,8 @@ class RestoreRevisionInput(BaseModel):
     assertion_id: str = Field(json_schema_extra=_ref("哪一条", "Which", ASSERTION_REF))
     revision_id: str = Field(json_schema_extra=_text("哪次修订", "Revision"))
     state: Literal["active", "retracted"] = Field(json_schema_extra=_text("状态", "State"))
+    nothing_changed: bool = Field(False, json_schema_extra=_text(
+        "记的时候已有同值的（撤回什么都不改）", "Nothing changed when recorded"))
 
 
 class RestoreEntityInput(BaseModel):

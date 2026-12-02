@@ -14,8 +14,9 @@
   ``ImportResult.skipped``（只记数，不记值），解析器丢掉的行也计入。
 - **笔记**：只收 ``text/plain``、``text/markdown``，单文件与每人份数的上限沿用旧知识库；切块后
   每块一条 ``memory.note`` 文档并进 ``memory.note`` 检索（``fields`` 只放文件 id）。笔记不是断言。
-- **整批忘掉**：一个事务里忘掉这一批建的断言、实体（连同以它为主语或值指向它的全部断言，以及
-  并进它的实体）、笔记与批文档；已经被单独忘掉的成员跳过。发一条 ``AssertionForgotten``
+- **整批忘掉**：一个事务里忘掉这一批建的断言、实体（经 ``EntityLifecycle.forget_entities_in``：
+  连同以它为主语的、合并时搬走的、``rel.*`` 值指向它的断言，以及并进它的这一批实体；主人自己的
+  实体并进来的拆出来不删，这一批实体并给别人时名字从保留者身上去掉）、笔记与批文档；已经被单独忘掉的成员跳过。发一条 ``AssertionForgotten``
   （``target_id`` 是批 id，带去重后的全部撤回句柄）与每个实体一条 ``EntityForgotten``。
 
 别的主人的批 id、文件 id 一律 ``NotFoundError``（存储与资料库都按主人隔离）。
@@ -29,7 +30,7 @@ from typing import TYPE_CHECKING, Any, cast
 from ulid import ULID
 
 from server.contexts.memory.adapters.documents import BATCHES, ImportBatch, MemoryDocuments, Note
-from server.contexts.memory.adapters.index import NS_ENTITY, NS_NOTE, MemoryIndex
+from server.contexts.memory.adapters.index import NS_NOTE, MemoryIndex
 from server.contexts.memory.api import AssertionDraft
 from server.contexts.memory.application._assertions import payload
 from server.contexts.memory.domain.contact_facts import profile_facts
@@ -42,7 +43,7 @@ from server.contexts.memory.domain.errors import MemoryLimitReached
 from server.contexts.memory.domain.model import MAX_VALUE
 from server.contexts.memory.domain.names import normalize
 from server.contexts.memory.domain.provenance import check_draft
-from server.contexts.memory.events import AssertionForgotten, EntityForgotten, ImportCompleted
+from server.contexts.memory.events import AssertionForgotten, ImportCompleted
 from server.contexts.memory.knowledge.service import MAX_FILE_BYTES, MAX_SOURCES, chunk, extract
 from server.kernel.connectors.sources import SourceNotConnected
 from server.kernel.errors import ConflictError, InvalidRequestError, NotFoundError
@@ -51,10 +52,11 @@ from server.kernel.scope import Label
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from server.contexts.memory.adapters.documents import ImportKind, Versioned
+    from server.contexts.memory.adapters.documents import ImportKind
     from server.contexts.memory.application import Clock, Limits, Provider
     from server.contexts.memory.application.entities import Entities
     from server.contexts.memory.application.ledger import Ledger
+    from server.contexts.memory.application.lifecycle import EntityLifecycle
     from server.contexts.memory.domain.model import AssertionRecord, EntityRecord
     from server.contexts.vault.api import VaultApi
     from server.kernel.connectors.sources import Contact, ContactSource, SourceDirectory
@@ -146,14 +148,15 @@ class Imports:
     """通讯录与笔记的导入、笔记检索、整批忘掉。"""
 
     def __init__(self, *, storage: Provider[Storage], clock: Clock, limits: Limits,
-                 entities: Entities, ledger: Ledger, vault: Provider[VaultApi],
-                 sources: Provider[SourceDirectory]) -> None:
-        """注入存储、时钟、上限、实体服务、账本、资料库与来源目录（后三者延迟取）。"""
+                 entities: Entities, ledger: Ledger, lifecycle: EntityLifecycle,
+                 vault: Provider[VaultApi], sources: Provider[SourceDirectory]) -> None:
+        """注入存储、时钟、上限、实体服务、账本、实体生命周期、资料库与来源目录（后两者延迟取）。"""
         self._storage = storage
         self._clock = clock
         self._limits = limits
         self._entities = entities
         self._ledger = ledger
+        self._lifecycle = lifecycle
         self._vault = vault
         self._sources = sources
         self._docs = MemoryDocuments()
@@ -406,12 +409,13 @@ class Imports:
             batch, version = found
             undo: dict[str, None] = dict.fromkeys(batch.undo_ids)
             entities = await self._batch_entities_in(uow, scope, batch)
-            ids = {e.id for e, _ in entities}
-            for rec in await self._doomed_assertions_in(uow, scope, batch, ids):
+            # 这一批记的、主语不是这一批实体的断言（如主人自己身上的）先单独忘
+            for rec in await self._loose_assertions_in(uow, scope, batch, entities):
                 undo.update(dict.fromkeys(await self._ledger.forget_in(uow, scope, rec)))
-            for e, e_version in entities:
-                undo.update(dict.fromkeys(e.undo_ids))
-                await self._drop_entity_in(uow, scope, e, e_version)
+            # 实体连同其断言、搬走的断言、关系与并进它们的这一批实体交给实体生命周期；
+            # 主人自己的、并进来的实体拆出来不删，并给别人的名字从保留者身上去掉
+            undo.update(dict.fromkeys(await self._lifecycle.forget_entities_in(
+                uow, scope, entities, release_foreign=True)))
             await self._drop_notes_in(uow, scope, batch.note_ids)
             await self._docs.delete_batch(uow, scope, batch_id, version=version)
             uow.events.append("memory.AssertionForgotten", payload(AssertionForgotten(
@@ -419,42 +423,25 @@ class Imports:
                 undo_ids=list(undo))), label=_owner(scope))
 
     async def _batch_entities_in(self, uow: UnitOfWork, scope: Scope,
-                                 batch: ImportBatch) -> list[Versioned[EntityRecord]]:
-        """这一批建的、还在的实体，加上（逐层）并进它们的实体。"""
-        out: list[Versioned[EntityRecord]] = []
+                                 batch: ImportBatch) -> list[EntityRecord]:
+        """这一批建的、还在的实体。"""
+        out: list[EntityRecord] = []
         for entity_id in batch.entity_ids:
             found = await self._docs.entity(uow.documents, scope, entity_id)
             if found is not None:
-                out.append(found)
-        frontier = [e.id for e, _ in out]
-        seen = set(frontier)
-        while frontier:
-            merged = await self._docs.all_entities(uow.documents, scope,
-                                                   where={"merged_into": {"$in": frontier}})
-            fresh = [row for row in merged if row[0].id not in seen]
-            out.extend(fresh)
-            frontier = [e.id for e, _ in fresh]
-            seen.update(frontier)
+                out.append(found[0])
         return out
 
-    async def _doomed_assertions_in(self, uow: UnitOfWork, scope: Scope, batch: ImportBatch,
-                                    entity_ids: set[str]) -> list[AssertionRecord]:
-        """要忘掉的断言：这一批记的，以及以这些实体为主语或值指向它们的（全部状态）。"""
-        wanted = set(batch.assertion_ids)
-        if not wanted and not entity_ids:
-            return []
-        rows = await self._docs.all_assertions(uow.documents, scope)
-        return [a for a, _ in rows if a.id in wanted or a.current.subject_id in entity_ids
-                or a.current.value in entity_ids]
-
-    async def _drop_entity_in(self, uow: UnitOfWork, scope: Scope, e: EntityRecord,
-                              version: int) -> None:
-        """真删一个实体：文档、检索，配额减一，发 ``EntityForgotten``。"""
-        await self._docs.delete_entity(uow, scope, e.id, version=version)
-        await self._index().remove(scope, NS_ENTITY, e.id)
-        await self._docs.bump_quota(uow, scope, entities=-1, limits=self._limits)
-        uow.events.append("memory.EntityForgotten",
-                          payload(EntityForgotten(entity_id=e.id)), label=_owner(scope))
+    async def _loose_assertions_in(self, uow: UnitOfWork, scope: Scope, batch: ImportBatch,
+                                   entities: list[EntityRecord]) -> list[AssertionRecord]:
+        """这一批记的、还在、主语不是这一批实体的断言。"""
+        ids = {e.id for e in entities}
+        out: list[AssertionRecord] = []
+        for assertion_id in batch.assertion_ids:
+            found = await self._docs.assertion(uow.documents, scope, assertion_id)
+            if found is not None and found[0].current.subject_id not in ids:
+                out.append(found[0])
+        return out
 
     async def _drop_notes_in(self, uow: UnitOfWork, scope: Scope,
                              note_ids: Iterable[str]) -> None:

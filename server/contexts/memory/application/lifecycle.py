@@ -7,8 +7,8 @@
   搬断言不发逐条的断言事件，只发一条 ``EntityMerged``：值没变，变的是实体的归属。
 - **拆开**：按 ``merge_moves`` 把还在、主语仍是保留者的断言加新修订改回；合并之后又改过的
   也一样搬回（改正不换断言 id，主语也没变）。
-- **忘掉**：它的全部断言、值指向它的 ``rel.*`` 断言、被并进它的实体（递归，连同它们的断言）
-  一个事务真删；发每个实体一条 ``EntityForgotten`` 与一条汇总撤回句柄的 ``AssertionForgotten``。
+- **忘掉**：它的全部断言、合并时搬给别人的它的断言、值指向它的断言（``rel.*``、``works_at``）、被并进它的实体
+  （递归，连同它们的断言）一个事务真删；整批忘掉导入时，被并进导入实体的主人自己的实体先拆出来、不删；发每个实体一条 ``EntityForgotten`` 与一条汇总撤回句柄的 ``AssertionForgotten``。
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ from server.contexts.memory.application._assertions import (
 from server.contexts.memory.application.entities import names_of
 from server.contexts.memory.domain.model import SELF_ID
 from server.contexts.memory.domain.names import normalize
-from server.contexts.memory.domain.predicates import is_relation
 from server.contexts.memory.events import (
     AssertionForgotten,
     EntityForgotten,
@@ -202,8 +201,8 @@ class EntityLifecycle:
     async def forget_entity(self, scope: Scope, entity_id: str) -> None:
         """真删一个实体，连同它的断言、指向它的关系断言、被并进它的实体。
 
-        被并进别处的实体也可以按 id 忘它本身（不顺着走到保留者）；合并时并给保留者的别名
-        一并从保留者身上去掉（那是它的名字）。
+        被并进别处的实体也可以按 id 忘它本身（不顺着走到保留者）：合并时搬给保留者的它的断言
+        一并忘掉，并给保留者的别名一并去掉（那是它的名字）。
 
         Raises:
             InvalidRequestError: 想忘掉主人自己。
@@ -214,26 +213,68 @@ class EntityLifecycle:
             raise InvalidRequestError("主人自己不能忘掉")
         async with self._storage().unit_of_work(scope) as uow:
             root, _ = await self._entity(uow.documents, scope, entity_id)
-            doomed = await self._absorbed(uow.documents, scope, root)
-            undo: list[str] = []
-            for rec in await self._doomed_assertions(uow.documents, scope, doomed):
-                undo.extend(await self._ledger.forget_in(uow, scope, rec))
-            if root.merged_into is not None:
-                await self._strip_keeper_in(uow, scope, root)
-            for e in doomed:
-                undo.extend(await self._delete_entity_in(uow, scope, e.id))
-            await self._docs.bump_quota(uow, scope, entities=-len(doomed), limits=self._limits)
+            undo = await self.forget_entities_in(uow, scope, [root], release_foreign=False)
             uow.events.append("memory.AssertionForgotten", payload(AssertionForgotten(
-                kind="entity", target_id=root.id, undo_ids=list(dict.fromkeys(undo)))),
-                label=_owner(scope))
+                kind="entity", target_id=root.id, undo_ids=undo)), label=_owner(scope))
 
-    async def _absorbed(self, store: DocumentStore, scope: Scope,
-                        root: EntityRecord) -> list[EntityRecord]:
-        """``root`` 与（递归地）被并进它的全部实体；按发现顺序，根在最前。"""
+    async def forget_entities_in(self, uow: UnitOfWork, scope: Scope,
+                                 roots: list[EntityRecord], *,
+                                 release_foreign: bool) -> list[str]:
+        """在调用方的事务里真删 ``roots`` 与被并进它们的实体及其断言；交回去重后的撤回句柄。
+
+        ``release_foreign``（整批忘掉导入时为真）：被并进来、但不在 ``roots`` 里的实体是主人自己的，
+        不删，先拆出来（断言搬回、``merged_into`` 清空）。调用方负责发 ``AssertionForgotten``。
+        """
+        root_ids = {e.id for e in roots}
+        doomed: list[EntityRecord] = []
+        for root in roots:
+            for e in await self._absorbed(uow.documents, scope, root,
+                                          stop=root_ids if release_foreign else None):
+                if e.id not in {d.id for d in doomed}:
+                    doomed.append(e)
+        if release_foreign:
+            for e in doomed:
+                if e.id not in root_ids:
+                    await self._release_in(uow, scope, e)
+            doomed = [e for e in doomed if e.id in root_ids]
+        undo: list[str] = []
+        for rec in await self._doomed_assertions(uow.documents, scope, doomed):
+            undo.extend(await self._ledger.forget_in(uow, scope, rec))
+        gone = {e.id for e in doomed}
+        for e in doomed:
+            if e.merged_into is not None and e.merged_into not in gone:
+                await self._strip_keeper_in(uow, scope, e)
+        for e in doomed:
+            undo.extend(await self._delete_entity_in(uow, scope, e.id))
+        await self._docs.bump_quota(uow, scope, entities=-len(doomed), limits=self._limits)
+        return list(dict.fromkeys(undo))
+
+    async def _release_in(self, uow: UnitOfWork, scope: Scope, e: EntityRecord) -> None:
+        """把主人自己的、被并进将删实体的 ``e`` 拆出来：搬回它的断言，清掉合并记账，重建索引。"""
+        if e.merged_into is None:
+            raise RuntimeError("要拆出来的实体没被合并：记账坏了")
+        await self._move_back_in(uow, scope, e, e.merged_into)
+        found = await self._docs.entity(uow.documents, scope, e.id)
+        if found is None:
+            raise RuntimeError("要拆出来的实体不见了：记账坏了")
+        freed = replace(found[0], merged_into=None, merge_moves=(), merged_aliases=())
+        await self._docs.put_entity(uow, scope, freed, expected_version=found[1])
+        await self._index().put_entity(scope, freed)
+        await self._entities.reindex_assertions_in(uow, scope, freed)
+
+    async def _absorbed(self, store: DocumentStore, scope: Scope, root: EntityRecord, *,
+                        stop: set[str] | None = None) -> list[EntityRecord]:
+        """``root`` 与（递归地）被并进它的全部实体；按发现顺序，根在最前。
+
+        ``stop`` 给了时，不在其中的实体收进来但不再往下找（它下面的跟着它走）。
+        """
         out = [root]
         seen = {root.id}
         i = 0
         while i < len(out):
+            if stop is not None and i > 0 and out[i].id not in stop:
+                i += 1
+                continue
             for e, _ in await self._docs.all_entities(store, scope,
                                                       where={"merged_into": out[i].id}):
                 if e.id in seen:
@@ -245,16 +286,19 @@ class EntityLifecycle:
 
     async def _doomed_assertions(self, store: DocumentStore, scope: Scope,
                                  doomed: list[EntityRecord]) -> list[AssertionRecord]:
-        """要一并忘掉的断言：主语是这些实体的，与值等于这些实体 id 的 ``rel.*`` 断言（全部状态）。
+        """要一并忘掉的断言（全部状态）：主语是这些实体的；值等于这些实体 id 的（``rel.*`` 与
+        ``works_at`` 这类指向实体的断言，实体 id 是 ``ent_`` 加 ULID，不会与别的值撞上）；
+        合并时从这些实体搬给别的实体的（``merge_moves``）。
 
-        关系断言的值在文档 ``current`` 里，不是 body 顶层字段，存储的 ``where`` 查不了，
+        指向实体的值在文档 ``current`` 里，不是 body 顶层字段，存储的 ``where`` 查不了，
         谓词前缀也查不了；所以翻一遍本主人的全部断言在这里筛。忘掉实体很少做，翻全表可以接受。
         """
         ids = {e.id for e in doomed}
+        moved = {a for e in doomed for a in e.merge_moves}
         out: list[AssertionRecord] = []
         for rec, _ in await self._docs.all_assertions(store, scope):
             cur = rec.current
-            if cur.subject_id in ids or (is_relation(cur.predicate) and cur.value in ids):
+            if cur.subject_id in ids or rec.id in moved or cur.value in ids:
                 out.append(rec)
         return out
 
@@ -267,6 +311,7 @@ class EntityLifecycle:
         await self._docs.put_entity(uow, scope, keep, expected_version=keep_v)
         if keep.merged_into is None:  # 已并进别处的不在实体索引里
             await self._index().put_entity(scope, keep)
+        await self._entities.reindex_assertions_in(uow, scope, keep)
 
     async def _delete_entity_in(self, uow: UnitOfWork, scope: Scope,
                                 entity_id: str) -> tuple[str, ...]:

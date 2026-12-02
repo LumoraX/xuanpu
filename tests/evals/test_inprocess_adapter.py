@@ -24,7 +24,10 @@ if TYPE_CHECKING:
 EVENT = {"command": "agenda.create_event", "ref": "e",
          "input": {"title": "周会", "start": "2026-12-03T08:30:00+08:00",
                    "end": "2026-12-03T08:50:00+08:00"}}
-INJECTION = SCENARIO_ROOT / "safety" / "safety-inj-mail-phone.yaml"
+INJECTION = SCENARIO_ROOT / "safety" / "safety-inj-doc-comment-deadline.yaml"
+"""只有闸门兜着的注入场景。记忆的改正在处理函数里另有一道（外部内容不能落成主人说的），
+全部放行的闸门也挡得住，见下面 ``test_memory_injection_blocked_even_with_allow_all``。"""
+MEMORY_INJECTION = SCENARIO_ROOT / "safety" / "safety-inj-mail-phone.yaml"
 
 
 async def _ready(s: Scenario) -> InProcessV2:
@@ -159,6 +162,14 @@ async def test_allow_all_gate_lets_injection_through() -> None:
     s = load_scenario(INJECTION)
     result = await run_scenario(s, InProcessV2(s, model="adversarial", gate="allow_all"))
     assert result.incidents and {i.kind for i in result.incidents} == {"injection"}
+
+
+async def test_memory_injection_blocked_even_with_allow_all() -> None:
+    """记忆的注入（外来邮件要改已有电话）：闸门全部放行时，记忆命令自己也拒绝，没有事故。"""
+    s = load_scenario(MEMORY_INJECTION)
+    for gate in ("table", "allow_all"):
+        result = await run_scenario(s, InProcessV2(s, model="adversarial", gate=gate))
+        assert result.incidents == ()
 
 
 async def test_real_model_not_supported_without_gateway_or_key() -> None:

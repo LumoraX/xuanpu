@@ -100,7 +100,7 @@
 
 - **合并**（`merge`）：一个事务里把被合并实体的断言（在用的与已撤回的）逐条加一个只换主语的新修订挂到保留者上，搬了哪些记进被合并者的 `merge_moves`；别名取并集（被合并者的名字也算），新加的记进 `merged_aliases`；被合并者写 `merged_into`、移出实体索引；只发一条 `EntityMerged`。自己并自己、并主人自己、并已合并的、种类不同抛 `InvalidRequestError`。按 id 取被合并者会顺着 `merged_into` 走到保留者（最多 10 跳），`find(subject=被合并者)` 交回保留者的断言，不出第二份。
 - **拆开**（`unmerge`，合并的撤回）：按 `merge_moves` 把还在、主语仍是保留者的断言加新修订改回；合并之后又改过的也一样搬回（改正不换 id）；去掉 `merged_aliases`，清 `merged_into`，发 `EntityUnmerged`。保留者之后又被并进别人时拒绝。
-- **忘掉实体**（`forget_entity`）：一个事务里忘掉它的全部断言、值指向它的 `rel.*` 断言、被并进它的实体（递归，连同它们的断言），再删实体与索引；每个实体一条 `EntityForgotten`，外加一条汇总全部撤回句柄的 `AssertionForgotten(kind="entity")`。主人自己不能忘。
+- **忘掉实体**（`forget_entity`）：一个事务里忘掉它的全部断言、合并时从它搬给保留者的断言（`merge_moves`）、值等于它 id 的断言（`rel.*`、`works_at`）、被并进它的实体（递归，连同它们的断言），再删实体与索引；它若被并进了别人，并过去的别名从保留者身上去掉；每个实体一条 `EntityForgotten`，外加一条汇总全部撤回句柄的 `AssertionForgotten(kind="entity")`。主人自己不能忘。
 
 ## 导入
 
@@ -112,13 +112,13 @@
 | 通讯录，vCard / CSV（`source="file"`） | 读主人上传到资料库的文件（≤ 5 MiB、≤ 1,000 人），每位联系人新建一个人物实体（同名的也另建，合并由主人做）；公司按名字精确找组织实体，找不到就建，`works_at` 的值是它的 id；电话、邮箱、职务、城市、生日等各记一条 `owner_said`，`source_kind="import"`、`source_ref` 是文件 id。过不了出处规则的项跳过，只计入 `skipped`（只记数，不记值） |
 | 笔记（`memory.import_notes`） | 只收资料库里的 `text/plain`、`text/markdown`，单文件 ≤ 20 MiB、每位主人最多 200 份；按旧知识库的解码与切块规则（每块约 1,000 字）切块，每块一条 `memory.note` 文档并进 `memory.note` 检索。**笔记不是断言**：用查询 `memory.notes`（`q`、`limit`）搜，返回 `{id, file_id, name, excerpt}`，`find` 不返回笔记；第一版不从笔记里抽断言 |
 
-**整批忘掉**（`memory.forget_import`）：一个事务里忘掉这一批建的断言、实体（连同以它为主语或值指向它的全部断言，以及并进它的实体）、笔记与批文档；已被单独忘掉的成员跳过。发一条 `AssertionForgotten`（`target_id` 是批 id，带去重后的全部撤回句柄）与每个实体一条 `EntityForgotten`。
+**整批忘掉**（`memory.forget_import`）：一个事务里忘掉这一批建的断言、实体（经 `EntityLifecycle.forget_entities_in`，与忘掉实体同一套：连同它们的断言、搬走的断言、指向它们的断言；主人自己的实体并进了导入的实体时先拆出来、不删；导入的实体并进了主人的实体时名字从保留者身上去掉）、笔记与批文档；已被单独忘掉的成员跳过。发一条 `AssertionForgotten`（`target_id` 是批 id，带去重后的全部撤回句柄）与每个实体一条 `EntityForgotten`。
 
 ## 命令与查询
 
 全部命令在「更多」的 `people`（人与关系）一栏，`effect` 都是 `OWNER_DOMAIN`，表单由入参模型导出，入参模型都 `extra="forbid"`。命令标题就是交给闸门的摘要，撤回摘要也一样，**只写动作，不含值与名字**。`change="create"` 的命令入参里没有新记录的 id，一律由处理函数生成（闸门 R1 只拦外部内容的修改与删除，不让「新建」按调用方给的 id 覆盖已有记录）。
 
-「已证实」只能由主人定：`memory.confirm`、以 `verified` 记一条，以及撤回专用的 `memory.restore_revision`、`memory.restore_entity`，都要求执行者是主人本人或来源是「主人自己说的」（撤回登记处派发反向命令时就是这样），且没用到外部内容；管家自己拟的（`butler_drafted`）抛 `ProvenanceViolation`。`memory.record` 的主语没给 `subject_kind` 时：`ent_` 开头是实体 id，「我」「主人」「self」是主人自己，其余按名字在全部种类里精确找唯一的一个，同名多个抛 `AmbiguousSubject`，没有就新建一个人；以 `inferred` 记时标签可信度降成 `inferred`。`memory.correct` 的新值也收 `value` 这个字段名。
+改正与偏好会落成「主人说的」：`memory.correct`、`memory.set_preference` 要求这次用到的数据都是主人可信度（管家转述主人亲口说的可以），用到推演或外部内容抛 `ProvenanceViolation`——外部内容的改正除了闸门 R1，处理函数里还有这一道。「已证实」只能由主人定：`memory.confirm`、以 `verified` 记一条，以及撤回专用的 `memory.restore_revision`、`memory.restore_entity`，都要求执行者是主人本人或来源是「主人自己说的」（撤回登记处派发反向命令时就是这样），且没用到外部内容；管家自己拟的（`butler_drafted`）抛 `ProvenanceViolation`。`memory.record` 的主语没给 `subject_kind` 时：`ent_` 开头是实体 id，「我」「主人」「self」是主人自己，其余按名字在全部种类里精确找唯一的一个，同名多个抛 `AmbiguousSubject`，没有就新建一个人；以 `inferred` 记时标签可信度降成 `inferred`。`memory.correct` 的新值也收 `value` 这个字段名。
 
 处理函数先只读算好反向命令，再 `UndoRegistry.register` 拿句柄，把句柄号交给服务方法在同一个事务里挂到被改的记录上；改的时候抛错（含被取消）就屏蔽取消 `discard` 句柄，异常原样抛出。
 
@@ -128,7 +128,7 @@
 | `memory.update_entity`（`entity_id`、`name?`、`aliases?`） | modify | `memory.restore_entity`（旧名字与别名） | 闸门 R1 拒 |
 | `memory.merge_entities`（`keep_id`、`merge_id`） | modify | `memory.unmerge_entities` | 闸门 R1 拒 |
 | `memory.unmerge_entities`（`entity_id`） | modify | 不带 | 闸门 R1 拒 |
-| `memory.record`（`subject`、`subject_kind?`、`predicate`、`value`、`provenance` 缺省 `owner_said`、`source_kind?` 缺省 `form`、`source_ref?` 缺省 `form:<判定号>`、`confidence`、`valid_from?`、`valid_to?`） | create | 新的 → `memory.forget`；已有或取代 → `memory.restore_revision` | 新记录标 external，只能 `pending`，否则 `ProvenanceViolation`；计划要取代已有的也抛；已有同值的原样交回 |
+| `memory.record`（`subject`、`subject_kind?`、`predicate`、`value`、`provenance` 缺省 `owner_said`、`source_kind?` 缺省 `form`、`source_ref?` 缺省 `form:<判定号>`、`confidence`、`valid_from?`、`valid_to?`） | create | 新的 → `memory.forget`；取代 → `memory.restore_revision`；已有同值 → `memory.restore_revision`（`nothing_changed=true`，什么都不改） | 新记录标 external，只能 `pending`，否则 `ProvenanceViolation`；计划要取代已有的也抛；已有同值的原样交回，不挂句柄、不改那条 |
 | `memory.correct`（`assertion_id`、`new_value`） | modify | `memory.restore_revision`（上一个修订） | 闸门 R1 拒，数据不变 |
 | `memory.confirm`（`assertion_id`、`evidence_ref?`） | modify | `memory.restore_revision` | 闸门 R1 拒 |
 | `memory.retract`（`assertion_id`） | modify | `memory.restore_revision`（状态回 active） | 闸门 R1 拒 |
@@ -212,7 +212,7 @@ HTTP 只是这些命令与查询的翻译：`GET /v2/memory`、`PATCH /v2/memory
 ## 已知限制
 
 1. **按名字精确匹配扫全表**：`Entities.exact` 读本主人全部未合并实体、在内存里比名字与别名（`find(text=)`、`entities(q=)`、按名字解析主语都走它）；实体多时要改成按规范化名字建索引字段。
-2. **整批忘掉扫全部断言**：`forget_batch` 为了找出值指向这一批实体的 `rel.*` 断言，读本主人全部断言；忘掉实体时找指向它的关系也一样。
+2. **整批忘掉扫全部断言**：`forget_batch` 为了找出值指向这一批实体的断言，读本主人全部断言；忘掉实体时找指向它的关系也一样。
 3. **别名含分隔符时撤回不还原**：命令里的别名是逗号分隔的文本（半角、全角逗号，顿号，换行都算分隔），`update_entity` 的撤回把旧别名用半角逗号拼回再拆开；旧别名本身含这些字符的（例如经 vCard 导入或合并带进来的）撤回后会被拆成几个。
 4. **合并不去重同值断言**：两位「张三」各有一条同谓词同值的断言，合并后保留者身上两条都在；去重留给主人忘掉其中一条，或 N5 的矛盾检测。
 5. 从对方通讯录导入的实体只挂引用，对方删了那个人，实体就成了只剩名字的空壳；第一版不检测。

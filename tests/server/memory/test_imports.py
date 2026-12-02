@@ -91,7 +91,8 @@ class World:
         self.directory = FakeSourceDirectory()
         self.imports = Imports(
             storage=lambda: self.st, clock=clock, limits=lim, entities=self.mem.entities_svc,
-            ledger=self.mem.ledger, vault=lambda: self.vault, sources=lambda: self.directory)
+            ledger=self.mem.ledger, lifecycle=self.mem.lifecycle, vault=lambda: self.vault,
+            sources=lambda: self.directory)
 
     async def file(self, data: str | bytes, *, name: str = "contacts.vcf",
                    content_type: str = "text/vcard", scope: Any = A) -> str:
@@ -415,3 +416,39 @@ async def test_imports_isolated() -> None:
     assert await w.st.collections(B) == []
     assert len(await w.imports.search_notes(A, "西溪园区")) == 1
     assert await w.st.index.search(A, NS_ASSERTION, "13800138000")
+
+
+async def test_forget_batch_after_merging_import_into_own_entity() -> None:
+    """导入的人并进主人自己建的人后整批忘掉：导入带来的名字与资料从保留者身上去掉，主人自己的留着。"""
+    w = World()
+    mine = await w.mem.entities_svc.create(A, kind="person", name="张总", label=OWNER_LABEL)
+    own_fact = await w.mem.ledger.record(A, AssertionDraft(
+        subject=mine.id, predicate="city", value="苏州", provenance="owner_said",
+        source_kind="owner_message", source_ref="msg_1", label=OWNER_LABEL))
+    await w.imports.contacts_from_file(A, await w.file(VCARD), batch_id="imp_1")
+    [zs] = await w.mem.entities_svc.find(A, kind="person", q="张三")
+    await w.mem.lifecycle.merge(A, mine.id, zs.id)
+    await w.imports.forget_batch(A, "imp_1")
+    keep = await w.mem.entities_svc.get(A, mine.id)
+    assert keep is not None and keep.aliases == ()
+    assert await w.mem.entities(A, q="老张") == []
+    assert [a.id for a in await w.mem.find(A, subject=mine.id)] == [own_fact.id]
+    assert "13800138000" not in await w.dump()
+
+
+async def test_forget_batch_releases_own_entity_merged_into_import() -> None:
+    """主人自己建的人并进导入的人后整批忘掉：主人自己的那位拆出来留着，连同它的断言。"""
+    w = World()
+    mine = await w.mem.entities_svc.create(A, kind="person", name="张总", label=OWNER_LABEL)
+    own_fact = await w.mem.ledger.record(A, AssertionDraft(
+        subject=mine.id, predicate="city", value="苏州", provenance="owner_said",
+        source_kind="owner_message", source_ref="msg_1", label=OWNER_LABEL))
+    await w.imports.contacts_from_file(A, await w.file(VCARD), batch_id="imp_1")
+    [zs] = await w.mem.entities_svc.find(A, kind="person", q="张三")
+    await w.mem.lifecycle.merge(A, zs.id, mine.id)
+    await w.imports.forget_batch(A, "imp_1")
+    back = await w.mem.entities_svc.get(A, mine.id, follow=False)
+    assert back is not None and back.merged_into is None
+    assert [e.id for e in await w.mem.entities(A, q="张总")] == [mine.id]
+    assert [a.id for a in await w.mem.find(A, subject=mine.id)] == [own_fact.id]
+    assert await w.mem.entities(A, q="张三") == []

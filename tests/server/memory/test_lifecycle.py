@@ -224,18 +224,21 @@ async def test_forget_entity_removes_everything() -> None:
 
 
 async def test_forget_merged_entity_by_id() -> None:
-    """被并进别处的实体按 id 忘它本身：保留者留着，并进来的别名从保留者身上去掉。"""
+    """被并进别处的实体按 id 忘它本身：保留者留着，并进来的别名从保留者身上去掉；
+    合并时从它搬过去的断言一并忘掉（设计稿 5.4：忘掉实体就是忘掉它的全部断言），保留者自己的留着。"""
     w = World()
     z1 = await w.person("张三")
     z2 = await w.person("张小三", "三哥")
-    kept = await w.say(z2, "city", "杭州")
+    kept = await w.say(z1, "title", "经理")
+    await w.say(z2, "city", "杭州")
     await w.life.merge(A, z1, z2)
     await w.life.forget_entity(A, z2)
     assert await w.mem.entities_svc.get(A, z2, follow=False) is None
     keep = await w.mem.entities_svc.get(A, z1)
     assert keep is not None and keep.aliases == ()
     assert await w.mem.entities(A, q="三哥") == []
-    assert await w.ids_of(z1) == [kept]  # 搬过来的断言已经是保留者的
+    assert await w.ids_of(z1) == [kept]
+    assert "杭州" not in await w.dump()
 
 
 async def test_forget_self_rejected() -> None:

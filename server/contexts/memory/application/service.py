@@ -55,7 +55,8 @@ class MemoryService:
                                          entities=self.entities_svc, ledger=self.ledger)
         self.imports = Imports(
             storage=storage, clock=clock, limits=limits, entities=self.entities_svc,
-            ledger=self.ledger, vault=vault if vault is not None else _missing("资料库"),
+            ledger=self.ledger, lifecycle=self.lifecycle,
+            vault=vault if vault is not None else _missing("资料库"),
             sources=sources if sources is not None else _missing("来源目录"))
 
     async def record(self, scope: Scope, draft: AssertionDraft) -> Assertion:
