@@ -1,6 +1,6 @@
 // 进展卡：一条 trace 一张。订阅 /v1/traces/{id}/events（快照 → 变化 → end），
 // 支持 SVG 时由小院（courtyard-card.js，R7）演出并讲「经过」，执行树与瀑布放进「执行树」页签；
-// 不支持时只显示执行树。记录不完整时明确标注。刷新后由主对话历史重建、重新订阅。
+// 不支持时只有摘要行与按钮。记录不完整时明确标注。刷新后由主对话历史重建、重新订阅。
 // 执行编排 DAG、执行树与瀑布只在天眼（XuanpuStage.mode() === "dev"）里画；普通视图只看结果（摘要与「经过」）。
 "use strict";
 
@@ -472,7 +472,8 @@ async function loadWaterfall(traceId, box) {
   const epoch = entry.epoch;
   try {
     const body = await entryApi("GET", "/v1/traces/" + encodeURIComponent(traceId) + "/waterfall");
-    if (isStale(epoch)) return;
+    // 取回来时已关掉天眼：普通视图不画瀑布
+    if (isStale(epoch) || !devView()) return;
     const rows = body.rows || [];
     const total = Math.max(1, ...rows.map(r => r.offset_ms + (r.duration_ms || 0)));
     box.replaceChildren(...rows.map(r => waterfallRow(r, total)));

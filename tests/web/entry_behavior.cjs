@@ -233,6 +233,14 @@ async function progressFromHistoryAndRestore(dir) {
   const bars = all(transcript, n => n.className.startsWith("bar"));
   assert.equal(bars.length, 2);
   assert.ok(bars[0].className.includes("running"));
+  // 关掉天眼：瀑布与执行树收起；瀑布还在取时关掉天眼，取回来也不画
+  h.context.XuanpuStage.setMode("normal");
+  assert.equal(all(transcript, n => n.className.startsWith("bar")).length, 0, "普通视图不留瀑布");
+  h.context.XuanpuStage.setMode("dev");
+  byText(transcript, "button", "看瀑布")[0].listeners.click();
+  h.context.XuanpuStage.setMode("normal");
+  await flush();
+  assert.equal(all(transcript, n => n.className.startsWith("bar")).length, 0, "取回来时已在普通视图，不画瀑布");
 }
 
 // R7：回执以流到达——第一帧就开进展卡，回复逐段出现，最后以回执为准。
