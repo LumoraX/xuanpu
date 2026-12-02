@@ -50,8 +50,8 @@ def _label(mine: CalendarEvent, other: CalendarEvent, labels: Sequence[Label]) -
     return EXTERNAL_LABEL
 
 
-def _candidate(event_id: str, c: Conflict, events: dict[str, CalendarEvent], *,
-               timezone: str, labels: Sequence[Label]) -> Candidate | None:
+def conflict_candidate(event_id: str, c: Conflict, events: dict[str, CalendarEvent], *,
+                       timezone: str, labels: Sequence[Label]) -> Candidate | None:
     """一处撞车换成候选；两条里有一条读不到就记 WARNING 交回 None。"""
     other_id = c.second_ref if c.first_ref == event_id else c.first_ref
     mine, other = events.get(event_id), events.get(other_id)
@@ -80,7 +80,7 @@ async def conflict_candidates(agenda: AgendaApi, scope: Scope, *, event_id: str,
     events = {e.id: e for e in await agenda.list_events(scope, lo, hi)}
     out: list[Candidate] = []
     for c in found:
-        cand = _candidate(event_id, c, events, timezone=timezone, labels=labels)
+        cand = conflict_candidate(event_id, c, events, timezone=timezone, labels=labels)
         if cand is not None:
             out.append(cand)
     return out
