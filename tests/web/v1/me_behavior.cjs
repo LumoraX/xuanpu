@@ -129,19 +129,30 @@ test("soul: GET shows text and version; save is PUT /v2/soul {text} with undo; r
   me.env.assertNoUnmatched();
 });
 
-test("profile: GET /v2/butler/profile fills both names; save is PUT with both", async () => {
+test("profile: GET /v2/butler/profile fills the name and outward mode; save PUTs only what changed, in the real shape", async () => {
+  const profile = h.loadFixture("profile");
   const me = await boot("/me/profile", {
-    routes: { "GET /v2/butler/profile": h.loadFixture("profile"), "PUT /v2/butler/profile": req => req.body },
+    routes: { "GET /v2/butler/profile": profile, "PUT /v2/butler/profile": req => ({ ...profile, ...req.body, undo: [UNDO] }) },
   });
-  assert.equal(me.$('input[name="name"]').value, h.loadFixture("profile").name);
+  assert.equal(me.$('input[name="name"]').value, profile.name);
+  const select = me.$('select[name="outward_mode"]');
+  assert.deepEqual(select.querySelectorAll("option").map(o => o.getAttribute("value")),
+    ["owner_confirmed_as_owner;grant_as_butler", "always_as_owner", "always_as_butler"]);
+  assert.equal(select.value, profile.outward_mode);
+  assert.equal(me.$('input[name="public_name"]'), null, "no free-text public name: the server takes outward_mode");
+  await click(me.env, me.$('[data-role="save"]'));
+  assert.equal(me.env.callsTo("PUT /v2/butler/profile").length, 0, "nothing changed, nothing sent");
+  assert.ok(me.text().includes(me.t("me_profile_unchanged")));
   fill(me.$('input[name="name"]'), " Pu ");
-  fill(me.$('input[name="public_name"]'), "Lin's assistant");
   await click(me.env, me.$('[data-role="save"]'));
-  assert.deepEqual(sent(me.env, "PUT /v2/butler/profile").map(c => c.body), [{ name: "Pu", public_name: "Lin's assistant" }]);
+  fill(select, "always_as_butler");
+  await click(me.env, me.$('[data-role="save"]'));
+  assert.deepEqual(sent(me.env, "PUT /v2/butler/profile").map(c => c.body), [{ name: "Pu" }, { outward_mode: "always_as_butler" }]);
   assert.ok(me.text().includes(me.t("me_saved")));
-  fill(me.$('input[name="public_name"]'), "  ");
+  assert.ok(me.$('[data-role="undo"]'), "undo offered for the change");
+  fill(me.$('input[name="name"]'), "  ");
   await click(me.env, me.$('[data-role="save"]'));
-  assert.equal(me.env.callsTo("PUT /v2/butler/profile").length, 1);
+  assert.equal(me.env.callsTo("PUT /v2/butler/profile").length, 2, "empty name is not sent");
   me.env.assertNoUnmatched();
 });
 

@@ -206,7 +206,7 @@ def test_account_and_settings_shapes() -> None:
                                        for m in me["login_methods"])
     assert set(me["preferences"]) == {"skin", "tianyan"}
     assert set(load("soul")) == {"text", "version", "is_default"}
-    assert set(load("profile")) == {"name", "public_name"}
+    assert set(load("profile")) == {"name", "outward_mode", "outward_asked", "onboarding"}
     assert set(load("provider")) == {"configured", "provider", "display_name", "models",
                                      "supports_web_search", "key_hint", "base_url_host"}
     usage = load("usage")

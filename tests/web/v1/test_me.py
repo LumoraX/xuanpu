@@ -50,8 +50,11 @@ async def test_page_bodies_are_accepted_by_the_mock(client: httpx.AsyncClient) -
     assert soul.status_code == 200 and soul.json()["undo"], soul.text
     reset = await client.post("/v2/commands/steward.reset_soul", json={"confirm": True})
     assert reset.json()["ok"] is True, reset.text
-    profile = await client.put("/v2/butler/profile", json={"name": "Pu", "public_name": "Lin's assistant"})
-    assert profile.status_code == 200, profile.text
+    for body in ({"name": "Pu"}, {"outward_mode": "always_as_butler"}):
+        profile = await client.put("/v2/butler/profile", json=body)
+        assert profile.status_code == 200, profile.text
+    legacy = await client.put("/v2/butler/profile", json={"name": "Pu", "public_name": "Lin's assistant"})
+    assert legacy.status_code == 400, "extra fields are refused like the real server"
     for body in ({"amount": 30, "unit": "usd"}, {"amount": 30, "unit": "usd", "near_ratio": 0.5},
                  {"amount": None, "unit": "usd"}):
         cap = await client.put("/v2/usage/cap", json=body)

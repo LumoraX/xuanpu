@@ -67,14 +67,11 @@ async def put_profile(request: Request) -> Response:
     """改名字与对外名义。
 
     照主干（``server/api/v2/conversation.py``）：``{name?, outward_mode?}`` 至少一项、多余字段 400，
-    交回改后的资料加 ``undo``（每项一个撤回句柄）；对话里的「改名字提议」卡走这条。
-    「我 · 名字」页（L12）仍发旧的 ``{name, public_name}``，这里照旧收下——那是待理顺的契约漂移。
+    交回改后的资料加 ``undo``（每项一个撤回句柄）；「我 · 名字」页与对话里的「改名字提议」卡都走这条。
     """
     state = mock_of(request)
     state.me(request)
     body = await json_object(request)
-    if "public_name" in body:
-        return _put_legacy_profile(state, body)
     if not body or set(body) - {"name", "outward_mode"}:
         raise MockError(400, "invalid_request", "name and/or outward_mode only")
     name, mode = body.get("name"), body.get("outward_mode")
@@ -91,15 +88,6 @@ async def put_profile(request: Request) -> Response:
         undo.append(state.new_undo(f"profile {key}",
                                    lambda k=key, v=old: state.data["profile"].__setitem__(k, v)))
     return JSONResponse({**state.data["profile"], "undo": undo})
-
-
-def _put_legacy_profile(state: MockState, body: dict[str, Any]) -> Response:
-    """L12「我 · 名字」页的旧形状：两样都要非空字符串。"""
-    for key in ("name", "public_name"):
-        if not isinstance(body.get(key), str) or not body[key].strip():
-            raise MockError(422, "invalid_profile", f"{key} is required")
-    state.data["profile"] = {"name": body["name"], "public_name": body["public_name"]}
-    return JSONResponse(state.data["profile"])
 
 
 def _zero_month(base: dict[str, Any], month: str) -> dict[str, Any]:
