@@ -137,3 +137,4 @@
 | L12 界面 | [设计稿](../specs/2026-11-30-v1-l12-web.md) | [计划](2026-11-30-v1-l12-web.md) | `v1/l12-web` | `08f598dc`（2026-12-02） |
 | L13 度量与评测 | [设计稿](../specs/2026-11-30-v1-l13-evals.md) | [计划](2026-11-30-v1-l13-evals.md) | `v1/l13-evals` | `150720a1`（2026-12-01） |
 | L14 底线修复 | [设计稿](../specs/2026-11-30-v1-l14-baseline-fixes.md) | [计划](2026-11-30-v1-l14-baseline-fixes.md) | `v1/l14-baseline-fixes` | `efbe4bad`（2026-11-30） |
+| I1 端到端接线与开关 | 本文 Task 2.1 | [计划](2026-12-02-v1-i1-integration.md) | `v1/i1-integration` | `cf0effc0`（2026-12-02） |
