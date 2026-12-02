@@ -20,8 +20,12 @@ if TYPE_CHECKING:
 
 ASK = "明早九点跟老张对一下预算"
 TITLE = "跟老张对一下预算"
-SLOW_MODEL = 3.5
-"""领会那一次模型慢于回执窗口（3 秒），接口先回「在办」。"""
+ACK_WINDOW = 0.5
+"""这个场景把回执窗口缩到 0.5 秒（缺省 3 秒），不必真等模型 3 秒以上。"""
+SLOW_MODEL = ACK_WINDOW + 1.5
+"""领会那一次模型慢于回执窗口，接口先回「在办」。"""
+ACK_LIMIT = 5.0
+"""产品目标：收到话后 5 秒内有回执。"""
 
 
 def _tomorrow(hour: int, minute: int = 0) -> datetime:
@@ -40,6 +44,8 @@ def _created(world: V1World, path_part: str) -> list[dict[str, Any]]:
 async def test_promise_survives_restart(v1_world: V1World) -> None:
     """交代 → 在办回执 → Google 收到待办与日程 → 撞车提醒 → 重启后在办还在。"""
     world = v1_world
+    world.ack_window = ACK_WINDOW
+    await world.restart()
     await world.signup()
     await world.connect_google()
     nine = _tomorrow(9)
@@ -60,7 +66,9 @@ async def test_promise_survives_restart(v1_world: V1World) -> None:
 
     started = time.monotonic()
     out = await world.say(ASK)
-    assert time.monotonic() - started < 5
+    acked = time.monotonic() - started
+    # 回执不等模型：在模型办完之前就回来了，且在 5 秒之内
+    assert acked < min(SLOW_MODEL, ACK_LIMIT), acked
     assert out["state"] == "working", out
     reply = await world.reply_after(out["reply"]["id"])
     # 撞车提醒（L8 验收 7）：点名 8:30 那个会，并给出挪法

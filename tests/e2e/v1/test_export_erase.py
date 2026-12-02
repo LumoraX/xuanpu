@@ -6,6 +6,9 @@ zip → 包里有 ``manifest.json``、``events.jsonl``，每样东西的标记�
 （``POST /v2/me/delete``）→ 注销工作者依次调各线的 ``erase`` → 同一个 cookie 401、用口令登录 401，
 SQLite 库里任何一张表都找不到这位主人的 owner_id（``xp_owners`` 的墓碑只剩 id 与注销时间）、
 各样东西的标记串与邮箱，对象存储里他名下没有文件。
+
+同一台服务器上另有一位主人 B（经邀请链接注册，带自己的标记串）：A 的导出包里有 A 的每一条留痕、
+没有 B 的任何东西；注销 A 之后 B 的东西都还在，B 照常登录着。
 """
 
 from __future__ import annotations
@@ -23,6 +26,8 @@ from tests.e2e.v1.conftest import MODEL_KEY, OWNER_EMAIL, PASSWORD, TIMEZONE, wa
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import httpx
+
     from tests.e2e.v1.conftest import V1World
 
 MARKS = {
@@ -35,6 +40,24 @@ MARKS = {
 }
 """每样东西里的标记串：导出包里要都找得到。"""
 TOMBSTONE_TABLE = "xp_owners"
+OTHER_EMAIL = "other@x.com"
+"""另一位主人 B。"""
+OTHER_MARKS = {"memory": "B-MEM-5c2e", "todo": "B-TODO-8d41", "file": "B-FILE-19ab"}
+"""B 留下的东西里的标记串：A 的导出包里一个都不能有，注销 A 之后都还在。"""
+
+
+async def _seed_other(http: httpx.AsyncClient) -> None:
+    """主人 B 留下带自己标记串的记忆、待办与文件。"""
+    for name, payload in (
+            ("memory.record", {"subject": "self", "predicate": "爱好",
+                               "value": f"喜欢游泳 {OTHER_MARKS['memory']}"}),
+            ("agenda.create_todo", {"title": f"买菜 {OTHER_MARKS['todo']}"})):
+        resp = await http.post(f"/v2/commands/{name}", json=payload)
+        assert resp.status_code == 200 and resp.json()["ok"], resp.text
+    up = await http.post("/v2/commands/vault.upload_file", files={
+        "file": ("b.txt", f"B 的纪要 {OTHER_MARKS['file']}".encode(), "text/plain"),
+        "name": (None, "b.txt")})
+    assert up.status_code == 200 and up.json()["ok"], up.text
 
 
 async def _seed(world: V1World) -> None:
@@ -102,6 +125,17 @@ async def test_export_then_erase(v1_world: V1World) -> None:
     await _seed(world)
     records = (await world.get("/v2/records", limit=100))["records"]
     assert records, "留痕里应当有这些命令"
+    async with world.client() as other:
+        other_id = str((await world.invite(other, OTHER_EMAIL))["owner_id"])
+        await _seed_other(other)
+        await _export_and_erase(world, owner_id, records, other_id)
+        # 注销 A 不碰 B：B 照常登录着
+        assert (await other.get("/v2/me")).status_code == 200
+
+
+async def _export_and_erase(world: V1World, owner_id: str, records: list[dict[str, Any]],
+                            other_id: str) -> None:
+    """导出 A（只有 A 的、全部留痕都在）→ 注销 A → 库里只剩墓碑，B 的东西都还在。"""
 
     package = await _export(world)
     names = package.namelist()
@@ -110,8 +144,11 @@ async def test_export_then_erase(v1_world: V1World) -> None:
     text = blob.decode("utf-8", errors="replace")
     missing = [k for k, mark in MARKS.items() if mark not in text]
     assert not missing, (missing, names)
-    assert any(str(r["id"]) in text for r in records), "留痕不在包里"
+    absent = [str(r["id"]) for r in records if str(r["id"]) not in text]
+    assert not absent, ("留痕不在包里", absent)
     assert MODEL_KEY not in text and PASSWORD not in text
+    leaked = [m for m in (*OTHER_MARKS.values(), other_id, OTHER_EMAIL) if m in text]
+    assert not leaked, ("导出包里有别的主人的东西", leaked)
 
     gone = await world.http.post("/v2/me/delete", json={"email_confirmation": OWNER_EMAIL})
     assert gone.status_code == 202, gone.text
@@ -133,3 +170,8 @@ async def test_export_then_erase(v1_world: V1World) -> None:
     # 对象存储里这位主人名下一个文件都不剩（上传的文件、导出包）
     blobs = world.data_dir / "xuanpu-blobs" / owner_id
     assert not blobs.exists() or not any(p.is_file() for p in blobs.rglob("*"))
+    for mark in (OTHER_MARKS["memory"], OTHER_MARKS["todo"], other_id):
+        assert _rows_with(db, mark), ("注销 A 删了 B 的东西", mark)
+    # B 上传的文件内容在对象存储里，照样在
+    kept = [p for p in (world.data_dir / "xuanpu-blobs" / other_id).rglob("*") if p.is_file()]
+    assert any(OTHER_MARKS["file"].encode() in p.read_bytes() for p in kept), kept

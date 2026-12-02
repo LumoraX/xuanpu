@@ -159,6 +159,10 @@ class V1World:
         self._cookies = httpx.Cookies()
         self._google_app = False
         self.platform: Platform
+        self._app: Any = None
+        self.ack_window: float | None = None
+        """不为 None 时（重）起应用用它盖掉 ``v1.steward.ack_window_seconds``（缩短回执窗口，
+        让「模型比窗口慢」的场景不必真等 3 秒以上）。"""
 
     # ---- 起停 ----
 
@@ -166,6 +170,11 @@ class V1World:
         """按 ``xuanpu up`` 的路径起应用；生命周期在一个专门的任务里进出（见 ``_serve``）。"""
         ensure_initialized(self.data_dir, host="127.0.0.1", port=8420, public_url=None)
         config = load_config(self.data_dir / CONFIG_FILE, variables={})
+        if self.ack_window is not None:
+            steward = config.v1.steward.model_copy(
+                update={"ack_window_seconds": self.ack_window})
+            config = config.model_copy(
+                update={"v1": config.v1.model_copy(update={"steward": steward})})
         self.composer = compose_production(config, transport=_routed(self.google),
                                            overrides={ProviderEgress: self.egress,
                                                       WallClock: self.clock})
@@ -186,6 +195,7 @@ class V1World:
         async with AsyncExitStack() as stack:
             self.platform = await stack.enter_async_context(open_platform(config))
             app = create_app(self.platform, composer=self.composer)
+            self._app = app
             await stack.enter_async_context(app.router.lifespan_context(app))
             self.http = await stack.enter_async_context(httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url=BASE_URL,
@@ -221,6 +231,23 @@ class V1World:
                                   json={"provider": "openai", "api_key": MODEL_KEY})
         assert key.status_code == 200, key.text
         me = await self.http.get("/v2/me")
+        assert me.status_code == 200, me.text
+        return dict(me.json())
+
+    def client(self) -> httpx.AsyncClient:
+        """另开一个连同一应用的客户端（另一个浏览器，cookie 各自的）；调用方负责关掉。"""
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=self._app), base_url=BASE_URL,
+                                 headers=WRITE, timeout=30)
+
+    async def invite(self, http: httpx.AsyncClient, email: str) -> dict[str, Any]:
+        """用邀请链接在 ``http`` 这个客户端上注册另一位主人（同一台服务器上的第二个玄圃）。"""
+        bootstrap: Any = self.composer.port(OwnerBootstrap)
+        link = await bootstrap.invite_link(email)
+        token = parse_qs(urlsplit(link).fragment)["token"][0]
+        signed = await http.post("/v2/auth/signup", json={
+            "email": email, "password": PASSWORD, "timezone": TIMEZONE, "setup_token": token})
+        assert signed.status_code == 201, signed.text
+        me = await http.get("/v2/me")
         assert me.status_code == 200, me.text
         return dict(me.json())
 
