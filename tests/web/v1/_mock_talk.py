@@ -80,13 +80,15 @@ async def _finish(state: MockState, locale: str, owner_id: str, commission_id: s
                actor=("artisan", "artisan-writer"), commission_id=commission_id, locale=locale)
     artifact_id, file_id = state.next_id("art"), state.next_id("file")
     name = words["result"].format(brief=brief[:40])
+    body = f"# {name}\n".encode()
     state.files[file_id] = {"name": f"{artifact_id}.md", "content_type": "text/markdown",
-                            "versions": {"1": f"# {name}\n".encode()}}
+                            "versions": {"1": body}}
     state.data["artifacts"]["artifacts"].append({
         "id": artifact_id, "file_id": file_id, "version": 1, "name": f"{artifact_id}.md",
         "content_type": "text/markdown", "job_id": job, "commission_id": commission_id,
         "artisan_id": "artisan-writer", "created_at": state.clock.stamp(),
-        "versions": [{"version": 1, "created_at": state.clock.stamp()}]})
+        "versions": [{"version": 1, "name": f"{artifact_id}.md", "content_type": "text/markdown",
+                      "size": len(body)}]})
     state.emit("workshop.JobAccepted", {"job_id": job, "commission_id": commission_id,
                                         "artifact_ids": [artifact_id]},
                actor=("artisan", "artisan-writer"), commission_id=commission_id, locale=locale)

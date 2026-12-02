@@ -39,6 +39,20 @@
     return line;
   }
 
+  // 浏览器会当活内容执行的类型（与服务端 /v2/files 的规则一致：html、svg、xml、js 及 *+xml）。
+  // 匠人产出的这类文件不交给任何查看器，只给下载链接（服务端以纯文本附件 + nosniff 发出）。
+  const ACTIVE_TYPES = new Set([
+    "text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml",
+    "text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript",
+    "application/x-javascript", "text/xsl",
+  ]);
+
+  /** 这个类型能不能交给查看器：活内容（含 *+xml）与没写类型的都不行。 */
+  function viewable(contentType) {
+    const base = String(contentType || "").split(";", 1)[0].trim().toLowerCase();
+    return base !== "" && !ACTIVE_TYPES.has(base) && !base.endsWith("+xml");
+  }
+
   /** 成果查看器：注入的钩子优先，其次 XV1.cards.artifactViewer，再次旧插件宿主；都没有时给 null。 */
   function pickViewer(ctx) {
     if (typeof ctx.viewer === "function") return ctx.viewer;
@@ -73,7 +87,7 @@
     }
     status.textContent = "";
     slot.replaceChildren();
-    const viewer = pickViewer(ctx);
+    const viewer = viewable(artifact.content_type) ? pickViewer(ctx) : null;
     if (viewer && viewer(slot, artifact) === true) return true;
     slot.append(fileLink(ctx, artifact));
     return true;
@@ -209,5 +223,5 @@
     return fn(card, ctx);
   }
 
-  XV1.cards = { render, artifactViewer: null };
+  XV1.cards = { viewable, render, artifactViewer: null };
 })(globalThis);

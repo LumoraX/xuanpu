@@ -449,6 +449,11 @@ async def test_settings_endpoints(client: httpx.AsyncClient) -> None:
     artifact = (await client.get("/v2/artifacts/art-301")).json()
     first = await client.get(f"/v2/files/{artifact['file_id']}", params={"version": 1})
     assert first.status_code == 200 and "attachment" in first.headers["content-disposition"]
+    assert first.headers["x-content-type-options"] == "nosniff"
+    html = await client.get("/v2/files/file-302")
+    assert html.status_code == 200 and "attachment" in html.headers["content-disposition"]
+    assert html.headers["content-type"].startswith("text/plain"), "artisan HTML is never served as text/html"
+    assert html.headers["x-content-type-options"] == "nosniff"
 
 
 async def test_export_and_delete_account(client: httpx.AsyncClient) -> None:

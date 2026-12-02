@@ -179,6 +179,23 @@ test("(e) result card uses an artifact viewer when one is present; expired undo 
   assert.ok(h.allText(undo).includes(t("undo_expired")));
 });
 
+test("(e) artisan HTML / SVG / XML / JS output is never handed to a viewer: download link only", async () => {
+  for (const content_type of ["text/html", "text/html; charset=utf-8", "image/svg+xml", "application/xml", "text/javascript", "application/atom+xml"]) {
+    const home = await boot({ seed: [cardMessage()], routes: { "GET /v2/artifacts/:id": () => ({ ...ARTIFACT, name: "x.html", content_type }) } });
+    const { env, XV1 } = home;
+    const seen = [];
+    XV1.cards.artifactViewer = () => { seen.push(content_type); return true; };
+    const result = home.$('#xv1-conversation [data-card="result"]');
+    result.querySelector("button").click();
+    await env.flush();
+    assert.deepEqual(seen, [], "viewer not called for " + content_type);
+    const link = result.querySelector("a");
+    assert.equal(link.getAttribute("href"), "/v2/files/f1?version=2");
+    assert.equal(link.getAttribute("download"), "x.html");
+    assert.equal(result.querySelectorAll("iframe").length, 0);
+  }
+});
+
 test("(e) a failed decision keeps the buttons and says why", async () => {
   const home = await boot({ seed: [cardMessage()], routes: { "POST /v2/decisions/:id": () => ({ ...OK, ok: false, reason: "already decided" }) } });
   const { env, t } = home;

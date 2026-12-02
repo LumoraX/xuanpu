@@ -14,6 +14,7 @@ from urllib.parse import quote, urlsplit
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from server.api.v2.workshop import served_type
 from tests.web.v1._mock_state import MockError, json_object, mock_of
 
 if TYPE_CHECKING:
@@ -287,8 +288,10 @@ async def get_file(request: Request) -> Response:
     if version not in versions:
         raise MockError(404, "not_found", f"version {version} not found")
     disposition = f"attachment; filename*=UTF-8''{quote(entry['name'])}"
-    return Response(versions[version], media_type=entry["content_type"],
-                    headers={"Content-Disposition": disposition})
+    # 照主干 L9：html、svg、xml、js 这类活内容改成纯文本附件发出，并带 nosniff（规则直接用真实现的）。
+    return Response(versions[version], media_type=served_type(entry["content_type"]),
+                    headers={"Content-Disposition": disposition,
+                             "X-Content-Type-Options": "nosniff"})
 
 
 async def get_artifact(request: Request) -> Response:
