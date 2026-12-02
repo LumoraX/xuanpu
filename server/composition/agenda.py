@@ -8,10 +8,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from functools import cache
 from typing import TYPE_CHECKING, cast
 
+from server.composition._clock import clock_of
 from server.contexts.agenda.api import AgendaApi
 from server.contexts.agenda.application.ports import AgendaPorts
 from server.contexts.agenda.application.service import AgendaService
@@ -35,11 +35,6 @@ if TYPE_CHECKING:
     from server.kernel.config_sections.agenda import AgendaSection
 
 
-def _now() -> datetime:
-    """生产里的当前时间（UTC）。"""
-    return datetime.now(UTC)
-
-
 def compose(composer: Composer) -> None:
     """把事务接进组合根。"""
     settings = cast("AgendaSection", composer.config_section("agenda"))
@@ -50,6 +45,7 @@ def compose(composer: Composer) -> None:
     sources = composer.require(SourceDirectory)
     profiles = composer.require(OwnerProfiles)
     issuer = composer.require(ScopeIssuer)
+    now = clock_of(composer)
 
     @cache
     def ports() -> AgendaPorts:
@@ -57,7 +53,7 @@ def compose(composer: Composer) -> None:
         return AgendaPorts(
             storage=storage.get(), bus=cast("CommandBus", composer.port(CommandBus)),
             undo=undo.get(), scheduler=scheduler.get(), notifier=notifier.get(),
-            sources=sources.get(), profiles=profiles.get(), issuer=issuer.get(), clock=_now,
+            sources=sources.get(), profiles=profiles.get(), issuer=issuer.get(), clock=now,
             settings=settings)
 
     for spec in command_specs(ports):

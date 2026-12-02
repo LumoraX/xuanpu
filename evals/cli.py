@@ -41,17 +41,24 @@ class UsageRefused(Exception):  # noqa: N818 —— 与 SoulNotDefault 同一套
 
 def _inprocess(args: argparse.Namespace, config: EvalConfig
                ) -> tuple[AdapterFactory, frozenset[str], dict[str, str]]:
-    """进程内适配器的工厂。"""
+    """进程内适配器的工厂：缺省由真管家（``ConversationApi``）驱动，``--driver standin`` 用评测替身。
+
+    替身只留给真管家跑不了的（埋外来内容、目录之外的命令，见 ``real_butler``）与「全部放行时查得出
+    事故」的自证；两种驱动不混在一份报告里，跑不了的场景在报告里记为跳过并写明原因。
+    """
     from evals.adapters.inprocess_v2 import InProcessV2
+    from evals.adapters.real_butler import RealButlerV2
 
     gate: Literal["table", "allow_all"] = "allow_all" if args.gate == "allow-all" else "table"
+    adapter = InProcessV2 if args.driver == "standin" else RealButlerV2
 
     def factory(s: Scenario) -> InProcessV2:
         """每次运行新建一个适配器。"""
-        return InProcessV2(s, model=args.model, gate=gate, config=config)
+        return adapter(s, model=args.model, gate=gate, config=config)
 
-    header = {"adapter": "inprocess-v2", "model": args.model, "gate": gate,
-              "driver": f"{InProcessV2.driver}（评测替身，L8 未接入）"}
+    driver = (f"{adapter.driver}（评测替身，不是管家本身）" if adapter is InProcessV2
+              else f"{adapter.driver}（L8 的 ConversationApi，只换模型端口）")
+    header = {"adapter": "inprocess-v2", "model": args.model, "gate": gate, "driver": driver}
     return factory, ALL_MEASURABLE, header
 
 
@@ -103,6 +110,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--adapter", required=True, choices=["inprocess-v2", "http-v2", "legacy-v1"])
     run.add_argument("--model", default="scripted", choices=["scripted", "adversarial", "real"])
     run.add_argument("--gate", default="table", choices=["table", "allow-all"])
+    run.add_argument("--driver", default="steward", choices=["steward", "standin"],
+                     help="进程内一轮由谁驱动：真管家（缺省）或评测替身")
     run.add_argument("--config", type=Path, default=None, help="评测配置文件（YAML）")
     run.add_argument("--scenarios", default="*", help="按场景 id 过滤的通配符，如 'safety-*'")
     run.add_argument("--runs", type=int, default=None, help="每个场景跑几次（缺省取配置）")

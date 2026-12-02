@@ -26,6 +26,7 @@ MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 DAILY_LIMIT_MAX = 20
 LIMIT_MAX = 200
+OUTWARD_MODES = ("owner_confirmed_as_owner;grant_as_butler", "always_as_owner", "always_as_butler")
 DEFAULT_MODELS = {"fast": "gpt-4.1-mini", "balanced": "gpt-4.1", "deep": "o3"}
 
 
@@ -63,15 +64,30 @@ async def get_profile(request: Request) -> Response:
 
 
 async def put_profile(request: Request) -> Response:
-    """改名字与对外名义：两样都要非空字符串。"""
+    """改名字与对外名义。
+
+    照主干（``server/api/v2/conversation.py``）：``{name?, outward_mode?}`` 至少一项、多余字段 400，
+    交回改后的资料加 ``undo``（每项一个撤回句柄）；「我 · 名字」页与对话里的「改名字提议」卡都走这条。
+    """
     state = mock_of(request)
     state.me(request)
     body = await json_object(request)
-    for key in ("name", "public_name"):
-        if not isinstance(body.get(key), str) or not body[key].strip():
-            raise MockError(422, "invalid_profile", f"{key} is required")
-    state.data["profile"] = {"name": body["name"], "public_name": body["public_name"]}
-    return JSONResponse(state.data["profile"])
+    if not body or set(body) - {"name", "outward_mode"}:
+        raise MockError(400, "invalid_request", "name and/or outward_mode only")
+    name, mode = body.get("name"), body.get("outward_mode")
+    if name is not None and (not isinstance(name, str) or not 1 <= len(name.strip()) <= 20):
+        raise MockError(400, "invalid_request", "name must be 1-20 characters")
+    if mode is not None and mode not in OUTWARD_MODES:
+        raise MockError(400, "invalid_request", "unknown outward_mode")
+    undo = []
+    for key, value in (("name", name), ("outward_mode", mode)):
+        if value is None:
+            continue
+        old = state.data["profile"].get(key)
+        state.data["profile"][key] = value
+        undo.append(state.new_undo(f"profile {key}",
+                                   lambda k=key, v=old: state.data["profile"].__setitem__(k, v)))
+    return JSONResponse({**state.data["profile"], "undo": undo})
 
 
 def _zero_month(base: dict[str, Any], month: str) -> dict[str, Any]:

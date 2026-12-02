@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from server.composition import Composer, compose_all
+from server.kernel.clock import WallClock
 from server.kernel.commands import CommandBus
 from server.kernel.config import ServerConfig
 from server.kernel.connectors.sources import SourceDirectory
@@ -21,6 +22,7 @@ from server.kernel.storage.ports import Storage
 from tests.fakes.notify import RecordingNotifier
 from tests.fakes.scope import scope_for
 from tests.fakes.sources import FakeSelfMessenger, FakeSourceDirectory
+from tests.server.notify.conftest import START
 from tests.server.test_v1_wiring import config
 
 if TYPE_CHECKING:
@@ -37,7 +39,7 @@ def build(**notify: Any) -> Composer:
         raw = cfg.model_dump(mode="json")
         raw["v1"]["notify"] = notify
         cfg = ServerConfig.model_validate(raw)
-    return compose_all(cfg, modules=MODULES)
+    return compose_all(cfg, modules=MODULES, overrides={WallClock: lambda: START})
 
 
 @pytest.fixture
@@ -176,3 +178,16 @@ def test_mail_link_defaults_to_server_public_url() -> None:
     assert _server_url(Composer(plain.v1)) == LOCAL_URL
     public = plain.model_copy(update={"public_url": "https://xp.example"})
     assert _server_url(Composer(public.v1, server=public)) == "https://xp.example"
+
+
+@pytest.mark.parametrize(("at", "status"), [
+    (datetime(2026, 12, 1, 2, tzinfo=UTC), "delivered"),   # 上海 10:00
+    (datetime(2026, 12, 1, 15, tzinfo=UTC), "deferred"),   # 上海 23:00，静默时段
+])
+async def test_notify_composition_uses_clock_port(at: datetime, status: str) -> None:
+    """真通知模块用组合根的 ``WallClock``：经 ``overrides`` 给的钟决定静默时段，不看墙上时间。"""
+    composer = compose_all(config(), modules=MODULES, overrides={WallClock: lambda: at})
+    notifier = cast("Notifier", composer.port(Notifier))
+    outcome = await notifier.notify(A, Notification("concern", "interrupt", "撞车了", "正文",
+                                                    None, True))
+    assert outcome.status == status

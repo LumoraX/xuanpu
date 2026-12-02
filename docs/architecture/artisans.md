@@ -48,7 +48,7 @@
 
 ## 派工与状态机
 
-`WorkshopService.dispatch(scope, spec)`：匠人不在名册 `NotFoundError`；`expected` 里有该匠人不产出的种类 `InvalidRequestError`；输入文件不存在、已删或在别的隔间，`relay_from` 不是本主人的派工，都 `NotFoundError`。通过后写一条 `workshop.job` 文档（`job_` + ULID，`state=queued`、`attempt=1`），标签取输入文件与上游派工标签里最严的（没有输入时取本隔间的主人标签），然后 `kick` 一次调度。派工本身不发事件，也不是命令：派谁由管家定，模型停了时主人在资料库里自己上传成品就是兜底。
+`WorkshopService.dispatch(scope, spec)`：匠人不在名册 `NotFoundError`；`expected` 里有该匠人不产出的种类 `InvalidRequestError`；输入文件不存在、已删或在别的隔间，`relay_from` 不是本主人的派工，都 `NotFoundError`。通过后写一条 `workshop.job` 文档（`job_` + ULID，`state=queued`、`attempt=1`），标签取交代本身的标签（`JobSpec.labels`，管家如实带上本轮用到的数据的标签，外来的也带）、输入文件与上游派工标签里最严的（都没有时取本隔间的主人标签），然后 `kick` 一次调度。`JobSpec.labels` 里有别的隔间的标签 `InvalidRequestError`。派工本身不发事件，也不是命令：派谁由管家定，模型停了时主人在资料库里自己上传成品就是兜底。
 
 ```
 queued ──> running ──> accepting ──> accepted
@@ -84,12 +84,12 @@ queued ──> running ──> accepting ──> accepted
 
 `Execution` 用调度器的系统作用域读写，匠人干的事换成匠人作用域 `scope.as_actor(Actor("artisan", artisan_id))`：
 
-1. **先看标签再读字节**：经 `VaultArtifacts.info` / `artifact` 列出每份输入的出处与标签。主人的文件钉在查标签时看到的最新版（之后读字节读的就是这一版，期间再加的版本不会混进来）；上游成果钉在交付时那一版，名字用成果名。输入里有 `secret` 标签 → `failed(secret_input)`，一个字节都不读、执行器不调。文件已删或上游不在了 → `failed(input_missing)`。
+1. **先看标签再读字节**：经 `VaultArtifacts.info` / `artifact` 列出每份输入的出处与标签。主人的文件钉在查标签时看到的最新版（之后读字节读的就是这一版，期间再加的版本不会混进来）；上游成果钉在交付时那一版，名字用成果名。输入或派工文档（含交代本身）里有 `secret` 标签 → `failed(secret_input)`，一个字节都不读、执行器不调。交给执行器与模型的输入标签是各输入的标签再加上派工文档自己的标签（已在里面就不重复，所以从不为空；交代外来时网关据此按外部内容判）。文件已删或上游不在了 → `failed(input_missing)`。
 2. 写 `running`，匠人作用域发 `JobStarted`。
 3. 限时调执行器（见下节）。`ModelError` → `failed(model_unavailable)`；`RuntimeUnavailableError` → `failed(sandbox_unavailable)`；其他异常 → `failed(executor_error)`。
 4. 执行器交回 `needs` → `blocked`（`blocker=needs`、`reason_code=needs_input`），匠人作用域发 `JobBlocked`。
 5. 否则写 `accepting` 并验收。不过 → 第一次把问题用「；」连成意见、`attempt + 1` 回到 `running` 并再发一次 `JobStarted`，意见随下一次的要求交给匠人；第二次 → `failed(acceptance_failed)`，资料库里什么都不写。
-6. 通过 → 提交段（见上节）：成果以匠人作用域逐个 `store_artifact`，标签取输入与派工标签里最严的，且 trust 至多 `inferred`（`domain/labels.artifact_label`：成果是模型写的，输入全是主人的也只算推断，不能以 `owner` 过闸门 R1；派工要求本身的标签还不随 `JobSpec` 走，见设计稿第 8 节请求 W0b-a），带 `job_id`、`artisan_id`、`commission_id`、`matter_id`；最后写 `accepted`、发 `JobAccepted(checks_passed=["manifest","format","content"])`。
+6. 通过 → 提交段（见上节）：成果以匠人作用域逐个 `store_artifact`，标签取输入与派工标签里最严的，且 trust 至多 `inferred`（`domain/labels.artifact_label`：成果是模型写的，输入全是主人的也只算推断，不能以 `owner` 过闸门 R1；派工标签已并进交代本身的标签，外来的交代派出去，成果就是外部），带 `job_id`、`artisan_id`、`commission_id`、`matter_id`；最后写 `accepted`、发 `JobAccepted(checks_passed=["manifest","format","content"])`。
 
 ### 接力
 
@@ -102,7 +102,7 @@ queued ──> running ──> accepting ──> accepted
 1. **清单**：有 `outputs/manifest.json`，按 `DeliveryManifest` 严格解析（1–8 项；`path` 必须是 `outputs/` 下的 `[A-Za-z0-9_.-/]`，路径唯一，没有 `.`、`..`、空段；中文名只能放 `name`）；`expected` 的每种成果都在；清单列的文件都交上来了；成果名不重复（成果按 `(job_id, name)` 幂等，同名会互相吞掉）。
 2. **格式**：每个文件不超过 `max_output_bytes`；png 查文件头；html 必须是 UTF-8 且不含 NUL；docx、xlsx、md 走 `validate_content`（真格式、解压上限）。格式不过的文件不做内容检查，也不入库。
 3. **内容**：`required_sections` 在全部格式合格的 docx、md、html 的标题并集里都找得到（比对时去掉空白；docx 看段落，md 看行，html 看 h1–h6）；要求章节却没交可读文档也算不过。xlsx 每个工作表非空，单元格没有错误值（`#REF!`、`#DIV/0!`、`#N/A` 等）。
-4. **不带外来内容**：第一版的匠人只读主人的文件与上游成果，成果标签取输入标签里最严的。
+4. **外来内容照实标**：匠人只读主人的文件与上游成果；交代里夹着外来内容时交代带外部标签，成果标签取交代与输入标签里最严的，不会借派工洗成主人的话。
 
 ### 原因码
 
@@ -156,7 +156,7 @@ Docker 路径照 `DockerSandboxProvider` 的现有代码写，还没有在真 Do
 
 ## 资料库
 
-**文件文档**（集合 `vault.file`）：`id`（`file_` + ULID）、名字、内容类型、`matter_id`、当前版本、`deleted_at` 与版本链。每个版本 `{n, blob_key, size, sha256, content_type, name, by, at, job_id?, artifact_id?}`；`by` 取执行者种类（`owner`、`butler`、`artisan`、`system`；连接不能直接写资料库，抛 `InvalidRequestError`）。blob key 是 `vault/<file_id>/<n>-<ULID>`，并发加版本时互不覆盖。文件的标签是历次标签里最严的，只升不降。
+**文件文档**（集合 `vault.file`）：`id`（`file_` + ULID）、名字、内容类型、`matter_id`、当前版本、`deleted_at` 与版本链。每个版本 `{n, blob_key, size, sha256, content_type, name, by, at, job_id?, artifact_id?}`；`by` 取执行者种类（`owner`、`butler`、`artisan`、`system`；连接不能直接写资料库，抛 `InvalidRequestError`）。blob key 是 `vault/<file_id>/<n>-<ULID>`，并发加版本时互不覆盖。文件的标签是历次标签里最严的，只升不降；`VaultApi.get` 把它放在 `FileContent.label` 里交回。
 
 **成果记录**（集合 `vault.artifact`）：`art_` + sha256(`job_id\0name`) 前 32 位，与文件文档、事件同一事务写；并发存同一份时后到的撞主键回滚，交回先到的那份。
 
@@ -214,12 +214,12 @@ Docker 路径照 `DockerSandboxProvider` 的现有代码写，还没有在真 Do
 
 ## 组合与配置
 
-组合模块 `server/composition/workshop.py` 交出 `WorkshopApi`、`VaultApi`、`VaultArtifacts` 三个端口的外壳（后两个是同一个对象）；真实现在第一次用到时才造，因为存储等资源要等应用打开之后才有。执行器：`overrides` 里交了 `JobExecutor`（测试、评测）就用它，否则按 `server.sandbox` 造 `LocalSandboxProvider` 或 `DockerSandboxProvider`（参数同 `bootstrap`；匠人不开连接器沙盒），接上 `SandboxJobExecutor`。时钟是墙上时间。评测适配器钉了一个不开沙盒、不调模型的 `HeldExecutor`，评测只量派不派、派给谁。配置项见[运维手册 `v1.workshop`](../guides/operations.md#v1workshop)。
+组合模块 `server/composition/workshop.py` 交出 `WorkshopApi`、`VaultApi`、`VaultArtifacts` 三个端口的外壳（后两个是同一个对象）；真实现在第一次用到时才造，因为存储等资源要等应用打开之后才有。执行器：`overrides` 里交了 `JobExecutor`（测试、评测）就用它，否则按 `server.sandbox` 造 `LocalSandboxProvider` 或 `DockerSandboxProvider`（参数同 `bootstrap`；匠人不开连接器沙盒），接上 `SandboxJobExecutor`。时钟取组合根的 `WallClock` 端口（生产是墙上时间；测试可经 `overrides` 换成与假定时器同一只钟）。评测适配器钉了一个不开沙盒、不调模型的 `HeldExecutor`，评测只量派不派、派给谁。配置项见[运维手册 `v1.workshop`](../guides/operations.md#v1workshop)。
 
 ## 已知限制
 
 - **跨进程取消停不了执行器**：调度器与提交锁都在进程内。另一个进程写下 `cancelled` 后，本进程的执行器会一直跑到交付或超时，再在提交段撞上终态丢掉成果；如果成果已经存下，它的 `FileVersioned` 已上过舞台，后面跟一条系统作用域的 `FileChanged(purged)`。第一版只支持单实例。
-- **第一版只能单实例运行（硬性要求）**：两个实例会把对方正在跑的派工当成「干到一半」重新排队，同一件活跑两遍。强制（实例租约）归第 2 波 I1，这里不做。
+- **第一版只能单实例运行（硬性要求，已强制）**：两个实例会把对方正在跑的派工当成「干到一半」重新排队，同一件活跑两遍。现在由平台启动时最先拿的单实例锁强制（`server/kernel/runtime/instance_guard.py`：数据目录 `<data_dir>/instance.lock` 上的非阻塞 `flock`，Postgres 控制面是专用连接上的会话级咨询锁）；应用生命周期先 `platform.start()` 拿锁，再跑第一版的组合根，第二个实例抛 `InstanceLockHeld`（消息里有数据目录或库名）拒绝启动，`xuanpu up --reset-password` 也先拿这把锁，服务开着时拒绝。
 - **本机后端只供开发**：只读输入不牢、脱离进程组的子进程收不掉、系统目录可读，见上表；生产用 Docker。已请 L2 让本机后端收整棵进程树（设计稿第 8 节请求 L2-a）。
 - **Docker 路径没跑过**：等 L2 的镜像。
 - **时限按尝试算**：一件派工最长约 2 × `max_job_seconds`。

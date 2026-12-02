@@ -10,9 +10,9 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 
+from server.composition._clock import clock_of
 from server.contexts.memory import events as _events  # noqa: F401 —— 导入即登记事件类型
 from server.contexts.memory.adapters.export import MemoryExportable
 from server.contexts.memory.api import MemoryApi
@@ -37,11 +37,6 @@ if TYPE_CHECKING:
 FORGOTTEN_EVENT = "memory.AssertionForgotten"
 
 
-def _now() -> datetime:
-    """带时区的当前时间。"""
-    return datetime.now(UTC)
-
-
 def _optional_vault(composer: Composer) -> Callable[[], VaultApi]:
     """资料库的延迟取法：用到时才看组合根里有没有；没有抛 ``VaultUnavailable``。"""
 
@@ -61,8 +56,9 @@ def compose(composer: Composer) -> None:
     storage = composer.require(Storage).get
     undo = composer.require(UndoRegistry).get
     issuer = composer.require(ScopeIssuer).get
+    now = clock_of(composer)
     service = MemoryService(
-        storage=storage, clock=_now,
+        storage=storage, clock=now,
         limits=Limits(max_entities=section.max_entities, max_assertions=section.max_assertions),
         vault=_optional_vault(composer), sources=composer.require(SourceDirectory).get)
     composer.provide(MemoryApi, service)

@@ -70,8 +70,18 @@ class WorkshopService:
         return job.id
 
     async def _input_labels(self, scope: Scope, spec: JobSpec) -> list[Label]:
-        """输入文件与上游派工的标签；文件不在、已删或上游不是本主人的抛 ``NotFoundError``。"""
-        labels: list[Label] = []
+        """交代本身、输入文件与上游派工的标签。
+
+        交代的标签（``JobSpec.labels``）照实并进来：外来的交代派出去，派工文档就标外部，成果
+        随之不低于外部（见 ``domain/labels.artifact_label``）。
+
+        Raises:
+            InvalidRequestError: 交代的标签不在本隔间（调用方给错了，不能把别的隔间的东西带进来）。
+            NotFoundError: 文件不在、已删，或上游不是本主人的。
+        """
+        if any(label.compartment != scope.compartment for label in spec.labels):
+            raise InvalidRequestError("交代的标签不在本隔间")
+        labels: list[Label] = list(spec.labels)
         for file_id in spec.inputs:
             info = await self._artifacts.info(scope, file_id)
             if info.deleted_at is not None:

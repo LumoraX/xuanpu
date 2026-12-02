@@ -15,7 +15,6 @@ from __future__ import annotations
 
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
 from plugins.connections._common.http import make_client
@@ -38,6 +37,7 @@ from plugins.connections.google.sources import (
     GoogleTasks,
 )
 from plugins.connections.search.sources import BRAVE_HOSTS, KeyWebSearch, ModelWebSearch
+from server.composition._clock import clock_of
 from server.composition._parts import PortNotReady
 from server.contexts.connections import events as _events  # noqa: F401 —— 导入即登记事件类型
 from server.contexts.connections.application.apps import AppResolver
@@ -67,6 +67,7 @@ from server.kernel.storage.ports import Storage
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Sequence
+    from datetime import datetime
 
     import httpx
 
@@ -86,11 +87,6 @@ GATED: dict[str, Callable[..., object]] = {
     "self_message": GatedSelfMessenger,
 }
 """来源种类到过闸包装。"""
-
-
-def _now() -> datetime:
-    """带时区的当前时间。"""
-    return datetime.now(UTC)
 
 
 @dataclass
@@ -133,37 +129,39 @@ class _Builder:
     apps: AppResolver
     call: GateCall
     settings: ConnectionSettings
+    clock: Callable[[], datetime]
 
     def build(self, google: httpx.AsyncClient, feishu: httpx.AsyncClient,
               search: httpx.AsyncClient) -> None:
         """造全部，按 ``source_id`` 放进来源映射。"""
         grants = self.tokens.grant_source
+        now = self.clock
 
         async def feishu_app() -> OAuthApp:
             """飞书平台应用（发给自己要用应用身份）。"""
             return await self.apps.app("feishu")
 
         inners: list[Any] = [
-            GoogleCalendar(google, grants("google", "calendar"), clock=_now),
-            GoogleTasks(google, grants("google", "todo"), clock=_now),
-            GoogleContacts(google, grants("google", "contact"), clock=_now),
-            GoogleMail(google, grants("google", "mail"), clock=_now),
-            GoogleDocs(google, grants("google", "doc"), clock=_now),
-            FeishuCalendar(feishu, grants("feishu", "calendar"), clock=_now),
-            FeishuTasks(feishu, grants("feishu", "todo"), clock=_now),
-            FeishuContacts(feishu, grants("feishu", "contact"), clock=_now),
-            FeishuMail(feishu, grants("feishu", "mail"), clock=_now),
-            FeishuDocs(feishu, grants("feishu", "doc"), clock=_now),
-            FeishuMessages(feishu, grants("feishu", "message"), clock=_now),
+            GoogleCalendar(google, grants("google", "calendar"), clock=now),
+            GoogleTasks(google, grants("google", "todo"), clock=now),
+            GoogleContacts(google, grants("google", "contact"), clock=now),
+            GoogleMail(google, grants("google", "mail"), clock=now),
+            GoogleDocs(google, grants("google", "doc"), clock=now),
+            FeishuCalendar(feishu, grants("feishu", "calendar"), clock=now),
+            FeishuTasks(feishu, grants("feishu", "todo"), clock=now),
+            FeishuContacts(feishu, grants("feishu", "contact"), clock=now),
+            FeishuMail(feishu, grants("feishu", "mail"), clock=now),
+            FeishuDocs(feishu, grants("feishu", "doc"), clock=now),
+            FeishuMessages(feishu, grants("feishu", "message"), clock=now),
             FeishuSelfMessenger(feishu, grants("feishu", "self_message"), feishu_app,
-                                clock=_now),
+                                clock=now),
         ]
         for inner in inners:
             provider, kind = inner.source_id.split(".", 1)
             self.live.sources[inner.source_id] = GATED[kind](inner, provider=provider,
                                                              call=self.call)
         self.live.oauth.update(google=GoogleOAuth(google), feishu=FeishuOAuth(feishu))
-        self.live.key_search = KeyWebSearch(search, self.settings.search_api_key, clock=_now)
+        self.live.key_search = KeyWebSearch(search, self.settings.search_api_key, clock=now)
 
 
 def _http_resource(section: ConnectionsSection, transport: httpx.AsyncBaseTransport | None,
@@ -203,18 +201,20 @@ def compose(composer: Composer, *, transport: httpx.AsyncBaseTransport | None = 
     vault = composer.require(SecretVault).get
     gate = composer.require(Gate).get
     live = _Live()
+    now = clock_of(composer)
     apps = AppResolver(section, vault)
     tokens = TokenService(storage=storage, vault=vault, clients=live.oauth, apps=apps,
-                          clock=_now, lease_seconds=section.refresh_lease_seconds)
+                          clock=now, lease_seconds=section.refresh_lease_seconds)
     flow = OAuthFlow(storage=storage, vault=vault, clients=live.oauth, apps=apps, tokens=tokens,
-                     clock=_now, attempt_ttl_seconds=section.attempt_ttl_seconds)
-    settings = ConnectionSettings(storage=storage, vault=vault, tokens=tokens, clock=_now)
-    call = GateCall(gate=gate, guard=ConnectionGuard(storage=storage, tokens=tokens, clock=_now))
-    builder = _Builder(live=live, tokens=tokens, apps=apps, call=call, settings=settings)
+                     clock=now, attempt_ttl_seconds=section.attempt_ttl_seconds)
+    settings = ConnectionSettings(storage=storage, vault=vault, tokens=tokens, clock=now)
+    call = GateCall(gate=gate, guard=ConnectionGuard(storage=storage, tokens=tokens, clock=now))
+    builder = _Builder(live=live, tokens=tokens, apps=apps, call=call, settings=settings,
+                       clock=now)
     composer.add_resource(RESOURCE, _http_resource(section, transport, builder))
     composer.provide(SourceDirectory, ConnectionDirectory(storage=storage, sources=live.sources))
     composer.provide(WebSearch, RoutedWebSearch(
-        storage=storage, model=ModelWebSearch(composer.require(ModelGateway).get, clock=_now),
+        storage=storage, model=ModelWebSearch(composer.require(ModelGateway).get, clock=now),
         key=_KeySearch(live), call=call, meter=composer.require(UsageMeter).get))
     for spec in command_specs(flow=lambda: flow, settings=lambda: settings,
                               undo=composer.require(UndoRegistry).get):

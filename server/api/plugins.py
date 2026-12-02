@@ -7,7 +7,8 @@
 - ``GET /v1/plugins/ui``：返回本租户可用的 L2 内置前端插件 + L1 匠人同包 ``ui/`` 插件清单；
 - ``GET /v1/plugins/ui/{package}/{version}/{asset_path}``：以严格沙盒 CSP 响应头托管不可变 L1 前端资源；
 - ``POST /v1/plugins/bridge/rpc``：Web 主壳代沙盒 iframe 转发的白名单 RPC 网关（严守插件权限声明与本人隔离）；
-- ``GET/POST/PUT/DELETE /v1/plugins/ext/{plugin_id}/{subpath}``：动态分派至运行时挂载的后端插件路由。
+- ``GET/POST/PUT/DELETE /v1/plugins/ext/{plugin_id}/{subpath}``：动态分派至运行时挂载的后端插件路由
+  （第一版开着时对主人 404，见 ``legacy_entry``）。
 """
 
 from __future__ import annotations
@@ -18,11 +19,12 @@ import mimetypes
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
+from server.api.legacy_entry import closed_to_owners
 from server.kernel.errors import InvalidRequestError, NotFoundError, PermissionDeniedError
 from server.kernel.plugins.builtins import BUILTIN_UI_PLUGINS
 from server.kernel.plugins.host import PLATFORM_AUDIT_SCOPE
@@ -287,9 +289,12 @@ def plugins_router(platform: Platform) -> APIRouter:
 
         raise InvalidRequestError(f"不支持的 Bridge RPC 方法：{method}")
 
+    # 后端插件（渠道卡片回调 im-outreach、话题关注、主动简报、人脉等）都是旧工作台的、写旧租户的集合，
+    # 卡片回调还指回旧管家的提醒习惯：第一版开着时对主人当作不存在，同旧管家入口（legacy_entry）
     @router.api_route(
         "/v1/plugins/ext/{plugin_id}/{subpath:path}",
         methods=["GET", "POST", "PUT", "DELETE"],
+        dependencies=[Depends(closed_to_owners)],
     )
     async def dispatch_plugin_ext(
         plugin_id: str, subpath: str, request: Request, who: Caller,

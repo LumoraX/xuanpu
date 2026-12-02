@@ -15,7 +15,7 @@
 | 3 | `workflow.scheduler` | `Scheduler` | 持久定时 |
 | 4 | `steward.commission` | `CommissionApi` | 委托服务，用已打开的定时 |
 
-在线状态 `StreamPresence` 是纯内存的，同步交出 `PresenceTracker`。分发器与定时器各有一个常驻工作者（`events.dispatcher`、`workflow.scheduler`）。时钟统一用 `server/kernel/events/clock.py` 的 `utc_now`，落库的时间都是那里的定宽 UTC 写法（`%Y-%m-%dT%H:%M:%S.%fZ`）。
+在线状态 `StreamPresence` 是纯内存的，同步交出 `PresenceTracker`。分发器与定时器各有一个常驻工作者（`events.dispatcher`、`workflow.scheduler`）。时钟取组合根的 `WallClock` 端口（`core` 交出 `server/kernel/events/clock.py` 的 `utc_now`，测试经 `overrides` 换），落库的时间都是那里的定宽 UTC 写法（`%Y-%m-%dT%H:%M:%S.%fZ`）。
 
 **分发的寿命 = 分发器工作者的寿命。** 资源只造分发器并转交登记，不挂提交提示；工作者 `run()` 才挂提示并先对账一遍，所以资源打开到工作者启动之间提交的事件由这次对账补上。停机时组合根先取消工作者，`run()` 退出前（屏蔽外层取消）收掉在送的处理任务，之后才倒序关资源——资源关闭时已没有处理器在跑，不会因为端口先关而把失败退避写进游标。资源关闭时再 `aclose` 一次是幂等的。
 
@@ -123,7 +123,7 @@ closed 之后除重开外任何操作都冲突（`ConflictError`）。
 
 ## 已知限制
 
-- 单实例：分发与定时没有租约，多实例会重复工作。
+- 单实例：分发与定时没有租约，多实例会重复工作。现在由单实例锁强制（见[匠人 · 已知限制](artisans.md#已知限制)）：同一数据目录或同一控制面库上的第二个实例起不来。
 - 全部定时装进内存堆，主人多了占内存。
 - 对账每 `dispatcher_reconcile_seconds`（默认 30 秒）遍历全部主人 × 处理器。
 - 处理器卡死会占一个并发位，分发器不加超时。

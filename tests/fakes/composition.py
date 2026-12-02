@@ -15,8 +15,10 @@ from server.contexts.memory.api import MemoryApi
 from server.contexts.steward.commission.api import CommissionApi
 from server.contexts.vault.api import VaultApi
 from server.contexts.workshop.api import WorkshopApi
+from server.kernel.clock import WallClock
 from server.kernel.commands import CommandBus, InMemoryCommandBus
 from server.kernel.connectors.sources import SourceDirectory
+from server.kernel.events.clock import utc_now
 from server.kernel.events.memory import InMemoryEventBus
 from server.kernel.events.ports import (
     EventHandlerRegistry,
@@ -74,6 +76,8 @@ def fake_ports() -> dict[type[Any], object]:
     events = InMemoryEventBus(storage, issuer=issuer)
     profiles = FakeOwnerProfiles()
     return {
+        # 组合模块的钟用墙上时间：真定时、真分发要按真时间走；要钉住时间的用例经 overrides 换
+        WallClock: utc_now,
         Storage: storage,
         EventReader: storage,
         EventSubscriber: events,

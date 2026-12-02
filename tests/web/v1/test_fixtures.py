@@ -121,7 +121,7 @@ def test_overview_unavailable_variant() -> None:
 
 
 def test_message_seed_is_valid() -> None:
-    """对话种子：最早与最近的消息都合法，四种卡片都出现，填充句两种角色都有。"""
+    """对话种子：最早与最近的消息都合法，六种卡片（含两种提议卡）都出现，填充句两种角色都有。"""
     seed = load("messages-seed")
     messages = seed["early"] + seed["recent"]
     for message in messages:
@@ -129,7 +129,7 @@ def test_message_seed_is_valid() -> None:
     ids = [message["id"] for message in messages]
     assert len(ids) == len(set(ids))
     kinds = {card["kind"] for message in messages for card in message["cards"]}
-    assert kinds == {"result", "decision", "concern", "undo"}
+    assert kinds == {"result", "decision", "concern", "undo", "soul_proposal", "profile_proposal"}
     assert seed["filler"]["owner"] and seed["filler"]["butler"]
 
 
@@ -206,7 +206,7 @@ def test_account_and_settings_shapes() -> None:
                                        for m in me["login_methods"])
     assert set(me["preferences"]) == {"skin", "tianyan"}
     assert set(load("soul")) == {"text", "version", "is_default"}
-    assert set(load("profile")) == {"name", "public_name"}
+    assert set(load("profile")) == {"name", "outward_mode", "outward_asked", "onboarding"}
     assert set(load("provider")) == {"configured", "provider", "display_name", "models",
                                      "supports_web_search", "key_hint", "base_url_host"}
     usage = load("usage")

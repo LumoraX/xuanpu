@@ -1,9 +1,9 @@
 """``xuanpu up`` 的迁移与启动、本机找回口令（L2 设计稿第 5.2 节）。
 
-``serve``：组合根先收尾（缺端口在碰库之前就报出来）→ 把核心存储与各线声明的集合迁到最新 → 打开平台
+``serve``：组合根先收尾（缺端口在碰库之前就报出来）→ 拿单实例锁（已有实例在跑就拒绝，什么都不迁）→ 把核心存储与各线声明的集合迁到最新 → 打开平台
 （SQLite 控制面打开即迁 ``selfhost``）→ 建应用 → 在组合根就绪时经 ``OwnerBootstrap`` 打印首位主人的
-设置链接与地址 → 前台跑 HTTP 服务。``reset_link``：同样组合、交出平台端口、跑起组合根，不起 HTTP，
-只向 ``OwnerBootstrap`` 要一条找回链接。
+设置链接与地址 → 前台跑 HTTP 服务。``reset_link``：先拿单实例锁（服务开着时拒绝），再同样组合、交出平台端口、跑起组合根，
+不起 HTTP，只向 ``OwnerBootstrap`` 要一条找回链接。
 """
 
 from __future__ import annotations
@@ -116,14 +116,22 @@ async def serve(config: ServerConfig, *, modules: Sequence[str] | None = None,
 
     Raises:
         MissingPort: 组合根缺端口（``OwnerBootstrap`` 除外：缺它只提醒，照常起）。
+        InstanceLockHeld: 同一数据目录（或控制面库）上已有实例在跑；此时什么迁移都没跑。
     """
     from server.api import create_app
-    from server.bootstrap import open_platform
+    from server.bootstrap import instance_guard, open_platform
 
     composer = compose_all(config, modules=modules)
-    await _migrate(config, composer, announce)
+    # 先拿单实例锁再迁移：第二个实例不能在被拒之前就迁了正在跑的那个实例的库
+    guard = instance_guard(config)
+    await guard.acquire()
+    try:
+        await _migrate(config, composer, announce)
+    except BaseException:
+        await guard.close()
+        raise
     composer.on_ready(_announcer(config, announce))
-    async with open_platform(config) as platform:
+    async with open_platform(config, guard=guard) as platform:
         app = create_app(platform, console_dir=_console_dir(), composer=composer)
         await run_server(app, config)
     return 0
@@ -133,17 +141,26 @@ async def reset_link(config: ServerConfig, email: str, *,
                      modules: Sequence[str] | None = None) -> str:
     """本机找回口令：给这个邮箱的主人造一条找回链接，不起 HTTP。
 
+    组合根跑起来会启动工作者（派工、事件分发），等于又起了一个实例，所以先拿单实例锁：
+    服务开着时拒绝，让主人先停服务，免得两边互相把对方在跑的派工重新排队。
+
     Raises:
         MissingPort: 组合根里没有 ``OwnerBootstrap``（主人线还没接上），或缺别的端口。
+        InstanceLockHeld: 同一数据目录（或控制面库）上已有实例在跑。
     """
-    from server.bootstrap import open_platform
+    from server.bootstrap import instance_guard, open_platform
 
     composer = compose_all(config, modules=modules)
     if not _has_port(composer, OwnerBootstrap):
         raise MissingPort([OwnerBootstrap])
-    await _migrate(config, composer, lambda _: None)
-    async with open_platform(config) as platform:
-        _provide_platform(composer, platform)
-        async with composer.run():
-            bootstrap: OwnerBootstrap = composer.port(OwnerBootstrap)
-            return await bootstrap.reset_link(email)
+    guard = instance_guard(config)
+    await guard.acquire()
+    try:
+        await _migrate(config, composer, lambda _: None)
+        async with open_platform(config, guard=guard) as platform:
+            _provide_platform(composer, platform)
+            async with composer.run():
+                bootstrap: OwnerBootstrap = composer.port(OwnerBootstrap)
+                return await bootstrap.reset_link(email)
+    finally:
+        await guard.close()

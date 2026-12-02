@@ -6,7 +6,8 @@
 - 本地条目的 ``sync`` 取记录的 ``sync``（``local`` 或 ``pending_push``，后者的 ``pending_target``
   写明还没写进哪一家）；
 - 外部条目有链接的是 ``synced``（补上链接里的 ``matter_id``、``hold_for``），没链接的是 ``external``；
-- ``trust`` 取文档标签或来源条目标签的信任；
+- ``trust`` 取文档标签或来源条目标签的信任，``label`` 是那个标签本身（``to_api()`` 交给调用方，
+  JSON 里是 ``{"compartment", "trust", "sensitivity"}``）；
 - 描述（与日程的时区）：本地条目取记录的；外部条目取链接上记的，没链接为空。
 """
 
@@ -30,8 +31,12 @@ from server.contexts.agenda.domain.records import (
     TodoRecord,
     external_ref,
 )
+from server.kernel.export import label_row
+from server.kernel.scope import Compartment, Label
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from server.contexts.agenda.domain.records import CommitmentRecord, ReminderRecord
     from server.kernel.connectors.sources import ExternalEvent, ExternalTodo
     from server.kernel.scope import Trust
@@ -49,7 +54,15 @@ def _json_value(value: Any) -> Any:
         return value.isoformat()
     if isinstance(value, tuple | frozenset):
         return [_json_value(v) for v in value]
+    if isinstance(value, Label):
+        return label_row(value)
     return value
+
+
+def label_from_json(raw: Mapping[str, Any]) -> Label:
+    """视图 JSON 里的 ``label`` 还原成标签（与 ``kernel.export.label_row`` 对称）。"""
+    comp = raw["compartment"]
+    return Label(Compartment(comp["kind"], comp["realm_id"]), raw["trust"], raw["sensitivity"])
 
 
 def _fields_json(obj: Any) -> dict[str, Any]:
@@ -98,11 +111,13 @@ class EventView:
     organizer_is_owner: bool
     description: str
     timezone: str | None
+    label: Label
 
     def to_api(self) -> CalendarEvent:
-        """转成 ``AgendaApi`` 的 ``CalendarEvent``：``source`` 外部的取来源 id。"""
+        """转成 ``AgendaApi`` 的 ``CalendarEvent``：``source`` 外部的取来源 id，带存着的标签。"""
         return CalendarEvent(id=self.ref, title=self.title, start=self.start, end=self.end,
-                             attendees=self.attendees, source=self.source_id or self.source)
+                             attendees=self.attendees, source=self.source_id or self.source,
+                             label=self.label)
 
     def as_json(self) -> dict[str, Any]:
         """JSON 形状。"""
@@ -125,11 +140,13 @@ class TodoView:
     trust: Trust
     assigned_to_owner_only: bool
     description: str
+    label: Label
 
     def to_api(self) -> Todo:
-        """转成 ``AgendaApi`` 的 ``Todo``：``source`` 外部的取来源 id。"""
+        """转成 ``AgendaApi`` 的 ``Todo``：``source`` 外部的取来源 id，带存着的标签。"""
         return Todo(id=self.ref, title=self.title, due=self.due, status=self.status,
-                    matter_id=self.matter_id, source=self.source_id or self.source)
+                    matter_id=self.matter_id, source=self.source_id or self.source,
+                    label=self.label)
 
     def as_json(self) -> dict[str, Any]:
         """JSON 形状。"""
@@ -142,15 +159,16 @@ def reminder_to_api(reminder: ReminderRecord) -> Reminder:
                     matter_id=reminder.matter_id, status=reminder.status)
 
 
-def commitment_to_api(commitment: CommitmentRecord) -> CommitmentDue:
-    """承诺记录转成 ``AgendaApi`` 的 ``CommitmentDue``；对方为空串时是 None（没记对方）。"""
+def commitment_to_api(commitment: CommitmentRecord, label: Label) -> CommitmentDue:
+    """承诺记录（与它文档上的标签）转成 ``AgendaApi`` 的 ``CommitmentDue``；对方为空串时是 None。"""
     return CommitmentDue(id=commitment.id, title=commitment.what, due_at=commitment.due_at,
-                         counterparty=commitment.counterpart or None)
+                         counterparty=commitment.counterpart or None, label=label)
 
 
 @dataclass(frozen=True)
 class TodayView:
-    """主人当地今天的概览；``overdue`` 是 ``todos_due`` 里已逾期那些的引用。"""
+    """主人当地今天的概览；``overdue`` 是 ``todos_due`` 里已逾期那些的引用，
+    ``commitment_labels`` 是各到期承诺（按 id）文档上的标签。"""
 
     date: date
     timezone: str
@@ -161,6 +179,7 @@ class TodayView:
     commitments_due: tuple[CommitmentRecord, ...]
     conflicts: tuple[Conflict, ...]
     unavailable_sources: tuple[str, ...]
+    commitment_labels: Mapping[str, Label]
 
     def to_api(self) -> TodaySummary:
         """转成 ``AgendaApi`` 的 ``TodaySummary``。"""
@@ -169,7 +188,8 @@ class TodayView:
             events=tuple(e.to_api() for e in self.events),
             reminders=tuple(reminder_to_api(r) for r in self.reminders),
             todos_due=tuple(t.to_api() for t in self.todos_due),
-            commitments_due=tuple(commitment_to_api(c) for c in self.commitments_due),
+            commitments_due=tuple(commitment_to_api(c, self.commitment_labels[c.id])
+                                  for c in self.commitments_due),
             conflicts=self.conflicts, unavailable_sources=self.unavailable_sources)
 
     def as_json(self) -> dict[str, Any]:
@@ -208,7 +228,7 @@ def event_from_local(doc: Document) -> EventView:
         attendees=r.attendees, source=r.source, source_id=None, matter_id=r.matter_id,
         hold_for=r.hold_for, sync=r.sync, pending_target=_pending_target(r.sync, r.target_source),
         trust=doc.label.trust, organizer_is_owner=True, description=r.description,
-        timezone=r.timezone)
+        timezone=r.timezone, label=doc.label)
 
 
 def event_from_external(event: ExternalEvent, link: Document | None) -> EventView:
@@ -223,7 +243,7 @@ def event_from_external(event: ExternalEvent, link: Document | None) -> EventVie
         sync="external" if linked is None else "synced", pending_target=None,
         trust=event.label.trust, organizer_is_owner=event.organizer_is_owner,
         description="" if linked is None else linked.description,
-        timezone=None if linked is None else linked.timezone)
+        timezone=None if linked is None else linked.timezone, label=event.label)
 
 
 def todo_from_local(doc: Document) -> TodoView:
@@ -233,7 +253,7 @@ def todo_from_local(doc: Document) -> TodoView:
         ref=r.id, title=r.title, due=r.due_at, status=r.status, matter_id=r.matter_id,
         source=r.source, source_id=None, sync=r.sync,
         pending_target=_pending_target(r.sync, r.target_source), trust=doc.label.trust,
-        assigned_to_owner_only=True, description=r.description)
+        assigned_to_owner_only=True, description=r.description, label=doc.label)
 
 
 def todo_from_external(todo: ExternalTodo, link: Document | None) -> TodoView:
@@ -246,11 +266,11 @@ def todo_from_external(todo: ExternalTodo, link: Document | None) -> TodoView:
         source=todo.source_id, source_id=todo.source_id,
         sync="external" if linked is None else "synced", pending_target=None,
         trust=todo.label.trust, assigned_to_owner_only=todo.assigned_to_owner_only,
-        description="" if linked is None else linked.description)
+        description="" if linked is None else linked.description, label=todo.label)
 
 
 def todo_view_of(record: TodoRecord, *, ref: str, source_id: str | None,
-                 trust: Trust) -> TodoView:
+                 label: Label) -> TodoView:
     """刚写下的一条待办的视图：``source_id`` 不空表示已写进那一家正本（``ref`` 是外部引用）。"""
     sync: ViewSync = "synced" if source_id is not None else record.sync
     return TodoView(
@@ -258,11 +278,12 @@ def todo_view_of(record: TodoRecord, *, ref: str, source_id: str | None,
         matter_id=record.matter_id, source=source_id or record.source, source_id=source_id,
         sync=sync, pending_target=None if source_id else _pending_target(
             record.sync, record.target_source),
-        trust=trust, assigned_to_owner_only=True, description=record.description)
+        trust=label.trust, assigned_to_owner_only=True, description=record.description,
+        label=label)
 
 
 def event_view_of(record: EventRecord, *, ref: str, source_id: str | None,
-                  trust: Trust) -> EventView:
+                  label: Label) -> EventView:
     """刚写下的一条日程的视图：写进正本的参与人只有主人（传给来源的是空元组）。"""
     sync: ViewSync = "synced" if source_id is not None else record.sync
     return EventView(
@@ -272,8 +293,8 @@ def event_view_of(record: EventRecord, *, ref: str, source_id: str | None,
         source=source_id or record.source, source_id=source_id, matter_id=record.matter_id,
         hold_for=record.hold_for, sync=sync,
         pending_target=None if source_id else _pending_target(record.sync, record.target_source),
-        trust=trust, organizer_is_owner=True, description=record.description,
-        timezone=record.timezone)
+        trust=label.trust, organizer_is_owner=True, description=record.description,
+        timezone=record.timezone, label=label)
 
 
 __all__ = [
@@ -286,6 +307,7 @@ __all__ = [
     "event_from_external",
     "event_from_local",
     "event_view_of",
+    "label_from_json",
     "record_json",
     "reminder_to_api",
     "todo_from_external",

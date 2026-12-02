@@ -24,10 +24,12 @@ class FileRef:
 
 @dataclass(frozen=True)
 class FileContent:
-    """一个文件某一版的内容。"""
+    """一个文件某一版的内容；``label`` 是文件存着的标签（各版本合并后最严的；第 2 波 I1 加，
+    没交回为 None，调用方据此按「来路不明」处理）。"""
 
     ref: FileRef
     data: bytes
+    label: Label | None = None
 
 
 class VaultApi(Protocol):

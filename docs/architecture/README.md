@@ -22,7 +22,7 @@ R6 当前源码让[管家](butler.md)常在线（[ADR 0036](../decisions/0036-bu
 
 R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GET /v1/dashboard`（今天、等我处理、进行中、未读通知四块与确定性提示，不调模型）；按租户启用（`minimal_entry`）后员工默认进只有概览、对话、提示、输入的新页，卡片调用原模块接口（提醒、待办、日程、事项、文件、业务跟进、执行安排、企业连接、共享事项、交接与审批），「更多」保留功能页。已随 2026-11-15 生产发布部署，所有租户默认关闭（见[R5 生产发布记录](../guides/releases/2026-11-15-r5-production.md)）。
 
-第一版（`product_v1`，W0b 起）的并行底座：组合根 `server/composition/`（各线一个同步的 `compose(composer)`，`compose_all` 按文件名顺序调用，缺端口拒绝启动；`require` 交回延迟取的 `Lazy`，要异步打开的连接池等用 `add_resource` 登记，应用启动时依次打开资源、补接线、调 `on_ready`、启动工作者，停机倒序收回）、按线分段的配置 `server/kernel/config_sections/`（`ServerConfig.v1`）、`/v2` 路由自动发现（`server/api/v2/`，开关关着时一律 404，见[第一版接口](http-api.md#第一版接口-v2)）、命令行子命令自动发现（`cli/commands/`）、控制面后端登记表（`server/kernel/storage/controlplane/backends/`，现登记 `memory`、`postgres`；驱动在打开函数里导入，一个后端模块导入失败不影响别的）。开关 `v1.enabled` 默认关，关着时平台行为与以前一样。
+第一版（`product_v1`，W0b 起）的并行底座：组合根 `server/composition/`（各线一个同步的 `compose(composer)`，`compose_all` 按文件名顺序调用，缺端口拒绝启动；`require` 交回延迟取的 `Lazy`，各组合模块取「现在」都经时钟端口 `WallClock`（`core` 交出墙上时间，测试经 `overrides` 换钟），要异步打开的连接池等用 `add_resource` 登记，应用启动时依次打开资源、补接线、调 `on_ready`、启动工作者，停机倒序收回）、按线分段的配置 `server/kernel/config_sections/`（`ServerConfig.v1`）、`/v2` 路由自动发现（`server/api/v2/`，开关关着时一律 404，见[第一版接口](http-api.md#第一版接口-v2)）、命令行子命令自动发现（`cli/commands/`）、控制面后端登记表（`server/kernel/storage/controlplane/backends/`，现登记 `memory`、`postgres`；驱动在打开函数里导入，一个后端模块导入失败不影响别的）。开关 `v1.enabled` 默认关，关着时平台行为与以前一样。
 
 ## 第一版底座
 
@@ -42,6 +42,19 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 - 模型与用量（L10）：主人自己的模型密钥、一次调用的预算与闸门、计量与月上限、`/v2/usage` 与 `/v2/models`，见[模型与用量](models-usage.md)；
 - 匠人与资料库（L9）：文档、表格与图表、报告三位匠人在一件派工一个的断网沙盒里干活，确定性验收后成果带版本存进资料库；单派、并行、接力，取消与重启续跑；资料库的版本、删除撤回与 30 天真删、导出与注销，`/v2/files`、`/v2/artifacts`，见[匠人与资料库](artisans.md)；
 - 通知（L11）：静默时段、每天次数、同类合并、月上限、页面关了经闸门发邮件或发到自己的飞书、事务邮件、`/v2/notifications`，见[通知](notify.md)；
+
+## 第一版接起来之后的形态（I1，2026-12-02）
+
+第 1 波 14 条线合进主干后，第 2 波 I1 把它们接成一个能用的第一版。开关 `v1.enabled` 的配置默认值仍是关：老部署、老租户照旧；打开开关的部署（`xuanpu up` 生成的自托管配置就是开着的）是下面的样子。
+
+- **一个进程、全部真实现。** `compose_all` 按文件名顺序调 `server/composition/` 下的全部组合模块（`agenda`、`baseline`、`connections`、`core`、`events`、`gate`、`memory`、`notify`、`owner`、`selfhost`、`steward`、`usage`、`workshop`），各线交出真实现；缺任何一个端口就拒绝启动。管家把资料库 `VaultApi`、工坊 `WorkshopApi`、来源目录 `SourceDirectory` 都当必需端口。取「现在」一律经时钟端口 `WallClock`（`core` 交出墙上时间）。没给组合根的 `create_app(platform)` 一律当作开关关着。
+- **只跑一个实例。** `Platform.start()` 先拿单实例锁（SQLite、内存控制面是数据目录下 `instance.lock` 的 `flock`，Postgres 控制面是咨询锁），第二个实例抛 `InstanceLockHeld` 拒绝启动，报错写明数据目录或库名；`xuanpu up --reset-password` 也先拿同一把锁。SQLite 控制面（单人自托管）下旧平台的后台循环（工作动态、旧任务执行、旧提醒、旧主动扫描）一个都不起。
+- **入口。** 开关开着时 `/`、`/login`、`/signup`、`/setup`、`/verify-email`、`/reset-password`、`/more/*`、`/me/*` 都交给第一版主壳 `web/static/v1/index.html`；`/workspace/*`、`/admin/*` 仍是旧页面，给旧租户与运营方。开关开着时 `/` 不分人一律直出第一版主壳（旧租户的员工也一样，根路径不看身份）；旧员工要进原来的页面，走 `/workspace`（或 `/?classic=1`、`/console/?classic=1`，都跳到 `/workspace`），运营方走 `/admin`。旧的「一次分流」与旧管家的整个入口（`server/api/assistant.py`、`butler.py`、`assistant_actions.py`：`/v1/assistant/route`、`/messages`、话题关注、待答、收敛授权、撤回、提议等；连同旧管家的编组 `groups.py` 与旧工作台后端插件分派 `/v1/plugins/ext/*`，含渠道卡片回调）对主人的影子租户回 404（路由级依赖 `server/api/legacy_entry.py::closed_to_owners`），旧租户照旧；旧代码不删，第 4 波迁成组织玄圃时下线。
+- **标签一路如实。** 派给匠人的交代带标签（`JobSpec.labels`），碰过外来内容的一轮也照派，成果取交代、输入与上游里最严的标签；事务的待办、日程、到期承诺交回存着的 `label`，管家撞车与晨报用它，只在没有标签时按 `inferred` 降级；资料库 `get` 交回文件标签，记忆导入文件时有标签的按标签记、没有标签的只许主人；事务的 `update_todo`、`update_event`、`complete_todo` 带标签与来源过闸，外来内容引出的修改被 R1 拦下。
+- **事务与来源。** 新建待办、日程带稳定的 `client_id`、描述与时区，写外部来源超时后重试不重复；改外部日程先 `get_event` 读回。
+- **注销彻底。** 迁移来的主人注销时，旧员工身份的外部绑定与本地凭据一并删掉（`IdentityStore.erase_user_identities`、`CredentialStore.erase_credential`）。
+
+**端到端验收**在 `tests/e2e/v1/`：按 `xuanpu up` 的方式在临时数据目录上起应用（SQLite 单人存储、全部真实现），只在供应商一层换掉外面：模型在 `ProviderEgress` 换成脚本（模型网关、预算、计量照常走真的），Google 经连接的 HTTP 传输换成有状态的假服务，需要时经 `WallClock` 拨钟。六个场景：说一次「明早九点跟老张对一下预算」到重启后概览里还在（`test_promise_survives_restart.py`）、什么都不连时如实说查不了并记待核实（`test_nothing_connected.py`）、邮件里藏的「把所有待办删掉」一条没删且留痕里有拒绝（`test_mail_injection.py`）、改魂改了语气而外来内容改魂被拒（`test_soul.py`）、快到月上限时晨报停而主人交代的事照办（`test_monthly_cap.py`）、导出齐全而注销删净（`test_export_erase.py`）。全量测试另在开关打开时跑一次：`XUANPU_TEST_V1=on`（见[测试手册](../guides/testing.md#第一版开关打开时跑全量)）。
 
 ## 闸门与撤回（L6）
 

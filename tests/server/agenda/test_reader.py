@@ -111,7 +111,8 @@ async def test_merged_events_local_plus_external(h: Harness) -> None:
         "owner", "local", None, "owner")
     assert (third.sync, third.matter_id) == ("synced", "mt_1")
     assert first.to_api() == CalendarEvent(first.ref, "外面的会", sh(1, 9), sh(1, 9, 30), (),
-                                           "fake.calendar")
+                                           "fake.calendar", label=EXTERNAL_LABEL)
+    assert second.to_api().label == OWNER_LABEL
     assert second.to_api().source == "owner"
     assert second.as_json()["start"] == sh(1, 10).astimezone(UTC).isoformat()
     assert await reader.list_events(B, sh(1, 0), sh(2, 0)) == ([], ())
@@ -144,7 +145,7 @@ async def test_merged_todos(h: Harness) -> None:
     assert open_items[2].assigned_to_owner_only is False
     assert open_items[1].ref == f"ext:fake.todo:{ext_open.external_id}"
     assert open_items[1].to_api() == Todo(open_items[1].ref, "外面的", sh(1, 12), "open", None,
-                                          "fake.todo")
+                                          "fake.todo", label=EXTERNAL_LABEL)
     every, _ = await reader.list_todos(A)
     assert {t.ref for t in every} >= {mine, done, f"ext:fake.todo:{shared.external_id}"}
     assert len(every) == 5

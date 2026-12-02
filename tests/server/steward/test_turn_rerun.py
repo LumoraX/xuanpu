@@ -79,10 +79,12 @@ async def test_fact_not_in_owner_words_is_not_owner_said() -> None:
         model_reply(tool_call(REPLY, text="记下了。", claims=[])),
     ]
     await r.runner.run(A, msg)
-    found = {a.predicate: a for a in await r.w.memory.find(A, subject=SubjectRef("person", "老王"))
-             or await r.w.memory.find(A, subject="老王")}
-    assert found["电话"].provenance == "owner_said" and found["电话"].label == OWNER_LABEL
-    assert found["爱好"].provenance == "inferred" and found["爱好"].label == UNVERIFIED_LABEL
+    # 谓词由记忆归到谓词表：「电话」是 contact.phone，「爱好」落成 note.爱好
+    found = {a.predicate: a for a in await r.w.memory.find(A, subject=SubjectRef("person", "老王"))}
+    assert found["contact.phone"].provenance == "owner_said"
+    assert found["contact.phone"].label == OWNER_LABEL
+    assert found["note.爱好"].provenance == "inferred"
+    assert found["note.爱好"].label == UNVERIFIED_LABEL
 
 
 async def test_tainted_turn_never_owner_said() -> None:

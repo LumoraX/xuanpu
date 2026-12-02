@@ -40,6 +40,9 @@ _REQUIRED_FAILURE = pytest.StashKey[str]()
 # 财务测试目录（已冻结）
 FINANCE_DIR = Path(__file__).resolve().parent / "finance"
 
+# 把第一版开关的默认值改成「开」的环境变量（I1：开关打开时跑全量，暴露接线问题）
+V1_ENV = "XUANPU_TEST_V1"
+
 # 本次测试所在的代码树根目录（git 工作树里就是工作树根，不是主仓库）
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -77,6 +80,31 @@ def child_pythonpath(current: str, root: Path) -> str:
     return os.pathsep.join([str(root), *parts])
 
 
+def v1_forced_on(raw: str) -> bool:
+    """解析 ``XUANPU_TEST_V1``：``on`` 打开，空或 ``off`` 不动；别的取值是用法错误。"""
+    value = raw.strip().lower()
+    if value in ("", "off"):
+        return False
+    if value == "on":
+        return True
+    raise pytest.UsageError(f"{V1_ENV} 只认 on 或 off，收到 {raw!r}")
+
+
+def force_v1_default_on() -> None:
+    """把 ``V1Config.enabled`` 与 ``ServerConfig.v1`` 的默认值改成开着（整场测试生效）。
+
+    只改默认值：显式写了 ``enabled=False`` 的用例照旧关着。专门验「开关关着」的用例打
+    ``v1_off`` 标记，开关强制打开时跳过（见 ``pytest_collection_modifyitems``）。
+    """
+    from server.kernel.config import ServerConfig
+    from server.kernel.config_sections import V1Config
+
+    V1Config.model_fields["enabled"].default = True
+    V1Config.model_rebuild(force=True)
+    ServerConfig.model_fields["v1"].default = V1Config()
+    ServerConfig.model_rebuild(force=True)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """启动时读一次 ``XUANPU_TEST_REQUIRE``；写错标记名立即报用法错误，不等跑完才发现。
 
@@ -86,6 +114,8 @@ def pytest_configure(config: pytest.Config) -> None:
     把本树根目录放到 ``PYTHONPATH`` 最前面，子进程就和父进程一致；在仓库根目录跑（含 CI）时两者本来就相同，不受影响。
     """
     config.stash[_REQUIRED_MARKERS] = required_markers(os.environ.get(REQUIRE_ENV, ""))
+    if v1_forced_on(os.environ.get(V1_ENV, "")):
+        force_v1_default_on()
     os.environ["PYTHONPATH"] = child_pythonpath(os.environ.get("PYTHONPATH", ""), REPO_ROOT)
 
 
@@ -119,7 +149,10 @@ def _auto_mark_finance(item: pytest.Item) -> None:
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """给带外部服务标记的用例加跳过标记，原因写明缺哪个服务；必需的服务不可用时改为记下失败原因。"""
     required = config.stash[_REQUIRED_MARKERS]
+    v1_on = v1_forced_on(os.environ.get(V1_ENV, ""))
     for item in items:
+        if v1_on and item.get_closest_marker("v1_off") is not None:
+            item.add_marker(pytest.mark.skip(reason=f"[v1_off] {V1_ENV}=on：本用例专验开关关着"))
         _auto_mark_postgres(item)
         _auto_mark_finance(item)
         for marker in _PROBES:

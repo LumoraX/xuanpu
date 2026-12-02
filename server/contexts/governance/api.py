@@ -38,6 +38,8 @@ class Record:
     origin: str | None = None
     outcome: str | None = None
     decision_id: str | None = None
+    verdict: str | None = None
+    """过闸那一刻的判定（``allow``、``confirm``、``deny``）；第 2 波 I1 加法：留痕里看得出哪次被拒。"""
 
 
 class GovernanceApi(Protocol):

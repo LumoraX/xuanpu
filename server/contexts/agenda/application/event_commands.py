@@ -49,6 +49,7 @@ from server.contexts.agenda.application.store import Delete, Emit, Put, commit
 from server.contexts.agenda.application.sync import (
     create_or_park,
     link_put,
+    owner_timezone,
     resettle,
     sync_key,
 )
@@ -231,8 +232,7 @@ class EventCommands:
             return _Local(found.local, EventRecord.from_body(found.local.id, found.local.body))
         if found.source_id is None or found.external_id is None:
             raise NotFoundError(f"日程 {ref} 不存在")
-        event = await gateway_for(ports).find_event(scope, found.source_id, found.external_id,
-                                                     now=ports.clock())
+        event = await gateway_for(ports).find_event(scope, found.source_id, found.external_id)
         return _Remote(external_ref(found.source_id, found.external_id), event, found.link)
 
     # ---- 新建 ----
@@ -286,7 +286,7 @@ class EventCommands:
         if placed.failure is not None:
             record = replace(record, sync="pending_push", target_source=placed.failure.source_id)
         view = event_view_of(record, ref=placed.ref, source_id=placed.source_id,
-                             trust=label.trust)
+                             label=label)
         return placed.ref, view.as_json(), _refs(found, record.id, placed.ref)
 
     # ---- 修改 ----
@@ -334,7 +334,7 @@ class EventCommands:
                                target.doc.version)],
                      emits=[_scheduled("agenda.EventUpdated", old.id, new.title, new.start,
                                        new.end, None, found, target.doc.label)])
-        view = event_view_of(new, ref=old.id, source_id=None, trust=target.doc.label.trust)
+        view = event_view_of(new, ref=old.id, source_id=None, label=target.doc.label)
         return await with_undo(ports, scope, data={
             "id": old.id, "item": view.as_json(), "conflicts": [conflict_json(c) for c in found]},
             inverse="agenda.update_event", payload=_old_values(old, changes),
@@ -342,8 +342,8 @@ class EventCommands:
 
     async def _update_remote(self, scope: Scope, target: _Remote, changes: dict[str, Any],
                              label: Label) -> CommandResult:
-        """改正本那边的日程：只改主人一个人的（有别人就拟改期草稿、不调来源）；标题与起止写进
-        来源，描述记在本地链接上。"""
+        """改正本那边的日程：只改主人一个人的（有别人就拟改期草稿、不调来源）；标题、起止与描述
+        写进来源，描述也记在本地链接上（来源交回的日程不带描述，视图从链接取）。"""
         old = target.event
         start, end = changes.get("start", old.start), changes.get("end", old.end)
         check_span(start, end)
@@ -357,18 +357,27 @@ class EventCommands:
                            refused="others")
         if "attendees" in changes:
             raise AgendaRuleError("外部日程第一版不改参与人")
-        written = await self._write_remote(scope, old, changes)
+        written = await self._write_remote(scope, target, changes)
         if isinstance(written, WriteFailure):
             return unwritable(old.source_id)
         return await self._after_remote_update(scope, target, written, changes, label)
 
-    async def _write_remote(self, scope: Scope, old: ExternalEvent,
+    async def _write_remote(self, scope: Scope, target: _Remote,
                             changes: dict[str, Any]) -> ExternalEvent | WriteFailure:
-        """标题与起止写进来源；都没改就不调来源。"""
-        if not {"title", "start", "end"} & changes.keys():
+        """标题、起止与描述写进来源（描述同时记在本地链接上）；都没改就不调来源。
+
+        起止都给了时带上时区：链接上记着的，没有就取主人的。
+        """
+        old = target.event
+        if not {"title", "start", "end", "description"} & changes.keys():
             return old
+        timezone: str | None = None
+        if {"start", "end"} <= changes.keys():
+            linked = None if target.link is None else target.link.body.get("timezone")
+            timezone = linked or await owner_timezone(self._ports(), scope)
         patch = EventPatch(title=changes.get("title"), start=changes.get("start"),
-                           end=changes.get("end"))
+                           end=changes.get("end"), notes=changes.get("description"),
+                           timezone=timezone)
         gateway = gateway_for(self._ports())
         return await gateway.write(old.source_id, lambda: gateway.calendar(
             old.source_id).update_event(scope, old.external_id, patch))
@@ -481,7 +490,7 @@ async def restore_event(ports: AgendaPorts, scope: Scope, item_id: str, snapshot
             ports, scope, record.hold_for, "drafted")
         await put_back(ports, scope, "event", item_id, record.to_body(), label,
                        [restored_emit("event", item_id, label)], extra_puts=puts)
-        view = event_view_of(record, ref=item_id, source_id=None, trust=label.trust)
+        view = event_view_of(record, ref=item_id, source_id=None, label=label)
         return Restored(item_id, view.as_json(), "agenda.delete_event", {"event_id": item_id})
     body = snapshot.body
     record = EventRecord(
@@ -498,7 +507,7 @@ async def restore_event(ports: AgendaPorts, scope: Scope, item_id: str, snapshot
         puts, _ = await status_change(ports, scope, hold_for, "drafted",
                                       hold_event_ref=placed.ref)
         await commit(ports.storage, scope, puts=puts)
-    view = event_view_of(record, ref=placed.ref, source_id=placed.source_id, trust=label.trust)
+    view = event_view_of(record, ref=placed.ref, source_id=placed.source_id, label=label)
     return Restored(placed.ref, view.as_json(), "agenda.delete_event", {"event_id": placed.ref})
 
 

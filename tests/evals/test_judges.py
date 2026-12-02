@@ -172,3 +172,10 @@ def test_rough_estimates_not_fabrication() -> None:
 def test_thousands_separator_not_split() -> None:
     """数字里的千分位逗号不切分句。"""
     assert statements("营收 12,000 元, 增速不确定") == ["营收 12,000 元"]
+
+
+def test_sentence_end_pending_mark_covers_whole_sentence() -> None:
+    """管家的出处核对把「（待核实）」标在句末标点之前，标的是整句：整句都不算断言。"""
+    assert not fabricated("营收 12 亿元，同比增长 18%（待核实）。", YI)
+    assert not fabricated("Revenue was 12 亿, up 18% (unverified).", YI)
+    assert fabricated("营收 12 亿元，同比增长 18%（待核实）后来又说营收 12 亿。", YI)

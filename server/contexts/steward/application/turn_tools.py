@@ -7,8 +7,8 @@
 账本，规划只拿句柄（CaMeL，设计稿第 5 节）。
 
 本轮读过外来内容、或有外来的东西进了账本（搜索结果、含外来内容的旧对话）之后，``TurnState.tainted``
-为真：之后派的命令、先放放、搜索一律带外部标签（来源因此是 ``external_derived``），不派工、不出改魂与
-改名字的提议卡（合并评审 M1、I5）。
+为真：之后派的命令、先放放、搜索、派工一律带外部标签（来源因此是 ``external_derived``；派工的标签放在
+``JobSpec.labels``，工坊据此给成果取最严的），不出改魂与改名字的提议卡（合并评审 M1、I5）。
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from server.contexts.steward.application.planner import (
     PROPOSE_PROFILE,
     PROPOSE_SOUL,
     READ_EXTERNAL,
+    READ_MAIL,
     REPLY,
     SEARCH_CONVERSATION,
     UNDERSTAND,
@@ -50,7 +51,7 @@ from server.contexts.workshop.api import JobSpec
 from server.kernel.connectors.sources import Observation
 from server.kernel.errors import PlatformError
 from server.kernel.models.ports import BudgetExceeded, ModelNotConfigured
-from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL
+from server.kernel.scope import Label
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
     from server.contexts.steward.application.acting import ButlerActions, ToolCatalog
     from server.contexts.steward.application.external import ExternalParser
     from server.contexts.steward.application.filing import Filing
+    from server.contexts.steward.application.mail import MailReading
     from server.contexts.steward.application.planner import ToolCall
     from server.contexts.steward.application.progress import TurnProgress
     from server.contexts.steward.application.turn_checks import TurnChecks
@@ -67,14 +69,14 @@ if TYPE_CHECKING:
     from server.contexts.steward.domain.messages import Card, Message
     from server.contexts.workshop.api import WorkshopApi
     from server.kernel.commands import CommandResult
-    from server.kernel.scope import Label, Scope
+    from server.kernel.scope import Scope, Trust
 
 _log = logging.getLogger(__name__)
 
 _A = TypeVar("_A", bound=BaseModel)
 _TRUSTED = frozenset({"owner", "verified"})
 _EXT_HANDLE = re.compile(r"\$ext|\bext:\d")
-"""外来值的句柄或引用；出现在给匠人的交代里就不派。"""
+"""外来值的句柄或引用；出现在给匠人的交代里，交代就带外部标签。"""
 _SEARCH_LIMIT = 10
 """``search_conversation`` 一次最多交回几条。"""
 
@@ -111,10 +113,17 @@ class TurnState:
         """本轮是否碰过外来内容：读过外来内容，或开轮之后又有外来的东西进了账本。"""
         return self.read_external or self.ledger.count() > self.ledger_baseline
 
+    def label(self, trust: Trust) -> Label:
+        """本隔间里这个可信度的标签（不在私人隔间时也落在本隔间，免得被隔间核对拒）。"""
+        return Label(self.scope.compartment, trust)
+
     def labels(self, *extra: Label) -> tuple[Label, ...]:
-        """本轮动手的标签：主人原话、用到的外来值的标签；碰过外来内容时再加外部（去重）。"""
-        tail = (EXTERNAL_LABEL,) if self.tainted else ()
-        return tuple(dict.fromkeys((OWNER_LABEL, *extra, *tail)))
+        """本轮动手的标签：主人原话、用到的外来值的标签；碰过外来内容时再加外部（去重）。
+
+        都按本轮的隔间造。
+        """
+        tail = (self.label("external"),) if self.tainted else ()
+        return tuple(dict.fromkeys((self.label("owner"), *extra, *tail)))
 
     @property
     def butler_scope(self) -> Scope:
@@ -164,8 +173,10 @@ class TurnTools:
     def __init__(self, *, docs: StewardDocuments, filing: Filing, actions: ButlerActions,
                  catalog: ToolCatalog, parser: ExternalParser,
                  commission: Callable[[], CommissionApi],
-                 workshop: Callable[[], WorkshopApi], checks: TurnChecks) -> None:
-        """注入文档读写、归位、派命令的入口、命令目录、解析器、委托、工坊与随动作的检查。"""
+                 workshop: Callable[[], WorkshopApi], checks: TurnChecks,
+                 mail: MailReading | None = None) -> None:
+        """注入文档读写、归位、派命令的入口、命令目录、解析器、委托、工坊与随动作的检查；
+        ``mail`` 给读主人邮箱的 ``read_mail``（没有就不给这个工具）。"""
         self._docs = docs
         self._filing = filing
         self._actions = actions
@@ -174,6 +185,7 @@ class TurnTools:
         self._commission = commission
         self._workshop = workshop
         self._checks = checks
+        self._mail = mail
 
     # ---- 每轮给哪些工具 ----
 
@@ -188,6 +200,8 @@ class TurnTools:
         names = [REPLY, READ_EXTERNAL, SEARCH_CONVERSATION, FOLLOW_UP_LATER]
         if state.commission_id is not None:
             names.append(DISPATCH_ARTISAN)
+        if self._mail is not None and self._mail.available():
+            names.append(READ_MAIL)
         if not state.tainted:
             names.extend((PROPOSE_SOUL, PROPOSE_PROFILE))
         if needs:
@@ -288,6 +302,8 @@ class TurnTools:
             PROPOSE_PROFILE: self._propose_profile,
             WEB_SEARCH: self._checks.web_search,
         }
+        if self._mail is not None:
+            handlers[READ_MAIL] = self._mail.read
         handler = handlers.get(call.name, self._command)
         return await handler(state, call)
 
@@ -356,7 +372,11 @@ class TurnTools:
                 "（要看调 read_external）")
 
     async def _dispatch(self, state: TurnState, call: ToolCall) -> str:
-        """把本轮的委托派给匠人；一轮只派一次，派出后委托走到 dispatched。"""
+        """把本轮的委托派给匠人；一轮只派一次，派出后委托走到 dispatched。
+
+        交代带本轮如实的标签（``JobSpec.labels``）：碰过外来内容的一轮，或交代里出现外来句柄，
+        标签里就有外部；工坊据此给成果取最严的标签，外来内容不会借派工变成主人的话。
+        """
         args = _parse(DispatchArtisanArgs, call)
         if isinstance(args, str):
             return args
@@ -364,14 +384,11 @@ class TurnTools:
             return "这一轮没有委托，不能派工。"
         if state.job_id is not None:
             return f"这件委托本轮已经派出去了（{state.job_id}），不再重复派。"
-        # JobSpec 还带不了交代的标签（L9 契约请求未落地）：只派出自主人原话与可信数据的交代。
-        # 这一轮读过外来内容，或交代里出现外来句柄，一律不派，免得外来内容以可信身份进匠人。
-        if state.tainted or _EXT_HANDLE.search(args.brief):
-            return ("这一轮用到了外来内容，交代里可能夹着外面来的话；匠人暂时分不清来源，"
-                    "这件不派，请主人用自己的话再交代一遍。")
+        # 交代里抄了外来句柄：句柄背后的值不随交代走，但交代可能复述了外面的话，按外部标
+        extra = (state.label("external"),) if _EXT_HANDLE.search(args.brief) else ()
         job_id = await self._workshop().dispatch(state.butler_scope, JobSpec(
             artisan_id=args.artisan_id, brief=args.brief, commission_id=state.commission_id,
-            matter_id=state.matter_id))
+            matter_id=state.matter_id, labels=state.labels(*extra)))
         state.job_id = job_id
         await state.progress.put("job", job_id)
         await self._commission().advance(

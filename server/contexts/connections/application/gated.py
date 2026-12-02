@@ -274,6 +274,11 @@ class GatedCalendar(_Gated):
 
     kind: SourceKind = "calendar"
 
+    @property
+    def dedupes_client_id(self) -> bool:
+        """被包装的来源是否按 ``client_id`` 去重（协议要求声明；事务据此定重试前要不要按内容核对）。"""
+        return bool(self._inner.dedupes_client_id)
+
     async def list_events(self, scope: Scope, *, start: datetime,
                           end: datetime) -> list[ExternalEvent]:
         """与 [start, end) 有交叠的日程。"""
@@ -315,6 +320,11 @@ class GatedTodos(_Gated):
     """过闸的待办。"""
 
     kind: SourceKind = "todo"
+
+    @property
+    def dedupes_client_id(self) -> bool:
+        """被包装的来源是否按 ``client_id`` 去重（协议要求声明；事务据此定重试前要不要按内容核对）。"""
+        return bool(self._inner.dedupes_client_id)
 
     async def list_todos(self, scope: Scope, *, include_done: bool = False) -> list[ExternalTodo]:
         """列出待办。"""

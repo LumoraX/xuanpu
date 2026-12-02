@@ -110,8 +110,9 @@ class TurnReporter:
         # 值是主人的原话：主人的话标主人；不是（不该发生）就如实标外来
         label = OWNER_LABEL if message.label.trust == "owner" else external_label(message.label)
         try:
+            # 主语是主人自己（记忆的字符串主语只认实体 id）：「主人有一件待核实的事」，值是原话
             await self._memory().record(state.scope, AssertionDraft(
-                subject=state.intent.goal, predicate="待核实", value=message.text,
+                subject="self", predicate="待核实", value=message.text,
                 provenance="pending", source_kind="conversation", source_ref=message.id,
                 label=label))
         except PlatformError as exc:

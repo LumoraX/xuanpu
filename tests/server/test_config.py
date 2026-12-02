@@ -173,7 +173,7 @@ def test_undefined_variable_is_an_error() -> None:
         ({"control_plane": {"backend": "postgres"}}, "postgres 段"),
         ({"control_plane": {"backend": "mysql"}}, "backend"),
         ({"control_plane": {"backend": "sqlite", "sqlite": {"path": "x.db"}}}, "绝对路径"),
-        ({"models": ...}, "v1.enabled"),
+        pytest.param({"models": ...}, "v1.enabled", marks=pytest.mark.v1_off),
         ({"v1": {"enabeld": True}}, "enabeld"),
         ({"state": {"backend": "postgres"}}, "postgres 段"),
         (

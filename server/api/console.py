@@ -84,14 +84,49 @@ def _html_response(path: Path) -> FileResponse:
     )
 
 
-def register_console_routes(app: FastAPI, console_dir: Path) -> None:
-    """注册前端干净路由（/、/workspace/*、/admin/*、/assets/*）与旧 /console/* 兼容跳转。"""
+V1_SHELL_PAGES: tuple[str, ...] = (
+    "/login", "/signup", "/setup", "/verify-email", "/reset-password",
+)
+"""第一版主壳精确匹配的页面（根路径另行处理）；与 ``web/static/v1/shell.js`` 的路由表一致。"""
+
+V1_SHELL_PREFIXES: tuple[str, ...] = ("/more", "/me")
+"""第一版主壳按前缀匹配的页面：自身与其下任意子路径（「更多」的各栏、「我」的各页）。"""
+
+
+def _register_v1_shell(app: FastAPI, page: Path) -> None:
+    """注册第一版主壳的页面路由：都返回同一个 ``v1/index.html``，由前端按路径分页。"""
+
+    async def _shell_page() -> Response:
+        """第一版主壳页面。"""
+        return _html_response(page)
+
+    for path in V1_SHELL_PAGES:
+        app.add_api_route(path, _shell_page, methods=["GET", "HEAD"], include_in_schema=False)
+        app.add_api_route(f"{path}/", _shell_page, methods=["GET", "HEAD"], include_in_schema=False)
+    for prefix in V1_SHELL_PREFIXES:
+        app.add_api_route(prefix, _shell_page, methods=["GET", "HEAD"], include_in_schema=False)
+        app.add_api_route(f"{prefix}/{{rest:path}}", _shell_page, methods=["GET", "HEAD"],
+                          include_in_schema=False)
+
+
+def register_console_routes(app: FastAPI, console_dir: Path, *, v1_shell: bool = False) -> None:
+    """注册前端干净路由（/、/workspace/*、/admin/*、/assets/*）与旧 /console/* 兼容跳转。
+
+    ``v1_shell`` 为真（第一版开关开着）时，``/`` 与主壳的页面
+    （``/login``、``/signup``、``/more/*``、``/me/*`` 等）改由 ``v1/index.html`` 承接；
+    ``/workspace/*``、``/admin/*`` 留给旧租户与运营方。
+    为假时与原来完全一样。第一版资源 ``/assets/v1/...`` 由同一个 ``/assets`` 挂载提供。
+    """
     resolved = console_dir.resolve()
     entry_html = resolved / "entry.html"
     index_html = resolved / "index.html"
     asset_files = ConsoleStaticFiles(directory=str(resolved), html=False)
+    if v1_shell:
+        _register_v1_shell(app, resolved / "v1" / "index.html")
 
     def serve_entry() -> FileResponse:
+        if v1_shell:
+            return _html_response(resolved / "v1" / "index.html")
         return _html_response(entry_html if entry_html.is_file() else index_html)
 
     def serve_workspace() -> FileResponse:
@@ -99,7 +134,10 @@ def register_console_routes(app: FastAPI, console_dir: Path) -> None:
 
     @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
     async def _root_entry(request: Request) -> Response:
-        """根路径直出小院极简入口；带 admin=1 / classic=1 时跳转到对应干净路径。"""
+        """根路径直出入口（开关开着是第一版主壳，否则是小院极简入口）。
+
+        带 admin=1 / classic=1 时跳转到对应干净路径。
+        """
         if request.query_params.get("admin") == "1":
             return _redirect("/admin", request, drop_params=frozenset({"admin", "classic"}))
         if request.query_params.get("classic") == "1":
@@ -187,4 +225,10 @@ def register_console_routes(app: FastAPI, console_dir: Path) -> None:
     app.mount("/assets", asset_files, name="assets")
 
 
-__all__ = ["WORKSPACE_TABS", "ConsoleStaticFiles", "register_console_routes"]
+__all__ = [
+    "V1_SHELL_PAGES",
+    "V1_SHELL_PREFIXES",
+    "WORKSPACE_TABS",
+    "ConsoleStaticFiles",
+    "register_console_routes",
+]

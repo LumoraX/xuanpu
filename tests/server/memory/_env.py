@@ -24,7 +24,7 @@ from tests.fakes.vault import FakeVault
 
 if TYPE_CHECKING:
     from server.kernel.commands import CommandResult
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
 
 T0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 A, B = scope_for("own_a"), scope_for("own_b")
@@ -82,9 +82,9 @@ class Env:
         return await self.bus.query(scope, name, params)
 
     async def file(self, data: str, *, name: str, content_type: str,
-                   scope: Scope = A) -> str:
-        """往资料库放一个文件，交回文件 id。"""
-        ref = await self.vault.store(scope, name, data.encode(), content_type, label=OWNER_LABEL)
+                   scope: Scope = A, label: Label = OWNER_LABEL) -> str:
+        """往资料库放一个文件（缺省标主人），交回文件 id。"""
+        ref = await self.vault.store(scope, name, data.encode(), content_type, label=label)
         return ref.id
 
     async def collections(self, scope: Scope = A) -> dict[str, int]:

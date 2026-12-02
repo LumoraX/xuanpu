@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
     from server.contexts.agenda.api import Conflict
     from server.contexts.agenda.application.ports import PortsFn
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
     from server.kernel.storage.ports import Document
 
 _DAY = timedelta(days=1)
@@ -198,15 +198,17 @@ class AgendaReader:
         todos, todos_unavailable = await self.list_todos(scope, status="open",
                                                          due_before=finish)
         store = AgendaStore(ports.storage)
+        commitments = await self._commitments(store, scope, begin, finish)
         return TodayView(
             date=day, timezone=profile.timezone, events=tuple(events),
             reminders=tuple(await self._reminders(store, scope, begin, finish)),
             todos_due=tuple(todos),
             overdue=frozenset(t.ref for t in todos if t.due is not None and t.due < begin),
-            commitments_due=tuple(await self._commitments(store, scope, begin, finish)),
+            commitments_due=tuple(c for c, _ in commitments),
             conflicts=tuple(_detect(events, ports.settings.tight_gap_minutes)),
             unavailable_sources=tuple(dict.fromkeys((*events_unavailable,
-                                                     *todos_unavailable))))
+                                                     *todos_unavailable))),
+            commitment_labels={c.id: label for c, label in commitments})
 
     async def _reminders(self, store: AgendaStore, scope: Scope, begin: datetime,
                          finish: datetime) -> list[ReminderRecord]:
@@ -217,13 +219,13 @@ class AgendaReader:
         return sorted(found, key=lambda r: (r.due_at, r.id))
 
     async def _commitments(self, store: AgendaStore, scope: Scope, begin: datetime,
-                           finish: datetime) -> list[CommitmentRecord]:
-        """[begin, finish) 里到期、还开着的承诺，按到期时间排。"""
+                           finish: datetime) -> list[tuple[CommitmentRecord, Label]]:
+        """[begin, finish) 里到期、还开着的承诺（连同文档上的标签），按到期时间排。"""
         where: dict[str, Any] = {"status": "open", "due_at": _window(begin, finish)}
-        found = [CommitmentRecord.from_body(d.id, d.body)
+        found = [(CommitmentRecord.from_body(d.id, d.body), d.label)
                  for d in await store.all(scope, "commitment", where=where)]
-        found = [c for c in found if begin <= c.due_at < finish]
-        return sorted(found, key=lambda c: (c.due_at, c.id))
+        found = [(c, label) for c, label in found if begin <= c.due_at < finish]
+        return sorted(found, key=lambda pair: (pair[0].due_at, pair[0].id))
 
     async def resolve(self, scope: Scope, kind: Literal["todo", "event"], ref: str) -> Resolved:
         """把命令收到的引用认出来：外部引用直接拆；本地 id 先查文档，没有再查旧 id 的链接。

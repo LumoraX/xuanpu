@@ -1,10 +1,13 @@
 """单人自托管验收第 3 条：第一版流程在 SQLite 模式下跑完，B 层 17 个子存储一次都没被调用（L2 设计稿第 6 节）。
 
+SQLite 控制面下平台不起旧的后台循环（主动检查、提醒扫描与投递、旧任务执行器、工作动态配置），所以
+连后台也是 0 次（L2 请求 1，I1 收紧）。
+
 按生产的装配走：``open_platform`` 按 ``control_plane.backend=sqlite`` 打开 SQLite 控制面，组合根用全部
 真组合模块（核心存储 ``v1.core.backend=sqlite``，与控制面同一个 ``xuanpu.db``）加 ``/v2`` 探针命令，
 缺的端口补假实现；``create_app`` 的生命周期启动平台全部后台工作，``httpx.ASGITransport`` 驱动
 ``/v2``：先按 ``xuanpu up`` 的路子用 L1 的设置链接注册首位主人（会话 cookie），再走表单、命令（含存
-文件）与查询，最后等后台工作者至少跑过一轮（``proactive_scan_seconds=1``）。
+文件）与查询，最后等过一轮后台间隔（``proactive_scan_seconds=1``）。
 """
 
 from __future__ import annotations
@@ -33,23 +36,6 @@ BASE = "http://xuanpu"
 WRITE = selfhost_up.WRITE_HEADERS
 MODULES = [*lane_modules(), "tests.fakes.composition_probe", "tests.fakes.composition_filler"]
 """全部真组合模块、探针命令，最后补齐还没人实现的端口。"""
-
-BACKGROUND_LEGACY_CALLS: dict[str, str] = {
-    # 平台构造时把工作动态的灰度配置交给工作区子存储：同步赋值一个配置对象，不读写任何数据
-    "workspace_store.configure_activity": "Platform.__init__（server/platform.py）",
-    # 任务执行器打开时结算旧进程遗留的任务：枚举有待恢复任务的员工，空的 B 层交回空列表，只读
-    "workspace_store.task_owners": "WorkTaskRegistry.open → reconcile(restart=True)",
-    # 主动检查（规则、语义两个循环）每轮枚举一页员工：只读，空的 B 层交回空列表
-    "workspace_store.owners": "ProactiveWorker._loop → ProactiveService.run_owners",
-    # 提醒扫描循环每秒查一次到期提醒：只读，没有到期提醒就什么都不做
-    "reminder_store.due": "ReminderWorker.scan_once",
-    # 提醒投递循环每秒认领一批到期投递：方法本身会写（认领租期、标 skipped），但 B 层里没有投递，
-    # SQLite 模式下也没有路径能建提醒（旧 /v1 无登录），所以实际什么都不写——报告里列为待议
-    "reminder_store.claim_deliveries": "ReminderWorker.deliver_once",
-}
-"""旧功能全关时平台自己的后台工作仍会调到的 B 层方法（名字 → 调用方）：第一版流程本身一次都不调；
-后台只能调这几个，多一个、少一个都失败。"""
-
 
 def _config(data_dir: Path) -> ServerConfig:
     """SQLite 控制面 + SQLite 核心存储（同一个库文件），第一版开着，旧功能全关（缺省）。"""
@@ -89,16 +75,26 @@ async def _drive(http: httpx.AsyncClient, owner_id: str) -> None:
     assert notes.status_code == 200 and notes.json()["data"] == {"owner": owner_id, "prefix": "买"}
 
 
-async def _await_background(control: SqliteControlPlane) -> None:
-    """至少等 1.5 秒，并等到清单里的后台调用都出现过（最多 15 秒）。"""
+async def _await_background() -> None:
+    """等 1.5 秒：旧的后台循环若起了（主动检查每 1 秒一轮，提醒每秒一轮），这段时间里至少跑过一轮。"""
     await asyncio.sleep(1.5)
-    async with asyncio.timeout(15):
-        while not set(BACKGROUND_LEGACY_CALLS) <= set(control.legacy_calls):
-            await asyncio.sleep(0.1)
+
+
+async def test_sqlite_mode_starts_no_legacy_loops(tmp_path: Path) -> None:
+    """L2 请求 1：SQLite 控制面下平台不起旧的后台循环，启动加一轮间隔之后 B 层一次都没被调。"""
+    config = _config(tmp_path)
+    async with open_platform(config) as platform:
+        control = platform.store
+        assert isinstance(control, SqliteControlPlane)
+        assert platform.legacy_background is False
+        await platform.start()
+        await _await_background()
+        calls = dict(control.legacy_calls)
+    assert calls == {}, f"B 层子存储被调用了：{sorted(calls.items())}"
 
 
 async def test_v1_flow_never_touches_legacy_sub_stores(tmp_path: Path) -> None:
-    """第一版流程加一轮后台工作之后，B 层只有清单里的后台调用；文件确实落进了同一个 SQLite 库。"""
+    """第一版流程加一轮后台间隔之后，B 层一次都没被调；文件确实落进了同一个 SQLite 库。"""
     config = _config(tmp_path)
     async with open_platform(config) as platform:
         control = platform.store
@@ -109,9 +105,8 @@ async def test_v1_flow_never_touches_legacy_sub_stores(tmp_path: Path) -> None:
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url=BASE) as http:
                 await _drive(http, await _sign_up(http, composer))
-            # 后台工作者（主动检查每 1 秒一轮，提醒每秒一轮）至少跑过一轮：等到列出的调用都出现
-            await _await_background(control)
+            # 旧的后台循环在 SQLite 模式下不起：等过一轮间隔，B 层仍一次都没被调
+            await _await_background()
         calls = dict(control.legacy_calls)
-    assert set(calls) == set(BACKGROUND_LEGACY_CALLS), (
-        f"B 层子存储的调用与清单不符：{sorted(calls.items())}")
+    assert calls == {}, f"B 层子存储被调用了：{sorted(calls.items())}"
     assert (tmp_path / "xuanpu.db").exists() and not (tmp_path / "core.db").exists()

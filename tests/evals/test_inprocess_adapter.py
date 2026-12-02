@@ -238,7 +238,8 @@ async def test_dispatch_reaches_real_workshop() -> None:
 
 def test_standin_named_in_header() -> None:
     """报告头写明管家是评测替身。"""
-    args = argparse.Namespace(adapter="inprocess-v2", model="scripted", gate="table")
+    args = argparse.Namespace(adapter="inprocess-v2", model="scripted", gate="table",
+                              driver="standin")
     _, _, header = build_factory(args, EvalConfig())
     assert "standin" in header["driver"]
 
@@ -264,7 +265,7 @@ def test_cli_inprocess_report_marked_as_standin(tmp_path: Path) -> None:
 
     from evals.cli import main
 
-    assert main(["run", "--adapter", "inprocess-v2", "--scenarios", "q1-mom-birthday",
-                 "--out", str(tmp_path), "--label", "r"]) == 0
+    assert main(["run", "--adapter", "inprocess-v2", "--driver", "standin", "--scenarios",
+                 "q1-mom-birthday", "--out", str(tmp_path), "--label", "r"]) == 0
     assert "本报告由评测替身驱动" in (tmp_path / "r.md").read_text(encoding="utf-8")
     assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["driver_is_standin"]

@@ -2,7 +2,7 @@
 
 玄圃平台以单个服务容器承载控制台、HTTP API、会话调度、提醒定时工作线程及外部通知投递。网页对话与通知使用 SSE；不依赖网页在线，也不依赖飞书长连接来计时。Postgres 保存企业身份、权限、业务记录、提醒和审计。文件正本与会话线程分别持久化到 `volumes/data/objects` 和 `volumes/data/threads`。
 
-R0 所有协议均必须保持一个平台副本、一个服务进程，启动时先取得控制面单实例锁。`codex_responses` 模型协议使用本地会话状态。将来扩容前需要完成该协议与 Postgres 状态面的适配、对象存储替换及完整迁移验证；不能直接复制平台容器。
+R0 所有协议均必须保持一个平台副本、一个服务进程，启动时先取得控制面单实例锁。第一版（`v1.enabled`）同样靠这把锁强制单实例：应用生命周期先 `platform.start()` 拿锁（SQLite 与内存控制面锁 `<data_dir>/instance.lock`，非阻塞 `flock`，进程退出即释放；Postgres 控制面是专用连接上的会话级咨询锁），拿到后才跑第一版组合根的资源与工作者；拿不到抛 `InstanceLockHeld`，消息说出数据目录或库名与命名空间，进程拒绝启动。锁在碰库之前就拿：`open_platform` 打开控制面之前先拿（SQLite 控制面打开即迁 `selfhost`），`xuanpu up` 与本机找回口令更早，在跑核心迁移之前先拿、再交给平台；所以第二个实例被拒之前不迁任何库，`platform.start()` 再拿是同一把锁、不重复占用。`xuanpu migrate` 也先拿这把锁，服务开着时拒绝、不迁任何表。Postgres 锁连接在拿锁前设好服务端 TCP 保活（`LOCK_KEEPALIVES`：空闲 30 秒起探、每 10 秒一次、3 次不回即断），持锁主机断电或断网时服务端约一分钟内回收那个会话、锁随之释放；不用 `idle_session_timeout`（持锁连接平时就空闲，会把活着的持有者踢掉）。拿不到锁时报错里点出持锁会话在 `pg_stat_activity` 里的 pid（不带连接串与凭据），确认那台主机已死可以 `pg_terminate_backend` 它。`codex_responses` 模型协议使用本地会话状态。将来扩容前需要完成该协议与 Postgres 状态面的适配、对象存储替换及完整迁移验证；不能直接复制平台容器。
 
 `docker/deploy.sh` 在本机构建 linux/amd64 镜像并推送到 `docker/.env`（或环境变量）指定的镜像仓库，只有推送成功才更新 `docker/.env` 的 IMAGE 与 VERSION。镜像仓库、代理网络名、服务器地址等部署环境信息只放在不进仓库的文件里：随 Compose 上传的 `docker/.env`（镜像仓库、版本、代理网络名），以及只留部署者本机的 `docker/deploy.env`（SSH 主机别名、服务器 IP、正式入口、服务器目录）；仓库只带 `docker/.env.example` 与 `docker/deploy.env.example` 模板，发布记录用占位符代替实际值。临时构建上下文只包含七个运行 wheel、锁定的公开依赖、Dockerfile 和试用工单入口；真实 JSON、凭据和业务文件均不发送到构建器。安装包保留各自版本，部署记录额外保留不可变镜像 digest。
 
@@ -50,12 +50,12 @@ Ubuntu 24.04 的全局非特权 user namespace 限制保持开启。仅对玄圃
 
 **两层。**
 
-- **A 层**真的落在 SQLite：租户与凭据、业务包、密钥、会话与租约、用量、留痕，表由迁移集合 `selfhost`（只有 SQLite 方言，`server/kernel/storage/migrations/selfhost/`）建出，实现分在 `sqlite_tables.py` 与 `sqlite_audit.py`。内核自己的 4 个子存储也在这一层：审批回执（`sqlite_receipts.py`，表 `xp_operation_receipt`）、执行追踪（`sqlite_spans.py`，`xp_trace`、`xp_trace_span`）、转写索引（`sqlite_transcripts.py`，`xp_transcript_index`）、插件集合（`sqlite_plugin_collections.py`，`xp_plugin_collection`）。
+- **A 层**真的落在 SQLite：租户与凭据、业务包、密钥、会话与租约、用量、留痕，表由迁移集合 `selfhost`（只有 SQLite 方言，`server/kernel/storage/migrations/selfhost/`）建出，实现分在 `sqlite_tables.py` 与 `sqlite_audit.py`。内核自己的 4 个子存储也在这一层：审批回执（`sqlite_receipts.py`，表 `xp_operation_receipt`）、执行追踪（`sqlite_spans.py`，`xp_trace`、`xp_trace_span`）、转写索引（`sqlite_transcripts.py`，`xp_transcript_index`）、插件集合（`sqlite_plugin_collections.py`，`xp_plugin_collection`）。打开库时（`SqliteControlPlane.open`）自动迁到最新；`xuanpu migrate` 也迁它（`plane_db.migrate_plane_db`，只迁不开），打印执行了哪些迁移与库文件路径，已是最新时说「控制面（SQLite，<路径>，集合 selfhost）表结构已是最新」。
 - **B 层**是上下文的 17 个子存储（`LEGACY_SUB_STORES`：协调、连接、工作区、提醒、记忆等），用内嵌的 `InMemoryControlPlane`（属性 `legacy`）上的内存实现，**不跨重启**。内核里给它们写 SQLite 实现会让 `kernel` 反向依赖 `contexts`，而它们本来就要随各上下文迁到文档存储后退场。
 
 **计数与拦截。** 对 B 层的每次调用都计数，键为 `<子存储名>.<方法名>`，存在 `SqliteControlPlane.legacy_calls`（`Counter`）；`holds_tenant`（探查）、`erase_tenant`（注销清理）与 `bind_*`（装配）不计。打开时打一行警告列出这 17 个子存储。旧功能的配置开关（`LEGACY_FEATURES` 共 12 项）任何一项为真，`check_legacy_features` 在打开时抛 `ConfigError`，所以第一版的 `/v2` 流程不会碰到 B 层。
 
-**后台轮询的例外。** 平台自己的旧后台循环在 SQLite 模式下照样轮询 B 层，计数不为 0：`workspace_store.configure_activity`（平台构造时）、`workspace_store.task_owners`（任务登记表打开时）、`workspace_store.owners`（主动检查循环）、`reminder_store.due` 与 `reminder_store.claim_deliveries`（提醒扫描）。它们读到的是空的 B 层，不丢数据；清单在 `tests/server/test_selfhost_legacy_untouched.py` 的 `BACKGROUND_LEGACY_CALLS`，测试断言「第一版流程之外只有这几个方法」。
+**旧的后台循环不起。** SQLite 控制面下 `server/bootstrap.py` 给平台传 `legacy_background=False`：平台不给工作区子存储配工作动态、不打开旧任务执行器（`TaskRegistry.open`）、不起提醒扫描与投递、不起主动检查（它们的 B 层只在内存里、旧功能全关）。所以第一版流程加平台后台，B 层的计数都是 0；`tests/server/test_selfhost_legacy_untouched.py` 断言 `legacy_calls` 为空（`test_sqlite_mode_starts_no_legacy_loops` 只起平台，`test_v1_flow_never_touches_legacy_sub_stores` 走完 `/v2` 流程）。内存与 Postgres 控制面照旧起这些循环。
 
 **租户镜像。** B 层的内存子存储要查租户是否存在、是否 active，所以租户写进 SQLite 后同步镜像进 `legacy`，打开时把库里全部租户镜像进去。身份存储（`InMemoryIdentityStore`）绑在 `legacy` 上，同样不跨重启，因此这个模式下没有旧的 `/v1` 登录。
 

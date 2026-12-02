@@ -12,7 +12,7 @@
 
 | # | 问题 | 证据 | 违背 |
 | --- | --- | --- | --- |
-| 5 | **上线前吊销旧的代调用 key；运营方仍能代旧租户的员工调用**：签发一侧已收紧（只有平台管理员能授予 `act_as_users`，主人的影子租户经 `/v1` 管理入口当作不存在），但收紧前租户管理员签出的代调用 key 仍有效，要按运维手册查出吊销；平台管理员仍能给旧租户签代调用 key，到 `/v1` 下线为止。另：注册时用别人邮箱抢注、受害人点了没申请过的验证链接后攻击者知道口令（预劫持）；注销迁移来的主人时旧飞书绑定与本地用户名的行删不掉（缺 `IdentityStore.erase_user_identities`、`CredentialStore.erase_credential`，L1 契约变更请求 3） | [运维手册 · 租户管理](guides/operations.md#租户管理)；`server/kernel/owner/accounts.py`；`server/kernel/owner/identity/` | [0030](decisions/0030-owner-compartments-and-accounts.md) 第 3 条；发版前置 |
+| 5 | **上线前吊销旧的代调用 key；运营方仍能代旧租户的员工调用**：签发一侧已收紧（只有平台管理员能授予 `act_as_users`，主人的影子租户经 `/v1` 管理入口当作不存在），但收紧前租户管理员签出的代调用 key 仍有效，要按运维手册查出吊销；平台管理员仍能给旧租户签代调用 key，到 `/v1` 下线为止。另：注册时用别人邮箱抢注、受害人点了没申请过的验证链接后攻击者知道口令（预劫持）（注销迁移来的主人时旧飞书绑定与本地用户名删不掉的问题已在 I1 解决：`IdentityStore.erase_user_identities`、`CredentialStore.erase_credential`） | [运维手册 · 租户管理](guides/operations.md#租户管理)；`server/kernel/owner/accounts.py`；`server/kernel/owner/identity/` | [0030](decisions/0030-owner-compartments-and-accounts.md) 第 3 条；发版前置 |
 | 6 | **留痕的旁路写者**（主路径已由 L6 修掉：经 `AuditLog` 写入的外部内容在落库前换成摘要）：直接调 `store.append_audit` 的写者没有覆盖，仍可能存外部原文 | 各线里绕过 `AuditLog._append` 的写者（见[架构审计一节](architecture/README.md#审计)） | [0035](decisions/0035-gates-labels-and-records.md) 第 5 条；各线处理 |
 | 9 | **旧持久执行把进程内文件工具交给引擎**：`file_read`/`file_write` 在服务端进程里按 `LocalWorkspaceFS` 读写工作区，沙盒里的进程能在路径检查与打开之间把目录换成符号链接，读写工作区外的文件（L9 评审复现；第一版工坊已改成只经沙盒内的进程读写） | `server/contexts/workshop/work_tasks/tools.py` | 红线 1、2；[0034](decisions/0034-unified-plugins.md) |
 
@@ -20,7 +20,7 @@
 
 - **最近一次有记录的生产发布**：2026-11-15，`main@735698d`，内核 taifeng 2026.11.14.1，迁移到 0025。之后桌面浏览器接力以旧号 `0026_desktop_handoff` 单独上过生产。
 - **主线与生产的差距**：主线迁移已到 0040，内核子模块到 taifeng `v2026.11.26.0`。管家、四样界面、舞台皮肤、人物与关系、长文档、造匠、财务全部阶段都是写好未上线；管家与四样界面对所有租户关闭，用户实际在用的是旧的「一次分流 + 功能页」。
-- **部署约束**：只支持单实例；办公执行需要生产 rootless 容器；迁移前进后不能直接运行旧镜像，回退要恢复数据库备份。
+- **部署约束**：只支持单实例（启动时的单实例锁已强制，第二个实例拒绝启动）；办公执行需要生产 rootless 容器；迁移前进后不能直接运行旧镜像，回退要恢复数据库备份。
 
 ## 3. 主线：从现在走到目标
 
@@ -68,6 +68,34 @@
   - [L12 界面](superpowers/specs/2026-11-30-v1-l12-web.md)（[计划](superpowers/plans/2026-11-30-v1-l12-web.md)）
   - [L13 度量与评测](superpowers/specs/2026-11-30-v1-l13-evals.md)（[计划](superpowers/plans/2026-11-30-v1-l13-evals.md)）
   - [L14 底线修复](superpowers/specs/2026-11-30-v1-l14-baseline-fixes.md)（[计划](superpowers/plans/2026-11-30-v1-l14-baseline-fixes.md)）
+- 第一版第 2 波：
+  - I1 端到端接线与开关（[执行计划 Task 2.1](superpowers/plans/2026-11-30-v1-execution.md#task-21-i1-端到端接线与开关)）（[计划](superpowers/plans/2026-12-02-v1-i1-integration.md)）
+
+#### 第一版之后的转交项（I1 记下，2026-12-02）
+
+第 1 波各线提出、I1 没在第一版里做的，按归属记在这里；做完一项就删一项。
+
+| 归属 | 事项 | 出处 |
+| --- | --- | --- |
+| L1 / L12 | 皮肤自己的设置 `skin_prefs` 进主人偏好（现存本机 `localStorage` 的 `xv1.stage.skin_prefs`，换设备不跟着走） | [L12 设计稿第 8 节](superpowers/specs/2026-11-30-v1-l12-web.md) |
+| L12 | 业务包里皮肤的命名规则 | 同上 |
+| L12 / W0b | 表单字段「清空」的约定（区分不改与清空） | 同上 |
+| L1 / L12 | 公布允许的登录主机（桌面端与网页按它校验登录跳转） | 同上 |
+| L9 / L2-b | 沙盒派工超时要杀整个进程树 | [L9 设计稿第 8 节](superpowers/specs/2026-11-30-v1-l09-artisans.md) |
+| L9 / L2-b | 沙盒供给方收 `unreadable_roots` | 同上 |
+| L2 / L9 | 生产 Docker 镜像与真 Docker 用例（本机与 CI 现跳过） | 同上 |
+| L9 / L2-b | 输入文件只读挂载进沙盒 | 同上 |
+| W0b / L9 | 对象存储 `BlobStore` 的按前缀列举 | 同上 |
+| W0b / L1 | `ScopeIssuer.system` 带隔间 | 同上 |
+| L14 | 第 1 节 #9：旧 `work_tasks/tools.py` 进程内文件工具的符号链接竞态 | [第 1 节](#1-先修底线) |
+| L14 | 造匠 `forge` 的 `op=publish`（M3） | [L14 设计稿](superpowers/specs/2026-11-30-v1-l14-baseline-fixes.md) |
+| L7 | 两个过长的解析函数拆小（超出函数 80 行的约束） | [L7 设计稿](superpowers/specs/2026-11-30-v1-l07-memory.md) |
+| I2 | 飞书写日程、待办按 `client_id` 去重的幂等，在真飞书上核实 | [L5 设计稿](superpowers/specs/2026-11-30-v1-l05-connections.md) |
+| L8 / L13 | 评测里给真管家一轮塞外来内容的进程内入口（现 18 个注入场景只在替身上跑）；能建「认识期已过」的主人（现每条回复都带一句认识的问题，过度主动度偏高）；管家自己把委托标成卡住；评测的工作者能把派工做完（3 个场景） | [评测](architecture/evals.md) |
+| L8 | 旧管家 `butler/service.py`、`reply_window_seconds` 与旧代码在第 4 波下线（旧管家只经 `/v1/assistant/*` 的 HTTP 入口接消息，没有飞书、企业微信的入站消息路径：飞书事件回调只处理员工离职，企业微信、飞书回调只是登录；这些入口第一版开着时已对主人关闭） | [管家下线清单](architecture/butler.md) |
+| W0b / L6 | 命令总线限定哪些执行者能声称 `Origin.OWNER_SAID`：现在只有日程待办拒非主人的 `owner_said`，总线还不能拒，因为管家的逐字规则（`steward/application/acting.py`）与治理撤回（`governance/application/undo_service.py`）有意发它；要先给可信路径定一份显式允许清单 | [W0b 契约](superpowers/specs/2026-11-30-w0-contracts.md) |
+| L2 | `v1.core.sqlite_path` 指到数据目录外的同一文件时，两个数据目录各拿各的锁，挡不住 | [运维手册](guides/operations.md) |
+| L1 / L9 | 注销后对象存储里留一个以主人 id 命名的空目录 | [账号](architecture/accounts.md) |
 
 界面一侧贯穿各阶段，以 Web 为先：四样画面对所有人打开前，先把普通视图里的「宽屏 DAG 编排看板」移进天眼（[0039](decisions/0039-four-surfaces-and-stage.md)）。
 

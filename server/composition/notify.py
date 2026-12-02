@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal, cast
 
+from server.composition._clock import clock_of
 from server.kernel.connectors.sources import SourceDirectory
-from server.kernel.events.clock import utc_now
 from server.kernel.events.ports import PresenceTracker
 from server.kernel.gate.ports import Gate, UndoRegistry
 from server.kernel.models.ports import UsageBudget
@@ -54,6 +54,7 @@ class _Built:
         self._gate = composer.require(Gate)
         self._undo = composer.require(UndoRegistry)
         self._issuer = composer.require(ScopeIssuer)
+        self._now = clock_of(composer)
         self._vault: Lazy[SecretVault] | None = (
             composer.require(SecretVault) if section.smtp is not None else None)
         self._link = section.public_base_url or _server_url(composer)
@@ -75,7 +76,7 @@ class _Built:
         notifier = OwnerNotifier(
             storage=storage, profiles=self._profiles.get(), budget=self._budget.get(),
             presence=self._presence.get(), scheduler=self._scheduler.get(),
-            sources=self._sources.get(), email_configured=transport is not None, now=utc_now)
+            sources=self._sources.get(), email_configured=transport is not None, now=self._now)
         channels = Channels(profiles=self._profiles.get(), transport=transport,
                             from_address=None if smtp is None else smtp.from_address,
                             sources=self._sources.get(),
@@ -83,7 +84,7 @@ class _Built:
         handler = DeliveryHandler(
             storage=storage, issuer=self._issuer.get(), gate=self._gate.get(),
             presence=self._presence.get(), profiles=self._profiles.get(),
-            scheduler=self._scheduler.get(), channels=channels, now=utc_now)
+            scheduler=self._scheduler.get(), channels=channels, now=self._now)
         mail = SmtpTransactionalMail(
             transport, from_address="" if smtp is None else smtp.from_address)
         services = NotifyServices(notifier=notifier, inbox=Inbox(storage), undo=self._undo.get())

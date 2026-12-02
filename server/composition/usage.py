@@ -7,9 +7,9 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 
+from server.composition._clock import clock_of
 from server.kernel.gate.ports import Gate, UndoRegistry
 from server.kernel.models.budget_policy import MonthlyBudget
 from server.kernel.models.forms import UsageServices, commands, queries
@@ -46,11 +46,6 @@ if TYPE_CHECKING:
     from server.kernel.scope import Label, Scope
 
 
-def _now() -> datetime:
-    """带时区的当前时间。"""
-    return datetime.now(UTC)
-
-
 class _Built:
     """本线的真实现全家：第一次 ``get()`` 时造，之后复用。"""
 
@@ -63,6 +58,7 @@ class _Built:
         self._profiles = composer.require(OwnerProfiles)
         self._undo = composer.require(UndoRegistry)
         self._egress = composer.require(ProviderEgress)
+        self._now = clock_of(composer)
         self._parts: _Parts | None = None
 
     def get(self) -> _Parts:
@@ -74,9 +70,9 @@ class _Built:
     def _build(self) -> _Parts:
         """按配置与已打开的端口接起账本、预算、网关与计量客户端。"""
         presets = load_presets()
-        ledger = UsageLedger(self._storage.get(), self._profiles.get(), clock=_now)
+        ledger = UsageLedger(self._storage.get(), self._profiles.get(), clock=self._now)
         budget = MonthlyBudget(ledger)
-        settings = ProviderSettings(self._storage.get(), self._vault.get(), presets, clock=_now)
+        settings = ProviderSettings(self._storage.get(), self._vault.get(), presets, clock=self._now)
         gateway = OwnerModelGateway(
             settings=settings, ledger=ledger, budget=budget, gate=self._gate.get(),
             egress=self._egress.get(), presets=presets,

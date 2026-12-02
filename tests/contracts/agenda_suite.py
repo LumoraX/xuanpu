@@ -14,12 +14,13 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from server.contexts.agenda.api import CommitmentDue, Conflict
 from server.kernel.errors import NotFoundError
+from server.kernel.gate.ports import Origin
 from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL
 from tests.fakes.owner import FakeOwnerProfiles
 from tests.fakes.scope import scope_for
@@ -158,6 +159,17 @@ class AgendaContract:
         with pytest.raises(ValueError):
             await self.ag.update_event(A, event.id, end=T0)
 
+    async def test_updates_accept_labels_and_origin(self) -> None:
+        """第 2 波 I1（L4 B2）：``update_todo``、``complete_todo``、``update_event`` 收关键字参数
+        ``labels``、``origin``（加法）；主人本人带上自己的标签与 ``owner_said`` 照常办成。"""
+        honest: dict[str, Any] = {"labels": [OWNER_LABEL], "origin": Origin.OWNER_SAID}
+        todo = await self.ag.create_todo(A, "写周报")
+        assert (await self.ag.update_todo(A, todo.id, title="写月报", **honest)).title == "写月报"
+        assert (await self.ag.complete_todo(A, todo.id, **honest)).status == "done"
+        event = await self.ag.create_event(A, "会", T0, T0 + timedelta(hours=1))
+        moved = await self.ag.update_event(A, event.id, title="周会", **honest)
+        assert moved.title == "周会"
+
     async def test_rejects_naive_datetimes(self) -> None:
         """不带时区的时间一律拒绝。"""
         naive = datetime(2026, 12, 1, 9)
@@ -192,3 +204,24 @@ class AgendaContract:
         with pytest.raises(NotFoundError):
             await self.ag.complete_todo(B, todo.id)
         assert await self.stored_label(self.ag, B, todo.id) is None
+
+    # ---- 标签（第 2 波 I1） ----
+
+    async def test_todo_returns_stored_label(self) -> None:
+        """待办、日程、承诺都交回存着的标签：新建交回的、列出来的、今天的概览里的都一样。"""
+        todo = await self.ag.create_todo(A, "按邮件回电话", due=T0, label=EXTERNAL_LABEL)
+        own = await self.ag.create_todo(A, "交报告", due=T0)
+        assert (todo.label, own.label) == (EXTERNAL_LABEL, OWNER_LABEL)
+        listed = {t.id: t.label for t in await self.ag.list_todos(A)}
+        assert listed == {todo.id: EXTERNAL_LABEL, own.id: OWNER_LABEL}
+        event = await self.ag.create_event(A, "外面的会", T0, T0 + timedelta(hours=1),
+                                           label=EXTERNAL_LABEL)
+        assert event.label == EXTERNAL_LABEL
+        [seen] = await self.ag.list_events(A, T0 - timedelta(hours=1), T0 + timedelta(hours=2))
+        assert seen.label == EXTERNAL_LABEL
+        await self.seed_commitment(self.ag, A, CommitmentDue("c1", "回电话", T0, "老王",
+                                                             label=EXTERNAL_LABEL))
+        summary = await self.ag.today(A)
+        assert [e.label for e in summary.events] == [EXTERNAL_LABEL]
+        assert {t.label for t in summary.todos_due} == {EXTERNAL_LABEL, OWNER_LABEL}
+        assert [c.label for c in summary.commitments_due] == [EXTERNAL_LABEL]

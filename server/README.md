@@ -25,7 +25,7 @@ async with open_platform(config) as platform:
     app = create_app(platform)      # 交给任意 ASGI 服务器；应用的生命周期里会启动与关闭平台
 ```
 
-`create_app(platform, console_dir=…)` 给了 `console_dir` 就自动注册前端干净路由（`/`、`/workspace/*`、`/admin/*`、`/assets/*`，并保留旧 `/console/*` 重定向兼容）。
+`create_app(platform, console_dir=…)` 给了 `console_dir` 就自动注册前端干净路由（`/`、`/workspace/*`、`/admin/*`、`/assets/*`，并保留旧 `/console/*` 重定向兼容）；第一版开关开着时 `/`、`/login`、`/signup`、`/more/*`、`/me/*` 等改由 `v1/index.html` 承接。
 
 `create_app(platform, composer=compose_all(config))` 挂上第一版的 `/v2` 接口（`server.composition.compose_all`）；不给 `composer` 就是开关关着，`/v2` 下一律 404。`xuanpu serve` 总是先调 `compose_all`，缺端口在连库之前就报错。
 

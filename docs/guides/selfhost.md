@@ -31,7 +31,7 @@ curl -fsSL https://github.com/LumoraX/xuanpu/releases/latest/download/install.sh
 | `--public-url <地址>` | 浏览器访问用的对外地址，首次缺省 `http://<host>:<port>` |
 | `--check` | 只检查本机，不初始化、不起服务 |
 | `--service` | 装成开机自启，不前台跑 |
-| `--reset-password <邮箱>` | 本机找回口令：打出一条只能用一次的重置链接 |
+| `--reset-password <邮箱>` | 本机找回口令：打出一条只能用一次的重置链接；要先停掉正在跑的服务（同一数据目录只许一个实例，服务开着时报错退出） |
 
 `--host`、`--port`、`--public-url` 只在**首次**初始化时写进 `config.yaml`；之后再给只覆盖这一次运行，不改文件（和 `--service` 一起给时带进服务命令，开机后照样生效）。要永久改，直接改 `config.yaml`。监听全部网卡（`--host 0.0.0.0`）而对外地址还是本机时，会提醒你配 `--public-url`。
 
@@ -122,7 +122,7 @@ macOS 装成 launchd 用户代理 `~/Library/LaunchAgents/ai.xuanpu.up.plist`；
 xuanpu up --reset-password 你的邮箱
 ```
 
-打出一条只能用一次的重置链接，尽快在浏览器里打开。数据目录没初始化完时报错（先 `xuanpu up`）。注意：这一条需要主人线（L1）的 `OwnerBootstrap`，在它合并前会报缺端口。
+打出一条只能用一次的重置链接，尽快在浏览器里打开。数据目录没初始化完时报错（先 `xuanpu up`）。服务正开着时报「数据目录 … 已有一个玄圃实例在运行」并退出：同一数据目录只许一个实例，先停服务（装成了开机自启的，先停掉那个服务），拿到链接后再起。注意：这一条需要主人线（L1）的 `OwnerBootstrap`，在它合并前会报缺端口。
 
 ## 备份与恢复
 
@@ -149,7 +149,25 @@ ok
 
 恢复：停服务，把备份拷回数据目录，再 `xuanpu up`；也可以直接 `xuanpu up --data-dir <备份目录>`。数据目录以 `--data-dir` 为准：`config.yaml` 里的路径（`data_dir`、`v1.core.sqlite_path`，以及写了的 `control_plane.sqlite.path`）还指着原来的目录时，`xuanpu up` 把它们改写到给定目录（仍是 0600），打印一行「数据目录从 … 换到了 …」，用的是这个目录里的数据和原来的主密钥，不会重新初始化。装成开机自启的，换了目录后用新的 `--data-dir` 再跑一次 `xuanpu up --service`，单元才指向新目录。SQLite 备份不含 `-wal`，因为 `.backup` 已经把它合进去了。
 
-`xuanpu migrate` 在 SQLite 控制面下会打印「控制面用的不是 Postgres，没有需要迁移的表」：这句只说旧控制面的 Postgres 表，SQLite 控制面自己的表（`selfhost` 集合）是在服务打开库时迁的，不用手动迁。
+服务打开库时会自动把表迁到最新，平时不用手动迁。想在启动前先迁（比如升级之后先看一眼要跑哪些迁移），`xuanpu migrate` 在 SQLite 控制面下迁库文件里的 `selfhost` 集合，再迁核心存储，并说出库在哪。本机实际跑过（一个新数据目录，跑两次；路径换成了 `<数据目录>`，前面几行组合根的提示略去）：
+
+```console
+$ xuanpu migrate --config <数据目录>/config.yaml
+已执行 selfhost/0001_controlplane_core（控制面 SQLite：<数据目录>/xuanpu.db）
+已执行 selfhost/0002_kernel_substores（控制面 SQLite：<数据目录>/xuanpu.db）
+已执行 core/0001_documents_and_events
+已执行 owner/0001_owner
+$ xuanpu migrate --config <数据目录>/config.yaml
+控制面（SQLite，<数据目录>/xuanpu.db，集合 selfhost）表结构已是最新
+核心存储（sqlite，集合 core、connections、governance、memory、owner）表结构已是最新
+```
+
+`xuanpu migrate` 与 `xuanpu up` 拿同一把单实例锁：服务开着时它拒绝、退出码 1、一张表都不迁，先停服务再迁。本机实际跑过（另一个进程拿着锁时）：
+
+```console
+$ xuanpu migrate --config <数据目录>/config.yaml
+错误：数据目录 <数据目录> 已有一个玄圃实例在运行（锁文件 <数据目录>/instance.lock）；第一版只支持单实例，先停掉那个实例再启动（迁移要先停掉正在跑的服务）
+```
 
 ## 旧功能在这个模式下不可用
 

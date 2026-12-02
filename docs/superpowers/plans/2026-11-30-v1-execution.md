@@ -80,6 +80,8 @@
 
 ### Task 2.1: I1 端到端接线与开关
 
+实施计划：[2026-12-02-v1-i1-integration.md](2026-12-02-v1-i1-integration.md)。
+
 **Files:** `server/composition/*.py`（把假实现换成真实现）、`server/composition/fakes.py`（只在测试里用）、`tests/e2e/v1/`（新建）、`server/kernel/config_sections/`（开关默认值）
 
 - [ ] 在 `V1Config.enabled = True` 下跑全量测试，修掉全部因接线暴露的问题。

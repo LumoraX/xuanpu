@@ -19,7 +19,8 @@
   ``memory.merge_entities``、``memory.update_entity`` 动到的实体是主人建的或身上有主人说过、证实过的断言时；
 - 要主人定（主人本人或来源「主人自己说的」，且数据都是主人可信度）：``memory.confirm``、以
   ``verified`` 记一条、撤回专用的 ``memory.restore_revision``、``memory.restore_entity``；
-- 从资料库的文件导入只收主人本人：资料库还不交回文件的标签，分不清文件是不是从邮件附件存来的。
+- 从资料库的文件导入：主人本人照办；别人（管家）只在资料库交回了文件标签时照办，按文件标签记、
+  不抬可信度；没交回标签的拒绝（见 ``imports._file_origin``，读到文件才知道有没有标签）。
 """
 
 from __future__ import annotations
@@ -432,7 +433,6 @@ class MemoryCommands:
             file_id = payload.file_id
             if file_id is None:
                 raise InvalidRequestError("从文件导入要给资料库里的文件")
-            _require_owner_actor(scope)
 
             async def apply(undo_id: str) -> dict[str, Any]:
                 """从 vCard / CSV 导。"""
@@ -448,7 +448,6 @@ class MemoryCommands:
         """导入一份笔记；撤回就是整批忘掉。"""
         assert isinstance(payload, ImportNotesInput)
         _refuse_external(ctx)
-        _require_owner_actor(scope)
         imports = self._service().imports
         batch_id = new_batch_id()
 
@@ -477,13 +476,6 @@ def _record_inverse(plan: RecordPlan) -> tuple[str, dict[str, Any]]:
                                        "revision_id": plan.prior_revision_id,
                                        "state": plan.prior_state,
                                        "nothing_changed": plan.kind == "existing"}
-
-
-def _require_owner_actor(scope: Scope) -> None:
-    """从资料库的文件导入只收主人本人：资料库还不交回文件的标签，文件可能是从邮件附件存来的。"""
-    actor = scope.actor
-    if not (actor.kind == "owner" and actor.id == scope.owner_id):
-        raise ProvenanceViolation("从文件导入只能由主人本人发起")
 
 
 def _refuse_external(ctx: CommandContext) -> None:

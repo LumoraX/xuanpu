@@ -73,7 +73,7 @@
 3. `owner_said` 要主人标签；`verified` 要证据引用且标签是 `owner` 或 `verified`；`inferred` 要标签 `inferred`；`pending` 不限。
 4. `owner_said` 必须带 `source_ref` **只在命令层强制**：命令没给时记成这次表单提交 `form:<判定号>`。`MemoryApi.record` 不强制，因为冻结的记忆契约用 `source_ref=None` 记偏好（见设计稿第 8 节的契约变更请求）。
 5. `source_kind` 收 `owner_message`、`conversation`（契约用，与前者同义，原样存）、`form`、`observation`、`inference`、`import`。
-6. 谓词必须在谓词表里，或是 `rel.` / `pref.` 加非空的 `[a-z0-9_.]+`、`note.` 加 1–40 个字（不含控制字符、首尾不是空白）；否则抛 `UnknownPredicate`。命令 `memory.record` 先经 `normalize_predicate` 把随手写的谓词归到表里（表里谓词的中英文名与「公司」「role」「手机」这类常见写法，偏好除外），归不上的记成 `note.<原文>`；`MemoryApi.record` 不归，只收合法谓词。
+6. 谓词必须在谓词表里，或是 `rel.` / `pref.` 加非空的 `[a-z0-9_.]+`、`note.` 加 1–40 个字（不含控制字符、首尾不是空白）；否则抛 `UnknownPredicate`。命令 `memory.record` 先经 `normalize_predicate` 把随手写的谓词归到表里（表里谓词的中英文名与「公司」「role」「手机」这类常见写法，偏好除外），归不上的记成 `note.<原文>`；`MemoryApi.record`（别的上下文用的入口）也先这样归（第 2 波 I1：冻结契约里谓词是任意字串，管家归位事实时不必认得谓词表）。字符串主语只认实体 id（`self` 是主人自己），「主人」这类字面不是 id，抛 `NotFoundError`——管家归位前先把称呼换成 `self`、已有实体的 id 或按名字的 `SubjectRef`。
 7. 同主语、同谓词、同值的一条已在用时，`record` 交回已有的那条（幂等）；但新的是 `owner_said` 或 `verified` 且出处比已有的高时（主人亲口说了一条外面来的线索或推演），给那条加一次带新出处与新标签的修订（升上来，id 不变，撤回回到原来的线索）。同主语同谓词、值不同：新的是 `owner_said` 时，同主语同谓词最新的一条非主人出处的在用断言被它取代（转进修订历史，id 不变）；其余情况并存。
 8. 关于别人的敏感谓词（住址、健康、家庭、财务）标签至少 `private`，只升不降；`find` 原样带出标签，由 L8 决定拼搜索词时剔除。
 9. 上限：每位主人 `max_entities` 个实体、`max_assertions` 条断言；超了抛 `MemoryLimitReached`（409），不丢弃；忘掉后腾出名额。
@@ -109,7 +109,7 @@
 | 导入 | 怎么做 |
 | --- | --- |
 | 通讯录，连了的（`source="connected"`） | 从 `SourceDirectory.primary(scope, "contact")` 那一家读（最多 1,000 人，没连抛 `SourceNotConnected`），每人只建一个人物实体：名字与 `external_refs=("<来源 id>:<对方 id>",)`，标签用对方给的；**电话、邮箱、公司一概不存**，数据留在对方。已有同一 external_ref 的跳过、不改 |
-| 通讯录，vCard / CSV（`source="file"`） | 读主人上传到资料库的文件（≤ 5 MiB、≤ 1,000 人），每位联系人新建一个人物实体（同名的也另建，合并由主人做）；公司按名字精确找组织实体，找不到就建，`works_at` 的值是它的 id；电话、邮箱、职务、城市、生日等各记一条 `owner_said`，`source_kind="import"`、`source_ref` 是文件 id。过不了出处规则的项跳过，只计入 `skipped`（只记数，不记值） |
+| 通讯录，vCard / CSV（`source="file"`） | 读主人上传到资料库的文件（≤ 5 MiB、≤ 1,000 人），每位联系人新建一个人物实体（同名的也另建，合并由主人做）；公司按名字精确找组织实体，找不到就建，`works_at` 的值是它的 id；电话、邮箱、职务、城市、生日等各记一条断言，`source_kind="import"`、`source_ref` 是文件 id；主人本人导入取主人标签与文件标签里最严的一个、仍是主人可信度才记 `owner_said`，管家导入按文件标签记（见下文主人闸）。过不了出处规则的项跳过，只计入 `skipped`（只记数，不记值） |
 | 笔记（`memory.import_notes`） | 只收资料库里的 `text/plain`、`text/markdown`，单文件 ≤ 20 MiB、每位主人最多 200 份；按旧知识库的解码与切块规则（每块约 1,000 字）切块，每块一条 `memory.note` 文档并进 `memory.note` 检索。**笔记不是断言**：用查询 `memory.notes`（`q`、`limit`）搜，返回 `{id, file_id, name, excerpt}`，`find` 不返回笔记；第一版不从笔记里抽断言 |
 
 **整批忘掉**（`memory.forget_import`）：一个事务里忘掉这一批建的断言、实体（经 `EntityLifecycle.forget_entities_in`，与忘掉实体同一套：连同它们的断言、搬走的断言、指向它们的断言；主人自己的实体并进了导入的实体时先拆出来、不删；导入的实体并进了主人的实体时名字从保留者身上去掉）、笔记与批文档；已被单独忘掉的成员跳过。发一条 `AssertionForgotten`（`target_id` 是批 id，带去重后的全部撤回句柄）与每个实体一条 `EntityForgotten`。
@@ -122,7 +122,7 @@
 
 - **要主人可信度的数据**（这次用到的标签都是 `owner`；管家转述主人亲口说的可以，推演、外部、已证实的不行）：`memory.correct`、`memory.set_preference`；`memory.retract`、`memory.forget` 的目标是 `owner_said` 或 `verified` 时；`memory.forget_entity`、`memory.merge_entities`、`memory.update_entity` 动到的实体是主人建的（标签 `owner` / `verified`）或身上有主人说过、证实过的断言时。外部内容的改动除了闸门 R1，处理函数里还有这一道。
 - **要主人定**（执行者是主人本人或来源 `owner_said`，**且**标签都是 `owner`——来源是调用方自报的，只看来源会被伪造）：`memory.confirm`、以 `verified` 记一条、撤回专用的 `memory.restore_revision`、`memory.restore_entity`（撤回登记处派发反向命令时带的就是来源 `owner_said` 加主人标签）。
-- **从资料库的文件导入只收主人本人**（`memory.import_contacts` 的 `source="file"`、`memory.import_notes`）：`VaultApi.get` 还不交回文件的标签，分不清文件是主人上传的还是从邮件附件存来的（契约变更请求见设计稿第 8 节第 5 条）。
+- **从资料库的文件导入**（`memory.import_contacts` 的 `source="file"`、`memory.import_notes`，`imports._file_origin`）：主人本人导入时标签取主人标签与文件标签（交回了的话）里最严的一个，不抬文件的可信度；合起来仍是主人可信度记 `owner_said`，推演的记 `inferred`，外来、已核实的记 `pending`（主人亲手导入一封邮件附件，记下的仍是待核实的外来内容）。别的执行者（管家）只在 `VaultApi.get` 交回了文件标签（`FileContent.label`）时照办：实体、断言、笔记都标文件的标签，不抬可信度；断言出处在文件标签是 `inferred` 时记 `inferred`，其余（外来、主人、已核实的文件）记 `pending`。没交回标签（`label is None`）分不清文件是主人上传的还是从邮件附件存来的，抛 `ProvenanceViolation`，只许主人本人。
 - 资料库没接上时，这两种文件导入抛 `VaultUnavailable`（503，`vault_unavailable`，「资料库还没接上，暂时不能从文件导入」）。
 
 `memory.record` 的主语没给 `subject_kind` 时：`ent_` 开头是实体 id，「我」「主人」「self」是主人自己，其余按名字在全部种类里精确找唯一的一个，同名多个抛 `AmbiguousSubject`，没有就新建一个人；以 `inferred` 记时标签可信度降成 `inferred`。`memory.correct` 的新值也收 `value` 这个字段名。

@@ -10,9 +10,11 @@ import pytest
 
 from server.api import create_app
 from server.composition import compose_all
+from server.kernel.clock import WallClock
 from server.kernel.commands import CommandBus
 from server.kernel.notify.ports import Notification, Notifier
 from tests.fakes.scope import scope_for
+from tests.server.notify.conftest import START
 from tests.server.test_v1_wiring import config
 
 if TYPE_CHECKING:
@@ -21,12 +23,14 @@ if TYPE_CHECKING:
 MODULES = ["server.composition.notify", "tests.fakes.composition_filler"]
 OWNER_A = {"X-Test-Owner": "own_a"}
 OWNER_B = {"X-Test-Owner": "own_b"}
+DAYTIME = {WallClock: lambda: START}
+"""组合根的钟钉在主人当地白天（上海 10:00），不随跑用例的钟点落进静默时段。"""
 
 
 @pytest.fixture
 async def client(world: Any) -> AsyncIterator[httpx.AsyncClient]:
     """开关开着的应用，本线真组合模块，其余补假实现。"""
-    composer = compose_all(config(), modules=MODULES)
+    composer = compose_all(config(), modules=MODULES, overrides=DAYTIME)
     transport = httpx.ASGITransport(app=create_app(world.platform, composer=composer))
     async with httpx.AsyncClient(transport=transport, base_url="http://xuanpu") as http:
         http.composer = composer  # type: ignore[attr-defined]
@@ -103,7 +107,7 @@ async def test_overview_notifications_block_available() -> None:
     """本线在场：L3 订阅 notify.*，概览的通知块可用，发一条后能看到标题。"""
     modules = ["tests.server.notify.composition_l11_fakes", "server.composition.events",
                "server.composition.notify"]
-    composer = compose_all(config(), modules=modules)
+    composer = compose_all(config(), modules=modules, overrides=DAYTIME)
     scope = scope_for("own_a")
     async with composer.run():
         bus = cast("CommandBus", composer.port(CommandBus))

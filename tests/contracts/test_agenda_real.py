@@ -54,7 +54,8 @@ class TestRealAgenda(AgendaContract):
             what=commitment.title, due_at=commitment.due_at, status="open", matter_id=None,
             source_message_id=None)
         await commit(self.harness.storage, scope,
-                     puts=[Put("commitment", record.id, record.to_body(), OWNER_LABEL, None)])
+                     puts=[Put("commitment", record.id, record.to_body(),
+                                   commitment.label or OWNER_LABEL, None)])
 
     async def stored_label(self, agenda: AgendaApi, scope: Scope, ref: str) -> Label | None:
         """读回文档上的标签。"""

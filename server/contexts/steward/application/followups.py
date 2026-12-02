@@ -38,7 +38,7 @@ from server.contexts.steward.domain.followups import (
     is_stalled,
     may_nudge,
 )
-from server.contexts.steward.domain.labels import UNVERIFIED_LABEL
+from server.contexts.steward.domain.labels import seen_label
 from server.contexts.steward.domain.wording import followup_text
 from server.contexts.steward.events import FollowUpNudged
 from server.contexts.steward.proactive.rules import stable_id
@@ -194,7 +194,7 @@ class FollowUps:
         except ValueError:
             _log.warning("承诺 %s 的到期时间不是 ISO 时间，跳过", p.commitment_id)
             return
-        title = await self._commitment_title(scope, p.commitment_id)
+        title, title_label = await self._commitment_title(scope, p.commitment_id)
         timezone = (await self._profiles().profile(scope)).timezone
         local = due.astimezone(ZoneInfo(timezone))
         when = f"{local.month}月{local.day}日 {local_clock(due, timezone)}"
@@ -202,17 +202,19 @@ class FollowUps:
         tail = f"{when} 到期，别忘了。" if p.phase == "before" else f"到期了（{when}）。"
         now = self._clock()
         f = FollowUp(fid, "commitment", p.commitment_id, what + tail, now, now, "done",
-                     UNVERIFIED_LABEL if title else OWNER_LABEL)
+                     seen_label(title_label) if title else OWNER_LABEL)
         await self._announce(scope, f, title="承诺到期", commission_ids=())
 
-    async def _commitment_title(self, scope: Scope, commitment_id: str) -> str | None:
-        """从今天的概览里找承诺的标题；找不到记 INFO 交回 None（话里就不带标题）。"""
+    async def _commitment_title(self, scope: Scope,
+                                commitment_id: str) -> tuple[str | None, Label | None]:
+        """从今天的概览里找承诺的标题与它存着的标签；找不到记 INFO 交回 ``(None, None)``
+        （话里就不带标题）。标签没交回时也是 None，调用方按 ``seen_label`` 降级。"""
         today = await self._agenda().today(scope)
         for c in today.commitments_due:
             if c.id == commitment_id:
-                return c.title
+                return c.title, c.label
         _log.info("今天的概览里没有承诺 %s，跟进的话里不带标题", commitment_id)
-        return None
+        return None, None
 
     async def _announce(self, scope: Scope, f: FollowUp, *, title: str,
                         commission_ids: Sequence[str]) -> None:

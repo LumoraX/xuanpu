@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +16,8 @@ from server.kernel.errors import InvalidRequestError
 from server.kernel.models.ports import ModelError, ModelProviderUnavailable
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from server.kernel.models.ports import ModelRequest
 
 PREAMBLE = frozenset({"created", "server_model", "rate_limits", "prompt_cache", "error"})
@@ -111,14 +114,41 @@ class Folded:
                     self.citations.append(url)
 
 
+def _wire_tool_call(call: Mapping[str, Any]) -> dict[str, Any]:
+    """一条工具调用换成 taifeng 认的线上形状 ``{"id", "type", "function": {"name", "arguments"}}``。
+
+    ``ModelResponse.tool_calls`` 的形状是 ``{"call_id", "name", "arguments"}``，调用方会把它原样放回
+    下一次请求的 assistant 消息；已是线上形状（带 ``function``）的照原样。参数是字典时转成 JSON 串。
+    """
+    if "function" in call:
+        return dict(call)
+    arguments = call.get("arguments")
+    if not isinstance(arguments, str):
+        arguments = json.dumps(arguments if arguments is not None else {}, ensure_ascii=False)
+    return {"id": call["call_id"], "type": "function",
+            "function": {"name": call["name"], "arguments": arguments}}
+
+
+def _wire_message(message: Mapping[str, Any]) -> dict[str, Any]:
+    """一条消息：带工具调用的把每条调用换成线上形状（``_wire_tool_call``）。"""
+    out = dict(message)
+    calls = out.get("tool_calls")
+    if calls:
+        out["tool_calls"] = [_wire_tool_call(call) for call in calls]
+    return out
+
+
 def api_request_of(request: ModelRequest) -> taifeng.ApiRequest:
-    """把 ``ModelRequest`` 换成 taifeng 请求；``model`` 先填档位名，由档位客户端钉成真模型。"""
+    """把 ``ModelRequest`` 换成 taifeng 请求；``model`` 先填档位名，由档位客户端钉成真模型。
+
+    消息里的工具调用可以是网关自己交出的 ``ModelResponse.tool_calls`` 形状，在这里换成线上形状。
+    """
     try:
         tools = [{key: tool[key] for key in ("name", "description", "input_schema")}
                  for tool in request.tools]
         return taifeng.ApiRequest.model_validate({
             "model": request.tier,
-            "messages": [dict(message) for message in request.messages],
+            "messages": [_wire_message(message) for message in request.messages],
             "tools": tools,
             "max_output_tokens": request.max_output_tokens,
             "web_search": taifeng.WebSearchConfig() if request.web_search else None,

@@ -13,6 +13,8 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, cast
 
+from server.kernel.clock import WallClock
+from server.kernel.events.clock import utc_now
 from server.kernel.events.ports import EventReader
 from server.kernel.export import DocumentExportable
 from server.kernel.storage.objectstore import ObjectStore
@@ -54,7 +56,8 @@ class CoreExportable:
 
 
 def compose(composer: Composer) -> None:
-    """登记核心存储资源与它的导出。"""
+    """登记核心存储资源、它的导出与墙上时钟（``WallClock``，测试可经 ``overrides`` 换掉）。"""
+    composer.provide(WallClock, utc_now)
     section = cast("CoreSection", composer.config_section("core"))
     objects: Lazy[ObjectStore] | None = (
         composer.require(ObjectStore) if section.backend == "postgres" else None)

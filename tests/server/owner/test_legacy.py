@@ -10,13 +10,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from server.kernel.export import ImportReport, LegacyLink
-from server.kernel.owner.identity import LoginSession, UserRecord, new_user_id
+from server.kernel.owner.identity import ExternalIdentity, LoginSession, UserRecord, new_user_id
 from server.kernel.owner.identity.cookies import (
     login_cookie_name,
     login_token_hash,
     new_login_token,
 )
-from server.kernel.owner.identity.credential_models import LocalCredential
+from server.kernel.owner.identity.credential_models import AccountToken, LocalCredential
 from server.kernel.owner.legacy import LegacyBackfill, LegacySessions
 from server.kernel.owner.legacy_identity import LegacyIdentityEraser
 from server.kernel.owner.scope_issuer import DirectoryScopeIssuer
@@ -337,7 +337,7 @@ async def test_erasing_migrated_owner_disables_legacy_identity(
         directory: MemoryOwnerDirectory, control: InMemoryControlPlane,
         identity: InMemoryIdentityStore, accounts: AccountsFactory,
         clock: AdjustableClock, storage: MemoryStorage) -> None:
-    """迁来的主人被注销：旧员工停用、名字洗掉、旧会话没了、旧口令验不过，旧 cookie 认不出主人。"""
+    """迁来的主人被注销：旧员工停用、名字洗掉、旧会话没了、口令凭据没了，旧 cookie 认不出主人。"""
     (tenant, user), = await _seed(control, identity, {"acme": 1})
     hashing = cheap_hashing()
     old_hash = await hashing.hash("old password 123")
@@ -345,7 +345,7 @@ async def test_erasing_migrated_owner_disables_legacy_identity(
     await identity.credentials.create_credential(LocalCredential(
         tenant_id=tenant, user_id=user, username="zhangsan", created_at=now,
         password_hash=old_hash, password_changed_at=now))
-    eraser = LegacyIdentityEraser(identity=identity, hashing=hashing, clock=clock)
+    eraser = LegacyIdentityEraser(identity=identity, clock=clock)
     assert eraser.name == "identity"
     await _backfill(directory, control, identity, accounts, clock, storage,
                     importables=[eraser]).run("apply")
@@ -365,16 +365,48 @@ async def test_erasing_migrated_owner_disables_legacy_identity(
     assert gone.status == "disabled" and gone.display_name == "已注销"
     assert gone.avatar_url is None
     assert await identity.get_login_session(login_token_hash(token), now=now) is None
-    cred = await identity.credentials.get_credential(tenant, user)
-    assert cred is not None and cred.password_hash is not None
-    assert (await hashing.verify(cred.password_hash, "old password 123"))[0] is False
+    assert await identity.credentials.get_credential(tenant, user) is None
+    assert await identity.credentials.find_credential(tenant, "zhangsan") is None
     assert await sessions.owner_for(token) is None
+
+
+async def test_erase_legacy_removes_identity_and_credential(
+        control: InMemoryControlPlane, identity: InMemoryIdentityStore,
+        clock: AdjustableClock) -> None:
+    """注销后旧员工的外部身份、本地口令凭据与未兑现的设置链接一条不剩；别的员工不受牵连。"""
+    await control.create_tenant(Tenant(tenant_id="acme", name="acme"))
+    now = clock().timestamp()
+    for user_id in ("usr_old", "usr_keep"):
+        await identity.create_user(UserRecord(tenant_id="acme", user_id=user_id,
+                                              display_name=user_id, created_at=now))
+        await identity.create_external_identity(
+            ExternalIdentity("acme", "feishu", f"on_{user_id}", user_id, {}))
+        await identity.credentials.create_credential(LocalCredential(
+            tenant_id="acme", user_id=user_id, username=user_id.replace("_", "-"),
+            created_at=now))
+        await identity.credentials.put_account_token(AccountToken(
+            token_hash=f"h_{user_id}", tenant_id="acme", user_id=user_id, purpose="setup",
+            created_at=now, expires_at=now + 3600, issued_by="key:admin"))
+    link = LegacyLink(owner_id=new_owner_id(), tenant_id="acme", user_id="usr_old")
+    eraser = LegacyIdentityEraser(identity=identity, clock=clock)
+
+    await eraser.erase_legacy(link)
+    await eraser.erase_legacy(link)  # 幂等：第二遍什么都不剩可删
+
+    assert await identity.get_user_by_identity("acme", "feishu", "on_usr_old") is None
+    assert await identity.list_external_identities("acme", "feishu", user_id="usr_old") == []
+    assert await identity.credentials.get_credential("acme", "usr_old") is None
+    assert await identity.credentials.get_account_token("h_usr_old", now=now) is None
+    kept = await identity.get_user_by_identity("acme", "feishu", "on_usr_keep")
+    assert kept is not None and kept.user_id == "usr_keep"
+    assert await identity.credentials.get_credential("acme", "usr_keep") is not None
+    assert await identity.credentials.get_account_token("h_usr_keep", now=now) is not None
 
 
 async def test_legacy_identity_eraser_import_is_a_note_and_missing_user_is_done(
         identity: InMemoryIdentityStore, clock: AdjustableClock) -> None:
     """导入只报备注；员工已不存在时 ``erase_legacy`` 照常做完不抛。"""
-    eraser = LegacyIdentityEraser(identity=identity, hashing=cheap_hashing(), clock=clock)
+    eraser = LegacyIdentityEraser(identity=identity, clock=clock)
     link = LegacyLink(owner_id=new_owner_id(), tenant_id="nope", user_id=new_user_id())
     report = await eraser.import_legacy(scope_for(link.owner_id), link)
     assert (report.imported, report.skipped, report.notes) == (0, 0, ("旧登录方式不搬",))

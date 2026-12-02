@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from server.contexts.memory.application import Limits
@@ -15,6 +16,7 @@ from server.contexts.memory.application.imports import Imports
 from server.contexts.memory.application.ledger import Ledger
 from server.contexts.memory.application.lifecycle import EntityLifecycle
 from server.contexts.memory.domain.model import to_api_entity
+from server.contexts.memory.domain.predicates import normalize_predicate
 
 if TYPE_CHECKING:
     from server.contexts.memory.api import Assertion, AssertionDraft, Entity, SubjectRef
@@ -60,7 +62,14 @@ class MemoryService:
             sources=sources if sources is not None else _missing("来源目录"))
 
     async def record(self, scope: Scope, draft: AssertionDraft) -> Assertion:
-        """记下一条断言（出处规则见 ``domain/provenance.py``）。"""
+        """记下一条断言（出处规则见 ``domain/provenance.py``）。
+
+        谓词按冻结契约是任意字串：先像 ``memory.record`` 命令那样归到谓词表（归不上的落成
+        ``note.<原文>``），别的上下文（如管家归位事实）不必认得谓词表（I1）。
+        """
+        normalized = normalize_predicate(draft.predicate)
+        if normalized != draft.predicate:
+            draft = replace(draft, predicate=normalized)
         return await self.ledger.record(scope, draft)
 
     async def find(self, scope: Scope, *, subject: str | SubjectRef | None = None,

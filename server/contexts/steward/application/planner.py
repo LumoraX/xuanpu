@@ -40,6 +40,7 @@ _log = logging.getLogger(__name__)
 UNDERSTAND = "understand"
 REPLY = "reply"
 READ_EXTERNAL = "read_external"
+READ_MAIL = "read_mail"
 WEB_SEARCH = "web_search"
 SEARCH_CONVERSATION = "search_conversation"
 DISPATCH_ARTISAN = "dispatch_artisan"
@@ -188,6 +189,13 @@ class ReadExternalArgs(_Args):
     question: str
 
 
+class ReadMailArgs(_Args):
+    """``read_mail`` 的入参：按关键词搜主人连的邮箱（空串是最近的）。"""
+
+    query: str = Field("", max_length=200)
+    limit: int = Field(5, ge=1, le=20)
+
+
 class WebSearchArgs(_Args):
     """``web_search`` 的入参。"""
 
@@ -247,6 +255,8 @@ _TOOLS: dict[str, tuple[str, type[BaseModel]]] = {
     UNDERSTAND: ("先领会主人这句话：字面、真正的目的、前提、要记下的事实与约定", Intent),
     REPLY: ("给主人回复并收口这一轮", ReplyArgs),
     READ_EXTERNAL: ("请解析器读一样外来的东西，交回值引用（你看不到正文）", ReadExternalArgs),
+    READ_MAIL: ("读主人连的邮箱里的邮件（按关键词，空串是最近的）；结果只以句柄交回，"
+                "要看内容调 read_external", ReadMailArgs),
     WEB_SEARCH: ("到外面搜索；结果只以句柄交回", WebSearchArgs),
     SEARCH_CONVERSATION: ("搜以前和主人说过的话", SearchConversationArgs),
     DISPATCH_ARTISAN: ("把这件委托派给匠人", DispatchArtisanArgs),

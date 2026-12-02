@@ -107,7 +107,7 @@ def rig(*, section: StewardSection | None = None) -> Rig:
         model=lambda: w.model, commission=lambda: w.commission, workshop=lambda: w.workshop,
         agenda=lambda: w.agenda, memory=lambda: w.memory, web_search=lambda: r.search,
         attention=attention, followups=followups, profiles=lambda: w.profiles,
-        section=section, clock=now)
+        section=section, clock=now, sources=lambda: w.directory)
     return r
 
 

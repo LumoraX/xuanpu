@@ -72,6 +72,19 @@ class MemoryContract:
         assert [a.value for a in await self.mem.preferences(A)] == ["喜欢咖啡"]
         assert [a.value for a in await self.mem.find(A, text="喜欢")] == ["喜欢咖啡"]
 
+    async def test_string_subject_is_an_entity_id(self) -> None:
+        """字符串主语只认实体 id（``self`` 是主人自己）：「主人」这类字面不是 id，拒（I1）。"""
+        assert (await self.mem.record(A, draft(subject="self"))).value == "喜欢茶"
+        with pytest.raises(NotFoundError):
+            await self.mem.record(A, draft("喜欢咖啡", subject="主人"))
+
+    async def test_free_predicate_is_normalized(self) -> None:
+        """谓词按冻结契约是任意字串：随手写的归到谓词表，归不上的落成 ``note.<原文>``，不拒（I1）。"""
+        phone = await self.mem.record(A, draft("138", predicate="电话", subject="self"))
+        pending = await self.mem.record(A, draft("查一下这家公司", predicate="待核实",
+                                                 subject="self"))
+        assert (phone.predicate, pending.predicate) == ("contact.phone", "note.待核实")
+
     async def test_entities_by_alias(self) -> None:
         """实体按名字或别名找得到，按 id 取得到。"""
         await self.seed_entity(self.mem, A, Entity("ent_1", "person", "张三", ("老张",),

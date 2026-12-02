@@ -5,8 +5,8 @@
 ``InMemoryEventBus``）——**唯独不补命令总线**：补齐模块会交出一条接在表判闸门上的假总线，这里要
 组合根收尾时用治理交出的真闸门（``GovernedGate``）造总线，判定、留痕都是真的。
 
-时钟：两个组合模块都把模块级的 ``_now`` 交给闸门、撤回登记处与记忆服务；测试在组合之前把它
-换成可调时钟（``monkeypatch``），于是「第 29 天撤回」走的是真撤回登记处的期限判断，不必手搭。
+时钟：两个组合模块都经组合根的 ``WallClock`` 端口取时，交给闸门、撤回登记处与记忆服务；测试经
+``overrides`` 换成可调时钟，于是「第 29 天撤回」走的是真撤回登记处的期限判断，不必手搭。
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from server.contexts.governance.application.undo_service import GovernedUndo
 from server.contexts.memory.adapters.index import NAMESPACES, NS_ASSERTION
 from server.contexts.memory.api import MemoryApi
 from server.contexts.memory.application.service import MemoryService
+from server.kernel.clock import WallClock
 from server.kernel.commands import CommandBus, InMemoryCommandBus
 from server.kernel.events.ports import EventHandlerRegistry
 from server.kernel.gate.ports import Gate, UndoRegistry
@@ -118,10 +119,10 @@ class World:
         return json.dumps({"docs": docs, "events": events}, ensure_ascii=False, default=str)
 
 
-def _compose() -> Composer:
-    """照 ``compose_all`` 组合治理与记忆；缺的端口补假实现，命令总线除外（收尾时接真闸门造）。"""
+def _compose(clock: Clock) -> Composer:
+    """照 ``compose_all`` 组合治理与记忆，组合根的钟换成 ``clock``；缺的端口补假实现，命令总线除外。"""
     cfg = config()
-    composer = Composer(cfg.v1, server=cfg)
+    composer = Composer(cfg.v1, server=cfg, overrides={WallClock: clock})
     import_event_modules()
     gate_module.compose(composer)
     memory_module.compose(composer)
@@ -134,12 +135,10 @@ def _compose() -> Composer:
 
 
 @pytest.fixture
-async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
+async def world() -> AsyncIterator[World]:
     """换上可调时钟后组合真闸门、真撤回、真记忆，在 ``run()`` 里交出。"""
     clock = Clock()
-    monkeypatch.setattr(gate_module, "_now", clock)
-    monkeypatch.setattr(memory_module, "_now", clock)
-    composer = _compose()
+    composer = _compose(clock)
     assert isinstance(composer.port(MemoryApi), MemoryService)
     assert isinstance(composer.port(UndoRegistry), GovernedUndo)
     gate = composer.port(Gate)

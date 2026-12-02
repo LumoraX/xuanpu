@@ -160,6 +160,19 @@ class PostgresCredentialStore:
         async with self._pool.acquire() as conn, conn.transaction():
             return await self._set_password(conn, tenant_id, user_id, password_hash, at)
 
+    async def erase_credential(self, tenant_id: str, user_id: str) -> bool:
+        """一个事务里删掉这名员工的设置链接与凭据，返回是否删到了凭据。"""
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                f"DELETE FROM {self._token} WHERE tenant_id = $1 AND user_id = $2", tenant_id, user_id
+            )
+            status = await conn.execute(
+                f"DELETE FROM {self._credential} WHERE tenant_id = $1 AND user_id = $2",
+                tenant_id,
+                user_id,
+            )
+            return affected(status) > 0
+
     async def put_account_token(self, token: AccountToken) -> None:
         """同一事务里删掉这名员工已有的链接，再写新的。"""
         try:

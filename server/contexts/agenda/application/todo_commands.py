@@ -196,7 +196,7 @@ class TodoCommands:
         record = replace(record, sync="pending_push" if placed.failure else "local",
                          target_source=placed.failure.source_id if placed.failure else None)
         view = todo_view_of(record, ref=placed.ref, source_id=placed.source_id,
-                            trust=label.trust)
+                            label=label)
         return await with_undo(ports, scope, data={"id": placed.ref, "item": view.as_json()},
                                inverse="agenda.delete_todo", payload={"todo_id": placed.ref},
                                summary=f"新建待办「{summary_of(x.title)}」")
@@ -226,22 +226,24 @@ class TodoCommands:
         inverse = {"todo_id": old.id, **{
             ("due" if k == "due_at" else k): (iso(getattr(old, k)) if k == "due_at"
                                               else getattr(old, k)) for k in changes}}
-        view = todo_view_of(new, ref=old.id, source_id=None, trust=target.doc.label.trust)
+        view = todo_view_of(new, ref=old.id, source_id=None, label=target.doc.label)
         return await with_undo(ports, scope, data={"id": old.id, "item": view.as_json()},
                                inverse="agenda.update_todo", payload=inverse,
                                summary=f"修改待办「{summary_of(new.title)}」")
 
     async def _update_remote(self, scope: Scope, target: _Remote, changes: dict[str, Any],
                              label: Label) -> CommandResult:
-        """改正本那边的待办：标题、截止写进来源，事项归属与描述记在本地链接上。"""
+        """改正本那边的待办：标题、截止与描述写进来源；事项归属与描述记在本地链接上（来源交回的
+        待办不带描述，视图从链接取）。"""
         if not target.todo.assigned_to_owner_only:
             return refused(_SHARED, refused="others")
         if "due_at" in changes and changes["due_at"] is None:
             raise AgendaRuleError("外部待办的截止时间第一版清不掉，请在原处改")
         ports, old = self._ports(), target.todo
         todo = old
-        if "title" in changes or "due_at" in changes:
-            patch = TodoPatch(title=changes.get("title"), due=changes.get("due_at"))
+        if {"title", "due_at", "description"} & changes.keys():
+            patch = TodoPatch(title=changes.get("title"), due=changes.get("due_at"),
+                              notes=changes.get("description"))
             gateway = gateway_for(ports)
             written = await gateway.write(old.source_id, lambda: gateway.todos(
                 old.source_id).update_todo(scope, old.external_id, patch))
@@ -304,7 +306,7 @@ class TodoCommands:
                                       target.doc.label)])
             item_ref = new.id
             item = todo_view_of(new, ref=new.id, source_id=None,
-                                trust=target.doc.label.trust).as_json()
+                                label=target.doc.label).as_json()
         else:
             if not target.todo.assigned_to_owner_only:
                 return refused(_SHARED, refused="others")
@@ -386,7 +388,7 @@ async def restore_todo(ports: AgendaPorts, scope: Scope, item_id: str, snapshot:
         record = await resettle(ports, scope, TodoRecord.from_body(item_id, snapshot.body))
         await put_back(ports, scope, "todo", item_id, record.to_body(), label,
                        [restored_emit("todo", item_id, label)])
-        view = todo_view_of(record, ref=item_id, source_id=None, trust=label.trust)
+        view = todo_view_of(record, ref=item_id, source_id=None, label=label)
         return Restored(item_id, view.as_json(), "agenda.delete_todo", {"todo_id": item_id})
     body = snapshot.body
     due = None if body.get("due_at") is None else datetime.fromisoformat(body["due_at"])
@@ -396,7 +398,7 @@ async def restore_todo(ports: AgendaPorts, scope: Scope, item_id: str, snapshot:
                         last_error_code=None)
     placed = await create_or_park(ports, scope, record=record, label=label,
                                   emits=lambda ref, _sid: [restored_emit("todo", ref, label)])
-    view = todo_view_of(record, ref=placed.ref, source_id=placed.source_id, trust=label.trust)
+    view = todo_view_of(record, ref=placed.ref, source_id=placed.source_id, label=label)
     return Restored(placed.ref, view.as_json(), "agenda.delete_todo", {"todo_id": placed.ref})
 
 

@@ -8,8 +8,10 @@ from typing import TYPE_CHECKING, Final, Literal, Protocol
 from server.kernel.scope import OWNER_LABEL
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from datetime import date, datetime
 
+    from server.kernel.gate.ports import Origin
     from server.kernel.scope import Label, Scope
 
 
@@ -35,7 +37,7 @@ UNSET: Final = Unset()
 
 @dataclass(frozen=True)
 class Todo:
-    """一条待办。"""
+    """一条待办；``label`` 是存着的标签（第 2 波 I1 加，没交回为 None）。"""
 
     id: str
     title: str
@@ -43,11 +45,12 @@ class Todo:
     status: Literal["open", "done"]
     matter_id: str | None
     source: str
+    label: Label | None = None
 
 
 @dataclass(frozen=True)
 class CalendarEvent:
-    """一条日程。"""
+    """一条日程；``label`` 是存着的标签（外部日程取来源条目的标签；第 2 波 I1 加，没交回为 None）。"""
 
     id: str
     title: str
@@ -55,6 +58,7 @@ class CalendarEvent:
     end: datetime
     attendees: tuple[str, ...]
     source: str
+    label: Label | None = None
 
 
 @dataclass(frozen=True)
@@ -70,12 +74,13 @@ class Reminder:
 
 @dataclass(frozen=True)
 class CommitmentDue:
-    """一件到期的承诺。"""
+    """一件到期的承诺；``label`` 是存着的标签（第 2 波 I1 加，没交回为 None）。"""
 
     id: str
     title: str
     due_at: datetime
     counterparty: str | None
+    label: Label | None = None
 
 
 @dataclass(frozen=True)
@@ -114,12 +119,22 @@ class AgendaApi(Protocol):
 
     async def update_todo(self, scope: Scope, todo_id: str, *, title: str | Unset = UNSET,
                           due: datetime | None | Unset = UNSET,
-                          matter_id: str | None | Unset = UNSET) -> Todo:
-        """改待办；``UNSET`` 表示不动，``None`` 清空（``due``、``matter_id``）。"""
+                          matter_id: str | None | Unset = UNSET,
+                          labels: Sequence[Label] | None = None,
+                          origin: Origin | None = None) -> Todo:
+        """改待办；``UNSET`` 表示不动，``None`` 清空（``due``、``matter_id``）。
+
+        ``labels``、``origin`` 是这次修改的来历（第 2 波 I1 加，L4 B2），原样交给命令总线：非主人
+        执行者没给 ``origin`` 时按标签定（含外部内容、或没给标签——含空的——为 ``external_derived``，
+        否则 ``butler_drafted``）；没给 ``labels`` 时命令总线按「含外部内容」算。外部内容引出的修改
+        被闸门 R1 拒。非主人执行者报 ``origin=owner_said`` 抛 ``PermissionDeniedError``、不派发。
+        """
         ...
 
-    async def complete_todo(self, scope: Scope, todo_id: str) -> Todo:
-        """标记待办完成。"""
+    async def complete_todo(self, scope: Scope, todo_id: str, *,
+                            labels: Sequence[Label] | None = None,
+                            origin: Origin | None = None) -> Todo:
+        """标记待办完成；``labels``、``origin`` 同 ``update_todo``。"""
         ...
 
     async def list_todos(self, scope: Scope, *, due_before: datetime | None = None,
@@ -135,8 +150,10 @@ class AgendaApi(Protocol):
 
     async def update_event(self, scope: Scope, event_id: str, *, title: str | Unset = UNSET,
                            start: datetime | Unset = UNSET, end: datetime | Unset = UNSET,
-                           attendees: tuple[str, ...] | Unset = UNSET) -> CalendarEvent:
-        """改日程；``UNSET`` 表示不动（这些字段都不能清空）。"""
+                           attendees: tuple[str, ...] | Unset = UNSET,
+                           labels: Sequence[Label] | None = None,
+                           origin: Origin | None = None) -> CalendarEvent:
+        """改日程；``UNSET`` 表示不动（这些字段都不能清空）；``labels``、``origin`` 同 ``update_todo``。"""
         ...
 
     async def list_events(self, scope: Scope, start: datetime,

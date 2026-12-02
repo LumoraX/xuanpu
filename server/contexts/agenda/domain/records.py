@@ -109,6 +109,7 @@ class TodoRecord(_Body):
     """一条本地待办（没连正本，或正本写不进去等重试）。"""
 
     _TIMES: ClassVar[frozenset[str]] = frozenset({"due_at"})
+    _TUPLES: ClassVar[frozenset[str]] = frozenset({"sent"})
 
     id: str
     title: str
@@ -121,6 +122,9 @@ class TodoRecord(_Body):
     target_source: str | None
     attempts: int
     last_error_code: str | None
+    sent: tuple[str, ...] = ()
+    """等写进正本期间交给过来源的内容指纹（见 ``sync.fingerprint``）：重试认领正本那一份时，据此
+    分辨那边是没动过（还是交过去的某一版），还是被人在原处改过（以正本为准，不再补写）。"""
 
 
 @dataclass(frozen=True)
@@ -128,7 +132,7 @@ class EventRecord(_Body):
     """一条本地日程；``hold_for`` 是它为哪份邀请草稿占的时间。"""
 
     _TIMES: ClassVar[frozenset[str]] = frozenset({"start", "end"})
-    _TUPLES: ClassVar[frozenset[str]] = frozenset({"attendees"})
+    _TUPLES: ClassVar[frozenset[str]] = frozenset({"attendees", "sent"})
 
     id: str
     title: str
@@ -145,6 +149,9 @@ class EventRecord(_Body):
     target_source: str | None
     attempts: int
     last_error_code: str | None
+    sent: tuple[str, ...] = ()
+    """等写进正本期间交给过来源的内容指纹（见 ``sync.fingerprint``）：重试认领正本那一份时，据此
+    分辨那边是没动过（还是交过去的某一版），还是被人在原处改过（以正本为准，不再补写）。"""
 
 
 @dataclass(frozen=True)
@@ -152,6 +159,7 @@ class ReminderRecord(_Body):
     """一条提醒；重复的按 ``timezone`` 的当地墙上时钟推进。"""
 
     _TIMES: ClassVar[frozenset[str]] = frozenset({"due_at"})
+    _TUPLES: ClassVar[frozenset[str]] = frozenset({"sent"})
 
     id: str
     title: str
@@ -178,6 +186,7 @@ class CommitmentRecord(_Body):
     """记下的一条承诺：主人答应别人的，或别人答应主人的；只记，不替主人答应。"""
 
     _TIMES: ClassVar[frozenset[str]] = frozenset({"due_at"})
+    _TUPLES: ClassVar[frozenset[str]] = frozenset({"sent"})
 
     id: str
     direction: Literal["owner_promised", "promised_to_owner"]
@@ -195,7 +204,7 @@ class InvitationRecord(_Body):
     """一份邀请草稿：玄圃只拟，由主人自己发。"""
 
     _TIMES: ClassVar[frozenset[str]] = frozenset({"start", "end"})
-    _TUPLES: ClassVar[frozenset[str]] = frozenset({"attendees"})
+    _TUPLES: ClassVar[frozenset[str]] = frozenset({"attendees", "sent"})
 
     id: str
     title: str

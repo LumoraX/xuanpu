@@ -14,10 +14,10 @@ Docker 沙盒（参数同 ``server/bootstrap.py::_sandboxes``，不引 ``bootstr
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from server.composition._clock import clock_of
 from server.contexts.vault import events as _vault_events  # noqa: F401 —— 导入即登记事件类型
 from server.contexts.vault.api import VaultApi, VaultArtifacts
 from server.contexts.vault.application.export import VaultExportable
@@ -117,11 +117,6 @@ def startup_checks(composer: Composer, section: WorkshopSection) -> None:
                        "子进程活得过派工收尾，不能托管别人的数据；正式部署请用 docker 后端")
 
 
-def _now() -> datetime:
-    """带时区的当前时间。"""
-    return datetime.now(UTC)
-
-
 def sandboxes(config: ServerConfig) -> SandboxProvider:
     """按 ``server.sandbox`` 造沙盒供给方；参数同 ``bootstrap._sandboxes``（匠人不开连接器沙盒）。"""
     section = config.sandbox
@@ -160,6 +155,7 @@ class _Built:
         self._issuer = composer.require(ScopeIssuer)
         self._scheduler = composer.require(Scheduler)
         self._gateway = composer.require(ModelGateway)
+        self._now = clock_of(composer)
         self._parts: _Parts | None = None
 
     def get(self) -> _Parts:
@@ -183,16 +179,16 @@ class _Built:
     def _build(self) -> _Parts:
         """按配置与已打开的端口接起资料库、名册、执行器、调度器、服务与真删定时。"""
         section, storage, issuer = self._section, self._storage.get(), self._issuer.get()
-        vault = VaultService(storage, clock=_now)
+        vault = VaultService(storage, clock=self._now)
         roster = PackageRoster(section.artisans_dir or ARTISANS_DIR)
         executor = self._executor(roster)
-        runner = JobRunner(storage, issuer, vault, vault, executor, _now,
+        runner = JobRunner(storage, issuer, vault, vault, executor, self._now,
                            max_parallel=section.max_parallel_jobs,
                            max_seconds=section.max_job_seconds,
                            max_bytes=section.max_output_bytes)
-        service = WorkshopService(storage, vault, vault, roster, runner, _now)
-        planner = PurgePlanner(self._scheduler.get(), _now, section.purge_after_days)
-        purge = PurgeHandler(vault, issuer, _now, section.purge_after_days)
+        service = WorkshopService(storage, vault, vault, roster, runner, self._now)
+        planner = PurgePlanner(self._scheduler.get(), self._now, section.purge_after_days)
+        purge = PurgeHandler(vault, issuer, self._now, section.purge_after_days)
         return _Parts(storage, vault, service, runner, planner, purge, executor)
 
 

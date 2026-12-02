@@ -19,11 +19,12 @@ import json
 import time
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
+from server.api.legacy_entry import closed_to_owners
 from server.api.localization import request_locale
 from server.contexts.steward.butler.approval_summary import load_pending_approval_details
 from server.contexts.steward.butler.grant_converger import (
@@ -95,8 +96,9 @@ class TopicWatchEvaluateBody(BaseModel):
 
 def butler_router(platform: Platform) -> APIRouter:
     """注册管家入口与待处理项接口。"""
-    router = APIRouter()
+    router = APIRouter(dependencies=[Depends(closed_to_owners)])
 
+    # 旧管家接新消息（整个旧管家入口第一版开着时对主人隐藏，见 legacy_entry）
     @router.post("/v1/assistant/messages", response_model=None)
     async def message(body: ButlerMessageBody, who: Caller,
                       request: Request) -> dict[str, Any] | StreamingResponse:

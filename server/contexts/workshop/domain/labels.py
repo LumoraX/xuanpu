@@ -37,8 +37,18 @@ def strictest(labels: Iterable[Label], *, compartment: Compartment) -> Label:
 def artifact_label(labels: Iterable[Label], *, compartment: Compartment) -> Label:
     """成果的标签：输入里最严的，且 trust 不高于 ``inferred``。
 
-    成果是模型写的，哪怕输入全是主人的，内容也只是推断；派工要求本身可能抄自外来邮件
-    （要求的标签现在不随派工走，见设计稿第 8 节的契约变更请求）。所以成果至多是 ``inferred``，
-    不能以 ``owner`` 去过闸门 R1。
+    成果是模型写的，哪怕输入全是主人的，内容也只是推断，所以成果至多是 ``inferred``，不能以
+    ``owner`` 去过闸门 R1。交代本身的标签（``JobSpec.labels``）在派工时已并进派工文档的标签，
+    调用方把它与输入的标签一起传进来。
     """
     return strictest((*labels, Label(compartment, "inferred")), compartment=compartment)
+
+
+def model_input_labels(inputs: Iterable[Label], job_label: Label) -> tuple[Label, ...]:
+    """交给模型的输入标签：输入文件各自的标签，再加上派工文档自己的标签（已在里面就不重复）。
+
+    派工文档的标签含交代本身的标签（如外来）：模型调用要看得到，闸门才能按外部内容判。
+    总带着它，所以从不交回空的——没有输入文件的活也有交代，空标签会被当成外部内容。
+    """
+    items = tuple(dict.fromkeys(inputs))
+    return items if job_label in items else (*items, job_label)

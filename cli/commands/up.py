@@ -34,6 +34,7 @@ from cli.commands._up_service import install_service
 from server.composition import MissingPort
 from server.kernel.config import ConfigError, ServerConfig, load_config
 from server.kernel.errors import NotFoundError
+from server.kernel.runtime.instance_guard import InstanceLockHeld
 
 if TYPE_CHECKING:
     import argparse
@@ -192,6 +193,9 @@ def _reset(data_dir: Path, email: str) -> int:
         link = asyncio.run(reset_link(_load_here(data_dir), email))
     except MissingPort as exc:
         print(f"错误：{exc}（找回口令要主人线 L1 的 OwnerBootstrap）", file=sys.stderr)
+        return 1
+    except InstanceLockHeld as exc:
+        print(f"错误：{exc}（找回口令要先停掉正在跑的服务）", file=sys.stderr)
         return 1
     except NotFoundError as exc:
         print(f"错误：{exc}", file=sys.stderr)

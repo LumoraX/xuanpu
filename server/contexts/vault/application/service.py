@@ -83,12 +83,14 @@ class VaultService:
 
     async def get(self, scope: Scope, file_id: str, *,
                   version: int | None = None) -> FileContent:
-        """取文件内容；不给版本就取最新。"""
-        f = await self._load_live(scope, file_id)
+        """取文件内容；不给版本就取最新。标签是文件文档上存着的（各版本合并后最严的）。"""
+        f, doc = await self._load(scope, file_id)
+        if f.deleted_at is not None:
+            raise NotFoundError(f"没有文件 {file_id}")
         entry = f.version(version)
         data = await self._storage.blobs.get(
             scope, BlobRef(entry.blob_key, entry.size, entry.content_type))
-        return FileContent(_ref(f, entry.n), data)
+        return FileContent(_ref(f, entry.n), data, label=doc.label)
 
     async def versions(self, scope: Scope, file_id: str) -> list[FileRef]:
         """一个文件的全部版本，旧到新。"""

@@ -169,6 +169,26 @@ async def test_unknown_and_wrong_password_look_the_same(
     assert str(wrong.value) == str(unknown.value) == REJECTED
 
 
+@pytest.mark.parametrize("password", [PW, "wrong password!!"])
+async def test_login_racing_erasure_is_rejected_not_404(
+        accounts: AccountsFactory, mail: FakeTransactionalMail,
+        directory: MemoryOwnerDirectory, monkeypatch: pytest.MonkeyPatch,
+        password: str) -> None:
+    """登录方式在核对口令的当口被注销删掉：照样是那句 401，不漏出 404「登录方式不存在」。"""
+    acc = accounts()
+    await _registered(acc, mail)
+
+    async def vanished(*args: object, **kwargs: object) -> None:
+        """注销工作者刚删了这一行。"""
+        raise NotFoundError("登录方式不存在")
+
+    monkeypatch.setattr(directory, "reset_login_failures", vanished)
+    monkeypatch.setattr(directory, "record_login_failure", vanished)
+    with pytest.raises(AuthenticationError) as rejected:
+        await acc.login(EMAIL, password)
+    assert str(rejected.value) == REJECTED
+
+
 async def test_locked_login_still_spends_a_hash(accounts: AccountsFactory,
                                                 mail: FakeTransactionalMail) -> None:
     """锁定期内的登录也先算一次摘要（verify_absent），耗时与无此人相近。"""

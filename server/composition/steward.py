@@ -6,10 +6,10 @@
 ``StewardExportable``、工作者 ``steward.turns``、就绪回调（补办没办完的对话、给每位主人排晨报）与
 事件处理器。配置取 ``composer.config_section("steward")``。
 
+- ``SourceDirectory``（L5）是必需端口：一轮管家经它读主人的邮箱（``read_mail``，第 2 波 I1）。
 - ``WebSearch`` 不 ``require``：用到时才看组合根里有没有，没有就是「到外面不可用」（契约变更请求 3）。
-- 资料库（``VaultApi``，L2）与工坊（``WorkshopApi``，L9）也不 ``require``：主干上还没有它们的真实现时
-  照样组合得起来；用到时没有就抛 ``RuntimeUnavailableError``（503，平台错误），一轮管家把它当作
-  「归位出错」或工具出错照实告诉主人，不悄悄当作办成了。
+- 资料库（``VaultApi``）与工坊（``WorkshopApi``，L9）是必需端口（``require``，第 2 波 I1 起）：
+  L9 已并进主干，组合根里没有它们就在 ``compose_all`` 收尾时报缺，不再等用到时才发现。
 - 别线的事件类型（如工坊 L9 的 ``workshop.JobAccepted``）还没登记时不订阅，记一条 WARNING——
   那条线没并进来就不会有这种事件；登记了就照常订阅。组合因此不会因别线未到而失败。
 """
@@ -17,9 +17,9 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
+from server.composition._clock import clock_of
 from server.contexts.agenda.api import AgendaApi
 from server.contexts.governance.api import GovernanceApi
 from server.contexts.memory.api import MemoryApi
@@ -41,8 +41,7 @@ from server.contexts.steward.forms import command_specs, query_specs
 from server.contexts.vault.api import VaultApi
 from server.contexts.workshop.api import WorkshopApi
 from server.kernel.commands import CommandBus
-from server.kernel.connectors.sources import WebSearch
-from server.kernel.errors import RuntimeUnavailableError
+from server.kernel.connectors.sources import SourceDirectory, WebSearch
 from server.kernel.events.registry import UnknownEventType, registered
 from server.kernel.gate.ports import UndoRegistry
 from server.kernel.models.ports import ModelGateway, UsageBudget
@@ -64,11 +63,6 @@ logger = logging.getLogger(__name__)
 WORKER = "steward.turns"
 
 
-def _now() -> datetime:
-    """带时区的当前时间。"""
-    return datetime.now(UTC)
-
-
 def _optional_web_search(composer: Composer) -> Callable[[], WebSearch | None]:
     """搜索的延迟取法：用到时才看组合根里有没有；没有交回 None（一轮管家据此说「到外面不可用」）。"""
 
@@ -79,20 +73,6 @@ def _optional_web_search(composer: Composer) -> Callable[[], WebSearch | None]:
             logger.info("组合根里没有 WebSearch，这一轮到外面不可用")
             return None
         return cast("WebSearch", port)
-
-    return get
-
-
-def _optional[T](composer: Composer, port_type: type[T], what: str) -> Callable[[], T]:
-    """可选端口的延迟取法：用到时才看组合根里有没有；没有记 WARNING 并抛 ``RuntimeUnavailableError``。"""
-
-    def get() -> T:
-        """当前组合根里的实现。"""
-        port: Any = composer.ports().get(port_type)
-        if port is None:
-            logger.warning("组合根里没有 %s，这一步办不了", port_type.__name__)
-            raise RuntimeUnavailableError(f"{what}还没接上，这一步办不了")
-        return cast("T", port)
 
     return get
 
@@ -112,8 +92,9 @@ def compose(composer: Composer) -> None:
     """把管家线接进组合根。"""
     section = cast("StewardSection", composer.config_section("steward"))
     storage = composer.require(Storage).get
-    docs = StewardDocuments(storage, clock=_now)
-    souls = SoulService(docs, clock=_now)
+    now = clock_of(composer)
+    docs = StewardDocuments(storage, clock=now)
+    souls = SoulService(docs, clock=now)
     attention = StoredAttentionBudget(docs, max_surfaced=section.max_surfaced,
                                       dedupe_hours=section.surface_dedupe_hours)
     issuer = composer.require(ScopeIssuer).get
@@ -122,21 +103,21 @@ def compose(composer: Composer) -> None:
     model = composer.require(ModelGateway).get
     commission = composer.require(CommissionApi).get
     agenda = composer.require(AgendaApi).get
-    workshop = _optional(composer, WorkshopApi, "工坊")
+    workshop = composer.require(WorkshopApi).get
     followups = FollowUps(docs, commission=commission, agenda=agenda, notifier=notifier,
                           attention=attention, issuer=issuer, profiles=profiles,
-                          section=section, clock=_now)
+                          section=section, clock=now)
     reports = CommissionReports(docs, commission=commission, workshop=workshop, model=model,
-                                notifier=notifier, issuer=issuer, section=section, clock=_now)
+                                notifier=notifier, issuer=issuer, section=section, clock=now)
     brief = BriefService(
         docs, storage=storage, scheduler=composer.require(Scheduler).get, notifier=notifier,
         profiles=profiles, budget=composer.require(UsageBudget).get, model=model,
         agenda=agenda, governance=composer.require(GovernanceApi).get, followups=followups,
-        attention=attention, issuer=issuer, section=section, clock=_now)
+        attention=attention, issuer=issuer, section=section, clock=now)
     runner = _turn_runner(composer, section, docs=docs, souls=souls, attention=attention,
                           followups=followups)
     service = ConversationService(
-        docs, lambda: runner, blobs=storage, clock=_now,
+        docs, lambda: runner, blobs=storage, clock=now,
         ack_window_seconds=section.ack_window_seconds, issuer=issuer,
         on_first_message=brief.ensure_scheduled)
     composer.provide(ConversationApi, service)
@@ -160,23 +141,24 @@ def _turn_runner(composer: Composer, section: StewardSection, *, docs: StewardDo
     catalog = ToolCatalog(composer.commands, allow=section.butler_commands)
     actions = ButlerActions(bus, catalog)
     memory = composer.require(MemoryApi).get
-    filing = Filing(actions=actions, bus=bus, vault=_optional(composer, VaultApi, "资料库"),
+    filing = Filing(actions=actions, bus=bus, vault=composer.require(VaultApi).get,
                     memory=memory, storage=composer.require(Storage).get, docs=docs)
     return TurnRunner(
         docs=docs, souls=souls, filing=filing, actions=actions, catalog=catalog,
         model=composer.require(ModelGateway).get,
         commission=composer.require(CommissionApi).get,
-        workshop=_optional(composer, WorkshopApi, "工坊"), agenda=composer.require(AgendaApi).get,
+        workshop=composer.require(WorkshopApi).get, agenda=composer.require(AgendaApi).get,
         memory=memory, web_search=_optional_web_search(composer), attention=attention,
         followups=followups, profiles=composer.require(OwnerProfiles).get, section=section,
-        clock=_now)
+        clock=clock_of(composer), sources=composer.require(SourceDirectory).get)
 
 
 def _register(composer: Composer, *, docs: StewardDocuments, souls: SoulService,
               service: ConversationService) -> None:
     """登记命令（含反向命令）、查询与导出。"""
     undo = composer.require(UndoRegistry).get
-    for spec in command_specs(souls=lambda: souls, docs=lambda: docs, undo=undo, clock=_now):
+    for spec in command_specs(souls=lambda: souls, docs=lambda: docs, undo=undo,
+                              clock=clock_of(composer)):
         composer.register_command(spec)
     for query in query_specs(docs=lambda: docs, conversation=lambda: service,
                              souls=lambda: souls):

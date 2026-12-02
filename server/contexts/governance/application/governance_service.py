@@ -25,7 +25,7 @@ def _to_record(item: RecordItem) -> Record:
     return Record(id=item.id, at=item.at, actor=item.actor, action=item.action,
                   summary=item.summary, undo_id=item.undo_id, effect=item.effect,
                   target=item.target, origin=item.origin, outcome=item.outcome,
-                  decision_id=item.decision_id)
+                  decision_id=item.decision_id, verdict=item.verdict)
 
 
 class GovernanceService:

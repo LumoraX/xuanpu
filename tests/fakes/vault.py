@@ -7,6 +7,7 @@ from itertools import count
 from typing import TYPE_CHECKING
 
 from server.contexts.vault.api import FileContent, FileRef
+from server.contexts.vault.domain.files import strictest
 from server.kernel.errors import NotFoundError
 from server.kernel.storage.memory import MemoryStorage
 from tests.fakes.docbox import DocBox
@@ -22,6 +23,7 @@ class _Version:
     ref: FileRef
     data: bytes
     matter_id: str | None
+    label: Label
 
 
 class FakeVault:
@@ -48,16 +50,18 @@ class FakeVault:
         if chain and matter_id is None:
             matter_id = chain[-1].matter_id
         ref = FileRef(fid, name, len(chain) + 1, content_type, len(data))
-        await self._files.put(scope, fid, (*chain, _Version(ref, data, matter_id)), label=label)
+        await self._files.put(scope, fid, (*chain, _Version(ref, data, matter_id, label)),
+                              label=label)
         return ref
 
     async def get(self, scope: Scope, file_id: str, *,
                   version: int | None = None) -> FileContent:
-        """取指定版本，默认最新。"""
+        """取指定版本，默认最新；标签取各版本合并后最严的（与真资料库同一口径）。"""
         chain = await self._chain(scope, file_id)
+        label = strictest(v.label for v in chain)
         for item in chain:
             if item.ref.version == (version or len(chain)):
-                return FileContent(item.ref, item.data)
+                return FileContent(item.ref, item.data, label=label)
         raise NotFoundError(f"文件 {file_id} 没有版本 {version}")
 
     async def versions(self, scope: Scope, file_id: str) -> list[FileRef]:

@@ -193,6 +193,7 @@ class Platform:
         baseline: BaselineSection | None = None,
         im_outreach_transport: ChannelTransport | None = None,
         now: Callable[[], float] = time.time,
+        legacy_background: bool = True,
     ) -> None:
         """
         Args:
@@ -225,11 +226,14 @@ class Platform:
                 默认值（造匠、市场、浏览器、IM 外推都关着）。
             im_outreach_transport: IM 外推插件的发送器；只在 ``baseline`` 打开 IM 外推时用到。
             now: 取当前时间的函数，测试时可替换。
+            legacy_background: 起不起旧功能的后台工作（工作动态配置、旧任务执行器、提醒、主动
+                检查）；SQLite 控制面（单人自托管）下为 False，它们的 B 层只在内存里、旧功能全关。
 
         ``durable_execution``、``task_triggers``、``task_activity`` 都是严格名单：打开而名单
         为空时谁都不放，所以启动时不再拦这种配置。
         """
         self.baseline = baseline if baseline is not None else BaselineSection()
+        self.legacy_background = legacy_background
         # 内核 MCP 客户端会把连接器 stdout 上的非 JSON 行原样写进日志；平台装配时给这些
         # logger 挂上过滤器（只记长度、截断长参数，见 connector_process 模块说明）
         install_kernel_mcp_log_guard()
@@ -322,7 +326,8 @@ class Platform:
         self.shared_notifications = SharedNotifications(self.shared_matters)
         self.workspace.source_history.bind(self.shared_contexts)
         self.shared_publication_recovery = PublicationRecovery(self.shared_materials)
-        store.workspace_store.configure_activity(task_activity or ActivityConfig())
+        if legacy_background:
+            store.workspace_store.configure_activity(task_activity or ActivityConfig())
         self.quota = QuotaGuard(store, now=now)
         self.packages = PackageRegistry(
             store, self.audit, data_dir=data_dir, objects=self.objects, now=now
@@ -544,11 +549,13 @@ class Platform:
             self.shared_publication_recovery.start()
             await self.shared_notifications.recover_all()
             self.shared_notifications.start()
-            await self.task_registry.open()
+            if self.legacy_background:
+                await self.task_registry.open()
             self.trigger_worker.start()
             self.identity.start()
-            self.reminders.start()
-            self.proactive_worker.start()
+            if self.legacy_background:
+                self.reminders.start()
+                self.proactive_worker.start()
             self.trace_retention.start()
             self.butler.start()
             await self.plugins.mount_all()

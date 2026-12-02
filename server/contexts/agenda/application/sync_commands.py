@@ -1,7 +1,8 @@
 """``agenda.retry_sync``：把一条没写进正本的待办或日程再写一次（手动，或到点的重试经它过闸）。
 
 它是在正本那边新建（``change="create"``）：外来内容引出、标为 ``external`` 的那条也能重试。
-撤回时调对应的删（删掉正本那边刚写进去的那条）。
+撤回时调对应的删（删掉正本那边刚写进去的那条）。闸门拦下（建或补写）时交回不办
+（``refused="gate_denied"``），不再自动重试。
 """
 
 from __future__ import annotations
@@ -51,6 +52,9 @@ def spec(ports: PortsFn) -> CommandSpec:
         if kind not in ("todo", "event"):
             raise AgendaRuleError(f"{item_id} 不是待办或日程")
         written = await push(ports(), scope, kind, item_id)
+        if isinstance(written, WriteFailure) and written.code == "gate_denied":
+            return refused(f"写进 {written.source_id} 被闸门拦下了，先留在玄圃这边，不再自动重试",
+                           refused="gate_denied", source_id=written.source_id)
         if isinstance(written, WriteFailure):
             return refused(f"{written.source_id} 那边还是写不进去，稍后会自动再试",
                            refused="unwritable", source_id=written.source_id)

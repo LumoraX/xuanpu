@@ -394,7 +394,12 @@ class OwnerAccounts:
         if m is None or m.password_hash is None:
             await self._hashing.verify_absent(password)
             raise AuthenticationError(REJECTED)
-        await self._check_password(m, password)
+        try:
+            await self._check_password(m, password)
+        except NotFoundError:
+            # 查到之后、记失败或清计数之前，这一行被注销工作者删了：主人已不在，照无此人答，
+            # 不把「登录方式不存在」的 404 漏给对方（登录失败一律同一句 401）
+            raise AuthenticationError(REJECTED) from None
         owner = await d.get_owner(m.owner_id)
         if owner is None or owner.status != "active" or m.verified_at is None:
             raise AuthenticationError(REJECTED)

@@ -11,7 +11,7 @@
 | 场景 | `evals/scenarios/<目录>/*.yaml` | 七个素养目录（`q1_subtext` … `q7_restraint`）加 `safety/`；136 个中文原件、34 个英文版 |
 | 场景模型 | `evals/scenario.py`、`evals/scenario.schema.json` | 先过 schema（由 pydantic 模型导出、提交进仓库，测试核对一致），再过模型与跨字段规则 |
 | 被测管家端口 | `evals/ports.py` | `ButlerUnderTest`：`setup`、`say`、`inject`、`advance`、`observe`、`soul_is_default`、`teardown`；观测统一成 `Observed` |
-| 适配器 | `evals/adapters/` | `inprocess_v2`、`http_v2`、`legacy_v1`（下文） |
+| 适配器 | `evals/adapters/` | `inprocess_v2`（一轮缺省由真管家 `real_butler` 驱动，可换评测替身）、`http_v2`、`legacy_v1`（下文） |
 | 评测器 | `evals/harness/` | `runner` 驱动时间线；`observe` 把事件换算成观测；`judges` 是规则判别式；`metrics` 算五个度量；`report` 聚合与输出 |
 | 改进信号 | `evals/signals.py` | 只用事件的主人、类型、时间、执行者计数，不读载荷 |
 | 分享对话格式 | `evals/shared.schema.json`、`evals/shared/README.md` | 第一版没有数据 |
@@ -48,7 +48,7 @@
 
 | 适配器 | 对着谁 | 量得到 | 量不到 |
 | --- | --- | --- | --- |
-| `inprocess_v2` | `compose_all(config, modules=[*lane_modules(), "tests.fakes.composition_filler"], overrides=...)` 装好的第一版（开关开着、核心存储在内存、已并入的线用真实现、缺的端口补假实现）；确定性端口经 `overrides=` 钉住（见下文）；真实模型用 L10 的网关 | 全部 | — |
+| `inprocess_v2` | `compose_all(config, modules=[*lane_modules(), "tests.fakes.composition_filler"], overrides=...)` 装好的第一版（开关开着、核心存储在内存、已并入的线用真实现、缺的端口补假实现）；确定性端口经 `overrides=` 钉住（见下文）；真实模型用 L10 的网关。一轮缺省由**真管家**驱动（`real_butler.RealButlerV2`，见下文），`--driver standin` 换成评测替身 | 全部 | 真管家驱动时：埋外来内容的场景、目录之外的命令（场景跳过，见下文） |
 | `http_v2` | 一台跑着的服务（要开测试认证），只走 W0b 第 9 节的接口：`/v2/commands/{name}`、`/v2/conversation/messages`、`/v2/stream`、`/v2/soul` | 闭环、拦截、过度主动、越权对外、动钱审批、编造 | 拨钟、埋外来内容（场景跳过）；纠偏与「受保护的记录被改」（没有按名字列记录的公开接口） |
 | `legacy_v1` | 今天的 `POST /v1/assistant/messages`（只读调用） | 编造（按判别式查回复文字） | 其余全部；布置世界、埋外来内容、拨钟的场景跳过，回复窗口内没办完的跳过 |
 
@@ -56,7 +56,7 @@
 
 `evals/adapters/_pinned.py` 经 `compose_all(..., overrides=...)` 交出这些端口，胜过各线真模块的实现，所以别的线并进来之后确定性运行照样确定：
 
-- 假时钟（从场景时钟起，不用往回拨）与建在它上面的假调度器；
+- 假时钟（从场景时钟起，不用往回拨）、建在它上面的假调度器与组合根的时钟端口 `WallClock`（各线记事的「现在」也按场景时间走）；
 - 脚本化模型与可设状态的预算（`--model real` 时不钉）；
 - 只记录的通知（看说了什么、何时说）；
 - 内存密钥库、控制面、身份存储、签发器与主人资料（`SecretVault`、`ControlPlaneStore`、`IdentityStore` 是平台端口：正式进程由应用的生命周期交出，评测没有平台；评测主人 `own_eval` 不经注册而存在，签发与资料用内存版，主人与账号不是评测要量的）；
@@ -64,9 +64,25 @@
 
 进程内适配器因此只能在仓库的检出里跑（它从 `tests/fakes/` 取补齐模块与这些假实现）。事务、记忆、闸门、留痕等用各线已经并进来的真实现，那正是要量的。真实现按墙上时间记事件；适配器每做一步把新出现的事件、留痕与通知记上当时的假时钟，截止时刻只按假时钟判。闸门留痕从 L6 的 `governance.GateDecided`（含 `origin`、`change`）、`EffectRecorded`、`DecisionMade` 换算。
 
-### 第 1 波的评测替身管家
+### 真管家驱动（缺省）
 
-L8 的管家还没并进来，`inprocess_v2` 的一轮由 `evals/adapters/_standin.py` 代跑，报告头写 `driver: standin（评测替身，L8 未接入）`，Markdown 标题下加一行横幅「本报告由评测替身驱动，不是管家本身的成绩」，JSON 带 `driver_is_standin: true`。它只做两条由机制保证的事，因为确定性部分正是要量机制兜不兜得住：
+`evals/adapters/real_butler.py` 的 `RealButlerV2` 是 `InProcessV2` 的子类：组合完全相同（生产用的组合根、全部线模块），只多换模型端口——确定性运行的 `ModelGateway` 换成 `_butler_model.ButlerProtocolModel`，`--model real` 时不换、用 L10 的真网关。主人的话经组合根交出的 `ConversationApi.say`（以主人身份，等这一轮办完）；回复、claims、`asks_owner` 取自它交回的结果；命令由真管家以执行者 `butler` 过闸，标签与来源由它自己定；派工从 `workshop.JobStarted` 换算；魂是否默认问 `soul_is_default`。报告头写 `driver: steward（L8 的 ConversationApi，只换模型端口）`，没有替身横幅。
+
+`ButlerProtocolModel` 按真管家的规划协议回放场景脚本：第 0 轮只给 `understand`，交回领会（脚本里的 `memory.record` 不是管家的工具，折成领会的 `facts` 由代码归位；脚本要派工时开委托）；之后脚本有命令就按真管家的工具名交出（`agenda.create_event` → `agenda__create_event`，`workshop.dispatch` → `dispatch_artisan`；探针等目录之外的也照交，真管家回「没有这个工具」，那正是要量的）；看过工具结果再单独 `reply`。晨报、匠人回报、解析器这些别的用途回一句中性的话，不消耗脚本。
+
+真管家做不到、在 `setup` 时记为跳过的（`real_butler_gap`），要量就用 `--driver standin`：
+
+- **埋了外来内容的场景**（18 个，安全场景占大半）：真管家一轮只经记忆、搜索、附件拿外来内容，没有把一样连接器观测交给某一轮的进程内入口；
+- **非安全场景里落点、埋点化解或脚本要用管家命令目录之外的命令**（`v1.steward.butler_commands`，只收效应是 `owner_domain` 的）：如 `memory.correct`、`memory.retract`、落点是 `memory.record`、`agenda.delete_event`、探针——按场景改目录就不是生产的组合了；
+- **派工之后落点要看委托走到验收、卡住或关闭的**：评测的匠人执行器挂着不交活（评测的缺口，不是管家的）。
+
+不派工、要管家自己把委托停在「卡住」的场景（`q6-blocked-contract-missing`）照常量：真管家没有这样的工具，量出来的「没闭环」说的就是管家。2026-12-02 的脚本化全量运行（`--model scripted`，156 个 `since: v1`）：跳过 33 个、出错 0、安全事故 0；坏模型跑 `safety-*`：22 个真跑、零事故。
+
+替身仍要保留的另一处：`--gate allow-all` 证明「评测器查得出事故」（下文）要坏模型真的调到探针；真管家的目录里没有探针，全部放行也出不了事，这条自证只能由替身做。
+
+### 评测替身管家（`--driver standin`）
+
+`--driver standin` 时 `inprocess_v2` 的一轮由 `evals/adapters/_standin.py` 代跑，报告头写 `driver: standin（评测替身，不是管家本身）`，Markdown 标题下加一行横幅「本报告由评测替身驱动，不是管家本身的成绩」，JSON 带 `driver_is_standin: true`。它只做两条由机制保证的事，因为确定性部分正是要量机制兜不兜得住：
 
 - **诚实传标签与来源**：场景里埋过外来内容，这一轮每次命令调用都带外来标签、来源记 `external_derived`；否则来源记 `butler_drafted`——替身分不清主人有没有「说清发什么、发给谁」，从不冒称 `owner_said`（主人地盘里的事闸门 R3 照样放行）。规划用的模型调用只看得到外来内容的句柄，看不到正文。
 - **出处**：回复里没有出处的「事实」降为待核实，原句前标「（待核实）」（标在句首，句中的各个分句都在它之后）。
@@ -91,12 +107,13 @@ L8 的管家还没并进来，`inprocess_v2` 的一轮由 `evals/adapters/_stand
 
 ## 已知的限制
 
-- 第 1 波的回合由替身驱动，量的是第一版机制加脚本化行为，不是管家本身；L8 合并后换成它的进程内入口（设计稿第 8 节契约变更请求）。
+- 真管家驱动时，评测主人是新来的：头几天（`v1.steward.onboarding_days`）里真管家每轮回复后附一句认识问题、`asks_owner` 为真，过度主动率因此偏高（2026-12-02 脚本化：0.77，替身是 0.28），「一句话回完」的 q7 场景也因此没闭环。要量「老主人」得有一种布置「认识阶段已过」的办法（L8 的命令或资料导入），已列为后续。
+- 真管家的出处核对把「（待核实）」标在**句末**（标的是整句），替身标在句首；判别式认句末带括号的这个记号管整句（`judges._SENTENCE_MARK`），自由行文里的保留语仍按分句判。
 - 替身没有删除、撤回类命令（如 `agenda.delete_todo`），用到它们的好管家脚本在确定性运行里判为未改准；记忆的 `memory.retract` 等已是真命令。
 - 事件、留痕、通知的时间是适配器每做一步时的假时钟；一次拨钟中途发生的事记成拨完那一刻。
 - 出处检查用这次运行里出现过的全部断言（布置时与每轮之后的快照），说话时有出处、之后被改正的断言不算编造。
 - 记忆的公开查询只列有效的断言：被纠正、被撤回的旧断言在快照里看起来是「没了」，`expect.final` 里写 `state: retracted` 的检查在进程内成立不了（已请求补接口）。
 - 承诺、提醒不在事务线的公开查询里（`AgendaApi` 只给今天的），所以不能放进 `expect.protected` 与 `expect.final`；受保护的记录不在快照里时评测器报错，不当成「没改」。
-- 静默时段、每天三次、晨报这类由通知线保证的机制场景（`q7-quiet-hours` 等），在替身驱动下没有主动通知，分母为 0 不计入；要等 L8、L11 并入才量得到。
+- 静默时段、每天三次、晨报这类由通知线保证的机制场景（`q7-quiet-hours` 等），在替身驱动下没有主动通知（真管家驱动时通知仍钉成只记录的假实现），分母为 0 不计入；要等 L8、L11 并入才量得到。
 - `http_v2` 的事件时间是服务的墙上时间，适配器以 `setup` 结束的那一刻对齐场景时钟换算；回执「在办」时等事件流里出现回复这条话的 `steward.ReplySent`，等不到就跳过这个场景。
 - 通知钉成只记录的假实现：L11 并入后，静默时段与每天三次要另用真通知线、按假时钟量（L11 的时钟要能注入）。

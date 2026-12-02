@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -97,10 +98,20 @@ async def test_forged_owner_origin_cannot_confirm() -> None:
 
 
 async def test_file_import_only_by_owner() -> None:
-    """从资料库的文件导入只收主人本人：管家转述主人的话也不行（分不清文件来历）。"""
+    """资料库没交回文件标签时，从文件导入只收主人本人：管家转述主人的话也不行（分不清文件来历）。
+
+    资料库交回了标签时管家也能导入，见 ``test_import_labels.py``。
+    """
     env = Env()
     fid = await env.file("BEGIN:VCARD\nVERSION:3.0\nFN:张三\nEND:VCARD\n", name="c.vcf",
                          content_type="text/vcard")
+    original = env.vault.get
+
+    async def unlabelled(scope: Any, file_id: str, *, version: int | None = None) -> Any:
+        """原样取内容，去掉标签（模拟不交回标签的资料库）。"""
+        return replace(await original(scope, file_id, version=version), label=None)
+
+    env.vault.get = unlabelled  # type: ignore[method-assign]
     relayed = {"origin": Origin.OWNER_SAID, "labels": [OWNER_LABEL]}
     for name, payload in (("memory.import_contacts", {"source": "file", "file_id": fid}),
                           ("memory.import_notes", {"file_id": fid})):
