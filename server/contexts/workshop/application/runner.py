@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import functools
 import logging
+from datetime import timedelta
 from typing import TYPE_CHECKING, Literal
 
 from server.contexts.workshop.adapters.jobs import JobDocuments
@@ -42,6 +43,9 @@ logger = logging.getLogger(__name__)
 _JOBS = JobDocuments()
 _CANCEL_WAIT = 10.0
 """取消一件在跑的活时最多等它收尾（关沙盒）的秒数。"""
+
+_SWEEP_DAYS = 30
+"""启动清扫回看多少天内到终态的派工。"""
 
 _Key = tuple["OwnerId", "JobId"]
 Readiness = Literal["ready", "wait", "failed"]
@@ -104,7 +108,25 @@ class JobRunner:
                                                   ("running", "accepting")):
                 if (owner_id, job.id) not in self._tasks:
                     await self._requeue(scope, job, doc)
+            await self._sweep(scope)
             self.kick(owner_id)
+
+    async def _sweep(self, scope: Scope) -> None:
+        """清扫：最近 ``_SWEEP_DAYS`` 天里变成 cancelled / failed 的派工若还留着成果，丢掉。
+
+        补「别的进程取消、本进程死在提交段」之类留下的孤儿成果；丢弃是幂等的，没成果就是空操作。
+        只看最近的，免得每次启动把全部历史派工过一遍。
+        """
+        since = (self._deps.clock() - timedelta(days=_SWEEP_DAYS)).isoformat()
+        where = {"state": {"$in": ["cancelled", "failed"]}, "updated_at": {"$gte": since}}
+        for job, _ in await _JOBS.find(self._storage.documents, scope, where=where):
+            try:
+                dropped = await self._deps.artifacts.discard_job_artifacts(scope, job.id)
+            except Exception:
+                logger.exception("清扫派工 %s 的成果失败", job.id)
+                continue
+            if dropped:
+                logger.warning("清扫：没成的派工 %s 留有 %s 个成果文件，已丢掉", job.id, dropped)
 
     async def cancel(self, owner_id: OwnerId, job_id: JobId) -> None:
         """关掉进程内这件活的任务（等它收尾，至多 ``_CANCEL_WAIT`` 秒），再排一次调度。"""
@@ -114,11 +136,16 @@ class JobRunner:
             done, _ = await asyncio.wait({task}, timeout=_CANCEL_WAIT)
             if not done:
                 logger.error("派工 %s 取消后 %s 秒仍未收尾", job_id, _CANCEL_WAIT)
-        # 兜底：进程死在存完成果、改 accepted 之前，又在恢复前被取消的，成果在这里丢掉
-        scope = await self._issuer.system(owner_id, actor_id=RUNNER_ACTOR)
-        dropped = await self._deps.artifacts.discard_job_artifacts(scope, job_id)
-        if dropped:
-            logger.warning("取消的派工 %s 留有 %s 个成果文件，已丢掉", job_id, dropped)
+        # 兜底：进程死在存完成果、改 accepted 之前，又在恢复前被取消的，成果在这里丢掉。
+        # cancelled 已经写下，这里失败不能再让取消报错：记日志，留给重启时的清扫。
+        try:
+            scope = await self._issuer.system(owner_id, actor_id=RUNNER_ACTOR)
+            dropped = await self._deps.artifacts.discard_job_artifacts(scope, job_id)
+        except Exception:
+            logger.exception("取消后丢弃派工 %s 的成果失败，留给重启时清扫", job_id)
+        else:
+            if dropped:
+                logger.warning("取消的派工 %s 留有 %s 个成果文件，已丢掉", job_id, dropped)
         self.kick(owner_id)
 
     @contextlib.asynccontextmanager
@@ -127,6 +154,7 @@ class JobRunner:
 
         只在本进程内有效；别的进程抢先写的终态由版本号兜住（见 ``Execution._commit``）。
         锁按引用计数登记，没人用了就拿掉，不随派工数增长。
+        **不可重入**：拿着锁的提交段里不能为同一件派工调 ``cancel``（会自己等自己，死锁）。
         """
         key = (owner_id, job_id)
         lock, users = self._job_locks.get(key, (asyncio.Lock(), 0))

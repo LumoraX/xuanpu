@@ -57,6 +57,8 @@ RUNNER_ACTOR = "workshop.runner"
 """调度器签系统作用域时用的执行者 id。"""
 
 _JOBS = JobDocuments()
+COMMIT_SECONDS = 60.0
+"""提交段（存成果、改 accepted）的时限；超时按提交失败处理。"""
 _CHECKS = ["manifest", "format", "content"]
 _ALTERNATIVES: dict[str, tuple[str, ...]] = {
     "secret_input": ("把机密材料换成去掉机密内容的版本后再派",
@@ -87,8 +89,15 @@ class Deps:
     max_bytes: int
 
 
+class Gone(Exception):  # noqa: N818 —— 内部信号，不是错误
+    """派工在别处已到终态（多半被取消）：本次执行就此停下，什么都不再写。"""
+
+
 async def shielded(work: Coroutine[Any, Any, None]) -> None:
-    """把一段关键的写做完，不让任务取消打断它；做完后再把收到的取消往外抛。"""
+    """把一段关键的写做完，不让任务取消打断它；做完后再把收到的取消往外抛。
+
+    关键段自己要有时限（见 ``COMMIT_SECONDS``），否则挂住的存储会让停机一直等下去。
+    """
     task = asyncio.ensure_future(work)
     try:
         await asyncio.shield(task)
@@ -96,13 +105,12 @@ async def shielded(work: Coroutine[Any, Any, None]) -> None:
         while not task.done():  # 关键段还在写：等它写完（期间再来的取消一并延后）
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.wait({task})
-        if not task.cancelled() and task.exception() is not None:
-            logger.error("被取消时关键段也出了错", exc_info=task.exception())
+        exc = None if task.cancelled() else task.exception()
+        if isinstance(exc, Gone):
+            logger.info("被取消时关键段发现派工已到终态（正常的竞争）")
+        elif exc is not None:
+            logger.error("被取消时关键段也出了错", exc_info=exc)
         raise
-
-
-class Gone(Exception):  # noqa: N818 —— 内部信号，不是错误
-    """派工在别处已到终态（多半被取消）：本次执行就此停下，什么都不再写。"""
 
 
 async def save(deps: Deps, scope: Scope, old: Document, new: Job,
@@ -316,27 +324,57 @@ class Execution:
         await shielded(self._commit(delivered, label))
 
     async def _commit(self, delivered: tuple[Delivered, ...], label: Label) -> None:
-        """提交段：重读确认 → 逐个存成果（匠人作用域）→ 按版本改 accepted。
+        """提交段（限时 ``COMMIT_SECONDS``）：重读确认 → 逐个存成果（匠人作用域）→ 按版本改 accepted。
 
-        任何一步没走完（含别的进程的取消抢先写了终态）都把这件派工已存的成果丢掉再往外抛：
+        出错时（含超时、别的进程的取消抢先写了终态）先重读：其实已经 accepted（写落了库、
+        只是回执丢了）就当成功；否则丢掉这件派工已存的成果，再把原来的异常抛出去——
         不是 accepted 的派工在资料库里不留成果。
         """
         async with self._guard():
-            current = await _JOBS.get(self._d.storage.documents, self._system, self._job.id)
-            if current is None or current[1].version != self._doc.version:
-                raise await _moved(self._d, self._system, self._job.id)
-            job = self._job
             try:
-                ids = [await self._store(item, label) for item in delivered]
-                done = transition(job, "accepted", at=self._d.clock(), artifacts=tuple(ids),
-                                  blocker=None)
-                await self._save(self._artisan, done, ("workshop.JobAccepted", JobAccepted(
-                    job_id=job.id, artifact_ids=ids, checks_passed=_CHECKS)))
+                async with asyncio.timeout(COMMIT_SECONDS):
+                    await self._commit_steps(delivered, label)
             except BaseException:
-                dropped = await self._d.artifacts.discard_job_artifacts(self._system, job.id)
-                logger.warning("派工 %s 没能改成 accepted，丢掉已存的 %s 个成果文件",
-                               job.id, dropped)
+                if await self._landed():
+                    return
+                await self._discard()
                 raise
+
+    async def _commit_steps(self, delivered: tuple[Delivered, ...], label: Label) -> None:
+        """提交段本身。"""
+        current = await _JOBS.get(self._d.storage.documents, self._system, self._job.id)
+        if current is None or current[1].version != self._doc.version:
+            raise await _moved(self._d, self._system, self._job.id)
+        job = self._job
+        ids = [await self._store(item, label) for item in delivered]
+        done = transition(job, "accepted", at=self._d.clock(), artifacts=tuple(ids),
+                          blocker=None)
+        await self._save(self._artisan, done, ("workshop.JobAccepted", JobAccepted(
+            job_id=job.id, artifact_ids=ids, checks_passed=_CHECKS)))
+
+    async def _landed(self) -> bool:
+        """提交段报错后重读：已是 accepted 就说明写其实落了库。读也失败就当没落（记日志）。"""
+        try:
+            found = await _JOBS.get(self._d.storage.documents, self._system, self._job.id)
+        except Exception:
+            logger.exception("提交段出错后重读派工 %s 也失败", self._job.id)
+            return False
+        if found is None or found[0].state != "accepted":
+            return False
+        logger.warning("派工 %s 改 accepted 时报错，但重读看到已落库，按成功处理", self._job.id)
+        self._job, self._doc = found
+        return True
+
+    async def _discard(self) -> None:
+        """丢掉这件派工已存的成果；丢也失败只记日志（恢复时再丢），不盖住原来的异常。"""
+        try:
+            dropped = await self._d.artifacts.discard_job_artifacts(self._system, self._job.id)
+        except Exception:
+            logger.exception("丢弃派工 %s 的成果失败，留给重启恢复时再丢", self._job.id)
+            return
+        if dropped:
+            logger.warning("派工 %s 没能改成 accepted，丢掉已存的 %s 个成果文件",
+                           self._job.id, dropped)
 
     async def _store(self, item: Delivered, label: Label) -> str:
         """存一份成果，返回成果 id。"""

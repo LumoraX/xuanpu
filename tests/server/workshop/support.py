@@ -23,7 +23,7 @@ from tests.fakes.scope import FakeScopeIssuer, scope_for
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 
-    from server.contexts.vault.api import VaultArtifacts
+    from server.contexts.vault.api import ArtifactInfo, VaultArtifacts
     from server.contexts.workshop.domain.job import Job
     from server.kernel.scope import Scope
 
@@ -202,6 +202,53 @@ def make_workshop(artisans: Sequence[ArtisanInfo] = ARTISANS,
     runner = JobRunner(storage, issuer, vault, artifacts or vault, executor, clock, **limits)
     service = WorkshopService(storage, vault, vault, StaticRoster(artisans), runner, clock)
     return Workshop(storage, vault, issuer, executor, runner, service, clock, limits)
+
+
+class StoreHook:
+    """成果入口的钩子：存之前等 ``before``（若给），存完发 ``stored``，再等 ``after``（若给）。"""
+
+    def __init__(self, before: asyncio.Event | None = None,
+                 after: asyncio.Event | None = None,
+                 discard_error: Exception | None = None) -> None:
+        """工坊造好后再填 ``ws``；给了 ``discard_error`` 时丢弃成果就抛它。"""
+        self.ws: Workshop | None = None
+        self.before, self.after = before, after
+        self.discard_error = discard_error
+        self.entered = asyncio.Event()
+        self.stored = asyncio.Event()
+
+    async def store_artifact(self, *args: object, **kw: object) -> ArtifactInfo:
+        """按设好的节奏交给真资料库。"""
+        assert self.ws is not None
+        self.entered.set()
+        if self.before is not None:
+            await self.before.wait()
+        info = await self.ws.vault.store_artifact(*args, **kw)  # type: ignore[arg-type]
+        self.stored.set()  # 已提交
+        await (self.after.wait() if self.after is not None else asyncio.sleep(0.01))
+        return info
+
+    async def discard_job_artifacts(self, scope: Scope, job_id: str) -> int:
+        """按设好的出错或交给真资料库。"""
+        assert self.ws is not None
+        if self.discard_error is not None:
+            raise self.discard_error
+        return await self.ws.vault.discard_job_artifacts(scope, job_id)
+
+    def __getattr__(self, name: str) -> object:
+        """其余方法转给真资料库。"""
+        assert self.ws is not None
+        return getattr(self.ws.vault, name)
+
+
+def hooked(hook: StoreHook, result: RunResult | None = None) -> Workshop:
+    """调度器用钩子存成果的工坊；执行器总交 ``result``（缺省一份 md）。"""
+    result = result or deliver(("周报.md", "md", md("摘要", "进展")))
+    ws = make_workshop(executor=ScriptedExecutor(result), artifacts=hook)  # type: ignore[arg-type]
+    hook.ws = ws
+    return ws
+
+
 
 
 def crash_copy(ws: Workshop) -> MemoryStorage:
