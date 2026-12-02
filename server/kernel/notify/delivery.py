@@ -1,0 +1,275 @@
+"""投递：处理 ``notify.deliver`` 定时到点（L11 设计稿第 5.5 节）。
+
+到点时（``workflow.TimerFired``，topic ``notify.deliver``）：
+
+1. 取投递记录；静默结束的合并投递（``quiet-YYYYMMDD:<渠道>``）第一次到点时现建，收进渠道状态为
+   ``quiet``、等到这时的通知；
+2. 终态（``done``、``failed``、``unknown``、``skipped``）直接返回——重投的事件不重做；
+3. 停在 ``sending``：上一次发到一半进程没了（或处理被取消），结果不明。标 ``unknown``、留痕，
+   **不重发**（「结果不明时停下等人，不偷偷重做」）；
+4. 主人在线、或相关通知都已读：标 ``skipped``，不发；
+5. 过闸（``OUTWARD``、``target="self"``、``BUTLER_DRAFTED``，幂等键是投递号）；不放行标 ``failed``；
+6. 标 ``sending``、发送、``Gate.record`` 留痕、发 ``notify.DeliveryFinished``。可重试的错误按
+   1 分钟、5 分钟、30 分钟、2 小时重排，最多 5 次；别的异常记 ERROR、按结果不明收口。
+
+启动时 ``reconcile`` 给停在 ``scheduled`` / ``retry_wait`` 的投递记录、以及渠道状态是 ``quiet`` 的
+通知补排定时器（同 key 改期是幂等的），补上「提交了通知、还没排上定时器」时进程没了的空隙。
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any, Literal, cast
+
+from server.kernel.events.clock import format_utc, parse_utc
+from server.kernel.gate.ports import EffectClass, GateRequest, Origin
+from server.kernel.notify.channels import ACTIONS, SUMMARIES
+from server.kernel.notify.email import DeliveryError
+from server.kernel.notify.events import NOTIFY_LABEL
+from server.kernel.notify.notifier import (
+    CHANNELS,
+    DELIVER_TOPIC,
+    DELIVERY,
+    NOTIFICATION,
+    batch_id,
+    new_delivery,
+    timer_key,
+)
+from server.kernel.notify.wallclock import local_now
+from server.kernel.scope import OwnerInactive
+from server.kernel.storage.ports import VersionConflict
+from server.kernel.workflow.events import TimerFired
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from datetime import datetime
+
+    from server.kernel.events.envelope import EventEnvelope
+    from server.kernel.events.ports import PresenceTracker
+    from server.kernel.gate.ports import Gate
+    from server.kernel.notify.channels import Channels
+    from server.kernel.notify.notifier import Channel
+    from server.kernel.owner.ports import OwnerProfiles
+    from server.kernel.scope import Scope, ScopeIssuer
+    from server.kernel.storage.ports import Document, Storage
+    from server.kernel.workflow.ports import Scheduler
+
+logger = logging.getLogger(__name__)
+
+DELIVERY_HANDLER = "notify.delivery"
+"""处理器名，也是系统执行者的 id。"""
+BACKOFF_SECONDS = (60, 300, 1800, 7200)
+"""第 1–4 次可重试的失败之后各等多久。"""
+MAX_ATTEMPTS = 5
+"""最多发几次。"""
+TERMINAL = frozenset({"done", "failed", "unknown", "skipped"})
+"""投递记录的终态。"""
+_PAGE = 100
+
+type Outcome = Literal["done", "failed", "unknown"]
+
+
+class DeliveryHandler:
+    """``workflow.TimerFired`` 的处理器：只认 ``notify.deliver``。"""
+
+    def __init__(self, *, storage: Storage, issuer: ScopeIssuer, gate: Gate,
+                 presence: PresenceTracker, profiles: OwnerProfiles, scheduler: Scheduler,
+                 channels: Channels, now: Callable[[], datetime]) -> None:
+        """注入端口、渠道与时钟。"""
+        self._storage = storage
+        self._issuer = issuer
+        self._gate = gate
+        self._presence = presence
+        self._profiles = profiles
+        self._scheduler = scheduler
+        self._channels = channels
+        self._now = now
+
+    async def __call__(self, envelope: EventEnvelope) -> None:
+        """到点：取（或现建）投递记录，按状态机往下走一步。"""
+        if envelope.type != "workflow.TimerFired":
+            return
+        fired = TimerFired.model_validate(envelope.payload)
+        if fired.topic != DELIVER_TOPIC:
+            return
+        scope = await self._issuer.system(envelope.owner_id, actor_id=DELIVERY_HANDLER)
+        delivery_id = str(fired.payload["delivery_id"])
+        doc = await self._storage.documents.get(scope, DELIVERY, delivery_id)
+        if doc is None and fired.payload.get("batch"):
+            doc = await self._open_batch(scope, delivery_id)
+        if doc is None:
+            logger.debug("投递记录不存在，跳过：%s", delivery_id)
+            return
+        await self._step(scope, doc)
+
+    async def _open_batch(self, scope: Scope, delivery_id: str) -> Document | None:
+        """建静默结束的合并投递：收进渠道状态为 ``quiet``、已到时候的通知；一条都没有就不建。"""
+        channel = delivery_id.rsplit(":", 1)[1]
+        now = self._now()
+        due = await self._all(scope, NOTIFICATION, {
+            channel: "quiet", "quiet_until": {"$lte": format_utc(now)}}, order_by="at")
+        if not due:
+            return None
+        body = new_delivery(delivery_id, cast("Channel", channel), [d.id for d in due], now)
+        try:
+            async with self._storage.unit_of_work(scope) as uow:
+                await uow.documents.put(scope, DELIVERY, delivery_id, body, label=NOTIFY_LABEL,
+                                        expected_version=None)
+        except VersionConflict:
+            logger.debug("合并投递已由前一次处理建好：%s", delivery_id)
+        return await self._storage.documents.get(scope, DELIVERY, delivery_id)
+
+    async def _step(self, scope: Scope, doc: Document) -> None:
+        """按投递记录的状态往下走。"""
+        state = doc.body["state"]
+        if state in TERMINAL:
+            return
+        if state == "retry_wait" and self._now() < parse_utc(doc.body["at"]):
+            return  # 旧的到点事件被重投：退避还没到，交给新排的定时器
+        if state == "sending":
+            # 上一次发到一半：发没发出去不清楚，不重发
+            await self._record(scope, doc.body.get("decision_id"), "unknown", None)
+            await self._close(scope, doc, "unknown", "interrupted")
+            return
+        items = await self._unread(scope, doc.body["notification_ids"])
+        if not items or await self._presence.online(scope):
+            await self._close(scope, doc, "skipped", None)
+            return
+        channel = doc.body["channel"]
+        not_ready = await self._channels.ready(scope, channel)
+        if not_ready is not None:
+            await self._close(scope, doc, "failed", not_ready)
+            return
+        decision = await self._gate.decide(GateRequest(
+            scope=scope, effect=EffectClass.OUTWARD, action=ACTIONS[channel], target="self",
+            input_labels=(NOTIFY_LABEL,), origin=Origin.BUTLER_DRAFTED,
+            summary=SUMMARIES[channel], change="create", idempotency_key=doc.id))
+        if decision.verdict != "allow":
+            await self._close(scope, doc, "failed", "gate_denied")
+            return
+        sending = await self._update(scope, doc, state="sending",
+                                     attempts=int(doc.body["attempts"]) + 1,
+                                     decision_id=decision.decision_id)
+        await self._send(scope, sending, items, decision.decision_id)
+
+    async def _send(self, scope: Scope, doc: Document, items: list[dict[str, Any]],
+                    decision_id: str) -> None:
+        """发出去并收口：成功、可重试的失败、不可重试的失败、结果不明。"""
+        try:
+            receipt = await self._channels.send(scope, doc.body["channel"], doc.id, items)
+        except DeliveryError as exc:
+            await self._record(scope, decision_id, "failed", None)
+            attempts = int(doc.body["attempts"])
+            if exc.retryable and attempts < MAX_ATTEMPTS:
+                await self._retry(scope, doc, exc.code, attempts)
+            else:
+                await self._close(scope, doc, "failed", exc.code)
+            return
+        except Exception:
+            # 不认识的异常：可能已经发出去了，按结果不明收口，不重发
+            logger.exception("投递 %s 出了意外，按结果不明处理", doc.id)
+            await self._record(scope, decision_id, "unknown", None)
+            await self._close(scope, doc, "unknown", "unexpected")
+            return
+        await self._record(scope, decision_id, "done", receipt)
+        await self._close(scope, doc, "done", None)
+
+    async def _retry(self, scope: Scope, doc: Document, code: str, attempts: int) -> None:
+        """标 ``retry_wait`` 并按退避重排定时器。"""
+        at = self._now() + timedelta(seconds=BACKOFF_SECONDS[attempts - 1])
+        await self._update(scope, doc, state="retry_wait", error_code=code, at=format_utc(at))
+        await self._scheduler.schedule(scope, key=timer_key(doc.id), at=at, topic=DELIVER_TOPIC,
+                                       payload={"delivery_id": doc.id})
+
+    async def _record(self, scope: Scope, decision_id: str | None, outcome: Outcome,
+                      receipt: str | None) -> None:
+        """过闸之后的结果留痕；没过闸的（没有判定号）不记。"""
+        if decision_id is not None:
+            await self._gate.record(scope, decision_id, outcome=outcome, receipt_ref=receipt)
+
+    async def _unread(self, scope: Scope, ids: list[str]) -> list[dict[str, Any]]:
+        """这批里还没读的通知正文。"""
+        out: list[dict[str, Any]] = []
+        for nid in ids:
+            found = await self._storage.documents.get(scope, NOTIFICATION, nid)
+            if found is not None and not found.body["read"]:
+                out.append(found.body)
+        return out
+
+    async def _update(self, scope: Scope, doc: Document, **changes: Any) -> Document:
+        """改投递记录（带期望版本）。"""
+        async with self._storage.unit_of_work(scope) as uow:
+            return await uow.documents.put(scope, DELIVERY, doc.id, {**doc.body, **changes},
+                                           label=doc.label, expected_version=doc.version)
+
+    async def _close(self, scope: Scope, doc: Document, state: str,
+                     error_code: str | None) -> None:
+        """收口：投递记录与各条通知的渠道状态一起改，结束（不含跳过）发 ``DeliveryFinished``。"""
+        channel = doc.body["channel"]
+        ids: list[str] = doc.body["notification_ids"]
+        async with self._storage.unit_of_work(scope) as uow:
+            await uow.documents.put(scope, DELIVERY, doc.id,
+                                    {**doc.body, "state": state, "error_code": error_code},
+                                    label=doc.label, expected_version=doc.version)
+            for nid in ids:
+                found = await uow.documents.get(scope, NOTIFICATION, nid)
+                if found is not None:
+                    await uow.documents.put(scope, NOTIFICATION, nid,
+                                            {**found.body, channel: state}, label=found.label,
+                                            expected_version=found.version)
+            if state != "skipped":
+                single = len(ids) == 1 and not doc.id.startswith("quiet-")
+                uow.events.append("notify.DeliveryFinished", {
+                    "notification_id": ids[0] if single else doc.id, "channel": channel,
+                    "outcome": state, "error_code": error_code}, label=NOTIFY_LABEL)
+
+    async def _all(self, scope: Scope, collection: str, where: dict[str, Any], *,
+                   order_by: str) -> list[Document]:
+        """翻页取完。"""
+        docs: list[Document] = []
+        after: str | None = None
+        while True:
+            page = await self._storage.documents.query(scope, collection, where=where,
+                                                       order_by=order_by, limit=_PAGE,
+                                                       after=after)
+            docs.extend(page.items)
+            if page.next_after is None:
+                return docs
+            after = page.next_after
+
+    async def reconcile(self) -> int:
+        """启动对账：给没排上定时器的投递补排；返回补排的条数。不是 active 的主人跳过。"""
+        count = 0
+        async for owner in self._storage.owners():
+            try:
+                scope = await self._issuer.system(owner, actor_id=DELIVERY_HANDLER)
+            except OwnerInactive:
+                continue
+            count += await self._reconcile_owner(scope)
+        return count
+
+    async def _reconcile_owner(self, scope: Scope) -> int:
+        """一位主人：未收口的投递记录按原时间补排，等静默结束的通知按批补排。"""
+        count = 0
+        for doc in await self._all(scope, DELIVERY, {
+                "state": {"$in": ["scheduled", "retry_wait"]}}, order_by="at"):
+            await self._scheduler.schedule(scope, key=timer_key(doc.id),
+                                           at=parse_utc(doc.body["at"]), topic=DELIVER_TOPIC,
+                                           payload={"delivery_id": doc.id})
+            count += 1
+        timezone = (await self._profiles.profile(scope)).timezone
+        batches: dict[str, datetime] = {}
+        for channel in CHANNELS:
+            for doc in await self._all(scope, NOTIFICATION, {channel: "quiet"}, order_by="at"):
+                until = parse_utc(doc.body["quiet_until"])
+                batches[batch_id(local_now(until, timezone).date(), channel)] = until
+        for delivery_id, until in batches.items():
+            await self._scheduler.schedule(scope, key=timer_key(delivery_id), at=until,
+                                           topic=DELIVER_TOPIC,
+                                           payload={"delivery_id": delivery_id, "batch": True})
+            count += 1
+        return count
+
+
+__all__ = ["BACKOFF_SECONDS", "DELIVERY_HANDLER", "MAX_ATTEMPTS", "DeliveryHandler"]
