@@ -274,7 +274,7 @@ class FakeFeishu:
         form = json.loads(request.content)
         if (form.get("app_id"), form.get("app_secret")) != self.app:
             return httpx.Response(200, json={"code": 10003, "msg": "invalid param"})
-        token = self._next("t-")
+        token = self._next("tenant-token-")
         self.tenant_tokens.add(token)
         return httpx.Response(200, json={"code": 0, "msg": "ok", "tenant_access_token": token,
                                          "expire": 7200})

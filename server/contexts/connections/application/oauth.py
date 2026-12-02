@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import anyio
 
-from plugins.connections._common.oauth import pkce_pair
+from plugins.connections._common.oauth import InvalidGrant, pkce_pair
 from server.contexts.connections.adapters.documents import OWNER_LABEL, ConnectionDocuments
 from server.contexts.connections.application.apps import client_for
 from server.contexts.connections.application.tokens import CLEANUP_SECONDS, vault_actor
@@ -53,6 +53,10 @@ if TYPE_CHECKING:
 
 _DOCS = ConnectionDocuments()
 logger = logging.getLogger(__name__)
+
+
+CODE_REJECTED = "授权码已失效或已用过，请重新连接"
+"""对方拒绝换令牌（``invalid_grant``）时给主人看的话；不带对方的原话。"""
 
 
 class AttemptInvalid(InvalidRequestError):  # noqa: N818 —— 名字由计划定
@@ -157,7 +161,9 @@ class OAuthFlow:
                        browser_hash: str | None) -> Completed:
         """回调：取出即删，核对无误才换令牌，然后建或更新连接。
 
-        不存在、已用掉、过期、来源不符、绑定了浏览器而哈希不符一律抛 ``AttemptInvalid``，不换令牌。
+        不存在、已用掉、过期、来源不符、绑定了浏览器而哈希不符一律抛 ``AttemptInvalid``，不换令牌；
+        对方拒绝这个授权码（``InvalidGrant``）也抛 ``AttemptInvalid``（``CODE_REJECTED``）：尝试已经
+        取出删掉，主人只能重新连接。
         """
         taken = await self._take(scope, attempt_id_of(state))
         if taken is None:
@@ -167,7 +173,11 @@ class OAuthFlow:
             raise AttemptInvalid("授权尝试已过期或与这次回调不符：请重新连接")
         client = client_for(self._clients, provider)
         app = await self._apps.app(provider)
-        tokens = await client.exchange_code(app, code=code, code_verifier=verifier)
+        try:
+            tokens = await client.exchange_code(app, code=code, code_verifier=verifier)
+        except InvalidGrant:
+            # 对方说授权码失效或用过了：与尝试无效同一个处理（请主人重连），不带对方原话
+            raise AttemptInvalid(CODE_REJECTED) from None
         identity = await client.identity(tokens.access_token)
         return await self._connect(scope, provider, frozenset(attempt.kinds), tokens, identity)
 

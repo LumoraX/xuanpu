@@ -36,7 +36,7 @@ WEEK_START = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
 SECRET_FIELDS = ("code", "code_verifier", "refresh_token", "client_secret", "token")
 """对方换令牌、刷新、撤销请求里属于机密的字段。"""
 MIN_SECRET = 8
-"""假服务发的应用令牌形如 ``t-3``，太短会误中无关文字；短于这个长度的不扫。"""
+"""防误中的下限：短于这个长度的值不扫（假服务发的令牌、校验串、密钥都远长于此）。"""
 
 
 def _capture(caplog: pytest.LogCaptureFixture) -> None:
@@ -116,6 +116,10 @@ async def test_no_secret_leaks_anywhere(rig: Rig, caplog: pytest.LogCaptureFixtu
     assert "读你的 Google 日历" in text and "connections.ConnectionRemoved" in text  # 扫到了留痕与事件
     assert any(s.startswith("tok-new-") for s in secrets) and "refresh-1" in secrets
     assert any(s.startswith("code-google") for s in secrets)
+    verifiers = {str(f["code_verifier"]) for f in [*rig.google.forms, *rig.feishu.forms]
+                 if f.get("code_verifier")}
+    assert len(verifiers) == 2 and verifiers <= secrets  # 两家各一个 PKCE 校验串都在扫
+    assert rig.feishu.tenant_tokens and rig.feishu.tenant_tokens <= secrets  # 应用令牌也在扫
     leaked = sorted(s for s in secrets if s in text)
     assert leaked == [], leaked
     assert await rig.vault.names("own_a") == []  # 断开之后不留孤儿密钥

@@ -264,3 +264,19 @@ async def test_provider_not_configured(world: Any, section_factory: Any) -> None
     with pytest.raises(ProviderNotConfigured):
         await flow.start(A, "feishu", None, browser_hash=None)
     assert (await world.storage.documents.query(A, ATTEMPTS)).items == []
+
+
+async def test_complete_code_rejected_is_attempt_invalid(world: Any) -> None:
+    """对方拒绝授权码（invalid_grant）：抛 AttemptInvalid（固定的话，不带对方原话），不建连接。"""
+    from plugins.connections._common.oauth import InvalidGrant
+    from server.contexts.connections.application.oauth import CODE_REJECTED
+
+    async def reject(*_: Any, **__: Any) -> Any:
+        raise InvalidGrant("对方的原话：bad code xyz")
+
+    world.google.exchange_code = reject
+    state = _query(await world.flow.start(A, "google", None, browser_hash=None))["state"]
+    with pytest.raises(AttemptInvalid) as caught:
+        await world.flow.complete(A, "google", code="c", state=state, browser_hash=None)
+    assert str(caught.value) == CODE_REJECTED and caught.value.__cause__ is None
+    assert (await world.storage.documents.query(A, CONNECTIONS)).items == []

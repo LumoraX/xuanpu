@@ -100,7 +100,8 @@ def error_reason(error: str) -> str:
 def _landing(result: CommandResult) -> dict[str, str]:
     """``connections.complete`` 的结果转成跳回界面的查询串。
 
-    没办成且没有判定号是尝试无效（过期、用掉、换了浏览器或主人）：``expired``；闸门没放行：``failed``。
+    没办成且没有判定号是尝试无效（过期、用掉、换了浏览器或主人、对方拒了授权码）：``expired``；
+    闸门没放行：``failed``。
     """
     if result.ok:
         query = {"status": "connected", "connection": str(result.data["connection_id"])}
@@ -108,6 +109,36 @@ def _landing(result: CommandResult) -> dict[str, str]:
             query["ask_primary"] = ",".join(result.data["ask_primary"])
         return query
     return {"status": "error", "reason": "expired" if result.decision_id is None else "failed"}
+
+
+async def start_search(bus: CommandBus, scope: Scope, provider: str,
+                       payload: dict[str, Any]) -> dict[str, Any]:
+    """搜索两家没有回调：直接改搜索设置（``search-key`` 要 API 密钥，``search-model`` 不收字段）。"""
+    command: dict[str, Any] = {"enabled": True, "provider": provider}
+    if provider == "search-key":
+        command["api_key"] = _parse(SearchKeyBody, payload).api_key
+    else:
+        _parse(NoBody, payload)
+    return result_json(await bus.dispatch(scope, "connections.set_search", command))
+
+
+async def complete_callback(bus: CommandBus, scope: Scope, provider: str, *, code: str | None,
+                            state: str | None, error: str | None,
+                            nonce: str | None) -> dict[str, str]:
+    """回调要办的事，交回跳回界面的查询串；任何 ``PlatformError`` 都落成「没连上」，不变 500。"""
+    if error is not None:
+        return {"status": "error", "reason": error_reason(error)}
+    if not code or not state:
+        return {"status": "error", "reason": "failed"}
+    try:
+        result = await bus.dispatch(scope, "connections.complete", {
+            "provider": provider, "code": code, "state": state,
+            "browser_hash": None if nonce is None else browser_hash(nonce)})
+    except PlatformError as exc:
+        # 对方不可用、平台没配好等：如实跳回「没连上」，原因只记类型，不记授权码
+        logger.warning("%s 的授权回调没办成（%s）", provider, type(exc).__name__)
+        return {"status": "error", "reason": "failed"}
+    return _landing(result)
 
 
 def router(composer: Composer) -> APIRouter:
@@ -119,15 +150,6 @@ def router(composer: Composer) -> APIRouter:
     def bus() -> CommandBus:
         """组合根里的命令总线。"""
         return cast("CommandBus", composer.port(CommandBus))
-
-    async def search(scope: Scope, provider: str, payload: dict[str, Any]) -> dict[str, Any]:
-        """搜索两家没有回调：直接改搜索设置。"""
-        command: dict[str, Any] = {"enabled": True, "provider": provider}
-        if provider == "search-key":
-            command["api_key"] = _parse(SearchKeyBody, payload).api_key
-        else:
-            _parse(NoBody, payload)
-        return result_json(await bus().dispatch(scope, "connections.set_search", command))
 
     @api.get("/connections")
     async def listing(scope: ScopeDep) -> dict[str, Any]:
@@ -141,7 +163,7 @@ def router(composer: Composer) -> APIRouter:
         """开始连一家：Google、飞书回授权地址并写 Cookie；搜索两家直接生效；别的 404。"""
         payload = await json_payload(request)
         if provider in ("search-model", "search-key"):
-            return await search(scope, provider, payload)
+            return await start_search(bus(), scope, provider, payload)
         if provider not in OAUTH_PROVIDERS:
             raise NotFoundError(f"没有 {provider} 这一家")
         body = _parse(StartBody, payload)
@@ -154,23 +176,6 @@ def router(composer: Composer) -> APIRouter:
                                 path=COOKIE_PATH, secure=secure, httponly=True, samesite="lax")
         return result_json(result)
 
-    async def complete(scope: Scope, provider: str, code: str | None, state: str | None,
-                       error: str | None, nonce: str | None) -> dict[str, str]:
-        """回调要办的事，交回跳回界面的查询串。"""
-        if error is not None:
-            return {"status": "error", "reason": error_reason(error)}
-        if not code or not state:
-            return {"status": "error", "reason": "failed"}
-        try:
-            result = await bus().dispatch(scope, "connections.complete", {
-                "provider": provider, "code": code, "state": state,
-                "browser_hash": None if nonce is None else browser_hash(nonce)})
-        except PlatformError as exc:
-            # 换令牌失败、平台没配好等：如实跳回「没连上」，原因只记类型，不记授权码
-            logger.warning("%s 的授权回调没办成（%s）", provider, type(exc).__name__)
-            return {"status": "error", "reason": "failed"}
-        return _landing(result)
-
     @api.get("/connections/{provider}/callback")
     async def callback(provider: str, request: Request, scope: ScopeDep,
                        code: Annotated[str | None, Query()] = None,
@@ -179,8 +184,8 @@ def router(composer: Composer) -> APIRouter:
         """对方授权后跳回这里：办完 303 跳回界面，清掉 Cookie。"""
         if provider not in OAUTH_PROVIDERS:
             raise NotFoundError(f"{provider} 没有授权回调")
-        query = await complete(scope, provider, code, state, error,
-                               request.cookies.get(NONCE_COOKIE))
+        query = await complete_callback(bus(), scope, provider, code=code, state=state,
+                                        error=error, nonce=request.cookies.get(NONCE_COOKIE))
         redirect = RedirectResponse(f"{section.return_path}?{urlencode(query)}",
                                     status_code=303)
         redirect.delete_cookie(NONCE_COOKIE, path=COOKIE_PATH, secure=secure, httponly=True,

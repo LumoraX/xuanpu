@@ -248,7 +248,6 @@ async def env(world: World) -> Env:
 
 APP_SECRETS = {"google-app": GOOGLE_SECRET, "feishu-app": "app-secret"}
 """平台应用 secret：飞书的要与 ``FakeFeishu.app`` 对上，应用令牌才发得出来。"""
-NONCE_COOKIE = "xp_conn_nonce"
 
 
 def v2_config(*, enabled: bool = True) -> ServerConfig:

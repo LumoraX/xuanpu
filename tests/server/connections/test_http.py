@@ -9,7 +9,8 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 
 from server.api import create_app
-from tests.server.connections.conftest import NONCE_COOKIE, compose_v2, state_of
+from server.api.v2.connections import NONCE_COOKIE
+from tests.server.connections.conftest import compose_v2, state_of
 
 if TYPE_CHECKING:
     from tests.server.connections.conftest import Rig
@@ -209,3 +210,27 @@ async def test_disabled_flag_404(world_opener: Any, local_sandboxes: Any) -> Non
         assert [r.status_code for r in responses] == [404] * 5
     finally:
         await opened.platform.close()
+
+
+async def test_callback_code_rejected_redirects_and_clears_cookie(rig: Rig) -> None:
+    """对方拒绝换令牌（invalid_grant）：303 回「没连上」（expired），清掉 Cookie，不建连接。"""
+    started = await rig.http.post("/v2/connections/google/start", headers=A)
+    assert NONCE_COOKIE in rig.http.cookies
+    rig.google.refresh_result = {"error": "invalid_grant"}
+    back = await rig.http.get("/v2/connections/google/callback", headers=A, params={
+        "code": "code-1", "state": state_of(started.json()["data"]["authorize_url"])})
+    assert _landing(back) == {"status": ["error"], "reason": ["expired"]}
+    assert NONCE_COOKIE not in rig.http.cookies
+    assert _exchanges(rig) == 1  # 换了一次，被对方拒了
+    assert (await _list(rig, A))["connections"] == []
+
+
+async def test_callback_platform_error_redirects_and_clears_cookie(rig: Rig) -> None:
+    """回调时对方不可用（PlatformError）：303 回 failed，同样清掉 Cookie。"""
+    started = await rig.http.post("/v2/connections/google/start", headers=A)
+    rig.google.fail_once("POST", "/token", 503)
+    back = await rig.http.get("/v2/connections/google/callback", headers=A, params={
+        "code": "code-1", "state": state_of(started.json()["data"]["authorize_url"])})
+    assert _landing(back) == {"status": ["error"], "reason": ["failed"]}
+    assert NONCE_COOKIE not in rig.http.cookies
+    assert (await _list(rig, A))["connections"] == []
