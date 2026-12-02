@@ -113,6 +113,7 @@ async def test_store_artifact_idempotent_per_job_and_name() -> None:
     assert [r.version for r in got.versions] == [1]
     evs = await _events_of(storage, "vault.FileVersioned")
     assert len(evs) == 1 and evs[0].payload["job_id"] == "job_1"
+    assert evs[0].commission_id == "com_1"  # 委托号走信封，舞台靠它归组
     with pytest.raises(NotFoundError):
         await svc.artifact(A, "art_nope")
 

@@ -222,7 +222,8 @@ class VaultService:
                     await _DOCS.put_artifact(uow, scope, artifact, label=merged)
                 uow.events.append("vault.FileVersioned", events.FileVersioned(
                     file_id=fid, version=n, matter_id=doc.matter_id, by=by,
-                    job_id=job_id).model_dump(mode="json"), label=merged)
+                    job_id=job_id).model_dump(mode="json"), label=merged,
+                    commission_id=None if artifact is None else artifact.commission_id)
         except BaseException as exc:
             await self._drop_blob(scope, ref, exc)
             raise
