@@ -55,6 +55,8 @@
 
 查询（各栏的 `list_query`）：`agenda.list_todos`、`list_events`、`list_reminders`、`list_matters`、`list_commitments`、`list_invitations`、`today`、`conflicts`、`sync_status`。
 
+`AgendaApi` 交回的 `Todo`、`CalendarEvent`、`CommitmentDue` 带 `label`：本地条目是文档上存着的标签，外部条目是来源条目的标签（合并视图 `EventView`、`TodoView` 带着它，命令与查询结果的 JSON 里是 `label: {compartment, trust, sensitivity}`）；管家据此给撞车、晨报里的标题定标签。
+
 `AgendaService` 的写方法经命令总线：主人本人调不传来源；别的执行者调 `create_*`、`set_reminder` 时按标签定来源（含外部内容为 `external_derived`），`update_*`、`complete_todo` 的冻结签名里没有标签，命令总线按含外部内容算，会被闸门拒——带来历的修改直接调命令总线。
 
 ## 恢复与闸门

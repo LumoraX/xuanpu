@@ -3,10 +3,10 @@
 撞车以 L4 的 ``AgendaApi.conflicts`` 为准（不另写一份算法）；另一条的标题与当地开始时间由
 ``AgendaApi.list_events`` 取，时间按主人的时区写（如「8:30」）。
 
-标签：``source`` 是随手填的字段，不能据它判定可信度（管家拿外来值建的日程照样写 ``butler``），
-``AgendaApi`` 又不交回存着的标签。所以本轮刚建或刚改的那条带建它时用到的数据的标签
-（``labels``），另一条的标题一律按 ``UNVERIFIED_LABEL``（``inferred``）算；整条摘要取两者合并后
-最严的（``join_labels``）：不当主人的话，下一轮不进规划。
+标签：``source`` 是随手填的字段，不能据它判定可信度（管家拿外来值建的日程照样写 ``butler``）。
+两条日程的标题都用 ``AgendaApi`` 交回的存着的标签（``CalendarEvent.label``）；没交回（``None``）
+的按 ``UNVERIFIED_LABEL``（``inferred``）降级（``seen_label``）。本轮刚建或刚改的那条再并上建它时
+用到的数据的标签（``labels``）；整条摘要取全部合并后最严的（``join_labels``）。
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from server.contexts.steward.domain.attention import Candidate
-from server.contexts.steward.domain.labels import UNVERIFIED_LABEL, join_labels
+from server.contexts.steward.domain.labels import join_labels, seen_label
 from server.contexts.steward.domain.wording import conflict_sentence
 from server.contexts.steward.proactive.rules import stable_id
 
@@ -40,12 +40,9 @@ def local_clock(at: datetime, timezone: str) -> str:
     return f"{local.hour}:{local.minute:02d}"
 
 
-def _label(labels: Sequence[Label]) -> Label:
-    """摘要的标签：这条日程建它时的标签，合上另一条标题的 ``UNVERIFIED_LABEL``。
-
-    ``labels`` 为空（晨报、别人排的日程）时这条的标题同样看不到标签，也只剩 ``UNVERIFIED_LABEL``。
-    """
-    return join_labels([*labels, UNVERIFIED_LABEL])
+def _label(labels: Sequence[Label], mine: CalendarEvent, other: CalendarEvent) -> Label:
+    """摘要的标签：这条日程建它时的标签，合上两条日程存着的标签（没交回的按 ``inferred``）。"""
+    return join_labels([*labels, seen_label(mine.label), seen_label(other.label)])
 
 
 def conflict_candidate(event_id: str, c: Conflict, events: dict[str, CalendarEvent], *,
@@ -60,7 +57,7 @@ def conflict_candidate(event_id: str, c: Conflict, events: dict[str, CalendarEve
                                  other_start=local_clock(other.start, timezone), kind=c.kind)
     return Candidate(stable_id("concern-conflict", *sorted((event_id, other_id))), "conflict",
                      ref=event_id, evidence_ref=other_id, summary=f"「{mine.title}」{sentence}",
-                     urgency=1.0, label=_label(labels))
+                     urgency=1.0, label=_label(labels, mine, other))
 
 
 async def conflict_candidates(agenda: AgendaApi, scope: Scope, *, event_id: str,

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, NewType, Protocol
 
 if TYPE_CHECKING:
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
 
 JobId = NewType("JobId", str)
 """一次派工的 id。"""
@@ -16,7 +16,11 @@ JobState = Literal["queued", "running", "accepting", "blocked", "accepted", "fai
 
 @dataclass(frozen=True)
 class JobSpec:
-    """派给匠人的一件活。"""
+    """派给匠人的一件活。
+
+    ``labels`` 是交代本身的标签（第 2 波 I1 加）：交代用到了什么数据就带什么标签，外来的也照实带；
+    工坊把它们与输入文件、上游派工的标签合并，成果取最严的，不让外来内容借派工洗成主人的话。
+    """
 
     artisan_id: str
     brief: str
@@ -26,6 +30,7 @@ class JobSpec:
     matter_id: str | None = None
     expected: tuple[str, ...] = ()
     required_sections: tuple[str, ...] = ()
+    labels: tuple[Label, ...] = ()
 
 
 @dataclass(frozen=True)

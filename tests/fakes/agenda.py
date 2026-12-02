@@ -65,9 +65,9 @@ class FakeAgenda:
     async def create_todo(self, scope: Scope, title: str, *, due: datetime | None = None,
                           matter_id: str | None = None, source: str = "owner",
                           label: Label = OWNER_LABEL) -> Todo:
-        """新建待办；标签存在文档上。"""
+        """新建待办；标签存在文档上，也随值交回。"""
         _aware(due)
-        todo = Todo(f"todo_{next(self._ids)}", title, due, "open", matter_id, source)
+        todo = Todo(f"todo_{next(self._ids)}", title, due, "open", matter_id, source, label=label)
         await self._todos.put(scope, todo.id, todo, label=label)
         return todo
 
@@ -114,11 +114,12 @@ class FakeAgenda:
     async def create_event(self, scope: Scope, title: str, start: datetime, end: datetime, *,
                            attendees: tuple[str, ...] = (), source: str = "owner",
                            label: Label = OWNER_LABEL) -> CalendarEvent:
-        """新建日程；结束不晚于开始则拒绝。标签存在文档上。"""
+        """新建日程；结束不晚于开始则拒绝。标签存在文档上，也随值交回。"""
         _aware(start, end)
         if end <= start:
             raise ValueError("日程结束必须晚于开始")
-        event = CalendarEvent(f"evt_{next(self._ids)}", title, start, end, attendees, source)
+        event = CalendarEvent(f"evt_{next(self._ids)}", title, start, end, attendees, source,
+                              label=label)
         await self._events.put(scope, event.id, event, label=label)
         return event
 
@@ -154,9 +155,12 @@ class FakeAgenda:
         return reminder
 
     async def add_commitment(self, scope: Scope, commitment: CommitmentDue) -> None:
-        """测试用：放进一件承诺（真实现里它来自委托与记忆）。"""
+        """测试用：放进一件承诺（真实现里它来自委托与记忆）；没带标签的按主人的记。"""
         _aware(commitment.due_at)
-        await self._commitments.put(scope, commitment.id, commitment)
+        if commitment.label is None:
+            commitment = replace(commitment, label=OWNER_LABEL)
+        await self._commitments.put(scope, commitment.id, commitment,
+                                    label=commitment.label or OWNER_LABEL)
 
     async def conflicts(self, scope: Scope, start: datetime, end: datetime, *,
                         tight_minutes: int = 30) -> list[Conflict]:

@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
+import pytest
+
 from server.contexts.workshop.api import JobId, JobSpec
-from server.kernel.errors import RuntimeUnavailableError
+from server.kernel.errors import InvalidRequestError, RuntimeUnavailableError
 from server.kernel.models.ports import ModelProviderUnavailable
-from server.kernel.scope import Label
+from server.kernel.scope import Compartment, Label
 from tests.server.workshop.support import (
     PNG,
     A,
@@ -24,8 +26,6 @@ from tests.server.workshop.support import (
 )
 
 if TYPE_CHECKING:
-    import pytest
-
     from tests.server.workshop.support import Workshop
 
 MD = deliver(("周报.md", "md", md("摘要", "进展")))
@@ -216,6 +216,31 @@ async def test_input_file_passed_with_label() -> None:
     [aid] = (await ws.service.status(A, job)).artifact_ids
     art = await ws.vault.artifact(A, aid)
     assert (await ws.vault.info(A, art.file_id)).label == label
+
+
+async def test_artifact_takes_strictest_label() -> None:
+    """交代带外部标签、输入是主人私密的：成果取两者最严的（external / private），模型也看得到外部。"""
+    ws = make_workshop(executor=ScriptedExecutor(MD))
+    own = Label(A.compartment, "owner", "private")
+    ref = await ws.vault.store(A, "材料.md", md("甲"), "text/markdown", label=own)
+    ext = Label(A.compartment, "external")
+    job = await ws.service.dispatch(A, JobSpec("document", "按邮件做", inputs=(ref.id,),
+                                               labels=(Label(A.compartment, "owner"), ext)))
+    await idle(ws.runner)
+    [req] = ws.executor.requests
+    assert any(label.trust == "external" for label in req.input_labels)
+    [aid] = (await ws.service.status(A, job)).artifact_ids
+    art = await ws.vault.artifact(A, aid)
+    assert (await ws.vault.info(A, art.file_id)).label == Label(A.compartment, "external",
+                                                                 "private")
+
+
+async def test_job_labels_from_other_compartment_refused() -> None:
+    """交代的标签不在本隔间：拒绝派工，不能把别的隔间的东西带进来。"""
+    ws = make_workshop(executor=ScriptedExecutor(MD))
+    realm = Label(Compartment("realm", "org_1"), "owner")
+    with pytest.raises(InvalidRequestError):
+        await ws.service.dispatch(A, JobSpec("document", "x", labels=(realm,)))
 
 
 async def test_timeout_fails() -> None:

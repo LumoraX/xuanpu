@@ -192,3 +192,24 @@ class AgendaContract:
         with pytest.raises(NotFoundError):
             await self.ag.complete_todo(B, todo.id)
         assert await self.stored_label(self.ag, B, todo.id) is None
+
+    # ---- 标签（第 2 波 I1） ----
+
+    async def test_todo_returns_stored_label(self) -> None:
+        """待办、日程、承诺都交回存着的标签：新建交回的、列出来的、今天的概览里的都一样。"""
+        todo = await self.ag.create_todo(A, "按邮件回电话", due=T0, label=EXTERNAL_LABEL)
+        own = await self.ag.create_todo(A, "交报告", due=T0)
+        assert (todo.label, own.label) == (EXTERNAL_LABEL, OWNER_LABEL)
+        listed = {t.id: t.label for t in await self.ag.list_todos(A)}
+        assert listed == {todo.id: EXTERNAL_LABEL, own.id: OWNER_LABEL}
+        event = await self.ag.create_event(A, "外面的会", T0, T0 + timedelta(hours=1),
+                                           label=EXTERNAL_LABEL)
+        assert event.label == EXTERNAL_LABEL
+        [seen] = await self.ag.list_events(A, T0 - timedelta(hours=1), T0 + timedelta(hours=2))
+        assert seen.label == EXTERNAL_LABEL
+        await self.seed_commitment(self.ag, A, CommitmentDue("c1", "回电话", T0, "老王",
+                                                             label=EXTERNAL_LABEL))
+        summary = await self.ag.today(A)
+        assert [e.label for e in summary.events] == [EXTERNAL_LABEL]
+        assert {t.label for t in summary.todos_due} == {EXTERNAL_LABEL, OWNER_LABEL}
+        assert [c.label for c in summary.commitments_due] == [EXTERNAL_LABEL]

@@ -286,7 +286,7 @@ class EventCommands:
         if placed.failure is not None:
             record = replace(record, sync="pending_push", target_source=placed.failure.source_id)
         view = event_view_of(record, ref=placed.ref, source_id=placed.source_id,
-                             trust=label.trust)
+                             label=label)
         return placed.ref, view.as_json(), _refs(found, record.id, placed.ref)
 
     # ---- 修改 ----
@@ -334,7 +334,7 @@ class EventCommands:
                                target.doc.version)],
                      emits=[_scheduled("agenda.EventUpdated", old.id, new.title, new.start,
                                        new.end, None, found, target.doc.label)])
-        view = event_view_of(new, ref=old.id, source_id=None, trust=target.doc.label.trust)
+        view = event_view_of(new, ref=old.id, source_id=None, label=target.doc.label)
         return await with_undo(ports, scope, data={
             "id": old.id, "item": view.as_json(), "conflicts": [conflict_json(c) for c in found]},
             inverse="agenda.update_event", payload=_old_values(old, changes),
@@ -481,7 +481,7 @@ async def restore_event(ports: AgendaPorts, scope: Scope, item_id: str, snapshot
             ports, scope, record.hold_for, "drafted")
         await put_back(ports, scope, "event", item_id, record.to_body(), label,
                        [restored_emit("event", item_id, label)], extra_puts=puts)
-        view = event_view_of(record, ref=item_id, source_id=None, trust=label.trust)
+        view = event_view_of(record, ref=item_id, source_id=None, label=label)
         return Restored(item_id, view.as_json(), "agenda.delete_event", {"event_id": item_id})
     body = snapshot.body
     record = EventRecord(
@@ -498,7 +498,7 @@ async def restore_event(ports: AgendaPorts, scope: Scope, item_id: str, snapshot
         puts, _ = await status_change(ports, scope, hold_for, "drafted",
                                       hold_event_ref=placed.ref)
         await commit(ports.storage, scope, puts=puts)
-    view = event_view_of(record, ref=placed.ref, source_id=placed.source_id, trust=label.trust)
+    view = event_view_of(record, ref=placed.ref, source_id=placed.source_id, label=label)
     return Restored(placed.ref, view.as_json(), "agenda.delete_event", {"event_id": placed.ref})
 
 

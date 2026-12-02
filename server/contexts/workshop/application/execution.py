@@ -20,7 +20,7 @@ from server.contexts.workshop.application.inputs import read, sources
 from server.contexts.workshop.application.ports import RunRequest
 from server.contexts.workshop.domain.job import TERMINAL, redo_after_rejection, transition
 from server.contexts.workshop.domain.kinds import KIND_CONTENT_TYPES
-from server.contexts.workshop.domain.labels import artifact_label
+from server.contexts.workshop.domain.labels import artifact_label, model_input_labels
 from server.contexts.workshop.events import (
     JobAccepted,
     JobBlocked,
@@ -226,7 +226,8 @@ class Execution:
             # 先只看标签：有机密的就一个字节都不读
             found = await sources(d.storage.documents, d.artifacts, self._system, self._job)
             labels = tuple(src.label for src in found)
-            if any(label.sensitivity == "secret" for label in labels):
+            # 派工文档的标签含交代本身的标签：交代机密的同样不交给模型
+            if any(label.sensitivity == "secret" for label in (*labels, self._doc.label)):
                 await self._fail(self._system, "secret_input")
                 return
             inputs = await read(d.vault, self._system, found)
@@ -234,14 +235,14 @@ class Execution:
             logger.warning("派工 %s 的输入已不在资料库里", self._job.id)
             await self._fail(self._system, "input_missing")
             return
-        # 成果标签：输入里最严的，再并上派工自己的标签（派工时按输入算的，带着派工的隔间）；
+        # 成果标签：输入里最严的，再并上派工自己的标签（派工时按交代与输入算的，带着派工的隔间）；
         # 成果是模型写的，trust 至多 inferred（主人的输入也不让成果升成 owner）
         out_label = artifact_label((*labels, self._doc.label),
                                    compartment=self._doc.label.compartment)
         running = transition(self._job, "running", at=self._d.clock())
         await self._save(self._artisan, running, _started(running))
         while True:
-            result = await self._attempt(inputs, labels)
+            result = await self._attempt(inputs, model_input_labels(labels, self._doc.label))
             if result is None:
                 return
             if result.needs:

@@ -9,11 +9,11 @@ import pytest
 
 import server.composition.steward as steward_composition
 from server.composition import Composer, compose_all, import_event_modules, lane_modules
+from server.composition._parts import MissingPort
 from server.contexts.steward.api import ConversationApi
 from server.contexts.vault.api import VaultApi
 from server.contexts.workshop.api import WorkshopApi
 from server.kernel.commands import CommandBus
-from server.kernel.errors import RuntimeUnavailableError
 from server.kernel.events.ports import EventHandlerRegistry
 from server.kernel.events.registry import UnknownEventType
 from tests.fakes.composition import fake_ports
@@ -113,8 +113,8 @@ def test_unregistered_foreign_events_skipped_with_warning(
     assert all(name in warned for name in WORKSHOP)
 
 
-def test_composes_without_vault_and_workshop() -> None:
-    """资料库与工坊的真实现还没并进来：照样收尾，用到时抛 503 的平台错误而不是组合失败。"""
+def test_vault_and_workshop_are_required() -> None:
+    """资料库与工坊是必需端口（第 2 波 I1）：组合根里没有它们，收尾时报缺，不等用到才发现。"""
     import_event_modules()
     full = config()
     composer = Composer(full.v1, server=full)
@@ -124,8 +124,6 @@ def test_composes_without_vault_and_workshop() -> None:
             composer.provide(port_type, impl)
     composer.provide(steward_composition.OwnerInventory, composer.port(
         steward_composition.Storage))
-    composer.finish()
-    assert ConversationApi in composer.ports()
-    get = steward_composition._optional(composer, VaultApi, "资料库")
-    with pytest.raises(RuntimeUnavailableError, match="资料库还没接上"):
-        get()
+    with pytest.raises(MissingPort, match="VaultApi") as caught:
+        composer.finish()
+    assert "WorkshopApi" in str(caught.value)

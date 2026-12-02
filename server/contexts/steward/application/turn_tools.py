@@ -7,8 +7,8 @@
 账本，规划只拿句柄（CaMeL，设计稿第 5 节）。
 
 本轮读过外来内容、或有外来的东西进了账本（搜索结果、含外来内容的旧对话）之后，``TurnState.tainted``
-为真：之后派的命令、先放放、搜索一律带外部标签（来源因此是 ``external_derived``），不派工、不出改魂与
-改名字的提议卡（合并评审 M1、I5）。
+为真：之后派的命令、先放放、搜索、派工一律带外部标签（来源因此是 ``external_derived``；派工的标签放在
+``JobSpec.labels``，工坊据此给成果取最严的），不出改魂与改名字的提议卡（合并评审 M1、I5）。
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ _log = logging.getLogger(__name__)
 _A = TypeVar("_A", bound=BaseModel)
 _TRUSTED = frozenset({"owner", "verified"})
 _EXT_HANDLE = re.compile(r"\$ext|\bext:\d")
-"""外来值的句柄或引用；出现在给匠人的交代里就不派。"""
+"""外来值的句柄或引用；出现在给匠人的交代里，交代就带外部标签。"""
 _SEARCH_LIMIT = 10
 """``search_conversation`` 一次最多交回几条。"""
 
@@ -356,7 +356,11 @@ class TurnTools:
                 "（要看调 read_external）")
 
     async def _dispatch(self, state: TurnState, call: ToolCall) -> str:
-        """把本轮的委托派给匠人；一轮只派一次，派出后委托走到 dispatched。"""
+        """把本轮的委托派给匠人；一轮只派一次，派出后委托走到 dispatched。
+
+        交代带本轮如实的标签（``JobSpec.labels``）：碰过外来内容的一轮，或交代里出现外来句柄，
+        标签里就有外部；工坊据此给成果取最严的标签，外来内容不会借派工变成主人的话。
+        """
         args = _parse(DispatchArtisanArgs, call)
         if isinstance(args, str):
             return args
@@ -364,14 +368,11 @@ class TurnTools:
             return "这一轮没有委托，不能派工。"
         if state.job_id is not None:
             return f"这件委托本轮已经派出去了（{state.job_id}），不再重复派。"
-        # JobSpec 还带不了交代的标签（L9 契约请求未落地）：只派出自主人原话与可信数据的交代。
-        # 这一轮读过外来内容，或交代里出现外来句柄，一律不派，免得外来内容以可信身份进匠人。
-        if state.tainted or _EXT_HANDLE.search(args.brief):
-            return ("这一轮用到了外来内容，交代里可能夹着外面来的话；匠人暂时分不清来源，"
-                    "这件不派，请主人用自己的话再交代一遍。")
+        # 交代里抄了外来句柄：句柄背后的值不随交代走，但交代可能复述了外面的话，按外部标
+        extra = (EXTERNAL_LABEL,) if _EXT_HANDLE.search(args.brief) else ()
         job_id = await self._workshop().dispatch(state.butler_scope, JobSpec(
             artisan_id=args.artisan_id, brief=args.brief, commission_id=state.commission_id,
-            matter_id=state.matter_id))
+            matter_id=state.matter_id, labels=state.labels(*extra)))
         state.job_id = job_id
         await state.progress.put("job", job_id)
         await self._commission().advance(

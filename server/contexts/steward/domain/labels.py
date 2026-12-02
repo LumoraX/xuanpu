@@ -2,6 +2,7 @@
 
 - ``UNVERIFIED_LABEL``：引了别线的标题（待办、日程、承诺、闸门摘要），又看不到那条记录本身的
   标签时用 ``trust="inferred"``：不当主人的话，也不进下一轮的规划。
+- ``seen_label``：别线交回了存着的标签就用它；没交回（``None``）才降级成 ``UNVERIFIED_LABEL``。
 - ``join_labels``：一条回复、晨报或摘要用到了几样数据时，整条的标签取最严的：可信度按
   external > inferred > verified > owner 取最差的，敏感度取最高的，隔间随最严的那一样。
 
@@ -45,3 +46,12 @@ def join_labels(labels: Iterable[Label]) -> Label:
     trust = max((lab.trust for lab in items), key=_TRUST_RANK.__getitem__)
     sensitivity = max((lab.sensitivity for lab in items), key=_SENSITIVITY_RANK.__getitem__)
     return Label(strictest.compartment, trust, sensitivity)
+
+
+def seen_label(label: Label | None) -> Label:
+    """引用别线一条记录时用的标签：交回了存着的标签就照用；没交回才按 ``UNVERIFIED_LABEL`` 标。
+
+    ``None`` 不是「没问题」：是那条线（或它的旧实现、假实现）没交回标签。降级成 ``inferred`` 是
+    有意的、写明的处理——不当主人的话，也不进下一轮规划——不是悄悄吞掉。
+    """
+    return UNVERIFIED_LABEL if label is None else label

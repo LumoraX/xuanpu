@@ -7,9 +7,8 @@
 事件处理器。配置取 ``composer.config_section("steward")``。
 
 - ``WebSearch`` 不 ``require``：用到时才看组合根里有没有，没有就是「到外面不可用」（契约变更请求 3）。
-- 资料库（``VaultApi``，L2）与工坊（``WorkshopApi``，L9）也不 ``require``：主干上还没有它们的真实现时
-  照样组合得起来；用到时没有就抛 ``RuntimeUnavailableError``（503，平台错误），一轮管家把它当作
-  「归位出错」或工具出错照实告诉主人，不悄悄当作办成了。
+- 资料库（``VaultApi``）与工坊（``WorkshopApi``，L9）是必需端口（``require``，第 2 波 I1 起）：
+  L9 已并进主干，组合根里没有它们就在 ``compose_all`` 收尾时报缺，不再等用到时才发现。
 - 别线的事件类型（如工坊 L9 的 ``workshop.JobAccepted``）还没登记时不订阅，记一条 WARNING——
   那条线没并进来就不会有这种事件；登记了就照常订阅。组合因此不会因别线未到而失败。
 """
@@ -18,7 +17,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 from server.contexts.agenda.api import AgendaApi
 from server.contexts.governance.api import GovernanceApi
@@ -42,7 +41,6 @@ from server.contexts.vault.api import VaultApi
 from server.contexts.workshop.api import WorkshopApi
 from server.kernel.commands import CommandBus
 from server.kernel.connectors.sources import WebSearch
-from server.kernel.errors import RuntimeUnavailableError
 from server.kernel.events.registry import UnknownEventType, registered
 from server.kernel.gate.ports import UndoRegistry
 from server.kernel.models.ports import ModelGateway, UsageBudget
@@ -83,20 +81,6 @@ def _optional_web_search(composer: Composer) -> Callable[[], WebSearch | None]:
     return get
 
 
-def _optional[T](composer: Composer, port_type: type[T], what: str) -> Callable[[], T]:
-    """可选端口的延迟取法：用到时才看组合根里有没有；没有记 WARNING 并抛 ``RuntimeUnavailableError``。"""
-
-    def get() -> T:
-        """当前组合根里的实现。"""
-        port: Any = composer.ports().get(port_type)
-        if port is None:
-            logger.warning("组合根里没有 %s，这一步办不了", port_type.__name__)
-            raise RuntimeUnavailableError(f"{what}还没接上，这一步办不了")
-        return cast("T", port)
-
-    return get
-
-
 def _subscribe(composer: Composer, type_: str,
                handler: Callable[[EventEnvelope], Awaitable[None]], name: str) -> None:
     """订阅一种事件；类型还没登记（那条线没并进来）就不订阅，记 WARNING 说明跳过了。"""
@@ -122,7 +106,7 @@ def compose(composer: Composer) -> None:
     model = composer.require(ModelGateway).get
     commission = composer.require(CommissionApi).get
     agenda = composer.require(AgendaApi).get
-    workshop = _optional(composer, WorkshopApi, "工坊")
+    workshop = composer.require(WorkshopApi).get
     followups = FollowUps(docs, commission=commission, agenda=agenda, notifier=notifier,
                           attention=attention, issuer=issuer, profiles=profiles,
                           section=section, clock=_now)
@@ -160,13 +144,13 @@ def _turn_runner(composer: Composer, section: StewardSection, *, docs: StewardDo
     catalog = ToolCatalog(composer.commands, allow=section.butler_commands)
     actions = ButlerActions(bus, catalog)
     memory = composer.require(MemoryApi).get
-    filing = Filing(actions=actions, bus=bus, vault=_optional(composer, VaultApi, "资料库"),
+    filing = Filing(actions=actions, bus=bus, vault=composer.require(VaultApi).get,
                     memory=memory, storage=composer.require(Storage).get, docs=docs)
     return TurnRunner(
         docs=docs, souls=souls, filing=filing, actions=actions, catalog=catalog,
         model=composer.require(ModelGateway).get,
         commission=composer.require(CommissionApi).get,
-        workshop=_optional(composer, WorkshopApi, "工坊"), agenda=composer.require(AgendaApi).get,
+        workshop=composer.require(WorkshopApi).get, agenda=composer.require(AgendaApi).get,
         memory=memory, web_search=_optional_web_search(composer), attention=attention,
         followups=followups, profiles=composer.require(OwnerProfiles).get, section=section,
         clock=_now)

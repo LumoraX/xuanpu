@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from server.contexts.agenda.api import UNSET, CalendarEvent, Reminder, Todo, Unset
 from server.contexts.agenda.application.reader import AgendaReader
+from server.contexts.agenda.application.views import label_from_json
 from server.contexts.agenda.domain.errors import AgendaRuleError
 from server.contexts.agenda.domain.records import require_aware
 from server.kernel.connectors.sources import OutwardNotAllowed
@@ -43,7 +44,8 @@ def _todo(item: Mapping[str, Any]) -> Todo:
     """命令结果里的待办视图 → ``Todo``。"""
     return Todo(id=item["ref"], title=item["title"], due=_time(item["due"]),
                 status=item["status"], matter_id=item["matter_id"],
-                source=item["source_id"] or item["source"])
+                source=item["source_id"] or item["source"],
+                label=label_from_json(item["label"]))
 
 
 def _event(item: Mapping[str, Any]) -> CalendarEvent:
@@ -53,7 +55,8 @@ def _event(item: Mapping[str, Any]) -> CalendarEvent:
         raise ValueError("日程结果缺起止时间")
     return CalendarEvent(id=item["ref"], title=item["title"], start=start, end=end,
                          attendees=tuple(item["attendees"]),
-                         source=item["source_id"] or item["source"])
+                         source=item["source_id"] or item["source"],
+                         label=label_from_json(item["label"]))
 
 
 def _reminder(item: Mapping[str, Any]) -> Reminder:

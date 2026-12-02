@@ -35,7 +35,7 @@ UNSET: Final = Unset()
 
 @dataclass(frozen=True)
 class Todo:
-    """一条待办。"""
+    """一条待办；``label`` 是存着的标签（第 2 波 I1 加，没交回为 None）。"""
 
     id: str
     title: str
@@ -43,11 +43,12 @@ class Todo:
     status: Literal["open", "done"]
     matter_id: str | None
     source: str
+    label: Label | None = None
 
 
 @dataclass(frozen=True)
 class CalendarEvent:
-    """一条日程。"""
+    """一条日程；``label`` 是存着的标签（外部日程取来源条目的标签；第 2 波 I1 加，没交回为 None）。"""
 
     id: str
     title: str
@@ -55,6 +56,7 @@ class CalendarEvent:
     end: datetime
     attendees: tuple[str, ...]
     source: str
+    label: Label | None = None
 
 
 @dataclass(frozen=True)
@@ -70,12 +72,13 @@ class Reminder:
 
 @dataclass(frozen=True)
 class CommitmentDue:
-    """一件到期的承诺。"""
+    """一件到期的承诺；``label`` 是存着的标签（第 2 波 I1 加，没交回为 None）。"""
 
     id: str
     title: str
     due_at: datetime
     counterparty: str | None
+    label: Label | None = None
 
 
 @dataclass(frozen=True)

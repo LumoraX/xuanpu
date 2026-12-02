@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from server.kernel.errors import NotFoundError
-from server.kernel.scope import OWNER_LABEL
+from server.kernel.scope import OWNER_LABEL, Label
 from tests.fakes.scope import scope_for
 
 if TYPE_CHECKING:
@@ -67,3 +67,14 @@ class VaultContract:
             await self.vault.versions(B, ref.id)
         with pytest.raises(NotFoundError):
             await self.vault.store(B, "a", b"y", "text/plain", label=OWNER_LABEL, file_id=ref.id)
+
+    async def test_vault_get_returns_label(self) -> None:
+        """``get`` 交回存着的标签（第 2 波 I1）；加了更宽的新版本，标签仍取最严的。"""
+        ext = Label(A.compartment, "external", "private")
+        ref = await self.vault.store(A, "邮件.md", b"x", "text/markdown", label=ext)
+        assert (await self.vault.get(A, ref.id)).label == ext
+        await self.vault.store(A, "邮件.md", b"y", "text/markdown", label=OWNER_LABEL,
+                               file_id=ref.id)
+        assert (await self.vault.get(A, ref.id)).label == ext
+        own = await self.vault.store(A, "笔记.md", b"z", "text/markdown", label=OWNER_LABEL)
+        assert (await self.vault.get(A, own.id)).label == OWNER_LABEL

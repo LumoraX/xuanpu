@@ -34,7 +34,7 @@ from server.contexts.steward.application.conflicts import conflict_candidate
 from server.contexts.steward.application.followups import short
 from server.contexts.steward.application.turn_report import FOLLOWUP_PREFIX
 from server.contexts.steward.domain.attention import Candidate, urgency_for
-from server.contexts.steward.domain.labels import UNVERIFIED_LABEL, join_labels
+from server.contexts.steward.domain.labels import UNVERIFIED_LABEL, join_labels, seen_label
 from server.contexts.steward.domain.wording import brief_text
 from server.contexts.steward.events import BriefComposed
 from server.contexts.steward.proactive.rules import stable_id
@@ -110,8 +110,9 @@ def next_brief_at(now: datetime, *, local_time: time, timezone: str) -> datetime
 def agenda_candidates(today: TodaySummary, *, now: datetime) -> list[Candidate]:
     """今天的概览换成候选：撞车（带挪法）、到期待办、主人答应别人的到期承诺。
 
-    待办、日程与承诺的标题都看不到原始标签（``AgendaApi`` 不交回；``source`` 是随手填的，
-    不能据它判定可信度），一律按 ``UNVERIFIED_LABEL`` 标：不当主人的话、不进下一轮规划。
+    待办、日程与承诺的标题用 ``AgendaApi`` 交回的存着的标签（``source`` 是随手填的，不能据它
+    判定可信度）；没交回标签（``label is None``）的按 ``UNVERIFIED_LABEL`` 降级（``seen_label``）：
+    不当主人的话、不进下一轮规划。
     """
     events = {e.id: e for e in today.events}
     out: list[Candidate] = []
@@ -122,14 +123,14 @@ def agenda_candidates(today: TodaySummary, *, now: datetime) -> list[Candidate]:
     for t in today.todos_due:
         out.append(Candidate(stable_id("concern-todo", t.id), "deadline", ref=t.id,
                              evidence_ref=None, summary=f"待办「{short(t.title)}」今天到期。",
-                             urgency=urgency_for(t.due, now), label=UNVERIFIED_LABEL))
+                             urgency=urgency_for(t.due, now), label=seen_label(t.label)))
     for p in today.commitments_due:
         local = p.due_at.astimezone(ZoneInfo(today.timezone))
         who = f"{p.counterparty}在等你：" if p.counterparty else "有人在等你："
         out.append(Candidate(
             stable_id("concern-commitment", p.id), "deadline", ref=p.id, evidence_ref=None,
             summary=f"{who}你答应的「{short(p.title)}」{local.hour}:{local.minute:02d} 到期。",
-            urgency=urgency_for(p.due_at, now), label=UNVERIFIED_LABEL))
+            urgency=urgency_for(p.due_at, now), label=seen_label(p.label)))
     return out
 
 

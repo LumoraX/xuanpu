@@ -7,7 +7,13 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from server.contexts.agenda.api import CalendarEvent, Conflict, TodaySummary, Todo
+from server.contexts.agenda.api import (
+    CalendarEvent,
+    CommitmentDue,
+    Conflict,
+    TodaySummary,
+    Todo,
+)
 from server.contexts.steward.application.brief import agenda_candidates, brief_label
 from server.contexts.steward.application.conflicts import conflict_candidate
 from server.contexts.steward.application.planner import READ_EXTERNAL
@@ -67,6 +73,30 @@ def test_in_turn_conflict_other_title_is_not_owner() -> None:
     ext = conflict_candidate("mine", c, events, timezone="UTC",
                              labels=(OWNER_LABEL, SECRET_EXT))
     assert ext is not None and ext.label == SECRET_EXT
+
+
+def test_conflict_uses_event_label() -> None:
+    """日程交回了存着的标签（第 2 波 I1）：两条都是主人的，摘要就是主人的；有一条外来的，摘要外来。"""
+    mine = replace(_event("mine", "牙医", 1, "owner"), label=OWNER_LABEL)
+    other = replace(_event("other", "评审", 1, "owner"), label=OWNER_LABEL)
+    c = Conflict("overlap", "mine", "other", None)
+    cand = conflict_candidate("mine", c, {"mine": mine, "other": other}, timezone="UTC",
+                              labels=(OWNER_LABEL,))
+    assert cand is not None and cand.label == OWNER_LABEL
+    ext = replace(other, label=PRIVATE_EXT)
+    cand = conflict_candidate("mine", c, {"mine": mine, "other": ext}, timezone="UTC",
+                              labels=())
+    assert cand is not None and cand.label == PRIVATE_EXT
+
+
+def test_agenda_candidates_use_stored_labels() -> None:
+    """晨报里的待办、承诺：交回了标签就用它，没交回的才按 ``inferred`` 降级。"""
+    todo = Todo("t1", "交报告", T0, "open", None, "owner", label=OWNER_LABEL)
+    bare = Todo("t2", "回邮件", T0, "open", None, "owner")
+    promise = CommitmentDue("c1", "回电话", T0, "老王", label=PRIVATE_EXT)
+    today = TodaySummary(date(2026, 12, 2), "UTC", (), (), (todo, bare), (promise,), (), ())
+    labels = {c.ref: c.label for c in agenda_candidates(today, now=T0)}
+    assert labels == {"t1": OWNER_LABEL, "t2": UNVERIFIED_LABEL, "c1": PRIVATE_EXT}
 
 
 def test_brief_label_joins_all_items() -> None:

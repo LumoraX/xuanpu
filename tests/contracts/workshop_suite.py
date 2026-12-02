@@ -13,6 +13,7 @@ import pytest
 
 from server.contexts.workshop.api import ArtisanInfo, JobSpec
 from server.kernel.errors import ConflictError, NotFoundError
+from server.kernel.scope import Label
 from tests.fakes.scope import scope_for
 
 if TYPE_CHECKING:
@@ -68,3 +69,10 @@ class WorkshopContract:
             await self.ws.status(B, job)
         with pytest.raises(NotFoundError):
             await self.ws.cancel(B, job)
+
+    async def test_dispatch_accepts_labels(self) -> None:
+        """交代带标签（第 2 波 I1）：外部标签的交代照样派出，从 queued 开始。"""
+        spec = JobSpec("art_1", "按邮件写周报", labels=(Label(A.compartment, "external"),))
+        assert spec.labels[0].trust == "external"
+        job = await self.ws.dispatch(A, spec)
+        assert (await self.ws.status(A, job)).state == "queued"
