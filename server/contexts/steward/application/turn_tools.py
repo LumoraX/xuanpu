@@ -27,11 +27,9 @@ from server.contexts.steward.application.planner import (
     UNDERSTAND,
     WEB_SEARCH,
     DispatchArtisanArgs,
-    FollowUpLaterArgs,
     ProposeSoulArgs,
     ReadExternalArgs,
     SearchConversationArgs,
-    WebSearchArgs,
     tool_spec,
 )
 from server.contexts.steward.commission.api import CommissionStep
@@ -50,7 +48,9 @@ if TYPE_CHECKING:
     from server.contexts.steward.application.external import ExternalParser
     from server.contexts.steward.application.filing import Filing
     from server.contexts.steward.application.planner import ToolCall
+    from server.contexts.steward.application.turn_checks import TurnChecks
     from server.contexts.steward.commission.api import CommissionApi
+    from server.contexts.steward.domain.attention import Candidate
     from server.contexts.steward.domain.messages import Card, Message
     from server.contexts.workshop.api import WorkshopApi
     from server.kernel.commands import CommandResult
@@ -80,6 +80,12 @@ class TurnState:
     job_id: str | None = None
     read_external: bool = False
     cards: list[Card] = field(default_factory=list)
+    candidates: list[Candidate] = field(default_factory=list)
+    """本轮发现的要紧事（撞车等），收口时进注意力预算。"""
+    outside_unavailable: bool = False
+    """本轮要到外面查、却没接搜索或搜索用不了。"""
+    searched: bool = False
+    """本轮真到外面搜过。"""
 
     @property
     def butler_scope(self) -> Scope:
@@ -117,8 +123,8 @@ class TurnTools:
     def __init__(self, *, docs: StewardDocuments, filing: Filing, actions: ButlerActions,
                  catalog: ToolCatalog, parser: ExternalParser,
                  commission: Callable[[], CommissionApi],
-                 workshop: Callable[[], WorkshopApi]) -> None:
-        """注入文档读写、归位、派命令的入口、命令目录、解析器、委托与工坊。"""
+                 workshop: Callable[[], WorkshopApi], checks: TurnChecks) -> None:
+        """注入文档读写、归位、派命令的入口、命令目录、解析器、委托、工坊与随动作的检查。"""
         self._docs = docs
         self._filing = filing
         self._actions = actions
@@ -126,6 +132,7 @@ class TurnTools:
         self._parser = parser
         self._commission = commission
         self._workshop = workshop
+        self._checks = checks
 
     # ---- 每轮给哪些工具 ----
 
@@ -217,9 +224,9 @@ class TurnTools:
             READ_EXTERNAL: self._read_external,
             SEARCH_CONVERSATION: self._search,
             DISPATCH_ARTISAN: self._dispatch,
-            FOLLOW_UP_LATER: self._follow_up,
+            FOLLOW_UP_LATER: self._checks.park,
             PROPOSE_SOUL: self._propose_soul,
-            WEB_SEARCH: self._web_search,
+            WEB_SEARCH: self._checks.web_search,
         }
         handler = handlers.get(call.name, self._command)
         return await handler(state, call)
@@ -233,6 +240,7 @@ class TurnTools:
         labels = tuple(dict.fromkeys((OWNER_LABEL, *ext_labels)))
         result = await self._actions.run(state.scope, command, payload, labels=labels,
                                          owner_words=True)
+        await self._checks.after_command(state, command, payload, labels, result)
         return result_text(command, result)
 
     async def _read_external(self, state: TurnState, call: ToolCall) -> str:
@@ -289,14 +297,6 @@ class TurnTools:
             CommissionStep("dispatched", f"派给 {args.artisan_id}", ref=job_id))
         return f"已派给 {args.artisan_id}（派工 {job_id}），委托转为已派出。"
 
-    async def _follow_up(self, state: TurnState, call: ToolCall) -> str:
-        """先放放：跟进的存储由后续任务接上，这一版照实说没记下。"""
-        args = _parse(FollowUpLaterArgs, call)
-        if isinstance(args, str):
-            return args
-        _log.info("follow_up_later 还没接上，这次没记跟进（消息 %s）", state.message.id)
-        return "先放放这一版还没接上，这次没记下跟进；回复里不要说已经安排了跟进。"
-
     async def _propose_soul(self, state: TurnState, call: ToolCall) -> str:
         """出一张改魂提议卡（不改魂）；读过外来内容的一轮不收，一轮只出一张。"""
         args = _parse(ProposeSoulArgs, call)
@@ -308,11 +308,3 @@ class TurnTools:
             return "这一轮已经出过一张改魂提议卡了。"
         state.cards.append(SoulProposalCard(args.summary, args.text))
         return "改魂提议卡已备好，主人点了才改。"
-
-    async def _web_search(self, state: TurnState, call: ToolCall) -> str:
-        """联网搜索的执行与过滤由后续任务实现；这一版照实交回「搜索不可用」。"""
-        args = _parse(WebSearchArgs, call)
-        if isinstance(args, str):
-            return args
-        _log.info("web_search 还没接上，这次没搜（消息 %s）", state.message.id)
-        return "联网搜索这一版还没接上（search unavailable），这次没搜；回复里照实说没法到外面查。"

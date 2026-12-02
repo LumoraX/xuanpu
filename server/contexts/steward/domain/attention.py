@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from server.kernel.scope import OWNER_LABEL, Label
+
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
     from datetime import datetime
@@ -24,7 +26,11 @@ IMPACT: Mapping[ConcernKind, float] = {
 
 @dataclass(frozen=True)
 class Candidate:
-    """一条候选的要紧事。stable_id 由平台算，用来去重与冷却。"""
+    """一条候选的要紧事。stable_id 由平台算，用来去重与冷却。
+
+    ``label`` 是摘要里用到的数据的标签：摘要引了外来内容（如外部日历的标题）时如实标 external，
+    接进回复或通知时整条随之标 external（CaMeL：下一轮不进规划）。
+    """
 
     stable_id: str
     kind: ConcernKind
@@ -34,6 +40,7 @@ class Candidate:
     urgency: float
     confidence: float = 1.0
     freshness: float = 1.0
+    label: Label = OWNER_LABEL
 
 
 @dataclass(frozen=True)

@@ -7,7 +7,10 @@
 3. 领会之后由代码归位（事项、附件、事实、约定），不问主人怎么分类；
 4. ``is_commission`` 为真时开一件委托（一句话只开一个），之后的模型调用都带这个 ``commission_id``；
 5. 之后几轮给命令目录与规划工具（见 ``turn_tools.TurnTools.tools_for``）；
-6. 收口：出处核对（已知断言 = 给规划看的可信记忆 ∪ 本轮新记的事实），解析器给主人的回答接在后面。
+6. 收口：出处核对（已知断言 = 给规划看的可信记忆 ∪ 本轮新记的事实），解析器给主人的回答接在后面；
+   再由 ``turn_report.TurnReporter`` 补上不认识的人、没法到外面查、禀报与头几天的一句认识。
+
+撞车、搜索与先放放随动作做（``turn_checks.TurnChecks``）。「今天」按主人的时区算。
 
 没配模型（任一轮 ``ModelNotConfigured``）：不再调模型，附件照样归位，回复 ``MODEL_NOT_CONFIGURED``。
 ``BudgetExceeded`` 按规定不会因 ``OWNER_TASK``/``ONBOARDING`` 发生；真发生了记 ERROR、照样归位、
@@ -19,6 +22,7 @@ from __future__ import annotations
 import logging
 from functools import partial
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 from server.contexts.steward.application.external import (
     ExternalParser,
@@ -32,6 +36,8 @@ from server.contexts.steward.application.planner import (
     planning_context,
 )
 from server.contexts.steward.application.ports import TurnOutcome
+from server.contexts.steward.application.turn_checks import TurnChecks
+from server.contexts.steward.application.turn_report import TurnReporter
 from server.contexts.steward.application.turn_tools import TurnState, TurnTools
 from server.contexts.steward.domain.claims import ButlerReply, verify_claims
 from server.contexts.steward.domain.onboarding import QUESTIONS, in_window
@@ -64,6 +70,7 @@ if TYPE_CHECKING:
     from server.kernel.config_sections.steward import StewardSection
     from server.kernel.connectors.sources import WebSearch
     from server.kernel.models.ports import ModelGateway
+    from server.kernel.owner.ports import OwnerProfiles
     from server.kernel.scope import Label, Scope
 
 _log = logging.getLogger(__name__)
@@ -97,23 +104,25 @@ class TurnRunner:
                  workshop: Callable[[], WorkshopApi], agenda: Callable[[], AgendaApi],
                  memory: Callable[[], MemoryApi], web_search: Callable[[], WebSearch | None],
                  attention: AttentionBudget, followups: FollowUpSource,
+                 profiles: Callable[[], OwnerProfiles],
                  section: StewardSection, clock: Callable[[], datetime]) -> None:
-        """注入各端口（延迟取的用函数）与配置段；``agenda``、``web_search``、``attention``、
-        ``followups`` 由一轮管家（下）用上（撞车、搜索、禀报）。"""
+        """注入各端口（延迟取的用函数）与配置段；``agenda``、``web_search``、``profiles`` 给撞车、
+        搜索与「今天」用，``attention``、``followups`` 给禀报与先放放用。"""
         self._docs = docs
         self._souls = souls
         self._memory = memory
-        self._agenda = agenda
-        self._web_search = web_search
-        self._attention = attention
-        self._followups = followups
         self._section = section
         self._clock = clock
         self._loop = PlannerLoop(model, tier=section.model_tier, max_rounds=section.max_rounds)
+        self._checks = TurnChecks(agenda=agenda, memory=memory, web_search=web_search,
+                                  profiles=profiles, followups=followups)
+        self._reporter = TurnReporter(souls=souls, memory=memory, web_search=web_search,
+                                      attention=attention, followups=followups,
+                                      section=section, clock=clock)
         self._tools = TurnTools(
             docs=docs, filing=filing, actions=actions, catalog=catalog,
             parser=ExternalParser(model, tier=section.model_tier), commission=commission,
-            workshop=workshop)
+            workshop=workshop, checks=self._checks)
 
     async def run(self, scope: Scope, message: Message) -> TurnOutcome:
         """办这一轮。"""
@@ -158,8 +167,10 @@ class TurnRunner:
             if a.state == "active" and a.label.trust == "external" \
                     and a.label.sensitivity != "secret":
                 handles.append(state.ledger.descriptor(state.ledger.add(_memory_observation(a))))
+        zone = ZoneInfo(await self._checks.timezone(scope))
         return planning_context(state.message.text, messages=prior, assertions=assertions,
-                                handles=handles, today=self._clock().date().isoformat())
+                                handles=handles,
+                                today=self._clock().astimezone(zone).date().isoformat())
 
     async def _ensure_filed(self, state: TurnState) -> None:
         """模型没走到归位（没领会、没配模型）时，代码照样把附件归位（事项不靠提示）。"""
@@ -191,8 +202,10 @@ class TurnRunner:
             # 解析器的回答出自外来内容：接在回复后面给主人看，整条回复标 external，下一轮不进规划
             text = "\n\n".join([text, *(answer for _, answer in answers)])
             label = self._answers_label(state, [handle for handle, _ in answers])
+        text, asks_owner, label = await self._reporter.finish(
+            state, text, asks_owner=result.asks_owner, label=label)
         return self._outcome(state, ButlerReply(text, reply.claims),
-                             asks_owner=result.asks_owner, label=label)
+                             asks_owner=asks_owner, label=label)
 
     @staticmethod
     def _answers_label(state: TurnState, handles: Sequence[str]) -> Label:

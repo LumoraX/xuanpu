@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
     from server.contexts.steward.domain.attention import Candidate, Selection
     from server.contexts.steward.domain.claims import ButlerReply
+    from server.contexts.steward.domain.followups import FollowUp
     from server.contexts.steward.domain.messages import Card, Message
     from server.kernel.scope import Scope
 
@@ -50,7 +51,7 @@ class AttentionBudget(Protocol):
 
 
 class FollowUpSource(Protocol):
-    """跟进来源：到点该催的事，以及催过之后的登记。"""
+    """跟进来源：到点该催的事、催过之后的登记，以及「先放放」。"""
 
     async def due_candidates(self, scope: Scope, now: datetime) -> list[Candidate]:
         """到 ``now`` 为止该催的跟进，换成候选。"""
@@ -58,4 +59,9 @@ class FollowUpSource(Protocol):
 
     async def mark_nudged(self, scope: Scope, ids: Sequence[str], now: datetime) -> None:
         """登记这些跟进在 ``now`` 催过了。"""
+        ...
+
+    async def park(self, scope: Scope, *, ref: str, reason: str, days: int,
+                   label: Label = OWNER_LABEL) -> FollowUp:
+        """先放放：``days`` 天后再提（规划工具 ``follow_up_later``）。"""
         ...

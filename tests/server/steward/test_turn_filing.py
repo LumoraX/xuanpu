@@ -49,9 +49,11 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from server.contexts.steward.domain.attention import Candidate, Selection
+    from server.contexts.steward.domain.followups import FollowUp
+    from server.contexts.steward.domain.soul import ButlerProfile
     from server.kernel.commands import CommandContext, CommandResult
     from server.kernel.events.envelope import EventEnvelope
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
     from server.kernel.storage.memory import MemoryStorage
     from tests.server.steward.harness import World
 
@@ -71,6 +73,20 @@ class NoFollowUps:
     async def mark_nudged(self, scope: Scope, ids: Sequence[str], now: datetime) -> None:
         """不该被调。"""
         raise AssertionError("本任务不催跟进")
+
+    async def park(self, scope: Scope, *, ref: str, reason: str, days: int,
+                   label: Label = OWNER_LABEL) -> FollowUp:
+        """不该被调。"""
+        raise AssertionError("本任务不先放放")
+
+
+class AskedAll(SoulService):
+    """认识问题都问过了的档案（本任务不测头几天的那一句）。"""
+
+    async def profile(self, scope: Scope) -> ButlerProfile:
+        """照常读档案，只把问过的问题换成全部。"""
+        p = await super().profile(scope)
+        return replace(p, onboarding_asked=tuple(key for key, _ in QUESTIONS))
 
 
 class NoAttention:
@@ -98,7 +114,7 @@ def rig(*, artisans: Sequence[ArtisanInfo] = ()) -> Rig:
     register_agenda_commands(w)
     now = lambda: w.clock.now  # noqa: E731
     docs = StewardDocuments(lambda: w.storage, clock=now)
-    souls = SoulService(docs, clock=now)
+    souls = AskedAll(docs, clock=now)
     section = StewardSection()
     catalog = ToolCatalog(lambda: w.bus._commands, allow=section.butler_commands)
     actions = ButlerActions(lambda: w.bus, catalog)
@@ -110,8 +126,8 @@ def rig(*, artisans: Sequence[ArtisanInfo] = ()) -> Rig:
         docs=docs, souls=souls, filing=filing, actions=actions, catalog=catalog,
         model=lambda: w.model, commission=lambda: w.commission, workshop=lambda: workshop,
         agenda=lambda: w.agenda, memory=lambda: w.memory, web_search=lambda: None,
-        attention=NoAttention(), followups=NoFollowUps(), section=section,
-        clock=now)
+        attention=NoAttention(), followups=NoFollowUps(), profiles=lambda: w.profiles,
+        section=section, clock=now)
     return Rig(w, docs, runner, workshop)
 
 
