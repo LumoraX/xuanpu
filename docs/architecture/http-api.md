@@ -1318,7 +1318,8 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `POST /v2/auth/logout` | 无 | `204`，删本会话并清 `xp_session`；没会话也 `204` |
 | `POST /v2/auth/password/forgot` | `{email}` | 总是 `202 {"status":"sent_if_registered"}`，邮箱认不认识、有没有被限速都一样。限速：同 IP 每小时 10 次、同邮箱每小时 3 次（进程内存计数，按直连地址），超了静默不发信 |
 | `POST /v2/auth/password/reset` | `{token, password}` | `200 {"ok":true}`，该主人全部会话失效；链接无效 `400` |
-| `GET /v2/auth/oauth/{provider}/start` | `provider` 是 `google` 或 `feishu`；查询 `intent=login\|link`（默认 `login`，`link` 要先登录）、`return_to`（仅站内路径）、`setup_token` | `302` 到授权页，写 `xp_oauth`（值即 `state`，HttpOnly，10 分钟）；该登录方式没配置 `404` |
+| `GET /v2/auth/oauth/{provider}/start` | `provider` 是 `google` 或 `feishu`；查询 `intent=login\|link`（默认 `login`，`link` 要先登录）、`return_to`（仅站内路径） | `302` 到授权页，写 `xp_oauth`（值即 `state`，HttpOnly，10 分钟）；该登录方式没配置 `404`。**不收 `setup_token`**（令牌不进网址） |
+| `POST /v2/auth/oauth/{provider}/start` | JSON `{intent?, return_to?, setup_token?}`（`intent` 默认 `login`；`setup_token` 是邀请或设置令牌，新人经 OAuth 注册要用）；带着 `xp_session` 的写请求要过防跨站检查（`X-Requested-By: xuanpu`） | `200 {"location": 授权页地址}` 并写 `xp_oauth`（同 GET）；`intent=link` 没登录 `401`；没配置 `404`。网页的 OAuth 按钮走这条，前端拿到 `location` 后自己跳转 |
 | `GET /v2/auth/oauth/{provider}/callback` | 查询 `state`、`code` | 成功 `302` 到 `return_to`，登录时写 `xp_session`；`state` 与 `xp_oauth` 不一致或被拒 `401`；无论成败清 `xp_oauth` |
 | `GET /v2/me` | 无 | `{owner_id, email, display_name, locale, timezone, model_configured, login_methods:[{kind,email,verified}], preferences:{skin,tianyan}}` |
 | `PUT /v2/me/preferences` | `{skin?, tianyan?}` | `{"preferences":{…}}`；命令没办成 `400` |

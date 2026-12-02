@@ -72,7 +72,7 @@
 
 **锁定。** 登录失败统一 `401`「邮箱或口令不正确」；连续 5 次锁 15 分钟，锁定期内不核对真口令。
 
-**Google 与飞书。** `GET /v2/auth/oauth/{provider}/start` 记一次尝试（10 分钟，含 PKCE 校验码、`intent=login|link`、`return_to`），302 到授权页，并写 `xp_oauth` cookie（值即 `state`，HttpOnly、10 分钟）；回调时 cookie 须与查询里的 `state` 一致，否则 401（防登录伪造）。`return_to` 只收以单个 `/` 开头的站内路径，否则改成 `/`。Google 用 OIDC（验 `id_token`）。**不自动合并**：第三方登录的邮箱即使与已有主人相同也不挂上，要挂只能 `intent=link`（先登录）。新人经 OAuth 注册同样受 `signup` 约束，`start` 可带可选 `setup_token`。
+**Google 与飞书。** `GET /v2/auth/oauth/{provider}/start`（普通登录或挂上，只收 `intent`、`return_to`）与 `POST …/start`（JSON 体 `{intent?, return_to?, setup_token?}`，回 `200 {"location"}`；新人凭邀请或设置令牌注册只能走 POST，令牌不进网址、不落访问日志；带 `xp_session` 的写请求过防跨站检查）都记一次尝试（10 分钟，含 PKCE 校验码、`intent=login|link`、`return_to`），302 到授权页，并写 `xp_oauth` cookie（值即 `state`，HttpOnly、10 分钟）；回调时 cookie 须与查询里的 `state` 一致，否则 401（防登录伪造）。`return_to` 只收以单个 `/` 开头的站内路径，否则改成 `/`。Google 用 OIDC（验 `id_token`）。**不自动合并**：第三方登录的邮箱即使与已有主人相同也不挂上，要挂只能 `intent=link`（先登录）。新人经 OAuth 注册同样受 `signup` 约束，POST 的 `start` 可带可选 `setup_token`。
 
 **作用域签发。** `/v2` 的 `require_scope`（`server/api/v2/deps.py`）按顺序认：1) `xp_session` cookie；2) `v1.test_auth` 开着时的 `X-Test-Owner`（只给测试，须本机监听）；3) `accept_legacy_session` 开着时的旧登录 cookie；都没有 401。认出主人后经 `ScopeIssuer.owner`（`DirectoryScopeIssuer`，主人不在 `active` 抛 `OwnerInactive` 按 401）签发作用域，Scope 只经签发器签发。系统作用域 `ScopeIssuer.system` 按 `actor_id` 计数（`issued_counts()`）并记 DEBUG 日志。注销流水线用内部的 `erasure_scope`，只在主人 `erasing` 时可用。当前会话经 `ContextVar`（`session_context.current_session`）交给命令处理函数；不在登录请求里（如管家调用）时 `owner.sign_out_others`、`owner.change_password`、`owner.delete_account` 回 `ok=false`「只能在登录的页面上操作」；另外 `owner.change_password`、`owner.remove_login_method`、`owner.sign_out_others`、`owner.delete_account` 四条账号安全命令要求执行者是主人本人且来源是 `owner_said`，管家的作用域即使带着当前会话也回 `ok=false`。
 
@@ -86,4 +86,4 @@
 
 **代员工调用（act-as）。** `Principal.delegated`（`key_id` 与 `user_id` 都有且不是系统调用者）标出代出来的调用者（**目前只是审计标记，没有任何代码读它做拦截**）；`IdentityService.act_as` 成功写审计 `act_as_used`（`key_id`、`user_id`、`key_role`），被拒写 `act_as_refused`（`key_id` 与请求里的员工 id）。保护来自**待办的契约变更**（契约变更请求 1：只有平台管理员能授予代调用能力、租户管理员已授予的 key 吊销，合并时由协调者落到平台一侧）：租户管理员今天仍能用 `issue_key(act_as_users=True)` 给自己签代调用 key（冒充漏洞，红线 2）；要求平台一侧改成只有平台管理员能授予，见[设计稿 §8](../superpowers/specs/2026-11-30-v1-l01-owner.md#8-契约变更请求)；在落地前 `tests/server/identity/test_act_as_guard.py` 里对应用例是 `xfail`。
 
-**与设计稿不同的取舍。** 事件模块叫 `events.py`（W0b 的事件发现只导入此名）；邮箱注册兑现验证时才建主人；邀请码走 `setup_token` 字段、OAuth `start` 加可选 `setup_token`；导出包在内存里打 zip；`public_url` 没配时 `/v2` 不认 cookie（写 cookie 的接口 503）；影子租户用 `create_tenant`、直接用 `owner_id`；不做 `LegacyOwnerLinks` 端口，改由回填逐个调 `LegacyImportable`；OAuth 回调多一个 `xp_oauth` cookie 防登录伪造。
+**与设计稿不同的取舍。** 事件模块叫 `events.py`（W0b 的事件发现只导入此名）；邮箱注册兑现验证时才建主人；邀请码走 `setup_token` 字段、OAuth `start` 加 POST 变体、`setup_token` 只在它的请求体里；导出包在内存里打 zip；`public_url` 没配时 `/v2` 不认 cookie（写 cookie 的接口 503）；影子租户用 `create_tenant`、直接用 `owner_id`；不做 `LegacyOwnerLinks` 端口，改由回填逐个调 `LegacyImportable`；OAuth 回调多一个 `xp_oauth` cookie 防登录伪造。

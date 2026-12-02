@@ -2,7 +2,7 @@
 
 这里只做 HTTP 翻译：解请求体、调 ``server/kernel/owner/`` 里的服务（账号、OAuth、导出）或命令总线、
 写 cookie；业务规则都在那边。端口在请求时才取（``composer.port``），所以没接主人线的假组合里
-本模块照样能挂上。会话 cookie 一律经 ``_set_session_cookie`` 写（桌面接力也复用它）。
+本模块照样能挂上。会话 cookie 一律经 ``deps.set_session_cookie`` 写（桌面接力也复用它）。
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, SecretStr
 
-from server.api.v2.deps import SESSION_COOKIE, OwnerScope, require_scope
+from server.api.v2.deps import SESSION_COOKIE, OwnerScope, require_scope, set_session_cookie
 from server.kernel.commands import CommandBus
 from server.kernel.errors import (
     InvalidRequestError,
@@ -92,6 +92,14 @@ class PreferencesBody(_Body):
     tianyan: bool | None = None
 
 
+class OAuthStartBody(_Body):
+    """第三方登录发起（POST 变体）：``setup_token`` 只能走这里，不进网址。"""
+
+    intent: Literal["login", "link"] = "login"
+    return_to: str | None = None
+    setup_token: str | None = None
+
+
 class DeleteBody(_Body):
     """注销：再输入一遍邮箱。"""
 
@@ -106,12 +114,6 @@ def _secure(composer: Composer) -> bool:
     return url.startswith("https://")
 
 
-def _set_session_cookie(response: Response, signed_in: SignedIn, secure: bool) -> None:
-    """写会话 cookie：HttpOnly、SameSite=Lax、Path=/，有效期同会话。"""
-    response.set_cookie(SESSION_COOKIE, signed_in.token, max_age=signed_in.max_age, path="/",
-                        secure=secure, httponly=True, samesite="lax")
-
-
 def _clear_cookie(response: Response, name: str, secure: bool) -> None:
     """清一个 cookie（属性要与写入时一致）。"""
     response.delete_cookie(name, path="/", secure=secure, httponly=True, samesite="lax")
@@ -121,7 +123,7 @@ def _signed(signed_in: SignedIn, secure: bool, status: int = 200) -> JSONRespons
     """登录成功的响应：写 cookie，体里只有主人号。"""
     response = JSONResponse({"owner_id": signed_in.owner_id}, status_code=status,
                             headers={"Cache-Control": "no-store"})
-    _set_session_cookie(response, signed_in, secure)
+    set_session_cookie(response, signed_in, secure=secure)
     return response
 
 
@@ -201,20 +203,45 @@ def _oauth_routes(api: APIRouter, composer: Composer) -> None:
         """第三方登录流程。"""
         return cast("OwnerOAuth", composer.port(OwnerOAuth))
 
-    @api.get("/auth/oauth/{provider}/start")
-    async def start(provider: Provider, request: Request,
-                    intent: Annotated[Literal["login", "link"], Query()] = "login",
-                    return_to: Annotated[str | None, Query()] = None,
-                    setup_token: Annotated[str | None, Query()] = None) -> Response:
-        """302 到授权页并写 ``xp_oauth``；``intent=link`` 要先登录。"""
-        secure = _secure(composer)
+    async def begin(provider: Provider, request: Request, intent: Literal["login", "link"],
+                    return_to: str | None, setup_token: str | None) -> tuple[str, str, int]:
+        """发起一次登录或挂上，回（授权页地址，state，cookie 秒数）；``intent=link`` 要先登录。"""
+        _secure(composer)
         owner = (await require_scope(request)).owner_id if intent == "link" else None
         began = await oauth().start(provider, intent=intent, return_to=return_to,
                                     link_owner_id=owner, setup_token=setup_token)
-        response = RedirectResponse(began.location, status_code=302,
+        return began.location, began.state, began.max_age
+
+    def write_state(response: Response, state: str, max_age: int) -> None:
+        """写 ``xp_oauth`` cookie（值是 state，防登录伪造）。"""
+        response.set_cookie(OAUTH_COOKIE, state, max_age=max_age, path="/",
+                            secure=_secure(composer), httponly=True, samesite="lax")
+
+    @api.get("/auth/oauth/{provider}/start")
+    async def start(provider: Provider, request: Request,
+                    intent: Annotated[Literal["login", "link"], Query()] = "login",
+                    return_to: Annotated[str | None, Query()] = None) -> Response:
+        """302 到授权页并写 ``xp_oauth``；``intent=link`` 要先登录。不收 ``setup_token``（它不进网址）。"""
+        location, state, max_age = await begin(provider, request, intent, return_to, None)
+        response = RedirectResponse(location, status_code=302,
                                     headers={"Cache-Control": "no-store"})
-        response.set_cookie(OAUTH_COOKIE, began.state, max_age=began.max_age, path="/",
-                            secure=secure, httponly=True, samesite="lax")
+        write_state(response, state, max_age)
+        return response
+
+    @api.post("/auth/oauth/{provider}/start")
+    async def start_post(provider: Provider, body: OAuthStartBody, request: Request) -> Response:
+        """同 GET，但参数在请求体里（可带 ``setup_token``）：200 ``{"location": 授权页}`` 并写 ``xp_oauth``。
+
+        带着登录 cookie 的写请求照常过防跨站检查（``intent=link`` 还会经 ``require_scope`` 再核一次）。
+        """
+        _secure(composer)  # 没配 public_url 先 503，下面才有来源可核
+        if cookie_values(request.headers.getlist("cookie"), name=SESSION_COOKIE):
+            check_cookie_request(request.method, request.headers,
+                                 public_origin=cast("str", composer.server.public_url))
+        location, state, max_age = await begin(provider, request, body.intent, body.return_to,
+                                               body.setup_token)
+        response = JSONResponse({"location": location}, headers={"Cache-Control": "no-store"})
+        write_state(response, state, max_age)
         return response
 
     @api.get("/auth/oauth/{provider}/callback")
@@ -241,7 +268,7 @@ def _oauth_routes(api: APIRouter, composer: Composer) -> None:
             response = RedirectResponse(done.return_to, status_code=302,
                                         headers={"Cache-Control": "no-store"})
             if done.signed_in is not None:
-                _set_session_cookie(response, done.signed_in, secure)
+                set_session_cookie(response, done.signed_in, secure=secure)
         _clear_cookie(response, OAUTH_COOKIE, secure)
         return response
 

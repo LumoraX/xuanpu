@@ -16,14 +16,14 @@ from __future__ import annotations
 
 import html
 import secrets
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from server.api.login_http import login_response, read_bounded
-from server.api.v2.owner import _set_session_cookie
+from server.api.v2.deps import set_session_cookie
 from server.kernel.errors import AuthenticationError
 from server.kernel.owner.accounts import OwnerAccounts
 from server.kernel.owner.identity.cookies import (
@@ -36,6 +36,7 @@ from server.kernel.owner.identity.login import LOGIN_ATTEMPT_TTL_SECONDS
 from server.kernel.owner.legacy import LegacySessions
 
 if TYPE_CHECKING:
+    from server.kernel.config_sections.owner import OwnerSection
     from server.kernel.owner.accounts import SignedIn
     from server.kernel.owner.identity.login import LoginRedirect
     from server.kernel.owner.identity.models import LoginClient
@@ -188,11 +189,15 @@ def _single(values: list[str]) -> str | None:
 async def v2_session_for(request: Request, legacy_token: str | None) -> SignedIn | None:
     """兑换成功拿到旧会话令牌后，顺带为同一位主人开一条 ``/v2`` 桌面会话。
 
-    第一版没开、没接主人线的服务、没有令牌、没配 ``public_url``、令牌对不上主人（旧用户还没回填），或主人不是 active 时返回 None，
-    调用方照旧只写旧 cookie。
+    第一版没开、没接主人线的服务、``v1.owner.accept_legacy_session`` 没开、没有令牌、没配
+    ``public_url``、令牌对不上主人（旧用户还没回填），或主人不是 active 时返回 None，调用方照旧
+    只写旧 cookie（旧登录纯旧行为，不因主人线上线而多出 ``/v2`` 会话）。
     """
     composer = getattr(request.app.state, "v2_composer", None)
     if composer is None or not composer.enabled or legacy_token is None:
+        return None
+    section = cast("OwnerSection", composer.config_section("owner"))
+    if not section.accept_legacy_session:
         return None
     if composer.server.public_url is None:
         return None  # 没配 public_url 的 /v2 不认 cookie，不必开会话
@@ -245,7 +250,8 @@ def desktop_login_router(platform: Platform) -> APIRouter:
         response = login_response(outcome, secure=secure, clear_attempt=True)
         signed = await v2_session_for(request, outcome.session_token)
         if signed is not None:
-            _set_session_cookie(response, signed, request.app.state.v2_composer.server.public_url.startswith("https://"))
+            public_url = cast("str", request.app.state.v2_composer.server.public_url)
+            set_session_cookie(response, signed, secure=public_url.startswith("https://"))
         return response
 
     return router

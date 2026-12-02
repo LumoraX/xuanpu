@@ -7,6 +7,7 @@ import io
 import zipfile
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -18,6 +19,8 @@ from server.kernel.errors import ConflictError
 from server.kernel.export_runner import ExportRunner
 from server.kernel.models.ports import ModelGateway
 from server.kernel.notify.ports import TransactionalMail
+from server.kernel.owner.directory import OwnerDirectory
+from server.kernel.owner.identity.cookies import login_token_hash
 from server.kernel.owner.legacy import LegacySessions
 from server.kernel.owner.oauth import OwnerOAuth
 from server.kernel.owner.ports import OwnerBootstrap
@@ -245,6 +248,63 @@ async def test_oauth_start_and_bad_callback(world: Any) -> None:
         link = await http.get("/v2/auth/oauth/google/start", params={"intent": "link"},
                               follow_redirects=False)
         assert link.status_code == 401
+
+
+async def test_oauth_setup_token_only_via_post_body(world: Any) -> None:
+    """``setup_token`` 不再走网址：GET 的查询串里带了也不进尝试；POST 体里的才存摘要，回 200 与地址。"""
+    cfg = make_config(signup="closed", google={"client_id": "gid", "client_secret": "gsecret"})
+    async with site(world, cfg) as s:
+        directory = s.composer.port(OwnerDirectory)
+        link = await s.composer.port(OwnerBootstrap).setup_link()
+        assert link is not None
+        token = link.split("#token=")[1]
+        http = await s.browser()
+
+        got = await http.get("/v2/auth/oauth/google/start",
+                             params={"setup_token": token, "return_to": "/a"},
+                             follow_redirects=False)
+        assert got.status_code == 302
+        state = http.cookies["xp_oauth"]
+        attempt = await directory.take_attempt(login_token_hash(state), datetime.now(UTC))
+        assert attempt is not None and attempt.setup_token_hash is None
+        assert attempt.return_to == "/a"
+
+        posted = await http.post("/v2/auth/oauth/google/start",
+                                 json={"setup_token": token, "return_to": "/b"})
+        assert posted.status_code == 200, posted.text
+        assert posted.json()["location"].startswith("https://accounts.google.com/")
+        assert "xp_oauth=" in posted.headers["set-cookie"]
+        attempt = await directory.take_attempt(
+            login_token_hash(http.cookies["xp_oauth"]), datetime.now(UTC))
+        assert attempt is not None and attempt.setup_token_hash == login_token_hash(token)
+        assert attempt.return_to == "/b"
+        assert token not in posted.text
+
+
+async def test_oauth_post_start_link_needs_session_and_csrf(world: Any) -> None:
+    """POST 发起挂上：没登录 401；登录了但写请求不带防跨站头 403，带了 200。"""
+    cfg = make_config(google={"client_id": "gid", "client_secret": "gsecret"})
+    async with site(world, cfg) as s:
+        anon = await s.browser()
+        refused = await anon.post("/v2/auth/oauth/google/start", json={"intent": "link"})
+        assert refused.status_code == 401
+        http = await s.register("a@example.com")
+        no_csrf = await http.post("/v2/auth/oauth/google/start", json={"intent": "link"})
+        assert no_csrf.status_code == 403
+        ok = await http.post("/v2/auth/oauth/google/start", json={"intent": "link"},
+                             headers=WRITE)
+        assert ok.status_code == 200 and "location" in ok.json()
+
+
+async def test_forgot_malformed_email_is_202_without_mail(world: Any) -> None:
+    """找回口令对形状不对的邮箱也是 202，不发信。"""
+    async with site(world) as s:
+        http = await s.browser()
+        before = len(s.composer.port(TransactionalMail).sent)  # type: ignore[attr-defined]
+        for bad in ("nope", "", "a" * 400):
+            r = await http.post("/v2/auth/password/forgot", json={"email": bad}, headers=WRITE)
+            assert r.status_code == 202
+        assert len(s.composer.port(TransactionalMail).sent) == before  # type: ignore[attr-defined]
 
 
 async def test_oauth_callback_clears_cookie_on_any_error(

@@ -33,14 +33,33 @@ from server.kernel.owner.session_context import CurrentSession, current_session
 from server.kernel.scope import OwnerId, OwnerInactive, Scope, ScopeIssuer
 
 if TYPE_CHECKING:
+    from fastapi import Response
+
     from server.composition import Composer
     from server.kernel.config_sections.owner import OwnerSection
+    from server.kernel.owner.accounts import SignedIn
 
-__all__ = ["SESSION_COOKIE", "TEST_OWNER_HEADER", "OwnerScope", "composer_of", "require_scope"]
+__all__ = [
+    "SESSION_COOKIE",
+    "TEST_OWNER_HEADER",
+    "OwnerScope",
+    "composer_of",
+    "require_scope",
+    "set_session_cookie",
+]
 
 TEST_OWNER_HEADER = "X-Test-Owner"
 SESSION_COOKIE = "xp_session"
 """``/v2`` 登录会话的 cookie 名。"""
+
+
+def set_session_cookie(response: Response, signed_in: SignedIn, *, secure: bool) -> None:
+    """写 ``/v2`` 会话 cookie：HttpOnly、SameSite=Lax、Path=/，有效期同会话。
+
+    ``/v2`` 的登录接口与桌面接力换取（``server/api/desktop_login.py``）都经这里写，不各写一份。
+    """
+    response.set_cookie(SESSION_COOKIE, signed_in.token, max_age=signed_in.max_age, path="/",
+                        secure=secure, httponly=True, samesite="lax")
 
 
 def composer_of(request: Request) -> Composer:

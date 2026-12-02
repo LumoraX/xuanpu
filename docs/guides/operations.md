@@ -301,7 +301,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
 
 **回调地址。** 在 Google 与飞书的应用后台登记 `<public_url>/v2/auth/oauth/google/callback` 与 `<public_url>/v2/auth/oauth/feishu/callback`。**必须配置 `server.public_url`**：没配时 `/v2` 不认 `xp_session` cookie，所有要写 cookie 的接口（注册、登录、验证、OAuth）回 `503`「没有配置 public_url」。`public_url` 是 https 时 cookie 带 Secure。
 
-**限速。** 注册按 IP 每小时至多 10 次；找回口令按 IP 每小时至多 10 次、按邮箱每小时至多 3 次（超了接口照常回 `202`，只是不发信）。这些限速都在**进程内存里**，每个进程各算各的，重启即清零；按**直连的客户端地址**算，放在反向代理后面时要把服务配成能看到真实客户端 IP（否则所有人共用代理那一个地址，很快互相限死），多实例部署时上限按实例数放大。
+**限速。** 注册按 IP 每小时至多 10 次；找回口令按 IP 每小时至多 10 次、按邮箱每小时至多 3 次（超了接口照常回 `202`，只是不发信）。这些限速都在**进程内存里**，每个进程各算各的，重启即清零；按**直连的客户端地址**算，注册与找回口令的限速都取 `request.client.host`：放在反向代理后面时，要让 uvicorn 信任代理并还原真实客户端地址（启动参数 `--proxy-headers`，并把 `--forwarded-allow-ips` 设成代理的地址，只信自己的代理，不要设成 `*`），否则所有人共用代理那一个地址，很快互相限死，多实例部署时上限按实例数放大。
 
 **首位主人、找回与邀请链接。** 都由 `OwnerBootstrapService` 在本机进程里打出，不开 HTTP：`setup_link()`（已有主人时返回 `None`；24 小时）、`reset_link(email)`（1 小时）、`invite_link(email=None)`（7 天，用一次；给了邮箱只有该邮箱能用）。链接形如 `<public_url>/setup#token=…`，令牌在片段里。命令行入口（`xuanpu up`）归 L2，本线不提供。验证邮件 24 小时有效；发信走 `TransactionalMail` 端口（SMTP 由 L11 提供）。
 
