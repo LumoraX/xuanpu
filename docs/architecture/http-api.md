@@ -1340,6 +1340,22 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 
 `PATCH` 与 `DELETE` 的 `{id}` 是断言 id（`asr_…`）；没有、已经忘掉或属于别的主人的一律 404（`not_found`）。三条接口都只经命令总线办事：`GET` 是查询 `memory.find`（`q` 交给它的 `text`，只把给了的参数交过去），`PATCH` 按请求体是命令 `memory.correct {assertion_id, new_value}`、`memory.confirm {assertion_id}` 或 `memory.retract {assertion_id}`，`DELETE` 是命令 `memory.forget {assertion_id}`；权限、闸门、撤回、留痕在总线与命令里，与「更多」里人与关系一栏是同一套。每条断言的字段见 `server/contexts/memory/forms.py` 的 `assertion_json`：`id`、`subject`、`predicate`、`predicate_text`、`value`、`provenance`、`source_kind`、`source_ref`、`confidence`、`recorded_at`、`state`、`revision_id`、`label{trust, sensitivity}`、`valid_from`、`valid_to`、`applies_to`。
 
+### 和管家说话（L8）
+
+实现在 `server/api/v2/conversation.py`。只有一场对话：没有会话，也没有「新对话」接口。读走查询、改走命令（`CommandBus`，权限、闸门、撤回、留痕与「更多」里的表单同一条路）；全部按请求的主人作用域，别的主人的消息、魂与资料看不到。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `POST /v2/conversation/messages` | 说一句：`multipart/form-data`，字段 `request_id`（必填）、`text`、`files`（至多 8 个，单个至多 25 MB；超了 400 / 413）。先存下主人的话，`v1.steward.ack_window_seconds`（默认 3 秒，上限 5 秒）内办完就交回真回复（`state: "done"`），否则交回一条「在办」回执（`state: "working"`，不调模型），办完的回复写进同一场对话并发 `steward.ReplySent`，由事件流推给界面。响应 `{"owner_message": ConversationMessage, "reply": ConversationMessage, "state"}`；同一 `request_id` 重发交回同一条主人消息与同一条回执，只办一次 |
+| `GET /v2/conversation/messages?before=&limit=` | 往前翻：`{"items": [...], "next_before": "<消息 id>" \| null}`，每页按时间正序；`limit` 默认 50、1 到 `v1.steward.history_page_max`，超出 400；不认识的 `before` 404 |
+| `GET /v2/conversation/search?q=` | 全文检索以前的对话（查询 `steward.conversation_search`，`q` 1–200 字）：`{"items": [...]}`；外来内容的消息只出摘要 |
+| `GET /v2/soul` | 当前的魂（查询 `steward.soul`）：`{"text", "version", "is_default"}`；没改过时是默认的 `SOUL.md` |
+| `PUT /v2/soul` | 主人改魂：`{"text"}`（1–20000 字），转命令 `steward.update_soul`（`touches={"soul"}`，只有主人本人能改，外来标签一律拒绝）；成功 `{"version", "undo"}`，`ok=false` 时 409 带理由 |
+| `GET /v2/butler/profile` | 管家资料（查询 `steward.profile`）：`{"name", "outward_mode", "outward_asked", "onboarding"}` |
+| `PUT /v2/butler/profile` | 改名字与（或）对外名义：`{"name"?, "outward_mode"?}`，至少一项、多余字段 400；分别转命令 `steward.set_butler_name`、`steward.set_outward_name`（`touches={"setting"}`），交回改后的资料加 `"undo": [...]`（每条命令一个撤回句柄）；`ok=false` 时 409 |
+
+消息的形状见 `spec/experience/v1/conversation-message.schema.json`；管家的回复另带可选 `claims[{text, kind: fact|pending|inference, assertion_id}]`（事实必须追到一条断言，否则降成待核实），卡片多一种 `soul_proposal`（管家提议怎么改魂，主人点了才改）。进程内的同一入口是 `server/contexts/steward/api.py` 的 `ConversationApi`（`say` 等到这一轮办完，给评测用）。
+
 ### 用量与模型密钥（L10）
 
 实现在 `server/api/v2/usage.py`。写都经命令总线（权限、闸门、留痕在 `dispatch` 里）；请求体按严格模型解析，多余字段 400（`invalid_request`）。密钥只进请求，响应与日志里只有 `key_hint`（末 4 位提示）。

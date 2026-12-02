@@ -333,7 +333,17 @@ approvals:
 #     people_enabled: false  # 旧的人物接口 /v1/people/**；关着时一律 404（与 v1.enabled 无关）
 #     max_entities: 10000    # 每位主人最多记多少个实体，到上限明确报错
 #     max_assertions: 100000 # 每位主人最多记多少条断言，到上限明确报错
-#   steward: {}            # 管家
+#   steward:               # 管家
+#     ack_window_seconds: 3.0     # 收到话后等多久就先回「在办」（至多 5 秒）
+#     max_surfaced: 3             # 一次最多点几件事（1-3）
+#     stall_days: 3               # 几天没推进算停滞
+#     nudge_cooldown_days: 7      # 同一件事提过后几天内不再提
+#     surface_dedupe_hours: 24    # 同一件事几小时内不重复点出
+#     onboarding_days: 3          # 新主人头几天每条回复最多一句认识的问题
+#     max_rounds: 6               # 一轮管家最多想几步
+#     model_tier: balanced        # fast / balanced / deep
+#     history_page_max: 200       # 翻对话一页最多几条
+#     butler_commands: [agenda.create_todo, agenda.create_event, agenda.record_commitment]  # 管家能直接调的命令（缺省见运维手册）
 #   workshop: {}           # 匠人
 #   usage:                 # 模型与用量
 #     allow_private_base_url: false        # 自托管写 true：模型接口可落在回环与私有地址（接本机模型）
