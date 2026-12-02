@@ -7,7 +7,7 @@ const entry = {
   epoch: 0, controller: new AbortController(), me: null, inflight: 0,
   cards: new Map(), cleanups: new Set(), seen: 0, shown: new Set(),
   location: null, locationState: "unknown", replies: new Map(), steps: new Map(), latestReply: "",
-  attachments: [], fileMeta: new Map(), fileMetaPending: new Map(), settings: null,
+  attachments: [], fileMeta: new Map(), fileMetaPending: new Map(), settings: null, features: new Map(),
 };
 // 管家常在线（ADR 0020）：结果随时可能写进主对话（进行中的一轮结束、匠人回报），按游标补读
 const FOLLOW_MS = 5000;
@@ -34,6 +34,7 @@ function resetEntry() {
   entry.fileMeta = new Map();
   entry.fileMetaPending = new Map();
   entry.settings = null;
+  entry.features = new Map();
   renderComposerFiles();
   if (typeof closeAttachmentViewer === "function") closeAttachmentViewer();
   if (typeof closeContactsDrawer === "function") closeContactsDrawer(true);
@@ -53,6 +54,31 @@ function resetEntry() {
 }
 
 function isStale(epoch) { return epoch !== entry.epoch; }
+
+// 第一版安全基线（L14）默认关掉的旧入口：能力市场、发布与回退。服务端没有开关字段可读，
+// 只能探测一次接口：2xx 才出现入口；404（没挂载）、403（无权）记为关着，按身份代际缓存。
+const ENTRY_FEATURE_PROBES = {
+  marketplace: "/v1/marketplace/items?kind=artisan",
+  releases: "/v1/releases/artisan/xuanpu-probe",
+};
+
+function entryFeature(name) {
+  if (!entry.features.has(name)) entry.features.set(name, probeEntryFeature(name, entry.features));
+  return entry.features.get(name);
+}
+
+// 探测一个旧入口的接口。其他失败（断网、5xx）这次也不出现入口，记日志、不缓存，下次再探。
+async function probeEntryFeature(name, cache) {
+  try {
+    await entryApi("GET", ENTRY_FEATURE_PROBES[name]);
+    return true;
+  } catch (error) {
+    if (error.status === 404 || error.status === 403) return false;
+    cache.delete(name);
+    if (error.name !== "AbortError") console.error("探测入口 " + name + " 失败", error);
+    return false;
+  }
+}
 
 function preferredLanguages() {
   const docLang = globalThis.document && document.documentElement && document.documentElement.lang;

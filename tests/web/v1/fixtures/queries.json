@@ -1,0 +1,41 @@
+{
+  "agenda.todos": {"todos": [
+    {"id": "todo-12", "title": "交物业费", "due": "2026-12-01", "priority": "normal", "done": false},
+    {"id": "todo-13", "title": "给孩子报寒假冬令营", "due": "2026-12-05", "priority": "high", "done": false},
+    {"id": "todo-9", "title": "退掉不用的视频会员", "due": null, "priority": "low", "done": true}
+  ]},
+  "agenda.events": {"events": [
+    {"id": "cal-31", "title": "和陈总的季度复盘", "start": "2026-12-01T14:00:00+08:00", "duration_minutes": 60, "location": "公司 3 楼会议室"},
+    {"id": "cal-32", "title": "杭州：拜访客户", "start": "2026-12-09T14:00:00+08:00", "duration_minutes": 120, "location": "杭州滨江"}
+  ]},
+  "agenda.reminders": {"reminders": [
+    {"id": "rem-7", "text": "给妈妈打电话", "at": "2026-12-01T19:30:00+08:00", "repeat": "weekly"},
+    {"id": "rem-8", "text": "准备护照续签材料", "at": "2027-01-15T09:00:00+08:00", "repeat": "none"}
+  ]},
+  "files.list": {"files": [
+    {"id": "file-501", "name": "2026年度体检报告.pdf", "content_type": "application/pdf", "size": 2381120, "uploaded_at": "2026-11-12T10:20:00+08:00"},
+    {"id": "file-301", "name": "杭州出差行程单.md", "content_type": "text/markdown", "size": 1204, "uploaded_at": "2026-12-01T08:29:00+08:00"}
+  ]},
+  "matters.list": {"matters": [
+    {"id": "mat-1", "title": "装修新家", "tags": ["family", "money"], "state": "open"},
+    {"id": "mat-2", "title": "年底述职", "tags": ["work"], "state": "open"}
+  ]},
+  "people.contacts": {"contacts": [
+    {"id": "ct-1", "name": "王老师", "email": "wang.laoshi@example.edu", "relation": "work"},
+    {"id": "ct-2", "name": "陈总", "email": "chen@example.com", "relation": "work"},
+    {"id": "ct-3", "name": "妈妈", "email": null, "relation": "family"}
+  ]},
+  "governance.records": {"records": [
+    {"id": "rec-905", "at": "2026-12-01T08:30:00+08:00", "actor": {"kind": "butler", "id": "butler"}, "action": "agenda.create_event", "summary": "把三段杭州行程加进了日历", "undo_id": "u-101"},
+    {"id": "rec-904", "at": "2026-11-30T21:10:00+08:00", "actor": {"kind": "butler", "id": "butler"}, "action": "governance.request_decision", "summary": "续订云盘年费 238 元，等你定", "undo_id": null},
+    {"id": "rec-903", "at": "2026-11-20T10:00:00+08:00", "actor": {"kind": "owner", "id": "own-linzhou"}, "action": "agenda.create_todo", "summary": "新建待办：退掉不用的视频会员", "undo_id": "u-090"},
+    {"id": "rec-902", "at": "2026-11-18T09:00:00+08:00", "actor": {"kind": "butler", "id": "butler"}, "action": "people.add_contact", "summary": "记下了陈总的邮箱", "undo_id": null}
+  ], "next_after": null},
+  "governance.pending_decisions": {"decisions": [
+    {"decision_id": "dec-201", "summary": "以你的名义回复王老师：接受下周四下午的讲座邀请", "created_at": "2026-12-01T08:40:00+08:00", "commission_id": "c-102"},
+    {"decision_id": "dec-202", "summary": "续订云盘年费 238 元", "created_at": "2026-11-30T21:10:00+08:00", "commission_id": null}
+  ]},
+  "governance.undoables": {"undoables": [
+    {"undo_id": "u-101", "summary": "把三段行程加进了日历", "created_at": "2026-12-01T08:30:00+08:00", "expires_at": "2026-12-31T08:30:00+08:00"}
+  ]}
+}

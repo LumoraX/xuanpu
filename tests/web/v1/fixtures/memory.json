@@ -1,0 +1,8 @@
+{
+  "assertions": [
+    {"id": "asr-1", "subject": "self", "predicate": "prefers.travel", "predicate_text": "出行偏好", "value": "坐高铁选靠窗座位", "provenance": "owner_said", "source_kind": "conversation", "source_ref": "m-early-01", "confidence": 1.0, "recorded_at": "2026-06-01T01:02:00Z", "state": "active", "revision_id": "rev-1", "label": {"trust": "owner", "sensitivity": "private"}, "valid_from": null, "valid_to": null, "applies_to": null},
+    {"id": "asr-2", "subject": "ent-wang", "predicate": "relation", "predicate_text": "关系", "value": "研究生导师，常请林舟去讲座", "provenance": "inferred", "source_kind": "inference", "source_ref": "m-recent-04", "confidence": 0.6, "recorded_at": "2026-12-01T00:40:00Z", "state": "active", "revision_id": "rev-2", "label": {"trust": "inferred", "sensitivity": "private"}, "valid_from": null, "valid_to": null, "applies_to": null},
+    {"id": "asr-3", "subject": "self", "predicate": "diet", "predicate_text": "饮食", "value": "不吃香菜", "provenance": "owner_said", "source_kind": "conversation", "source_ref": "m-early-03", "confidence": 1.0, "recorded_at": "2026-06-03T04:10:00Z", "state": "active", "revision_id": "rev-3", "label": {"trust": "owner", "sensitivity": "private"}, "valid_from": null, "valid_to": null, "applies_to": null},
+    {"id": "asr-4", "subject": "ent-mom", "predicate": "habit", "predicate_text": "习惯", "value": "每周日晚上七点半等电话", "provenance": "pending", "source_kind": "form", "source_ref": null, "confidence": 0.8, "recorded_at": "2026-07-12T12:00:00Z", "state": "active", "revision_id": "rev-4", "label": {"trust": "owner", "sensitivity": "private"}, "valid_from": null, "valid_to": null, "applies_to": null}
+  ]
+}

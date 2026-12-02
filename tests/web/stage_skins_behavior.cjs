@@ -1,6 +1,7 @@
 // 舞台皮肤宿主（stage-skins.js）：在 Node 里跑真实脚本（plugin-host.js + stage-skins.js），假页面只够它用。
 // 覆盖：小院是默认皮肤、选皮肤只写舞台字段、这台设备画不了就退回小院、挂载出错退回小院、
-// iframe 皮肤必须声明 stage.observe、只认自己挂的 iframe、stage.audit 权限、皮肤报失败后退回小院。
+// iframe 皮肤必须声明 stage.observe、只认自己挂的 iframe、stage.audit 权限、皮肤报失败后退回小院；
+// 偏好读写可注入（configure({prefs})）：不注入时走 /v1/workspace/settings，注入后一次也不碰它。
 "use strict";
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -270,8 +271,64 @@ async function stageRemountsAndFeeds() {
   assert.equal(h.ctx.XuanpuStage.activeId(), "builtin:courtyard");
 }
 
+// 不注入偏好：读写都走原来的 /v1/workspace/settings
+async function defaultPrefsUseWorkspaceSettings() {
+  const h = harness({ stage_skin: "builtin:x", stage_mode: "dev", stage_prefs: { "builtin:x": { a: 1 } } });
+  assert.equal(await h.S.load(), true);
+  same(h.calls.map(c => c.slice(0, 2)), [["GET", "/v1/workspace/settings"]]);
+  assert.equal(h.S.chosen(), "builtin:x");
+  assert.equal(h.S.mode(), "dev");
+  h.S.setMode("normal");
+  await h.S._state.saving;
+  same(h.calls.at(-1), ["PUT", "/v1/workspace/settings", { stage_mode: "normal", version: 3 }]);
+}
+
+// 注入偏好：读写都交给注入的实现，字段是 skin / mode / skinPrefs，不碰 /v1/workspace/settings
+async function injectedPrefsReplaceWorkspaceSettings() {
+  const h = harness();
+  const saved = [];
+  let loads = 0;
+  const prefs = {
+    load: async () => { loads += 1; return { skin: "builtin:x", mode: "dev", skinPrefs: { "builtin:x": { wall: [2] } } }; },
+    save: async patch => { saved.push(JSON.parse(JSON.stringify(patch))); },
+  };
+  h.H.register({ plugin_id: "builtin:x", title: "X", slot: "stage-skin", skin: { create: (host, ctx) => Object.assign(h.fake("x"), { ctx }) } });
+  assert.throws(() => h.S.configure({ prefs: { load: async () => ({}) } }), /prefs/);
+  h.S.configure({ prefs });
+  assert.equal(await h.S.load(), true);
+  assert.equal(loads, 1);
+  assert.equal(h.S.chosen(), "builtin:x");
+  assert.equal(h.S.mode(), "dev");
+  const scene = h.S.createScene(node("div"), {});
+  assert.equal(scene.id, "x");
+  same(scene.ctx.prefs.get(), { wall: [2] });
+  h.S.setMode("normal");
+  h.S.choose("builtin:courtyard");
+  scene.ctx.prefs.set({ wall: [3] });
+  await h.S._state.saving;
+  same(saved, [{ mode: "normal" }, { skin: null }, { skinPrefs: { "builtin:x": { wall: [3] } } }]);
+  same(h.calls.filter(c => c[1] === "/v1/workspace/settings"), []);
+  // 注入的读取没给出结果：当作没读到，不改当前选择
+  h.S.configure({ prefs: { load: async () => null, save: async () => {} } });
+  assert.equal(await h.S.load(), false);
+  // 注入的保存失败：报出来，不吞
+  const errors = [];
+  h.ctx.report = e => errors.push(e.message);
+  h.S.configure({ prefs: { load: async () => ({}), save: async () => { throw new Error("存不上"); } } });
+  h.S.setMode("dev");
+  await h.S._state.saving.catch(() => {});
+  await tick();
+  same(errors, ["存不上"]);
+  // 测试复位后回到默认实现
+  h.S._reset();
+  await h.S.load();
+  same(h.calls.filter(c => c[1] === "/v1/workspace/settings").map(c => c[0]), ["GET"]);
+}
+
 (async () => {
   await defaultsToCourtyard();
+  await defaultPrefsUseWorkspaceSettings();
+  await injectedPrefsReplaceWorkspaceSettings();
   await stageRemountsAndFeeds();
   await chooseSavesOnlyStageFields();
   await versionConflictRetriesOnce();

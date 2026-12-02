@@ -1,0 +1,13 @@
+{
+  "owner_id": "own-linzhou",
+  "email": "lin.zhou@example.com",
+  "display_name": "林舟",
+  "locale": "zh-CN",
+  "timezone": "Asia/Shanghai",
+  "model_configured": false,
+  "login_methods": [
+    {"kind": "password", "email": "lin.zhou@example.com", "verified": true},
+    {"kind": "google", "email": "lin.zhou@gmail.com", "verified": true}
+  ],
+  "preferences": {"skin": "courtyard", "tianyan": false}
+}
