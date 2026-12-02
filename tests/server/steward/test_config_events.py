@@ -86,14 +86,18 @@ def _sample() -> Message:
 
 
 def test_message_json_matches_schema() -> None:
-    """对外 JSON 去掉 claims 后合契约；body 与 Message 互逆。"""
+    """对外 JSON（含可选的 claims 与魂提议卡）合契约；去掉 claims 也合；body 与 Message 互逆。"""
     m = _sample()
     data = message_json(m)
     assert data["claims"]
-    data.pop("claims")
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     validator = jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker())
     validator.validate(data)
+    data.pop("claims")
+    validator.validate(data)
+    proposal = message_json(Message("msg_3", "butler", "改魂？", m.at, (), (),
+                                    (SoulProposalCard("摘要", "新魂"),), OWNER_LABEL, 5))
+    validator.validate(proposal)
     assert message_from_body(message_body(m)) == m
 
 
