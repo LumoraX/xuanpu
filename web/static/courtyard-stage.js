@@ -28,14 +28,24 @@
       stage.caption.replaceChildren(
         el("span", "管家在管家台待命；当前暂未启用企业匠人，私人事务与资料整理可直接交代给管家。")
       );
-      if (globalThis.entry && entry.me && entry.me.role === "tenant_admin") {
-        const link = el("a", "去能力市场添匠人", "cy-caption-link");
-        link.href = "/workspace/marketplace";
-        stage.caption.append(link);
-      }
+      if (globalThis.entry && entry.me && entry.me.role === "tenant_admin") offerMarketplaceLink(stage.caption);
       return;
     }
     stage.caption.textContent = IDLE;
+  }
+
+  // 能力市场第一版默认关（L14，接口 404）：先探测，开着才给管理员「去能力市场添匠人」；
+  // 探测回来时小院已换身份、换了焦点或有了匠人，就不再补链接
+  function offerMarketplaceLink(caption) {
+    if (typeof entryFeature !== "function") return;
+    const epoch = entry.epoch;
+    entryFeature("marketplace").then((open) => {
+      if (!open || isStale(epoch) || stage.caption !== caption || stage.focus || stage.roster.length > 0) return;
+      if (caption.querySelector && caption.querySelector(".cy-caption-link")) return;
+      const link = el("a", "去能力市场添匠人", "cy-caption-link");
+      link.href = "/workspace/marketplace";
+      caption.append(link);
+    });
   }
 
   function mounted() { return stage.scene !== null; }

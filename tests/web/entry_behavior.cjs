@@ -1056,6 +1056,8 @@ async function planFocusSupersededDiffAndWorkbench(dir) {
       "POST /v1/artifacts/art_1/promote": () => { promoted = true; return { json: { ok: true } }; },
       "GET /v1/diagnostics/failed-transcripts": () => ({ json: { items: [{ trace_id: "trc_err", span_id: "sp_err", status: "failed", error_code: "timeout", node_id: "node-a", line_count: 12 }] } }),
       "GET /v1/traces/trc_err/transcripts/sp_err": () => ({ json: { mode: "compact", source: "remote_node", lines: [{ kind: "error", status: "failed", payload: { error_code: "timeout" } }] } }),
+      // 造匠打开（L14 默认关，见 legacy_gating_behavior.cjs）：探测发布接口 200，租户管理员才有发布与回退
+      "GET /v1/releases/artisan/xuanpu-probe": () => ({ json: { items: [] } }),
       "GET /v1/releases/artisan/support-desk": () => ({ json: { items: [{ release_id: "rel_1", generation: 1, target_name: "support-desk", version: "1.0.0", state: "retired" }, { release_id: "rel_2", generation: 2, target_name: "support-desk", version: "1.1.0", state: "active" }] } }),
       "POST /v1/releases/artisan/support-desk/rollback": () => { rolledBack = true; return { json: { generation: 3, state: "active" } }; },
     }),

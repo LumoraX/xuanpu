@@ -87,7 +87,7 @@ async fn connect_service(
     let health = config
         .service_url
         .join("/healthz")
-        .map_err(|_| "企业服务地址无效。")?;
+        .map_err(|_| "服务器地址无效，请在启动页修改地址。")?;
     state.log.info(&format!("检查服务 {health}"));
     check_health(&state.log, health).await?;
     verify_bootstrap(&window)?;

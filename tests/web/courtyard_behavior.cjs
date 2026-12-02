@@ -620,21 +620,29 @@ async function toolPickupAndLiveBoard(dir) {
   assert.ok(boardAfter && boardAfter.textContent.includes("把壁仞方案发给何"), "切换四合院后看板仍显示真实待办");
   scene.destroy();
 
-  // 4. 0 匠人时准确提示未启用企业匠人，管理员看到能力市场入口
-  const { makeEl: mk2, document: doc2, localStorage: ls2 } = makeSceneDom();
-  const el = (tag, text, cls) => { const n = mk2(tag); if (text !== undefined && text !== null) n.textContent = text; if (cls) n.className = cls; return n; };
-  const button = (label, onClick, cls) => { const b = el("button", label, cls); b.addEventListener("click", onClick); return b; };
-  const ST = load(dir, ["courtyard-art.js", "courtyard-model.js", "courtyard-scene.js", "courtyard-stage.js"], {
-    document: doc2, localStorage: ls2, el, button, requestAnimationFrame: () => 0, DOMException,
-    entryApi: async () => ({ items: [] }),
-    entry: { cleanups: new Set(), epoch: 0, me: { role: "tenant_admin" } }, isStale: () => false,
-  });
-  const box = mk2("div");
-  ST.stage.mount(box, {});
-  await new Promise(resolve => setImmediate(resolve));
-  const cap = find(box, n => String(n.className).includes("cy-caption"))[0];
-  assert.ok(cap.textContent.includes("暂未启用企业匠人"), "0 匠人时不应误报匠人在垫子上歇着");
-  assert.ok(cap.textContent.includes("去能力市场添匠人"), "管理员应看到去能力市场添匠人快捷入口");
+  // 4. 0 匠人时准确提示未启用匠人；能力市场开着（探测为真）时管理员看到能力市场入口，
+  //    第一版默认关（L14，接口 404，探测为假）时不出现这条死路
+  for (const marketOpen of [true, false]) {
+    const { makeEl: mk2, document: doc2, localStorage: ls2 } = makeSceneDom();
+    const el = (tag, text, cls) => { const n = mk2(tag); if (text !== undefined && text !== null) n.textContent = text; if (cls) n.className = cls; return n; };
+    const button = (label, onClick, cls) => { const b = el("button", label, cls); b.addEventListener("click", onClick); return b; };
+    const probed = [];
+    const ST = load(dir, ["courtyard-art.js", "courtyard-model.js", "courtyard-scene.js", "courtyard-stage.js"], {
+      document: doc2, localStorage: ls2, el, button, requestAnimationFrame: () => 0, DOMException,
+      entryApi: async () => ({ items: [] }),
+      entryFeature: async name => { probed.push(name); return marketOpen; },
+      entry: { cleanups: new Set(), epoch: 0, me: { role: "tenant_admin" } }, isStale: () => false,
+    });
+    const box = mk2("div");
+    ST.stage.mount(box, {});
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    const cap = find(box, n => String(n.className).includes("cy-caption"))[0];
+    assert.ok(cap.textContent.includes("暂未启用"), "0 匠人时不应误报匠人在垫子上歇着");
+    assert.ok(probed.includes("marketplace"), "管理员先探测能力市场");
+    assert.equal(cap.textContent.includes("去能力市场添匠人"), marketOpen,
+      marketOpen ? "市场开着时管理员应看到去能力市场添匠人" : "市场关着（404）时不出现去能力市场的链接");
+  }
 }
 
 (async () => {
