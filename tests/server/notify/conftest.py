@@ -78,3 +78,14 @@ def build_world(*, email_configured: bool = True) -> World:
 def nw() -> World:
     """默认世界（配了发信）。"""
     return build_world()
+
+
+@pytest.fixture(autouse=True)
+def _daytime_composition_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """经 ``compose_all`` 装出来的真通知模块用墙上时间；钉在主人当地白天（上海 10:00）。
+
+    不钉的话，用例在上海时间 22:00–08:00 跑会落进静默时段，打断类通知也被攒着，结果随钟点变。
+    """
+    import server.composition.notify as notify_composition
+
+    monkeypatch.setattr(notify_composition, "utc_now", lambda: START)

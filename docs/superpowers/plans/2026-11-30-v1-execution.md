@@ -121,17 +121,17 @@
 | --- | --- | --- | --- | --- |
 | W0a 绿基线 | [设计稿](../specs/2026-11-30-w0-green-baseline.md) | [计划](2026-11-30-w0-green-baseline.md) | `v1/w0a-green-baseline` | `819805e`（2026-11-30） |
 | W0b 契约与并行底座 | [设计稿](../specs/2026-11-30-w0-contracts.md) | [计划](2026-11-30-w0-contracts.md) | `v1/w0b-contracts` | `c7c7edf`（2026-11-30，标签 `v1-contracts-frozen`） |
-| L1 主人与账号 | [设计稿](../specs/2026-11-30-v1-l01-owner.md) | 开工时写 | `v1/l01-owner` | |
-| L2 单人存储与部署 | [设计稿](../specs/2026-11-30-v1-l02-selfhost-deploy.md) | 开工时写 | `v1/l02-selfhost-deploy` | |
-| L3 事件骨干与委托 | [设计稿](../specs/2026-11-30-v1-l03-events-commission.md) | 开工时写 | `v1/l03-events-commission` | |
-| L4 事务 | [设计稿](../specs/2026-11-30-v1-l04-agenda.md) | 开工时写 | `v1/l04-agenda` | |
-| L5 连接 | [设计稿](../specs/2026-11-30-v1-l05-connections.md) | 开工时写 | `v1/l05-connections` | |
-| L6 闸门与撤回 | [设计稿](../specs/2026-11-30-v1-l06-gate-undo.md) | 开工时写 | `v1/l06-gate-undo` | |
-| L7 记忆 | [设计稿](../specs/2026-11-30-v1-l07-memory.md) | 开工时写 | `v1/l07-memory` | |
-| L8 管家 | [设计稿](../specs/2026-11-30-v1-l08-steward.md) | 开工时写 | `v1/l08-steward` | |
-| L9 匠人 | [设计稿](../specs/2026-11-30-v1-l09-artisans.md) | 开工时写 | `v1/l09-artisans` | |
-| L10 模型与用量 | [设计稿](../specs/2026-11-30-v1-l10-models-usage.md) | 开工时写 | `v1/l10-models-usage` | |
-| L11 通知 | [设计稿](../specs/2026-11-30-v1-l11-notify.md) | 开工时写 | `v1/l11-notify` | |
-| L12 界面 | [设计稿](../specs/2026-11-30-v1-l12-web.md) | 开工时写 | `v1/l12-web` | |
-| L13 度量与评测 | [设计稿](../specs/2026-11-30-v1-l13-evals.md) | 开工时写 | `v1/l13-evals` | |
-| L14 底线修复 | [设计稿](../specs/2026-11-30-v1-l14-baseline-fixes.md) | 开工时写 | `v1/l14-baseline-fixes` | |
+| L1 主人与账号 | [设计稿](../specs/2026-11-30-v1-l01-owner.md) | [计划](2026-11-30-v1-l01-owner.md) | `v1/l01-owner` | `29849c2a`（2026-12-01） |
+| L2 单人存储与部署 | [设计稿](../specs/2026-11-30-v1-l02-selfhost-deploy.md) | [计划](2026-11-30-v1-l02-selfhost-deploy.md) | `v1/l02-selfhost-deploy` | `857ff1f7`（2026-12-02） |
+| L3 事件骨干与委托 | [设计稿](../specs/2026-11-30-v1-l03-events-commission.md) | [计划](2026-11-30-v1-l03-events-commission.md) | `v1/l03-events-commission` | `169db94f`（2026-11-30） |
+| L4 事务 | [设计稿](../specs/2026-11-30-v1-l04-agenda.md) | [计划](2026-11-30-v1-l04-agenda.md) | `v1/l04-agenda` | `aad0d435`（2026-12-01） |
+| L5 连接 | [设计稿](../specs/2026-11-30-v1-l05-connections.md) | [计划](2026-11-30-v1-l05-connections.md) | `v1/l05-connections` | `98087f18`（2026-12-02） |
+| L6 闸门与撤回 | [设计稿](../specs/2026-11-30-v1-l06-gate-undo.md) | [计划](2026-11-30-v1-l06-gate-undo.md) | `v1/l06-gate-undo` | `5ecfb21d`（2026-11-30） |
+| L7 记忆 | [设计稿](../specs/2026-11-30-v1-l07-memory.md) | [计划](2026-11-30-v1-l07-memory.md) | `v1/l07-memory` | `76b92c64`（2026-12-02） |
+| L8 管家 | [设计稿](../specs/2026-11-30-v1-l08-steward.md) | [计划](2026-11-30-v1-l08-steward.md) | `v1/l08-steward` | `6713554b`（2026-12-02） |
+| L9 匠人 | [设计稿](../specs/2026-11-30-v1-l09-artisans.md) | [计划](2026-11-30-v1-l09-artisans.md) | `v1/l09-artisans` | `a254742c`（2026-12-02） |
+| L10 模型与用量 | [设计稿](../specs/2026-11-30-v1-l10-models-usage.md) | [计划](2026-11-30-v1-l10-models-usage.md) | `v1/l10-models-usage` | `79440b7a`（2026-11-30） |
+| L11 通知 | [设计稿](../specs/2026-11-30-v1-l11-notify.md) | [计划](2026-11-30-v1-l11-notify.md) | `v1/l11-notify` | `da9651df`（2026-12-02） |
+| L12 界面 | [设计稿](../specs/2026-11-30-v1-l12-web.md) | [计划](2026-11-30-v1-l12-web.md) | `v1/l12-web` | `08f598dc`（2026-12-02） |
+| L13 度量与评测 | [设计稿](../specs/2026-11-30-v1-l13-evals.md) | [计划](2026-11-30-v1-l13-evals.md) | `v1/l13-evals` | `150720a1`（2026-12-01） |
+| L14 底线修复 | [设计稿](../specs/2026-11-30-v1-l14-baseline-fixes.md) | [计划](2026-11-30-v1-l14-baseline-fixes.md) | `v1/l14-baseline-fixes` | `efbe4bad`（2026-11-30） |
