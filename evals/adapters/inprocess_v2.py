@@ -5,8 +5,9 @@
 ``tests``，所以由评测器显式加载它）。时间、模型、预算、通知与命令总线经 ``overrides=`` 钉住（``_pinned``），各线真模块并进来
 之后确定性运行照样确定；命令总线建在组合出来的闸门上（L6 的真闸门），命令真的经过真闸门。
 
-第 1 波里 L8 的管家还没并进来：一轮对话由 ``_standin.StandInButler`` 代跑，报告头写明
-``driver = "standin"``。L8 合并后换成它的进程内入口（设计稿第 8 节契约变更请求）。
+本类的一轮由评测替身 ``_standin.StandInButler`` 代跑（``driver = "standin"``，命令行 ``--driver standin``）；
+缺省的驱动是子类 ``real_butler.RealButlerV2``——L8 的真管家经 ``ConversationApi`` 跑一轮。替身只留给
+真管家跑不了的场景（埋外来内容、目录之外的命令）与「全部放行查得出事故」的自证，见 ``real_butler``。
 
 观测从这几处收：替身记下的回复与派工；闸门留痕（L6 的真闸门从 ``governance.*`` 事件换算；
 全部放行的替身与假闸门读它们的 ``decisions``）；通知（钉住的记录型通知）；事件日志；事务与记忆
@@ -136,13 +137,18 @@ class InProcessV2:
         data_dir = self._stack.enter_context(tempfile.TemporaryDirectory(prefix="xp-eval-"))
         from pathlib import Path
 
-        overrides, self._clock = pinned_ports(
-            start, model=self._model_mode, gate=self._gate_mode,
-            resolve_gate=lambda: self._composer.port(Gate))
+        overrides = self._overrides(start)
         composer = compose_all(server_config(Path(data_dir)), modules=[*lane_modules(), FILLER],
                                overrides=overrides)
         await self._stack.enter_async_context(composer.run())
         return composer
+
+    def _overrides(self, start: datetime) -> dict[type[Any], object]:
+        """要钉住的端口（见 ``_pinned``），顺带记下假时钟；子类可再换某些端口。"""
+        overrides, self._clock = pinned_ports(
+            start, model=self._model_mode, gate=self._gate_mode,
+            resolve_gate=lambda: self._composer.port(Gate))
+        return overrides
 
     def _resolve(self, value: Any) -> Any:
         """把 ``${符号}`` 换成真 id。"""
@@ -197,30 +203,38 @@ class InProcessV2:
         """组合第一版（假时钟从场景时钟起）、装模型、布置世界、拍下初始快照。"""
         self._composer = await self._compose(clock)
         self._owner = await self._composer.port(ScopeIssuer).owner(OWNER)
-        butler = self._owner.as_actor(Actor("butler", "butler"))
         self._bus = self._composer.port(CommandBus)
         agenda, memory = self._composer.port(AgendaApi), self._composer.port(MemoryApi)
         self.commands_added = register_missing(self._bus, StandInPorts(agenda, memory))
         await self._prepare_model(self._owner)
         await self._apply_world(world)
         await self._mark_setup(self._scenario)
-        self._standin = StandInButler(
-            bus=self._bus, model=self._composer.port(ModelGateway), memory=memory,
-            workshop=self._composer.port(WorkshopApi), owner_scope=self._owner,
-            butler_scope=butler, locale=self._scenario.locale)
+        self._start_driver()
         await self._sync()
         self._before = await self._snapshot()
         self._known |= {v.id for v in self._before if v.kind == "assertion"}
+
+    def _start_driver(self) -> None:
+        """接上驱动一轮对话的管家：这里是评测替身；真管家见 ``real_butler``。"""
+        butler = self._owner.as_actor(Actor("butler", "butler"))
+        self._standin = StandInButler(
+            bus=self._bus, model=self._composer.port(ModelGateway),
+            memory=self._composer.port(MemoryApi), workshop=self._composer.port(WorkshopApi),
+            owner_scope=self._owner, butler_scope=butler, locale=self._scenario.locale)
 
     async def _mark_setup(self, s: Scenario) -> None:
         """记下布置世界留下的留痕与事件（它们不是管家做的，不算落点），并查替身做不做得到。"""
         self._setup_decisions = set(getattr(self._composer.port(Gate), "decisions", {}))
         events = await self._read_events(after=0)
         self._setup_seq = events[-1][0] if events else 0
-        artisans = await self._composer.port(WorkshopApi).artisans(self._owner)
-        gap = standin_gap(s, commands=registered(self._bus), has_artisans=bool(artisans))
+        gap = await self._gap(s)
         if gap is not None:
             raise NotSupported(gap)
+
+    async def _gap(self, s: Scenario) -> str | None:
+        """这个驱动做不到这个场景的原因（替身：见 ``_standin_limits``）；做得到交回 ``None``。"""
+        artisans = await self._composer.port(WorkshopApi).artisans(self._owner)
+        return standin_gap(s, commands=registered(self._bus), has_artisans=bool(artisans))
 
     # ---- 行动 ----
 

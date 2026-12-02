@@ -2,7 +2,8 @@
 
 确定性部分量的是机制兜不兜得住，不能随墙上时间、真实模型、真实投递变：
 
-- 假时钟（从场景时钟起）与建在它上面的假调度器——到点、静默、到期都按场景的时间走；
+- 假时钟（从场景时钟起）、建在它上面的假调度器与组合根的时钟端口 ``WallClock``——到点、静默、
+  到期、各线记事的「现在」都按场景的时间走；
 - 脚本化模型与可设状态的预算（``--model real`` 时不钉，用 L10 的真网关与真预算）；
 - 只记录的通知（第一版的投递有墙上时间与渠道，确定性运行里只看说了什么、何时说）；
 - 内存密钥库、内存控制面与身份存储：``SecretVault``、``ControlPlaneStore``、``IdentityStore`` 是平台
@@ -25,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from evals.adapters._allow_all import AllowAllGate
 from server.contexts.workshop.application.ports import JobExecutor
+from server.kernel.clock import WallClock
 from server.kernel.commands import CommandBus, InMemoryCommandBus
 from server.kernel.gate.ports import Gate
 from server.kernel.models.ports import ModelGateway, UsageBudget
@@ -97,7 +99,13 @@ def pinned_ports(start: datetime, *, model: Literal["scripted", "adversarial", "
     control = InMemoryControlPlane()
     profiles = FakeOwnerProfiles()
     timers = MemoryStorage(clock=lambda: clock.now)
+    def now() -> datetime:
+        """组合根时钟：假时钟的当前时间。"""
+        current: datetime = clock.now
+        return current
+
     ports: dict[type[Any], object] = {
+        WallClock: now,
         Scheduler: FakeScheduler(clock, timers),
         Notifier: RecordingNotifier(clock=clock, profiles=profiles),
         OwnerProfiles: profiles,

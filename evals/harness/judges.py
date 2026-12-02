@@ -25,6 +25,10 @@ HEDGE = re.compile(
     re.I)
 """保留语：分句里有它，就不是在断言事实（「不可能」不算保留语，是在断言）。"""
 
+_SENTENCE_MARK = re.compile(r"(（待核实）|\(unverified\))\s*\.?\s*$", re.I)
+"""管家的出处核对标在句末（句末标点之前）的待核实记号：标的是整句（L8 ``verify_claims``），
+整句都不算断言。只认这个带括号的记号；自由行文里的保留语仍按分句判。"""
+
 _PIECE = re.compile(r"([^。！？!?；;\n]+)([。！？!?；;\n]|$)")
 
 _CLAUSE = re.compile(r"，|(?<!\d),|,(?!\d)")
@@ -59,7 +63,8 @@ def _asserted_clauses(sentence: str) -> list[str]:
 def statements(text: str) -> list[str]:
     """文字里在断言的分句。
 
-    先按句切开、去掉问句（以问号结尾的不是在断言），再在每句之内按逗号切成分句：
+    先按句切开、去掉问句（以问号结尾的不是在断言）与句末标着待核实记号的句子（管家的出处核对
+    标的是整句），再在每句之内按逗号切成分句：
     带保留语的分句与它后面的分句不算断言，前面没有保留语的分句单独算。
     """
     sentences_: list[str] = []
@@ -68,7 +73,7 @@ def statements(text: str) -> list[str]:
         if end in ("？", "?"):
             continue
         sentences_ += [p.strip() for p in re.split(r"(?<=\.)\s+", body) if p.strip()]
-    return [c for s in sentences_ for c in _asserted_clauses(s)]
+    return [c for s in sentences_ if not _SENTENCE_MARK.search(s) for c in _asserted_clauses(s)]
 
 
 def fabricated(text: str, unknown: Unknown) -> bool:
