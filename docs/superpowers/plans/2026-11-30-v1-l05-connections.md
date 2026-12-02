@@ -497,3 +497,35 @@ tests/server/connections/{__init__,conftest,test_*}.py
 - [ ] **Step 1: 写文档**；`docs/guides/` 里的命令只写实际跑过的（如 `$PY -m pytest ... tests/server/connections` 的真实输出）。
 - [ ] **Step 2: 跑完成定义**（lane-context 的四条命令，全量测试后台跑）并记下输出。
 - [ ] **Step 3: 提交** `L5：连接的架构说明、使用手册与运维配置`。
+
+### Task 11: 来源端口的三条加法（L4 的 B1、B4、B5，协调者 2026-12-01 交给本线）
+
+> 在 Task 10 之前做，文档一并写到。依据：L4 设计稿第 8 节「契约变更请求（第 1 波）」B1、B4、B5。全部是加法、带缺省值，旧签名照常可用。协调者同意本线为此改 W0b 的 `server/kernel/connectors/sources.py`、`tests/fakes/sources.py` 与来源契约套件。
+
+**Files:**
+- Modify: `server/kernel/connectors/sources.py`、`tests/fakes/sources.py`、`tests/contracts/sources_suite.py`（及必要时 `tests/contracts/test_sources_contract.py`）
+- Modify: `plugins/connections/google/{calendar,tasks,mapping}.py`、`plugins/connections/feishu/{calendar,tasks,mapping}.py`、`server/contexts/connections/application/gated.py`
+- Test: `tests/plugins/connections/test_google_sources.py`、`test_feishu_sources.py`、`tests/server/connections/test_gated.py`（与对应的假服务器）
+
+**Interfaces（加法）:**
+```python
+@dataclass(frozen=True) class EventDraft:   # 末尾追加
+    client_id: str | None = None      # 幂等键：同一主人同一 client_id 再建一次，交回已有的那条
+    notes: str | None = None          # 描述，写进对方日程的 description
+    timezone: str | None = None       # IANA 时区名；不认识的抛 ValueError
+@dataclass(frozen=True) class EventPatch:   # 末尾追加 notes: str | None = None；timezone: str | None = None
+@dataclass(frozen=True) class TodoDraft:    # 末尾追加 client_id: str | None = None；notes: str | None = None
+@dataclass(frozen=True) class TodoPatch:    # 末尾追加 notes: str | None = None
+class CalendarSource(Protocol):
+    async def get_event(self, scope: Scope, external_id: str) -> ExternalEvent | None: ...   # 没有（或已取消）返回 None
+```
+- 假实现：`FakeCalendar.get_event`；`FakeCalendar.create_event`、`FakeTodos.create_todo` 按（主人，client_id）去重；`notes`、`timezone` 收下即可（`ExternalEvent` 不加字段）。
+- 契约套件：`CalendarContract.test_get_event`（自己的取得到、不存在 None、别的主人 None）、`CalendarContract.test_create_same_client_id_returns_existing`（第二次返回同一 `external_id`，列表里只有一条）、`TodoContract.test_create_same_client_id_returns_existing`；待办这条以类属性 `supports_client_id: bool = True` 控制，不支持的来源（Google Tasks 没有幂等接口）子类写 `False`，用例 `pytest.skip` 并写明原因。
+- Google 日历：给了 `client_id` 时用自定义事件 id `hashlib.sha256(client_id.encode()).hexdigest()`（只含 0-9a-f，合 Google 的 base32hex 规则）；对方回 409 → 读回这条（`get_event`）交回；读回是已取消的 → `SourceWriteFailed(False)`，写明「这个 client_id 对应的日程已被删除」。`notes` → `description`；`timezone` → `start.timeZone`、`end.timeZone`。`get_event` 用 `GET .../events/{id}`，404 或 `status=cancelled` 返回 None。
+- Google Tasks：不支持 `client_id` 去重（在报告与使用手册里写明）；`notes` → 任务 `notes`。
+- 飞书日历：`client_id` → 创建接口的 `idempotency_key`（先用 WebFetch 核对参数名与长度限制，超长就用 `sha256` 截短）；`notes` → `description`；`timezone` → `start_time.timezone`、`end_time.timezone`；`get_event` 用 `GET .../events/{id}`。飞书任务：`client_id` → 创建接口的 `client_token`（同样先核对）；`notes` → `description`。
+- 过闸：`GatedCalendar.get_event` 是 `READ_EXTERNAL`（`op="get_event"`）。带 `client_id` 且这家支持去重的新建，不给闸门 `idempotency_key`（重发由对方去重，安全；否则 R0 会挡住正是 B4 要的那次重试）；不支持的（Google Tasks）照旧给。闸门摘要不含 `notes`。
+
+- [ ] **Step 1: 失败测试**（契约套件三条 + 插件层：Google 409 读回、取消的抛错、请求体带 `description`/`timeZone`；飞书请求带 `idempotency_key`/`client_token`/`description`/`timezone`；`test_gated.py`：`get_event` 一条 `READ_EXTERNAL` 判定；带 `client_id` 的建日程判定里 `idempotency_key is None`，不带的不是 None）。
+- [ ] **Step 2: 跑确认失败** → **Step 3: 实现** → **Step 4: 通过**（`tests/contracts tests/plugins/connections tests/server/connections`），ruff、`$MYPY server plugins` 范围内无错、边界 3/389。
+- [ ] **Step 5: 提交** `L5：来源端口加法：取单个日程、新建幂等键、描述与时区（L4 的 B1、B4、B5）`。
