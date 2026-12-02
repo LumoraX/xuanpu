@@ -68,6 +68,8 @@
   - [L12 界面](superpowers/specs/2026-11-30-v1-l12-web.md)（[计划](superpowers/plans/2026-11-30-v1-l12-web.md)）
   - [L13 度量与评测](superpowers/specs/2026-11-30-v1-l13-evals.md)（[计划](superpowers/plans/2026-11-30-v1-l13-evals.md)）
   - [L14 底线修复](superpowers/specs/2026-11-30-v1-l14-baseline-fixes.md)（[计划](superpowers/plans/2026-11-30-v1-l14-baseline-fixes.md)）
+- 第一版第 2 波：
+  - I1 端到端接线与开关（[执行计划 Task 2.1](superpowers/plans/2026-11-30-v1-execution.md#task-21-i1-端到端接线与开关)）（[计划](superpowers/plans/2026-12-02-v1-i1-integration.md)）
 
 界面一侧贯穿各阶段，以 Web 为先：四样画面对所有人打开前，先把普通视图里的「宽屏 DAG 编排看板」移进天眼（[0039](decisions/0039-four-surfaces-and-stage.md)）。
 
