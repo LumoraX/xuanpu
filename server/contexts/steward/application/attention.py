@@ -72,11 +72,11 @@ class StoredAttentionBudget:
         points = score(c)
         last = now if surfaced else (old.last_surfaced_at if old else None)
         rec = ConcernRecord(c.stable_id, c.kind, c.ref, c.evidence_ref, c.summary, points,
-                            surfaced or (old.surfaced if old else False), False, last, 0)
+                            surfaced or (old.surfaced if old else False), False, last, 0,
+                            c.label)
         if old is not None:
             rec = replace(rec, version=old.version)
         event = ConcernRaised(concern_id=c.stable_id, kind=c.kind, score=points,
                               surfaced=surfaced, ref=c.ref)
         await self._docs.put_concern(
-            scope, rec, events=[PendingEvent("steward.ConcernRaised", event.model_dump())],
-            label=c.label)
+            scope, rec, events=[PendingEvent("steward.ConcernRaised", event.model_dump())])

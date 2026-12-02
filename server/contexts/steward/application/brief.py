@@ -31,9 +31,10 @@ from server.contexts.steward.adapters.documents import PendingEvent
 from server.contexts.steward.application.acting import BUTLER
 from server.contexts.steward.application.butler_messages import post_butler_message, read_payload
 from server.contexts.steward.application.conflicts import conflict_candidate
-from server.contexts.steward.application.followups import UNVERIFIED_LABEL, short
+from server.contexts.steward.application.followups import short
 from server.contexts.steward.application.turn_report import FOLLOWUP_PREFIX
 from server.contexts.steward.domain.attention import Candidate, urgency_for
+from server.contexts.steward.domain.labels import UNVERIFIED_LABEL, join_labels
 from server.contexts.steward.domain.wording import brief_text
 from server.contexts.steward.events import BriefComposed
 from server.contexts.steward.proactive.rules import stable_id
@@ -46,7 +47,7 @@ from server.kernel.models.ports import (
     UsagePurpose,
 )
 from server.kernel.notify.ports import Notification
-from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL, OwnerId
+from server.kernel.scope import OWNER_LABEL, OwnerId
 from server.kernel.workflow.events import TimerFired
 
 if TYPE_CHECKING:
@@ -76,7 +77,6 @@ ACTOR_ID = "steward.brief"
 """处理器签发系统作用域用的执行者名。"""
 NOTHING_TODAY = "今天没有要紧事"
 """没事不发时，写进晨报文档供概览显示的一句。"""
-_OURS = frozenset({"owner", "butler"})
 _NUMBERED = re.compile(r"^\s*\d+[.、．]\s*", re.MULTILINE)
 _SYSTEM_PROMPT = (
     "你是主人的管家，要给主人写一份很短的晨报。下面每行是一件今天要紧的事，已经按轻重排好。"
@@ -107,15 +107,11 @@ def next_brief_at(now: datetime, *, local_time: time, timezone: str) -> datetime
     raise AssertionError("两天之内必有下一个当地时刻")  # 不会走到：第 1 天必然更晚
 
 
-def _todo_label(source: str) -> Label:
-    """待办标题的标签：主人或管家建的标主人，别的（外部来源）标 external。"""
-    return OWNER_LABEL if source in _OURS else EXTERNAL_LABEL
-
-
 def agenda_candidates(today: TodaySummary, *, now: datetime) -> list[Candidate]:
     """今天的概览换成候选：撞车（带挪法）、到期待办、主人答应别人的到期承诺。
 
-    承诺的标题看不到原始标签，按 ``inferred`` 标（与跟进一致：不当主人的话、不进下一轮规划）。
+    待办、日程与承诺的标题都看不到原始标签（``AgendaApi`` 不交回；``source`` 是随手填的，
+    不能据它判定可信度），一律按 ``UNVERIFIED_LABEL`` 标：不当主人的话、不进下一轮规划。
     """
     events = {e.id: e for e in today.events}
     out: list[Candidate] = []
@@ -126,7 +122,7 @@ def agenda_candidates(today: TodaySummary, *, now: datetime) -> list[Candidate]:
     for t in today.todos_due:
         out.append(Candidate(stable_id("concern-todo", t.id), "deadline", ref=t.id,
                              evidence_ref=None, summary=f"待办「{short(t.title)}」今天到期。",
-                             urgency=urgency_for(t.due, now), label=_todo_label(t.source)))
+                             urgency=urgency_for(t.due, now), label=UNVERIFIED_LABEL))
     for p in today.commitments_due:
         local = p.due_at.astimezone(ZoneInfo(today.timezone))
         who = f"{p.counterparty}在等你：" if p.counterparty else "有人在等你："
@@ -138,14 +134,8 @@ def agenda_candidates(today: TodaySummary, *, now: datetime) -> list[Candidate]:
 
 
 def brief_label(items: Sequence[Candidate]) -> Label:
-    """整份晨报的标签：有 external 就是 external；否则有非主人的就随它；都是主人的才标主人。"""
-    for c in items:
-        if c.label.trust == "external":
-            return c.label
-    for c in items:
-        if c.label != OWNER_LABEL:
-            return c.label
-    return OWNER_LABEL
+    """整份晨报的标签：各条候选的标签合并取最严（``join_labels``）；没有候选标主人。"""
+    return join_labels(c.label for c in items) if items else OWNER_LABEL
 
 
 def _numbered_lines(text: str) -> int:

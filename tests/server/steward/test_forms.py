@@ -169,7 +169,8 @@ async def test_every_command_has_form() -> None:
 
 def _followup(w: World) -> FollowUp:
     """一条到点的在办跟进。"""
-    return FollowUp("f1", "parked", "todo_1", "搁置了", w.clock.now, None, "active")
+    return FollowUp("f1", "parked", "todo_1", "搁置了", w.clock.now, None, "active",
+                    OWNER_LABEL)
 
 
 async def test_snooze_and_cancel_followup_with_undo() -> None:
@@ -201,7 +202,7 @@ async def test_dismiss_concern_hides_it() -> None:
     """打发后默认不再列出（可选带出），并发 ConcernDismissed。"""
     w, docs, _, _ = build()
     await docs.put_concern(OWNER, ConcernRecord("c1", "stall", "t1", None, "停滞了", 0.8,
-                                                False, False, None, 0))
+                                                False, False, None, 0, OWNER_LABEL))
     assert len((await w.bus.query(OWNER, "steward.concerns", {}))["items"]) == 1
     r = await w.bus.dispatch(OWNER, "steward.dismiss_concern", {"concern_id": "c1"})
     assert r.ok and r.undo is None
@@ -215,7 +216,7 @@ async def test_queries_followups_profile_search() -> None:
     """跟进按状态过滤；档案形状；对话检索。"""
     w, docs, souls, _ = build()
     await docs.put_followup(OWNER, _followup(w))
-    done = FollowUp("f2", "stall", "m1", "停滞", w.clock.now, None, "done")
+    done = FollowUp("f2", "stall", "m1", "停滞", w.clock.now, None, "done", OWNER_LABEL)
     await docs.put_followup(OWNER, done)
     allf = await w.bus.query(OWNER, "steward.followups", {})
     assert [f["id"] for f in allf["items"]] == ["f1", "f2"]

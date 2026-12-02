@@ -49,7 +49,7 @@ async def test_cancelled_stall_not_nudged() -> None:
     f = await r.docs.get_followup(A, first[0].stable_id)
     assert f is not None
     await r.docs.put_followup(A, FollowUp(f.id, f.kind, f.ref, f.reason, f.next_at, None,
-                                          "cancelled"))
+                                          "cancelled", f.label))
     assert await r.followups.due_candidates(A, r.w.clock.now) == []
 
 

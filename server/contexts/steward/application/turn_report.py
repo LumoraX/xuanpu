@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from server.contexts.memory.api import AssertionDraft, SubjectRef
 from server.contexts.steward.application.external import external_label
 from server.contexts.steward.domain.attention import Candidate
+from server.contexts.steward.domain.labels import join_labels
 from server.contexts.steward.domain.onboarding import QUESTIONS, in_window, next_question
 from server.contexts.steward.domain.wording import OUTSIDE_UNAVAILABLE, concern_line, unknown_person
 from server.contexts.steward.proactive.rules import stable_id
@@ -42,7 +43,6 @@ _log = logging.getLogger(__name__)
 
 FOLLOWUP_PREFIX = "fu-"
 """跟进文档 id 的前缀（``stable_id("fu-…", …)``）：推出来的候选以它开头的是跟进，要登记提过了。"""
-_TRUSTED = frozenset({"owner", "verified"})
 _UNKNOWN_MARK = "还不了解"
 _OUTSIDE_TAIL = "，先记成待核实，等能查了再告诉你。"
 
@@ -127,9 +127,7 @@ class TurnReporter:
         said = said[:self._section.max_surfaced]
         if said:
             text = "\n\n".join([text, "\n".join(concern_line(c) for c in said)])
-        for c in said:
-            if c.label.trust not in _TRUSTED and label.trust in _TRUSTED:
-                label = c.label
+        label = join_labels([label, *(c.label for c in said)])
         nudged = [c.stable_id for c in chosen.surfaced if c.stable_id.startswith(FOLLOWUP_PREFIX)]
         if nudged:
             await self._followups.mark_nudged(state.scope, nudged, now)

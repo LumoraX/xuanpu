@@ -92,6 +92,8 @@ class ConcernRecord:
     dismissed: bool
     last_surfaced_at: datetime | None
     version: int
+    label: Label
+    """摘要用到的数据的标签；改写（打发掉等）时原样带着，不换成主人的。"""
 
 
 class _RequestTaken(Exception):  # noqa: N818 —— 内部信号，不是错误
@@ -135,7 +137,8 @@ def _concern_of(doc: Document) -> ConcernRecord:
     last = b["last_surfaced_at"]
     return ConcernRecord(doc.id, b["kind"], b["ref"], b["evidence_ref"], b["summary"],
                          b["score"], b["surfaced"], b["dismissed"],
-                         None if last is None else datetime.fromisoformat(last), doc.version)
+                         None if last is None else datetime.fromisoformat(last), doc.version,
+                         doc.label)
 
 
 def _followup_body(f: FollowUp) -> dict[str, Any]:
@@ -150,7 +153,8 @@ def _followup_of(doc: Document) -> FollowUp:
     nudged = b["nudged_at"]
     return FollowUp(doc.id, b["kind"], b["ref"], b["reason"],
                     datetime.fromisoformat(b["next_at"]),
-                    None if nudged is None else datetime.fromisoformat(nudged), b["state"])
+                    None if nudged is None else datetime.fromisoformat(nudged), b["state"],
+                    doc.label)
 
 
 def _profile_body(p: ButlerProfile) -> dict[str, Any]:
@@ -403,13 +407,12 @@ class StewardDocuments:
         return None if doc is None else _concern_of(doc)
 
     async def put_concern(self, scope: Scope, rec: ConcernRecord, *,
-                          events: Sequence[PendingEvent] = (),
-                          label: Label = OWNER_LABEL) -> ConcernRecord:
-        """新建（version=0）或按版本改写一条关注；返回带新版本的记录。"""
+                          events: Sequence[PendingEvent] = ()) -> ConcernRecord:
+        """新建（version=0）或按版本改写一条关注，标签取记录自己的；返回带新版本的记录。"""
         doc = await self._put_versioned(
             scope, CONCERNS, rec.id, _concern_body(rec),
             expected_version=None if rec.version == 0 else rec.version, events=events,
-            label=label)
+            label=rec.label)
         return _concern_of(doc)
 
     async def concerns(self, scope: Scope, *,
@@ -433,15 +436,19 @@ class StewardDocuments:
         return None if doc is None else _followup_of(doc)
 
     async def put_followup(self, scope: Scope, f: FollowUp, *,
-                           events: Sequence[PendingEvent] = (),
-                           label: Label = OWNER_LABEL) -> None:
-        """新建或覆盖一条跟进（跟进没有版本，以最后写的为准）。"""
+                           events: Sequence[PendingEvent] = ()) -> None:
+        """新建或覆盖一条跟进，标签取跟进自己的（跟进没有版本，以最后写的为准）。"""
         await self._upsert(scope, FOLLOWUPS, f.id, _followup_body(f), events=events,
-                           label=label)
+                           label=f.label)
 
-    async def followups(self, scope: Scope, *, state: str | None = None) -> list[FollowUp]:
-        """全部跟进，按下次时间升序；可按状态过滤。"""
-        where = None if state is None else {"state": state}
+    async def followups(self, scope: Scope, *, state: str | None = None,
+                        states: Sequence[str] | None = None) -> list[FollowUp]:
+        """全部跟进，按下次时间升序；可按一个状态（``state``）或几个状态（``states``）过滤。"""
+        where: dict[str, Any] | None = None
+        if state is not None:
+            where = {"state": state}
+        elif states is not None:
+            where = {"state": {"$in": list(states)}}
         docs = await self._list_all(scope, FOLLOWUPS, where=where, order_by="next_at")
         return [_followup_of(d) for d in docs]
 

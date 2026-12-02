@@ -51,7 +51,8 @@ async def test_conflict_reported_with_move() -> None:
 async def _seed_parked(r: Rig, n: int) -> list[FollowUp]:
     """预置 n 条到点的「先放放」跟进。"""
     items = [FollowUp(f"fu-park-{i}", "parked", f"ref_{i}", f"第 {i} 件放着的事",
-                      datetime(2026, 11, 30, tzinfo=UTC), None, "active") for i in range(n)]
+                      datetime(2026, 11, 30, tzinfo=UTC), None, "active", OWNER_LABEL)
+             for i in range(n)]
     for f in items:
         await r.docs.put_followup(A, f)
     return items

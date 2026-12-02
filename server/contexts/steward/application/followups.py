@@ -2,8 +2,12 @@
 
 - ``due_candidates``：开着的委托超过 ``stall_days`` 没推进 → ``stall`` 候选（跟进文档 id
   ``stable_id("fu-stall", 委托 id)``，第一次发现时建档，主人可在「更多」里推后或取消）；
-  ``active`` 且到点的其余跟进（先放放、逾期、承诺）→ 候选。都受 ``may_nudge`` 的冷却约束。
-- ``mark_nudged``：回复或晨报真说出口之后登记 ``nudged_at`` 并发 ``FollowUpNudged``。
+  在办或推后（``active``/``snoozed``）且到点的先放放 → 候选（推后的过了新的下次时间照样提）。
+  都受 ``may_nudge`` 的冷却约束。
+- ``mark_nudged``：回复或晨报真说出口之后登记 ``nudged_at`` 并发 ``FollowUpNudged``；先放放的提过
+  就了结（``done``），推后的停滞跟进回到 ``active``。
+- 逾期与承诺的跟进当场说过就存成 ``done``，不再每个冷却期冒出来一次。
+- 标签：跟进带着自己的标签（理由里用到的数据），候选随它，改写时原样带着，不换成主人的。
 - ``park``：规划工具 ``follow_up_later`` 的落地。
 - 事件处理器：``steward.CommissionOverdue`` 与 ``agenda.CommitmentDue``（主人答应别人的）当场在
   对话里说一句并通知（``proactive=False``，不占每天三次）；同一（委托，修订）或（承诺，阶段）只处理
@@ -28,12 +32,18 @@ from server.contexts.steward.application.butler_messages import post_butler_mess
 from server.contexts.steward.application.conflicts import conflict_candidates, local_clock
 from server.contexts.steward.commission.events import CommissionOverdue
 from server.contexts.steward.domain.attention import Candidate
-from server.contexts.steward.domain.followups import FollowUp, is_stalled, may_nudge
+from server.contexts.steward.domain.followups import (
+    LIVE_STATES,
+    FollowUp,
+    is_stalled,
+    may_nudge,
+)
+from server.contexts.steward.domain.labels import UNVERIFIED_LABEL
 from server.contexts.steward.domain.wording import followup_text
 from server.contexts.steward.events import FollowUpNudged
 from server.contexts.steward.proactive.rules import stable_id
 from server.kernel.notify.ports import Notification
-from server.kernel.scope import OWNER_LABEL, Compartment, Label, OwnerId
+from server.kernel.scope import OWNER_LABEL, Label, OwnerId
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -53,8 +63,6 @@ _log = logging.getLogger(__name__)
 
 ACTOR_ID = "steward.followups"
 """事件处理器签发系统作用域用的执行者名。"""
-UNVERIFIED_LABEL = Label(Compartment.private(), "inferred")
-"""引了别线标题、又看不到那条记录标签时用：不当主人的话，也不进下一轮的规划。"""
 _BRIEF_MAX = 40
 _KIND_OF: dict[str, ConcernKind] = {"stall": "stall", "parked": "stall", "overdue": "deadline", "commitment": "deadline"}
 """跟进种类 → 候选种类。"""
@@ -70,7 +78,7 @@ def _candidate(f: FollowUp) -> Candidate:
     kind = _KIND_OF[f.kind]
     urgency = 1.0 if kind == "deadline" else 0.5
     return Candidate(f.id, kind, ref=f.ref, evidence_ref=None,
-                     summary=followup_text(f), urgency=urgency)
+                     summary=followup_text(f), urgency=urgency, label=f.label)
 
 
 class FollowUps:
@@ -103,7 +111,7 @@ class FollowUps:
                 f = await self._stall_followup(scope, c)
                 if may_nudge(f, now, cooldown_days=self._cooldown):
                     out.append(_candidate(f))
-        for f in await self._docs.followups(scope, state="active"):
+        for f in await self._docs.followups(scope, states=LIVE_STATES):
             if f.kind != "stall" and may_nudge(f, now, cooldown_days=self._cooldown):
                 out.append(_candidate(f))
         return out
@@ -116,12 +124,15 @@ class FollowUps:
             return found
         f = FollowUp(fid, "stall", c.id,
                      f"「{short(c.brief)}」{self._stall} 天多没动静了，要不要我去问问进展？",
-                     c.updated_at + timedelta(days=self._stall), None, "active")
+                     c.updated_at + timedelta(days=self._stall), None, "active", OWNER_LABEL)
         await self._docs.put_followup(scope.as_actor(BUTLER), f)
         return f
 
     async def mark_nudged(self, scope: Scope, ids: Sequence[str], now: datetime) -> None:
-        """登记这些跟进在 ``now`` 提过了，各发一条 ``FollowUpNudged``；不认识的 id 记 WARNING。"""
+        """登记这些跟进在 ``now`` 提过了，各发一条 ``FollowUpNudged``；不认识的 id 记 WARNING。
+
+        先放放的提过就了结；推后的（停滞）回到在办，之后按冷却期再提。标签原样带着。
+        """
         butler = scope.as_actor(BUTLER)
         for fid in ids:
             f = await self._docs.get_followup(butler, fid)
@@ -129,16 +140,18 @@ class FollowUps:
                 _log.warning("要登记提过的跟进 %s 不存在", fid)
                 continue
             nudged = FollowUpNudged(followup_id=f.id, ref=f.ref)
+            after = replace(f, nudged_at=now, state="done") if f.kind == "parked" \
+                else replace(f, nudged_at=now, state="active")
             await self._docs.put_followup(
-                butler, replace(f, nudged_at=now),
+                butler, after,
                 events=[PendingEvent("steward.FollowUpNudged", nudged.model_dump())])
 
     async def park(self, scope: Scope, *, ref: str, reason: str, days: int,
                    label: Label = OWNER_LABEL) -> FollowUp:
         """先放放：``days`` 天后再提；同一 ``ref`` 再放一次就改成新的时间与理由。"""
         f = FollowUp(stable_id("fu-park", ref), "parked", ref, reason,
-                     self._clock() + timedelta(days=days), None, "active")
-        await self._docs.put_followup(scope.as_actor(BUTLER), f, label=label)
+                     self._clock() + timedelta(days=days), None, "active", label)
+        await self._docs.put_followup(scope.as_actor(BUTLER), f)
         return f
 
     # ---- 事件处理器 ----
@@ -164,9 +177,8 @@ class FollowUps:
         now = self._clock()
         f = FollowUp(fid, "overdue", c.id,
                      f"「{short(c.brief)}」到了预期的时间还没有下一步，我在盯着。",
-                     now, now, "active")
-        await self._announce(scope, f, title="委托逾期", commission_ids=(c.id,),
-                             label=OWNER_LABEL)
+                     now, now, "done", OWNER_LABEL)
+        await self._announce(scope, f, title="委托逾期", commission_ids=(c.id,))
 
     async def on_commitment_due(self, envelope: EventEnvelope) -> None:
         """主人答应别人的事快到期或到期：说一句、通知（不算主动），同一（承诺，阶段）只说一次。"""
@@ -189,9 +201,9 @@ class FollowUps:
         what = f"你答应的「{short(title)}」" if title else "你答应别人的一件事"
         tail = f"{when} 到期，别忘了。" if p.phase == "before" else f"到期了（{when}）。"
         now = self._clock()
-        f = FollowUp(fid, "commitment", p.commitment_id, what + tail, now, now, "active")
-        await self._announce(scope, f, title="承诺到期", commission_ids=(),
-                             label=UNVERIFIED_LABEL if title else OWNER_LABEL)
+        f = FollowUp(fid, "commitment", p.commitment_id, what + tail, now, now, "done",
+                     UNVERIFIED_LABEL if title else OWNER_LABEL)
+        await self._announce(scope, f, title="承诺到期", commission_ids=())
 
     async def _commitment_title(self, scope: Scope, commitment_id: str) -> str | None:
         """从今天的概览里找承诺的标题；找不到记 INFO 交回 None（话里就不带标题）。"""
@@ -203,18 +215,18 @@ class FollowUps:
         return None
 
     async def _announce(self, scope: Scope, f: FollowUp, *, title: str,
-                        commission_ids: Sequence[str], label: Label) -> None:
-        """在对话里说一句、通知主人（不算主动），最后存跟进作「已处理」的标记。
+                        commission_ids: Sequence[str]) -> None:
+        """在对话里说一句、通知主人（不算主动），最后存跟进（``done``）作「已处理」的标记。
 
         顺序是消息 → 通知 → 跟进：中途失败时重投会再说一遍，而不是一句都没说。
         """
         text = followup_text(f)
         await post_butler_message(self._docs, scope, text=text, clock=self._clock,
-                                  proactive=False, commission_ids=commission_ids, label=label)
+                                  proactive=False, commission_ids=commission_ids, label=f.label)
         await self._notifier().notify(scope, Notification(
             kind="follow_up", urgency="digest", title=title, body=text, ref=f.ref,
             proactive=False))
-        await self._docs.put_followup(scope, f, label=label)
+        await self._docs.put_followup(scope, f)
 
     async def on_event_scheduled(self, envelope: EventEnvelope) -> None:
         """排下的日程带撞车、且不是管家自己建的：进注意力预算，推出来的发主动通知。"""

@@ -3,8 +3,10 @@
 撞车以 L4 的 ``AgendaApi.conflicts`` 为准（不另写一份算法）；另一条的标题与当地开始时间由
 ``AgendaApi.list_events`` 取，时间按主人的时区写（如「8:30」）。
 
-标签：两条日程都是主人或管家建的（``source`` 为 ``owner``/``butler``）、且建它时没用到外来值，
-摘要才标主人；否则摘要里的标题可能出自外面（外部日历、外来值），整条标 external。
+标签：``source`` 是随手填的字段，不能据它判定可信度（管家拿外来值建的日程照样写 ``butler``），
+``AgendaApi`` 又不交回存着的标签。所以本轮刚建或刚改的那条带建它时用到的数据的标签
+（``labels``），另一条的标题一律按 ``UNVERIFIED_LABEL``（``inferred``）算；整条摘要取两者合并后
+最严的（``join_labels``）：不当主人的话，下一轮不进规划。
 """
 
 from __future__ import annotations
@@ -15,9 +17,9 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from server.contexts.steward.domain.attention import Candidate
+from server.contexts.steward.domain.labels import UNVERIFIED_LABEL, join_labels
 from server.contexts.steward.domain.wording import conflict_sentence
 from server.contexts.steward.proactive.rules import stable_id
-from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -28,8 +30,6 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger(__name__)
 
-_OURS = frozenset({"owner", "butler"})
-"""本地建的日程的来源；别的（外部日历的 source_id 等）一律当外来。"""
 _WINDOW = timedelta(days=1)
 """找撞车时前后各放宽一天。"""
 
@@ -40,14 +40,12 @@ def local_clock(at: datetime, timezone: str) -> str:
     return f"{local.hour}:{local.minute:02d}"
 
 
-def _label(mine: CalendarEvent, other: CalendarEvent, labels: Sequence[Label]) -> Label:
-    """摘要的标签：两条都是本地建的、且没用到外来值才标主人。"""
-    external = [lab for lab in labels if lab.trust == "external"]
-    if external:
-        return external[0]
-    if mine.source in _OURS and other.source in _OURS:
-        return OWNER_LABEL
-    return EXTERNAL_LABEL
+def _label(labels: Sequence[Label]) -> Label:
+    """摘要的标签：这条日程建它时的标签，合上另一条标题的 ``UNVERIFIED_LABEL``。
+
+    ``labels`` 为空（晨报、别人排的日程）时这条的标题同样看不到标签，也只剩 ``UNVERIFIED_LABEL``。
+    """
+    return join_labels([*labels, UNVERIFIED_LABEL])
 
 
 def conflict_candidate(event_id: str, c: Conflict, events: dict[str, CalendarEvent], *,
@@ -62,7 +60,7 @@ def conflict_candidate(event_id: str, c: Conflict, events: dict[str, CalendarEve
                                  other_start=local_clock(other.start, timezone), kind=c.kind)
     return Candidate(stable_id("concern-conflict", *sorted((event_id, other_id))), "conflict",
                      ref=event_id, evidence_ref=other_id, summary=f"「{mine.title}」{sentence}",
-                     urgency=1.0, label=_label(mine, other, labels))
+                     urgency=1.0, label=_label(labels))
 
 
 async def conflict_candidates(agenda: AgendaApi, scope: Scope, *, event_id: str,
@@ -70,7 +68,7 @@ async def conflict_candidates(agenda: AgendaApi, scope: Scope, *, event_id: str,
                               labels: Sequence[Label] = ()) -> list[Candidate]:
     """牵涉 ``event_id`` 的撞车（前后各放宽一天找），每处一条 ``kind="conflict"`` 的候选。
 
-    ``labels`` 是建或改这条日程时用到的数据的标签（用到外来值时整条摘要标 external）。
+    ``labels`` 是建或改这条日程时用到的数据的标签（见模块文档：整条摘要不会标主人）。
     """
     lo, hi = start - _WINDOW, end + _WINDOW
     found = [c for c in await agenda.conflicts(scope, lo, hi)

@@ -272,8 +272,8 @@ class CommissionReports:
                               ref=c.id)
         await self._docs.put_concern(
             scope, ConcernRecord(cid, "stall", c.id, job_id, cand.summary, points, False, False,
-                                 None, 0),
-            events=[PendingEvent("steward.ConcernRaised", event.model_dump())], label=label)
+                                 None, 0, label),
+            events=[PendingEvent("steward.ConcernRaised", event.model_dump())])
 
 
 def _unfence(text: str) -> str:

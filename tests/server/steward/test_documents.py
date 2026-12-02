@@ -151,11 +151,12 @@ async def test_brief_once_per_day() -> None:
 async def test_concerns_and_surfaced_since() -> None:
     """关注：新建、按版本改、过滤已打发的、统计冷却期内推过的。"""
     docs, _ = make()
-    c = ConcernRecord("k1", "stall", "mat_1", None, "停滞", 0.5, True, False, T0, 0)
+    c = ConcernRecord("k1", "stall", "mat_1", None, "停滞", 0.5, True, False, T0, 0,
+                      OWNER_LABEL)
     saved = await docs.put_concern(A, c)
     assert saved.version == 1
     await docs.put_concern(A, ConcernRecord("k2", "deadline", None, None, "到期", 0.8, False,
-                                            True, None, 0))
+                                            True, None, 0, OWNER_LABEL))
     assert [x.id for x in await docs.concerns(A)] == ["k1"]
     assert {x.id for x in await docs.concerns(A, include_dismissed=True)} == {"k1", "k2"}
     assert await docs.surfaced_since(A, T0 - timedelta(days=1)) == {"k1"}
@@ -167,12 +168,14 @@ async def test_concerns_and_surfaced_since() -> None:
 async def test_followups_roundtrip() -> None:
     """跟进：写、覆盖、按状态过滤。"""
     docs, _ = make()
-    f = FollowUp("f1", "parked", "mat_1", "搁置", T0, None, "active")
+    f = FollowUp("f1", "parked", "mat_1", "搁置", T0, None, "active", OWNER_LABEL)
     await docs.put_followup(A, f)
-    await docs.put_followup(A, FollowUp("f2", "stall", "mat_2", "停滞", T0, T0, "done"))
-    await docs.put_followup(A, FollowUp("f1", "parked", "mat_1", "搁置", T0, T0, "active"))
+    await docs.put_followup(A, FollowUp("f2", "stall", "mat_2", "停滞", T0, T0, "done",
+                                                OWNER_LABEL))
+    await docs.put_followup(A, FollowUp("f1", "parked", "mat_1", "搁置", T0, T0, "active",
+                                        OWNER_LABEL))
     assert await docs.get_followup(A, "f1") == FollowUp("f1", "parked", "mat_1", "搁置", T0,
-                                                        T0, "active")
+                                                        T0, "active", OWNER_LABEL)
     assert [x.id for x in await docs.followups(A, state="active")] == ["f1"]
     assert len(await docs.followups(A)) == 2
     assert await docs.get_followup(B, "f1") is None
@@ -306,8 +309,10 @@ async def test_labels_kept_for_concern_followup_brief() -> None:
     ext = Label(Compartment.private(), "external")
     docs, st = make()
     await docs.put_concern(A, ConcernRecord("k", "stall", None, None, "s", 0.5, False, False,
-                                            None, 0), label=ext)
-    await docs.put_followup(A, FollowUp("f", "parked", "r", "x", T0, None, "active"), label=ext)
+                                            None, 0, ext))
+    await docs.put_followup(A, FollowUp("f", "parked", "r", "x", T0, None, "active", ext))
+    assert (await docs.get_followup(A, "f")).label == ext  # type: ignore[union-attr]
+    assert (await docs.get_concern(A, "k")).label == ext  # type: ignore[union-attr]
     await docs.put_brief(A, date(2026, 12, 1), {"x": 1}, label=ext,
                          events=[PendingEvent("steward.BriefComposed", {
                              "brief_id": "b", "item_refs": [], "outcome": "empty"})])

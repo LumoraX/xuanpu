@@ -221,7 +221,7 @@ class _Handlers:
 
     async def _change_followup(self, scope: Scope, old: FollowUp, new: FollowUp,
                                summary: str) -> CommandResult:
-        """写新的跟进，撤回时把旧的下次时间与状态放回。"""
+        """写新的跟进（标签随旧的，``replace`` 带着），撤回时把旧的下次时间与状态放回。"""
         await self._docs().put_followup(scope, new)
         inverse = {"followup_id": old.id, "next_at": old.next_at.isoformat(),
                    "state": old.state}

@@ -40,6 +40,7 @@ from server.contexts.steward.application.turn_checks import TurnChecks
 from server.contexts.steward.application.turn_report import TurnReporter
 from server.contexts.steward.application.turn_tools import TurnState, TurnTools
 from server.contexts.steward.domain.claims import ButlerReply, verify_claims
+from server.contexts.steward.domain.labels import join_labels
 from server.contexts.steward.domain.onboarding import QUESTIONS, in_window
 from server.contexts.steward.domain.wording import (
     FILING_FAILED,
@@ -209,8 +210,8 @@ class TurnRunner:
 
     @staticmethod
     def _answers_label(state: TurnState, handles: Sequence[str]) -> Label:
-        """带解析器回答的回复的标签：取第一样外来东西的标签，可信度强制 external。"""
-        return external_label(state.ledger.observation(handles[0]).label)
+        """带解析器回答的回复的标签：各样外来东西的标签（可信度强制 external）合并取最严。"""
+        return join_labels(external_label(state.ledger.observation(h).label) for h in handles)
 
     @staticmethod
     def _outcome(state: TurnState, reply: ButlerReply, *, asks_owner: bool,

@@ -24,6 +24,7 @@ from server.contexts.steward.domain.wording import (
     conflict_sentence,
     unknown_person,
 )
+from server.kernel.scope import OWNER_LABEL
 
 NOW = datetime(2026, 11, 30, 8, 0, tzinfo=UTC)
 
@@ -89,6 +90,7 @@ def test_stall_and_cooldown() -> None:
         return FollowUp(
             id="f", kind="stall", ref="m", reason="r",
             next_at=NOW - timedelta(days=1), nudged_at=nudged, state="active",
+            label=OWNER_LABEL,
         )
 
     assert not may_nudge(fu(NOW - timedelta(days=6)), NOW, cooldown_days=7)
