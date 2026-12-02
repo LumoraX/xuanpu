@@ -1,33 +1,50 @@
-"""连接线应用层测试的公共夹具：内存存储、内存保管库、可推进的时钟与假的 OAuth 对接。
+"""连接线测试的公共夹具：内存存储、内存保管库、可推进的时钟与假的 OAuth 对接；
+以及整条线接进组合根、经 HTTP 跑的一套（``rig``）。
 
 工作区用 importlib 导入模式，测试模块之间不能互相 import，共用的东西都经夹具提供。
 """
 
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import anyio
+import httpx
 import pytest
 
 from plugins.connections._common.oauth import Identity, OAuthApp, TokenSet
+from plugins.connections.feishu.client import FEISHU_HOSTS
+from plugins.connections.google.client import GOOGLE_HOSTS
+from plugins.connections.search.sources import BRAVE_HOSTS
+from server.api import create_app
+from server.composition import Composer, connections, gate, import_event_modules
 from server.contexts.connections.application.apps import AppResolver
 from server.contexts.connections.application.oauth import OAuthFlow
 from server.contexts.connections.application.settings import ConnectionSettings
 from server.contexts.connections.application.tokens import TokenService
 from server.contexts.connections.forms import command_specs, query_specs
 from server.kernel.commands import InMemoryCommandBus
+from server.kernel.config import ServerConfig
 from server.kernel.config_sections.connections import ConnectionsSection, OAuthAppSection
+from server.kernel.connectors.sources import SourceDirectory
+from server.kernel.secrets import SecretVault
+from server.kernel.storage.controlplane import InMemoryControlPlane
 from server.kernel.storage.memory import MemoryStorage
+from server.kernel.storage.ports import Storage
+from tests.fakes import composition_filler
 from tests.fakes.gate import FakeUndo, TableGate
 from tests.fakes.models import FakeBudget
 from tests.fakes.secrets import MemorySecretVault
+from tests.plugins.connections.fake_brave import FakeBrave
+from tests.plugins.connections.fake_feishu import FakeFeishu
+from tests.plugins.connections.fake_google import FakeGoogle
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import AsyncIterator, Iterable, Sequence
 
     from server.contexts.connections.application.oauth import Completed
     from server.contexts.connections.domain.models import CapabilityKind, OAuthProvider
@@ -225,3 +242,123 @@ async def env(world: World) -> Env:
     for query in query_specs(settings=lambda: settings):
         bus.register_query(query)
     return Env(world, settings, gate, bus, undo)
+
+
+# ---- 整条线接进组合根、经 HTTP 走的一套（Task 9 的接线、接口与端到端验收用）----
+
+APP_SECRETS = {"google-app": GOOGLE_SECRET, "feishu-app": "app-secret"}
+"""平台应用 secret：飞书的要与 ``FakeFeishu.app`` 对上，应用令牌才发得出来。"""
+NONCE_COOKIE = "xp_conn_nonce"
+
+
+def v2_config(*, enabled: bool = True) -> ServerConfig:
+    """第一版开关可调、测试认证开着、配好 Google 与飞书应用的完整配置。
+
+    开关关着的配置要求给 ``models``，所以先按开着校验，再把开关拨到关。
+    """
+    key = base64.b64encode(b"k" * 32).decode()
+    cfg = ServerConfig.model_validate({
+        "data_dir": "/var/lib/xuanpu", "root_key_hash": "a" * 64, "master_keys": {"k1": key},
+        "primary_master_key": "k1",
+        "v1": {"enabled": True, "test_auth": True, "connections": {
+            "redirect_base_url": "https://xp.test",
+            "google": {"client_id": "g-client", "client_secret_ref": "google-app"},
+            "feishu": {"client_id": "app-id", "client_secret_ref": "feishu-app"}}}})
+    if enabled:
+        return cfg
+    return cfg.model_copy(update={"v1": cfg.v1.model_copy(update={"enabled": False})})
+
+
+def routed(google: FakeGoogle, feishu: FakeFeishu, brave: FakeBrave) -> httpx.MockTransport:
+    """按主机把请求分给三家假服务；别的主机回 599（白名单本来就放不过去）。"""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """按主机分发。"""
+        host = request.url.host
+        if host in GOOGLE_HOSTS:
+            return google.handler(request)
+        if host in FEISHU_HOSTS:
+            return feishu.handler(request)
+        if host in BRAVE_HOSTS:
+            return brave.handler(request)
+        return httpx.Response(599)
+
+    return httpx.MockTransport(handle)
+
+
+def compose_v2(transport: httpx.AsyncBaseTransport | None, *, enabled: bool = True) -> Composer:
+    """真闸门 + 本线 + 补齐的假端口，收尾。"""
+    cfg = v2_config(enabled=enabled)
+    composer = Composer(cfg.v1, server=cfg)
+    if enabled:
+        import_event_modules()
+        gate.compose(composer)
+        connections.compose(composer, transport=transport)
+        composition_filler.compose(composer)
+    composer.finish()
+    return composer
+
+
+@dataclass
+class Rig:
+    """跑起来的应用：HTTP 客户端、组合根、三家假服务、保管库与请求过的路径。"""
+
+    http: httpx.AsyncClient
+    composer: Composer
+    google: FakeGoogle
+    feishu: FakeFeishu
+    brave: FakeBrave
+    vault: MemorySecretVault
+    paths: list[str]
+
+    @property
+    def storage(self) -> MemoryStorage:
+        """组合根里的内存存储（补齐模块给的）。"""
+        return cast("MemoryStorage", self.composer.port(Storage))
+
+    @property
+    def directory(self) -> SourceDirectory:
+        """本线交出的来源目录。"""
+        return cast("SourceDirectory", self.composer.port(SourceDirectory))
+
+    async def connect(self, provider: str, owner: str = "own_a",
+                      capabilities: list[str] | None = None) -> str:
+        """经 HTTP 走一遍 start 与带 Cookie 的回调，返回连接 id。"""
+        headers = {"X-Test-Owner": owner}
+        body = None if capabilities is None else {"capabilities": capabilities}
+        started = await self.http.post(f"/v2/connections/{provider}/start", headers=headers,
+                                       json=body)
+        assert started.status_code == 200 and started.json()["ok"], started.text
+        state = state_of(started.json()["data"]["authorize_url"])
+        back = await self.http.get(f"/v2/connections/{provider}/callback", headers=headers,
+                                   params={"code": f"code-{provider}-{owner}-zq8", "state": state})
+        assert back.status_code == 303, back.text
+        query = parse_qs(urlsplit(back.headers["location"]).query)
+        assert query["status"] == ["connected"], query
+        return query["connection"][0]
+
+
+@pytest.fixture
+async def rig(world_opener: Any, local_sandboxes: Any) -> AsyncIterator[Rig]:
+    """平台 + 组合根跑起来（资源打开、接线补齐），经 ASGI 发 https 请求；应用 secret 预置好。"""
+    opened = await world_opener(store=InMemoryControlPlane(), sandboxes=local_sandboxes())
+    try:
+        google, feishu, brave = FakeGoogle(), FakeFeishu(), FakeBrave()
+        composer = compose_v2(routed(google, feishu, brave))
+        vault = MemorySecretVault()
+        for name, value in APP_SECRETS.items():
+            await vault.put("platform", name, value, actor="test")
+        composer.provide_platform(SecretVault, vault)
+        app = create_app(opened.platform, composer=composer)
+        paths: list[str] = []
+
+        async def remember(request: httpx.Request) -> None:
+            """记下请求的路径。"""
+            paths.append(request.url.path)
+
+        async with composer.run(), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="https://xuanpu",
+                event_hooks={"request": [remember]}) as http:
+            yield Rig(http, composer, google, feishu, brave, vault, paths)
+    finally:
+        await opened.platform.close()
