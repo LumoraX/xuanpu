@@ -142,7 +142,7 @@ async def test_search_with_external_input_carries_external_label() -> None:
     web = FakeWebSearch({}, clock=r.w.clock)
     r.search = web
     await r.w.memory.record(A, AssertionDraft(
-        subject="self", predicate="prefers_vendor", value="XCorp", provenance="pending",
+        subject="self", predicate="pref.vendor", value="XCorp", provenance="pending",
         source_kind="mail", source_ref="mail://1", label=EXTERNAL_LABEL))
     await turn(r, "X公司", [
         model_reply(understand(needs_outside="owner_asked")),

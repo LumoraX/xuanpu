@@ -73,7 +73,7 @@
 3. `owner_said` 要主人标签；`verified` 要证据引用且标签是 `owner` 或 `verified`；`inferred` 要标签 `inferred`；`pending` 不限。
 4. `owner_said` 必须带 `source_ref` **只在命令层强制**：命令没给时记成这次表单提交 `form:<判定号>`。`MemoryApi.record` 不强制，因为冻结的记忆契约用 `source_ref=None` 记偏好（见设计稿第 8 节的契约变更请求）。
 5. `source_kind` 收 `owner_message`、`conversation`（契约用，与前者同义，原样存）、`form`、`observation`、`inference`、`import`。
-6. 谓词必须在谓词表里，或是 `rel.` / `pref.` 加非空的 `[a-z0-9_.]+`、`note.` 加 1–40 个字（不含控制字符、首尾不是空白）；否则抛 `UnknownPredicate`。命令 `memory.record` 先经 `normalize_predicate` 把随手写的谓词归到表里（表里谓词的中英文名与「公司」「role」「手机」这类常见写法，偏好除外），归不上的记成 `note.<原文>`；`MemoryApi.record` 不归，只收合法谓词。
+6. 谓词必须在谓词表里，或是 `rel.` / `pref.` 加非空的 `[a-z0-9_.]+`、`note.` 加 1–40 个字（不含控制字符、首尾不是空白）；否则抛 `UnknownPredicate`。命令 `memory.record` 先经 `normalize_predicate` 把随手写的谓词归到表里（表里谓词的中英文名与「公司」「role」「手机」这类常见写法，偏好除外），归不上的记成 `note.<原文>`；`MemoryApi.record`（别的上下文用的入口）也先这样归（第 2 波 I1：冻结契约里谓词是任意字串，管家归位事实时不必认得谓词表）。字符串主语只认实体 id（`self` 是主人自己），「主人」这类字面不是 id，抛 `NotFoundError`——管家归位前先把称呼换成 `self`、已有实体的 id 或按名字的 `SubjectRef`。
 7. 同主语、同谓词、同值的一条已在用时，`record` 交回已有的那条（幂等）；但新的是 `owner_said` 或 `verified` 且出处比已有的高时（主人亲口说了一条外面来的线索或推演），给那条加一次带新出处与新标签的修订（升上来，id 不变，撤回回到原来的线索）。同主语同谓词、值不同：新的是 `owner_said` 时，同主语同谓词最新的一条非主人出处的在用断言被它取代（转进修订历史，id 不变）；其余情况并存。
 8. 关于别人的敏感谓词（住址、健康、家庭、财务）标签至少 `private`，只升不降；`find` 原样带出标签，由 L8 决定拼搜索词时剔除。
 9. 上限：每位主人 `max_entities` 个实体、`max_assertions` 条断言；超了抛 `MemoryLimitReached`（409），不丢弃；忘掉后腾出名额。

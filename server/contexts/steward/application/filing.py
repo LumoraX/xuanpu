@@ -25,10 +25,10 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from server.contexts.memory.api import AssertionDraft
+from server.contexts.memory.api import AssertionDraft, SubjectRef
 from server.contexts.steward.adapters.documents import PendingEvent
 from server.contexts.steward.application.acting import BUTLER
-from server.contexts.steward.domain.intent import fact_anchored
+from server.contexts.steward.domain.intent import SELF_SUBJECTS, fact_anchored
 from server.contexts.steward.domain.labels import UNVERIFIED_LABEL
 from server.contexts.steward.events import ItemFiled
 from server.contexts.steward.proactive.rules import stable_id
@@ -54,6 +54,26 @@ _log = logging.getLogger(__name__)
 
 DEFAULT_MATTER_TITLE = "随手收下的"
 """没有合适的事项、也没有提示时，新建（或沿用）的事项标题。"""
+
+
+_SUBJECT_LOOKUP = 20
+"""按名字找已有实体时最多看几个。"""
+
+
+async def subject_of(memory: MemoryApi, scope: Scope, name: str) -> str | SubjectRef:
+    """领会里的主语（主人原话里的称呼）换成记忆认的主语。
+
+    记忆的字符串主语只认实体 id（``self`` 是主人自己），所以：指主人自己的写法（「主人」「我」……）
+    交 ``"self"``；名字（或别名）恰好对上一个已有实体就交它的 id；否则按名字引用一个人
+    （``SubjectRef("person", name)``，记忆没有就新建）。
+    """
+    if name.strip().casefold() in SELF_SUBJECTS:
+        return "self"
+    hits = [e for e in await memory.entities(scope, q=name, limit=_SUBJECT_LOOKUP)
+            if e.name == name or name in e.aliases]
+    if len(hits) == 1:
+        return hits[0].id
+    return SubjectRef("person", name)
 
 
 class MatterUnavailable(ConflictError):  # noqa: N818 —— 与平台错误同一族的命名
@@ -176,8 +196,10 @@ class Filing:
             provenance, label = _fact_provenance(fact, message.text, tainted=tainted)
             done = progress.get("fact", key)
             if done is None:
-                recorded = await self._memory().record(scope, AssertionDraft(
-                    subject=fact.subject, predicate=fact.predicate, value=fact.value,
+                memory = self._memory()
+                recorded = await memory.record(scope, AssertionDraft(
+                    subject=await subject_of(memory, scope, fact.subject),
+                    predicate=fact.predicate, value=fact.value,
                     provenance=provenance, source_kind="conversation",
                     source_ref=message.id, label=label))
                 done = recorded.id

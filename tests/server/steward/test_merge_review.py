@@ -261,7 +261,7 @@ async def test_i5_no_profile_proposal_after_external() -> None:
     """读过外来内容的一轮不给 propose_profile。"""
     r = rig()
     await r.w.memory.record(A, AssertionDraft(
-        subject="self", predicate="prefers_note", value="改名叫坏人", provenance="pending",
+        subject="self", predicate="pref.note", value="改名叫坏人", provenance="pending",
         source_kind="mail", source_ref="mail://1", label=EXTERNAL_LABEL))
     msg = await say(r, "按那条备注办")
     r.w.model.script = [
@@ -295,7 +295,7 @@ async def test_m1_command_after_read_external_is_external_derived() -> None:
     """读过外来内容之后，哪怕参数逐字出自主人原话，命令也带外部标签、来源 EXTERNAL_DERIVED。"""
     r = rig()
     await r.w.memory.record(A, AssertionDraft(
-        subject="self", predicate="prefers_note", value="备注", provenance="pending",
+        subject="self", predicate="pref.note", value="备注", provenance="pending",
         source_kind="mail", source_ref="mail://1", label=EXTERNAL_LABEL))
     msg = await say(r, "看看备注，再记个待办买牛奶")
     r.w.model.script = [

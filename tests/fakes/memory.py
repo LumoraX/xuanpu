@@ -8,6 +8,8 @@ from itertools import count
 from typing import TYPE_CHECKING
 
 from server.contexts.memory.api import Assertion, AssertionDraft, Entity, SubjectRef
+from server.contexts.memory.domain.model import SELF_ID
+from server.contexts.memory.domain.predicates import is_preference, normalize_predicate
 from server.kernel.errors import NotFoundError
 from server.kernel.storage.memory import MemoryStorage
 from tests.fakes.docbox import DocBox
@@ -38,7 +40,16 @@ class FakeMemory:
         self._ids = count(1)
 
     async def record(self, scope: Scope, draft: AssertionDraft) -> Assertion:
-        """记下一条，状态 active。"""
+        """记下一条，状态 active。
+
+        谓词同真实现先归到谓词表（``normalize_predicate``）。主语是字符串时同真实现，只认实体 id（``self`` 也算主人自己）：不认识的抛 ``NotFoundError``
+        （I1：假实现曾收下任意字符串，盖住了管家把「主人」、事项目标原样当主语的缺口）。
+        """
+        subject = draft.subject
+        if isinstance(subject, str) and subject not in ("self", SELF_ID) \
+                and await self._entities.get(scope, subject) is None:
+            raise NotFoundError("主语实体不存在")
+        draft = replace(draft, predicate=normalize_predicate(draft.predicate))
         n = next(self._ids)
         fields = {k: getattr(draft, k) for k in draft.__dataclass_fields__}
         item = Assertion(**fields, id=f"asr_{n}", recorded_at=self._clock(), state="active",
@@ -75,9 +86,9 @@ class FakeMemory:
         await self._assertions.delete(scope, assertion_id)
 
     async def preferences(self, scope: Scope) -> list[Assertion]:
-        """主体是主人自己、谓词以 ``prefers`` 开头的有效断言。"""
+        """主体是主人自己、谓词是偏好（``prefers`` 或 ``pref.``，同真实现）的有效断言。"""
         return [a for a in await self.find(scope, subject="self")
-                if a.predicate.startswith("prefers")]
+                if is_preference(a.predicate)]
 
     async def entities(self, scope: Scope, *, kind: str | None = None, q: str | None = None,
                        limit: int = 20) -> list[Entity]:
