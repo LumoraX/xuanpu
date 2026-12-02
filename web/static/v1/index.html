@@ -7,7 +7,9 @@
   <meta name="color-scheme" content="light dark">
   <meta name="referrer" content="same-origin">
   <title></title>
-  <link rel="stylesheet" href="/assets/v1/v1.css?v=cf3a170058b1d47d">
+  <link rel="stylesheet" href="/assets/v1/v1.css?v=fb328f4cdeb08ef2">
+  <!-- 舞台皮肤原样复用旧入口的小院画法与样式 -->
+  <link rel="stylesheet" href="/assets/courtyard.css?v=5ed8e5cb5538e5db">
 </head>
 <body>
   <div id="xv1-app" class="xv1-app">
@@ -26,19 +28,28 @@
   <script type="application/json" id="xv1-manifest">
 {
   "me/index.js": "c74153949de647f3",
-  "more.js": "c11a2ec276a02c3f"
+  "more.js": "c11a2ec276a02c3f",
+  "tianyan.js": "a3db4c2cb6346071"
 }
 </script>
-  <script src="/assets/v1/locales/zh.js?v=21f794be8bf9d116"></script>
-  <script src="/assets/v1/locales/en.js?v=9f442bcc9dbfe7c2"></script>
+  <script src="/assets/v1/locales/zh.js?v=e20ea85fd759a46b"></script>
+  <script src="/assets/v1/locales/en.js?v=05f44820ec820ce5"></script>
   <script src="/assets/v1/i18n.js?v=1f5069b1da1abd8a"></script>
   <script src="/assets/v1/api.js?v=84f6ad4331f5c098"></script>
   <script src="/assets/v1/loader.js?v=9fcdb78afa1c2d49"></script>
+  <!-- 舞台皮肤：旧入口的插件宿主、小院、皮肤注册表与控制中心注册，原样加载（协议见 docs/architecture/stage-skins.md） -->
+  <script src="/assets/plugin-host.js?v=278adb7289de9ffd"></script>
+  <script src="/assets/courtyard-art.js?v=7b6a2fb2519e7cd9"></script>
+  <script src="/assets/courtyard-scene.js?v=bcae8a4a12eec1bd"></script>
+  <script src="/assets/stage-skins.js?v=d7699092dd2ad0a1"></script>
+  <script src="/assets/skins/control-center/skin.js?v=c8d9746a792da095"></script>
   <script src="/assets/v1/auth.js?v=748d77cb5bd04757"></script>
   <script src="/assets/v1/stream.js?v=809e480e8b5dec66"></script>
   <script src="/assets/v1/cards.js?v=85cb2951f3eda0fa"></script>
   <script src="/assets/v1/conversation.js?v=d5a4d252721d3aa3"></script>
   <script src="/assets/v1/composer.js?v=774421da7efae3c5"></script>
+  <script src="/assets/v1/stage-model.js?v=5b06dfc303b12f59"></script>
+  <script src="/assets/v1/stage-host.js?v=adfe5ea1a6eb856a"></script>
   <script src="/assets/v1/overview.js?v=c5b81b15cd651a40"></script>
   <script src="/assets/v1/shell.js?v=ba429ab4ea187a42"></script>
 </body>

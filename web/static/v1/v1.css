@@ -355,3 +355,55 @@ a:hover { color: var(--xv1-accent); }
 .xv1-ov-actions { display: flex; gap: 8px; margin-top: 6px; }
 .xv1-ov-status { margin: 4px 0 0; font-size: 13px; color: var(--xv1-ink-soft); }
 .xv1-ov-status:empty { display: none; }
+
+/* ---------- 舞台：皮肤画布、右上角控件、角上说明、平铺档 ---------- */
+.xv1-stage-host { display: flex; flex-direction: column; }
+.xv1-stage-canvas { flex: 1; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.xv1-stage-canvas > * { max-width: 100%; max-height: 100%; }
+/* low 档：小院只对齐不播动画 */
+.xv1-stage-host[data-tier="low"] .xv1-stage-canvas * { animation: none !important; transition: none !important; }
+.xv1-stage-host[data-tier="flat"] .xv1-stage-canvas { display: none; }
+.xv1-stage-controls {
+  position: absolute; top: 10px; right: 10px; z-index: 3;
+  display: flex; gap: 8px; align-items: center;
+}
+.xv1-stage-pick { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--xv1-ink-soft); }
+.xv1-stage-pick select {
+  font: inherit; color: var(--xv1-ink); background: var(--xv1-surface);
+  border: 1px solid var(--xv1-line); border-radius: var(--xv1-radius-sm); padding: 4px 8px;
+}
+.xv1-stage-tianyan[aria-pressed="true"] { background: var(--xv1-accent); color: var(--xv1-accent-ink); }
+.xv1-stage-note {
+  position: absolute; left: 10px; bottom: 10px; z-index: 3; max-width: min(70%, 420px);
+  padding: 6px 10px; border-radius: var(--xv1-radius-sm);
+  background: var(--xv1-surface-2); color: var(--xv1-ink-soft); font-size: 12.5px;
+}
+.xv1-stage-note p { margin: 0; }
+.xv1-stage-flat { list-style: none; margin: 0; padding: 52px 16px 48px; overflow: auto; flex: 1; display: grid; gap: 6px; align-content: start; }
+.xv1-stage-step { padding: 6px 10px; border-radius: var(--xv1-radius-sm); background: var(--xv1-surface-2); }
+.xv1-stage-step.is-waiting { background: var(--xv1-attention-soft); }
+.xv1-stage-ask { margin-left: 8px; color: var(--xv1-attention); font-weight: 600; }
+
+/* ---------- 天眼：舞台下半区的事件流、步骤图与时间轴 ---------- */
+.xv1-stage-host[data-tianyan="on"] .xv1-stage-canvas { flex: 0 0 40%; }
+.xv1-stage-tianyan-box { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--xv1-line); }
+.xv1-tianyan { padding: 10px 16px 16px; display: grid; gap: 10px; }
+.xv1-ty-heading { margin: 0; font-size: 15px; }
+.xv1-ty-timeline { display: flex; gap: 10px; align-items: center; position: sticky; top: 0; background: var(--xv1-surface); padding: 4px 0; }
+.xv1-ty-range { flex: 1; accent-color: var(--xv1-accent); }
+.xv1-ty-groups { display: grid; gap: 12px; }
+.xv1-ty-group { border: 1px solid var(--xv1-line); border-radius: var(--xv1-radius-sm); padding: 8px 12px; }
+.xv1-ty-title, .xv1-ty-sub { margin: 0 0 6px; font-size: 14px; }
+.xv1-ty-sub { font-size: 12.5px; color: var(--xv1-ink-soft); font-weight: 500; }
+.xv1-ty-nodes { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.xv1-ty-node { padding: 3px 10px; border: 1px solid var(--xv1-accent); border-radius: 6px; font-size: 12.5px; background: var(--xv1-accent-soft); }
+.xv1-ty-node[data-kind="closed"] { border-style: dashed; }
+.xv1-ty-edges { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--xv1-ink-soft); }
+.xv1-ty-events { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.xv1-ty-event { font-size: 12.5px; border-left: 2px solid var(--xv1-line); padding-left: 8px; }
+.xv1-ty-head { display: flex; flex-wrap: wrap; gap: 8px; }
+.xv1-ty-seq { color: var(--xv1-ink-soft); font-variant-numeric: tabular-nums; }
+.xv1-ty-type { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.xv1-ty-payload { margin: 4px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; }
+.xv1-ty-payload dt { color: var(--xv1-ink-soft); }
+.xv1-ty-payload dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }

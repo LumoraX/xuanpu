@@ -14,6 +14,8 @@ const HOME_ROUTES = {
   "GET /v2/stream": () => h.text("", { headers: { "content-type": "text/event-stream" } }),
   // 首页概览（Task 5 起首页挂概览）：四块都空
   "GET /v2/overview": { today: [], waiting: [], in_progress: [], notifications: [] },
+  // 首页舞台（Task 6 起首页挂舞台）：没有事件
+  "GET /v2/stage": { events: [], last_seq: 0 },
 };
 const ME = {
   owner_id: "owner-1", email: "owner@example.com", display_name: "Owner", locale: "zh-CN", timezone: "Asia/Shanghai",
@@ -82,8 +84,7 @@ test("start picks me.locale over the browser, sets lang, draws the top bar", asy
   assert.ok(badge && badge.hidden, "notification badge placeholder is hidden until overview sets it");
   assert.equal($(env, "#xv1-home").hidden, false);
   assert.equal($(env, "#xv1-page").hidden, true);
-  assert.equal($(env, "#xv1-stage").childNodes.length, 0, "stage");
-  for (const part of ["overview", "conversation", "composer"]) assert.ok($(env, "#xv1-" + part).childNodes.length > 0, part + " is mounted");
+  for (const part of ["stage", "overview", "conversation", "composer"]) assert.ok($(env, "#xv1-" + part).childNodes.length > 0, part + " is mounted");
   assert.deepEqual(env.unmatched, []);
 });
 

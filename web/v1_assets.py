@@ -1,4 +1,4 @@
-"""第一版主壳的资源指纹：按实际字节刷新 v1/index.html 里 /assets/v1/... 的 ?v= 与按需脚本清单，重复执行幂等。
+"""第一版主壳的资源指纹：按实际字节刷新 v1/index.html 里 /assets/... 的 ?v= 与按需脚本清单，重复执行幂等。
 
 清单是 index.html 里的 ``<script type="application/json" id="xv1-manifest">``，键是相对 v1/ 的脚本路径
 （如 ``more.js``、``me/index.js``），值是该文件字节的 sha256 前 16 位。新增按需脚本时先在清单里加一个键，
@@ -18,8 +18,8 @@ from web import static_dir
 __all__ = ["fingerprint", "main", "read_manifest", "refresh"]
 
 PAGE = Path("v1") / "index.html"
-# 页面里的样式与脚本地址：/assets/v1/<路径>，可能已带旧的 ?v=
-_ASSET_URL = re.compile(r'((?:src|href)=")/assets/(v1/[^"?]+)(?:\?[^"]*)?"')
+# 页面里的样式与脚本地址：/assets/<路径>（第一版自己的在 v1/ 下；舞台皮肤原样复用旧入口的 courtyard-*.js 等），可能已带旧的 ?v=
+_ASSET_URL = re.compile(r'((?:src|href)=")/assets/([^"?]+)(?:\?[^"]*)?"')
 # 内嵌的按需脚本指纹清单
 _MANIFEST = re.compile(r'(<script type="application/json" id="xv1-manifest">)(.*?)(</script>)', re.S)
 _MANIFEST_KEY = re.compile(r"^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*\.js$")
@@ -57,7 +57,7 @@ def refresh(directory: Path) -> None:
     original = page.read_text(encoding="utf-8")
 
     def asset(match: re.Match[str]) -> str:
-        """把一个 /assets/v1/... 地址换成带当前指纹的写法。"""
+        """把一个 /assets/... 地址换成带当前指纹的写法（路径相对静态目录，v1/ 之外的旧入口资源同样处理）。"""
         return f'{match[1]}/assets/{match[2]}?v={fingerprint(directory / match[2])}"'
 
     html = _ASSET_URL.sub(asset, original)

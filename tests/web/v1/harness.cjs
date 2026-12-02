@@ -5,6 +5,7 @@
 //   const env = h.createEnv({ url: "/", language: "zh-CN", routes: { "GET /v2/me": () => me }, embedded: false });
 //   env.loadPage("v1/index.html");          // 把页面骨架解析进 env.document（不执行其中脚本）
 //   env.run(h.coreScripts());               // 按 index.html 的顺序在同一 vm 上下文里跑首屏脚本；也可 h.runScripts(env, [...])
+//                                          （小院场景换成记账替身，见 coreScripts 与 stub_courtyard_scene.js）
 //   const shell = await h.startShell(env);  // 调 XV1.shell.start 并等到首屏画完
 //   await env.flush();                      // 让排队的 Promise、fetch 响应、按需脚本都跑完（不推进假时钟）
 //   await env.tick(1000);                   // 推进假时钟 1000 毫秒，按到期顺序跑 setTimeout/setInterval/requestAnimationFrame
@@ -39,6 +40,8 @@ const FIXTURES_DIR = path.join(__dirname, "fixtures");
 const ORIGIN = "http://xuanpu.test";
 const REPLY = Symbol("harness.reply");
 const DEFAULT_NOW = Date.parse("2026-12-01T01:00:00.000Z");
+// 首屏脚本里换成测试替身的旧入口脚本（见 coreScripts）
+const SUBSTITUTES = { "courtyard-scene.js": path.join(__dirname, "stub_courtyard_scene.js") };
 
 /** 读夹具：tests/web/v1/fixtures/<name>.json，每次解析出新对象，测试改了也不影响别的用例。 */
 function loadFixture(name) {
@@ -106,10 +109,13 @@ function allStrings(root) {
   return parts.join("\n");
 }
 
-/** 首屏脚本：按 index.html 里 <script src="/assets/..."> 的顺序，给出相对 web/static 的路径。 */
+/**
+ * 首屏脚本：按 index.html 里 <script src="/assets/..."> 的顺序，给出相对 web/static 的路径。
+ * 旧入口的小院场景（courtyard-scene.js）用 innerHTML 拼插画，假 DOM 不支持，这里换成记账替身 stub_courtyard_scene.js（绝对路径）。
+ */
 function coreScripts(page = "v1/index.html") {
   const html = fs.readFileSync(path.join(STATIC_DIR, page), "utf8").replace(/<!--[\s\S]*?-->/g, "");
-  return [...html.matchAll(/<script[^>]*\ssrc="\/assets\/([^"?]+)(?:\?[^"]*)?"/g)].map(m => m[1]);
+  return [...html.matchAll(/<script[^>]*\ssrc="\/assets\/([^"?]+)(?:\?[^"]*)?"/g)].map(m => (m[1] in SUBSTITUTES ? SUBSTITUTES[m[1]] : m[1]));
 }
 
 /** 在同一个 vm 上下文里按顺序跑真脚本；target 是 createEnv 的结果或 vm 上下文，路径相对 web/static（也可绝对路径）。 */

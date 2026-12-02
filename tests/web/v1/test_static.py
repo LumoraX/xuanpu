@@ -46,6 +46,12 @@ def _html() -> str:
     return (V1 / "index.html").read_text(encoding="utf-8")
 
 
+def _legacy_assets() -> list[str]:
+    """页面引用的 v1/ 之外的资源（舞台皮肤原样复用的旧入口脚本与样式），路径相对静态目录。"""
+    names = re.findall(r'(?:src|href)="/assets/([^"?]+)', _html())
+    return [name for name in names if not name.startswith("v1/")]
+
+
 def _v1_files(*suffixes: str, include_locales: bool = False) -> list[Path]:
     """v1/ 下指定后缀的文件；默认不含 locales/。"""
     return sorted(
@@ -54,11 +60,13 @@ def _v1_files(*suffixes: str, include_locales: bool = False) -> list[Path]:
 
 
 def test_index_asset_fingerprints_follow_bytes() -> None:
-    """index.html 引用的样式与首屏脚本都走 /assets/v1/，指纹等于实际字节的摘要；首屏脚本顺序固定在前。"""
-    urls = re.findall(r'(?:src|href)="(/assets/[^"]+)"', _html())
-    names = [u.split("?")[0].removeprefix("/assets/v1/") for u in urls]
-    assert names[0] == "v1.css"
-    scripts = names[1:]
+    """index.html 引用的样式与首屏脚本指纹等于实际字节的摘要（v1/ 之外原样复用的舞台皮肤资源同样）；
+    第一个样式是 v1.css，首屏脚本顺序固定在前、shell.js 最后。"""
+    html = _html()
+    urls = re.findall(r'(?:src|href)="(/assets/[^"]+)"', html)
+    styles = [u.split("?")[0].removeprefix("/assets/") for u in re.findall(r'href="(/assets/[^"]+)"', html)]
+    assert styles[0] == "v1/v1.css"
+    scripts = [u.split("?")[0].removeprefix("/assets/v1/") for u in re.findall(r'src="(/assets/[^"]+)"', html)]
     assert scripts[: len(CORE) - 1] == CORE[:-1] and scripts[-1] == "shell.js", scripts
     for url in urls:
         name = url.split("?")[0].removeprefix("/assets/")
@@ -80,6 +88,9 @@ def test_manifest_covers_every_lazy_script_with_current_fingerprint() -> None:
 def test_refresh_is_idempotent_and_follows_bytes(tmp_path: Path) -> None:
     """刷新幂等；改了首屏脚本或按需脚本的字节，刷新后两处指纹都跟着变；清单写了不存在的文件就报错。"""
     shutil.copytree(V1, tmp_path / "v1")
+    for name in _legacy_assets():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(static_dir() / name, tmp_path / name)
     page = tmp_path / "v1" / "index.html"
     refresh(tmp_path)
     assert page.read_text(encoding="utf-8") == _html()
