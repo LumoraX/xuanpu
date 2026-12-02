@@ -1,0 +1,13 @@
+# 匠人名片：由工坊名册（server/contexts/workshop/adapters/roster.py）读取，不进规范清单。
+id: document
+name: 文档匠人
+specialty: 起草、改写、比对与整理文档：读 docx、pdf、md 材料，交 docx 或 md 成品
+entry: document-artisan
+accepts:
+  - text
+  - docx
+  - pdf
+  - md
+produces:
+  - docx
+  - md

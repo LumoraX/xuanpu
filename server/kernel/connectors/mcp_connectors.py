@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import taifeng
 
 from server.kernel.connectors.http_api import ConnectorCallError
+from server.kernel.connectors.package_secrets import package_secret
 from server.kernel.errors import (
     PackageInvalidError,
     PlatformError,
@@ -250,7 +251,7 @@ async def stdio_environment(
     for name, item in spec.env.items():
         if item.secret is not None:
             try:
-                env[name] = await vault.get(tenant_id, item.secret)
+                env[name] = await package_secret(vault, tenant_id, item.secret)
             except SecretMissingError as exc:
                 raise format_missing_secret_error(exc, spec) from exc
             secrets.append(env[name])

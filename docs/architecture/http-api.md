@@ -1367,6 +1367,15 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `PUT /v2/models/key` | 设置模型密钥，先用这把密钥向服务商试调一次再保存。请求体 `{"provider": "openai"\|"openai_compatible", "api_key"?, "base_url"?, "models"?: {"fast"?, "balanced"?, "deep"?}}`。成功 200：`GET /v2/models/provider` 的字段加 `undo`。验证探测输出上限 16 token；被截断或服务商受理后才出错都算通过。没办成：`key_invalid`（服务商拒了密钥，消息「密钥无效」）、`base_url_refused`、`key_required`、`invalid_config`（配置不合法，或服务商不接受这次请求，如模型名不存在）都是 422；`call_denied`（闸门没放行验证调用）、`unpriced_model`（已有按美元的上限，而新配置有没价格的模型）是 409，错误码原样；`provider_unavailable`（限流、服务商内部、传输错误）是 503；其他拒绝 409 `command_refused` |
 | `GET /v2/models/provider` | 当前模型配置摘要：`configured`、`provider`、`display_name`、`models`（档位到模型名）、`supports_web_search`、`key_hint`、`base_url_host`；没配时 `configured` 为 `false`，其余为空 |
 
+### 文件与成果（L9）
+
+实现在 `server/api/v2/workshop.py`。只读，经组合根里的 `VaultApi` / `VaultArtifacts` 端口带主人的作用域读；上传、改名、删除、取消派工等写操作走命令总线（`vault.*`、`workshop.cancel_job`，见上节）。别的主人的、没有的、已删的（撤回删除之前）一律 404（`not_found`），不说它在不在。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/files/{id}?version=` | 文件某一版的字节，不给 `version` 取最新。`Content-Type` 取那一版的；`Content-Disposition: attachment; filename*=UTF-8''<百分号编码的文件名>`（中文名、引号都整体编码）。`version` 小于 1 时 400（`invalid_request`），没有这一版 404 |
+| `GET /v2/artifacts/{id}` | 一份成果：`{id, file_id, version, name, content_type, job_id, commission_id, artisan_id, created_at, versions: [{version, name, content_type, size}]}`。`created_at` 是 ISO 时间，`versions` 是所在文件的全部版本（旧到新）；字节经 `GET /v2/files/{file_id}?version=` 取 |
+
 ### 事件流、概览与舞台（L3）
 
 | 方法与路径 | 说明 |

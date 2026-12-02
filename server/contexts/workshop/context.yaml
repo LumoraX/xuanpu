@@ -1,0 +1,20 @@
+# 工坊上下文的登记描述（目标架构第 3 节）：目前没有程序在运行时读它，
+# 它是给插件式登记准备的清单，与代码里的登记保持一致。
+# 旧的 work_tasks/、capabilities/、outcomes/ 不在此清单里，它们走旧路径。
+name: workshop
+owner: L9
+commands:
+  - workshop.cancel_job
+queries:
+  - workshop.jobs
+events:
+  - workshop.JobStarted
+  - workshop.JobBlocked
+  - workshop.JobAccepted
+  - workshop.JobFailed
+  - workshop.JobCancelled
+subscribes: []
+collections:
+  - workshop.job
+workers:
+  - workshop.runner

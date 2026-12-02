@@ -130,3 +130,5 @@ python_version = "3.12"
 strict = true
 disable_error_code = ["type-abstract"]  # 端口多是 Protocol，允许当 type[T] 传
 warn_unused_ignores = true
+# 匠人包的技能脚本是沙盒里跑的进程外数据（红线 1），从样例逐字节照抄，不是服务端模块，不进类型检查
+exclude = ["^plugins/artisans/[^/]+/skills/"]

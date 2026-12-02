@@ -41,6 +41,7 @@ from server.kernel.connectors.mcp_connectors import (
     stdio_environment,
     truncate,
 )
+from server.kernel.connectors.package_secrets import package_secret
 from server.kernel.connectors.remote_mcp import RemoteRun
 from server.kernel.errors import (
     PackageInvalidError,
@@ -546,7 +547,7 @@ class ConnectorSet:
         if spec.auth is not None:
             # 组装时就确认凭据已配置：与另外两种连接器一致，缺密钥时对话起不来，而不是
             # 跑到一半才失败。取值不保留，每次请求发出时由凭据传输现取
-            await self._vault.get(self._tenant_id, spec.auth.secret)
+            await package_secret(self._vault, self._tenant_id, spec.auth.secret)
         run = RemoteRun(
             name=spec.name,
             url=spec.url,
@@ -597,7 +598,7 @@ class ConnectorSet:
             # 组装时就确认凭据已配置：与 stdio 连接器一致，缺密钥时对话起不来，
             # 而不是跑到一半才失败。
             # 取值不保留，调用时再现取
-            await self._vault.get(self._tenant_id, spec.auth.secret)
+            await package_secret(self._vault, self._tenant_id, spec.auth.secret)
         base_url = resolve_base_url(spec, document)
         if spec.context_audience is not None:
             if self._context_signer is None:
