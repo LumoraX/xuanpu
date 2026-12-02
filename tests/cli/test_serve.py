@@ -95,6 +95,18 @@ def _access_record(path: str) -> logging.LogRecord:
             '10.0.0.1:5000 - "GET /v2/auth/setup?… HTTP/1.1" 302',
         ),
         (
+            "/v2/connections/google/callback?code=c&state=s",
+            '10.0.0.1:5000 - "GET /v2/connections/google/callback?… HTTP/1.1" 302',
+        ),
+        (
+            "/v2/connections/feishu/callback?error=access_denied&state=s",
+            '10.0.0.1:5000 - "GET /v2/connections/feishu/callback?… HTTP/1.1" 302',
+        ),
+        (
+            "/v2/connections?x=1",
+            '10.0.0.1:5000 - "GET /v2/connections?x=1 HTTP/1.1" 302',
+        ),
+        (
             "/v2/me?x=1",
             '10.0.0.1:5000 - "GET /v2/me?x=1 HTTP/1.1" 302',
         ),

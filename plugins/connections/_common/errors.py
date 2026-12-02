@@ -55,6 +55,18 @@ def _write_failed(retryable: bool, message: str, *, uncertain: bool) -> SourceWr
     return SourceWriteFailed(retryable, message)
 
 
+def parse_written[T](parse: Callable[[], T]) -> T:
+    """解析写成功（2xx）之后的响应；读不懂按「结果不明」报，不当作没写进去。
+
+    对方已经回了成功，这次写多半已生效：响应缺字段、类型不对时抛 ``UncertainWriteFailed``，
+    闸门据此记 ``unknown``、不自动重发，免得重发出第二条。
+    """
+    try:
+        return parse()
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise UncertainWriteFailed(False, "对方回了成功，但响应读不懂，写入结果不明") from exc
+
+
 def raise_for_status(resp: httpx.Response, *, write: bool) -> None:
     """按状态码抛约定的异常；2xx 返回。"""
     status = resp.status_code
@@ -86,10 +98,16 @@ async def _send_once[T](grant: Grant, send: Callable[[Grant], Awaitable[T]], *,
         if write:
             raise _write_failed(True, "对方超时，结果不明", uncertain=True) from exc
         raise SourceUnavailable("对方超时", retryable=True, uncertain=True) from exc
-    except httpx.TransportError as exc:
+    except httpx.ConnectError as exc:
+        # 连接没建起来，请求一个字节都没发出：确定没写进去
         if write:
             raise _write_failed(True, "连不上对方", uncertain=False) from exc
         raise SourceUnavailable("连不上对方", retryable=True) from exc
+    except httpx.TransportError as exc:
+        # 发出之后断了（读写中断、协议错）：写可能已生效，按结果不明报
+        if write:
+            raise _write_failed(True, "和对方的连接中断，结果不明", uncertain=True) from exc
+        raise SourceUnavailable("和对方的连接中断", retryable=True) from exc
 
 
 async def call_with_grant[T](grants: GrantSource, scope: Scope,

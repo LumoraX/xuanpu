@@ -104,3 +104,22 @@ async def test_key_search_not_ready_outside_lifecycle() -> None:
     key = search._key  # noqa: SLF001 —— 只看搜索密钥这一路
     with pytest.raises(PortNotReady):
         await key.search(None, "q", purpose=None)  # type: ignore[arg-type]
+
+
+def _without_redirect(public_url: str | None) -> ServerConfig:
+    """本线段不写 ``redirect_base_url``、平台对外地址按给的值的完整配置。"""
+    cfg = v2_config()
+    section = cfg.v1.connections.model_copy(update={"redirect_base_url": None})
+    v1 = cfg.v1.model_copy(update={"connections": section})
+    return cfg.model_copy(update={"v1": v1, "public_url": public_url})
+
+
+def test_redirect_base_defaults_to_public_url() -> None:
+    """没写 ``redirect_base_url``：回调地址取平台的 ``public_url``；写了的以本段为准。"""
+    composer = Composer(_without_redirect("https://me.example").v1,
+                        server=_without_redirect("https://me.example"))
+    assert connections.connections_section(composer).redirect_base_url == "https://me.example"
+    composer = Composer(v2_config().v1, server=_without_redirect("https://me.example"))
+    assert connections.connections_section(composer).redirect_base_url == "https://xp.test"
+    composer = Composer(_without_redirect(None).v1, server=_without_redirect(None))
+    assert connections.connections_section(composer).redirect_base_url is None

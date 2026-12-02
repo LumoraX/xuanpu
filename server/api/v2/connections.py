@@ -141,11 +141,22 @@ async def complete_callback(bus: CommandBus, scope: Scope, provider: str, *, cod
     return _landing(result)
 
 
+def _redirect_base(composer: Composer) -> str | None:
+    """回调地址的根：本线配置段写了用它，否则用平台的 ``server.public_url``（同组合根）。"""
+    section = cast("ConnectionsSection", composer.config_section("connections"))
+    try:
+        public_url = composer.server.public_url
+    except RuntimeError:
+        # 只有测试里的组合根没有完整配置：此时只认本段自己写的回调地址
+        return section.redirect_base_url
+    return section.with_public_url(public_url).redirect_base_url
+
+
 def router(composer: Composer) -> APIRouter:
     """连接的五条接口。"""
     api = APIRouter()
     section = cast("ConnectionsSection", composer.config_section("connections"))
-    secure = (section.redirect_base_url or "").startswith("https://")
+    secure = (_redirect_base(composer) or "").startswith("https://")
 
     def bus() -> CommandBus:
         """组合根里的命令总线。"""

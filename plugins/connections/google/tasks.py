@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
+from plugins.connections._common.errors import parse_written
 from plugins.connections.google.client import GoogleApi
 from plugins.connections.google.mapping import todo_from_google
 from server.kernel.connectors.sources import OutwardNotAllowed
@@ -62,7 +63,7 @@ class GoogleTasks:
         if draft.done:
             body["status"] = "completed"
         resp = await self._api.request(scope, "POST", TASKS_URL, write=True, body=body)
-        return todo_from_google(resp.json(), source_id=self.source_id)
+        return parse_written(lambda: todo_from_google(resp.json(), source_id=self.source_id))
 
     async def _owned(self, session: GoogleSession, external_id: str) -> str:
         """先读回这条，确认只属于主人；返回它的地址。"""
@@ -88,14 +89,14 @@ class GoogleTasks:
         if patch.done is not None:
             body["status"] = "completed" if patch.done else "needsAction"
         resp = await session.request("PATCH", url, write=True, body=body)
-        return todo_from_google(resp.json(), source_id=self.source_id)
+        return parse_written(lambda: todo_from_google(resp.json(), source_id=self.source_id))
 
     async def complete_todo(self, scope: Scope, external_id: str) -> ExternalTodo:
         """标为完成（``PATCH status=completed``）。"""
         session = self._api.session(scope)
         url = await self._owned(session, external_id)
         resp = await session.request("PATCH", url, write=True, body={"status": "completed"})
-        return todo_from_google(resp.json(), source_id=self.source_id)
+        return parse_written(lambda: todo_from_google(resp.json(), source_id=self.source_id))
 
     async def delete_todo(self, scope: Scope, external_id: str) -> None:
         """删；别人派的 → ``OutwardNotAllowed``。"""

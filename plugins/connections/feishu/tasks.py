@@ -6,6 +6,7 @@ import hashlib
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
+from plugins.connections._common.errors import parse_written
 from plugins.connections.feishu.client import FeishuApi
 from plugins.connections.feishu.mapping import todo_from_feishu
 from server.kernel.connectors.sources import OutwardNotAllowed
@@ -80,8 +81,8 @@ class FeishuTasks:
         if draft.done:
             body["completed_at"] = _millis(self._clock())
         data = await session.request("POST", TASKS, write=True, params=_OPEN_ID, body=body)
-        return todo_from_feishu(data["task"], source_id=self.source_id,
-                                owner_ids=grant.owner_ids)
+        return parse_written(lambda: todo_from_feishu(
+            data["task"], source_id=self.source_id, owner_ids=grant.owner_ids))
 
     async def _owned(self, session: FeishuSession, external_id: str) -> tuple[str, Sequence[str]]:
         """先读回这条，确认成员都是主人；返回它的路径与主人身份。"""
@@ -99,7 +100,8 @@ class FeishuTasks:
         data = await session.request(
             "PATCH", path, write=True, params=_OPEN_ID,
             body={"task": fields, "update_fields": list(fields)})
-        return todo_from_feishu(data["task"], source_id=self.source_id, owner_ids=owner_ids)
+        return parse_written(lambda: todo_from_feishu(
+            data["task"], source_id=self.source_id, owner_ids=owner_ids))
 
     async def update_todo(self, scope: Scope, external_id: str, patch: TodoPatch) -> ExternalTodo:
         """改；有别人参与的 → ``OutwardNotAllowed``；补丁想派给别人也拒。"""

@@ -14,6 +14,7 @@ from plugins.connections._common.errors import (
     TokenRejected,
     call_with_grant,
     is_uncertain,
+    parse_written,
     raise_for_status,
 )
 from plugins.connections._common.grants import Grant
@@ -183,6 +184,28 @@ async def test_timeout_is_uncertain() -> None:
     with pytest.raises(SourceUnavailable) as r2:
         await call_with_grant(_Grants(), A, broken, write=False)
     assert not is_uncertain(r2.value)
+
+
+async def test_dropped_after_send_is_uncertain_write() -> None:
+    """发出之后连接断了：写结果不明（可能已生效）；读只是可重试的读失败。"""
+    async def dropped(grant: Grant) -> str:
+        """对方中途断开。"""
+        raise httpx.ReadError("reset")
+
+    with pytest.raises(SourceWriteFailed) as w:
+        await call_with_grant(_Grants(), A, dropped, write=True)
+    assert is_uncertain(w.value)
+    with pytest.raises(SourceUnavailable) as r:
+        await call_with_grant(_Grants(), A, dropped, write=False)
+    assert r.value.retryable
+
+
+def test_parse_written_maps_bad_body_to_uncertain() -> None:
+    """写成功后的响应读不懂：``UncertainWriteFailed``；读得懂原样返回。"""
+    assert parse_written(lambda: 1) == 1
+    with pytest.raises(SourceWriteFailed) as info:
+        parse_written(lambda: {}["event"])
+    assert is_uncertain(info.value)
 
 
 def test_source_unavailable_uncertain_kwarg() -> None:

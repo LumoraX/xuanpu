@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
-from plugins.connections._common.errors import WriteConflict
+from plugins.connections._common.errors import WriteConflict, parse_written
 from plugins.connections.google.client import GoogleApi
 from plugins.connections.google.mapping import event_from_google
 from server.kernel.connectors.sources import OutwardNotAllowed, SourceWriteFailed, check_timezone
@@ -121,8 +121,8 @@ class GoogleCalendar:
             if draft.client_id is None:
                 raise
             return await self._existing(session, body["id"], grant.owner_ids)
-        return event_from_google(resp.json(), source_id=self.source_id,
-                                 owner_ids=grant.owner_ids)
+        return parse_written(lambda: event_from_google(
+            resp.json(), source_id=self.source_id, owner_ids=grant.owner_ids))
 
     async def _existing(self, session: GoogleSession, event_id: str,
                         owner_ids: Sequence[str]) -> ExternalEvent:
@@ -179,7 +179,8 @@ class GoogleCalendar:
         elif patch.start is not None or patch.end is not None:
             raise ValueError("改时间要同时给开始与结束")
         resp = await session.request("PATCH", url, write=True, params=_NO_NOTIFY, body=body)
-        return event_from_google(resp.json(), source_id=self.source_id, owner_ids=owner_ids)
+        return parse_written(lambda: event_from_google(
+            resp.json(), source_id=self.source_id, owner_ids=owner_ids))
 
     async def delete_event(self, scope: Scope, external_id: str) -> None:
         """删；只删主人一个人的日程。"""

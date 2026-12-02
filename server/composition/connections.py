@@ -186,9 +186,20 @@ def _http_resource(section: ConnectionsSection, transport: httpx.AsyncBaseTransp
     return opened
 
 
+def connections_section(composer: Composer) -> ConnectionsSection:
+    """本线配置段，回调地址缺省取平台的 ``server.public_url``。"""
+    section = cast("ConnectionsSection", composer.config_section("connections"))
+    try:
+        server = composer.server
+    except RuntimeError:
+        # 只有测试里的组合根没有完整配置：此时只认本段自己写的回调地址
+        return section
+    return section.with_public_url(server.public_url)
+
+
 def compose(composer: Composer, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
     """把连接接进组合根；``transport`` 给测试注入对方平台的假传输（仍包在出口白名单里）。"""
-    section = cast("ConnectionsSection", composer.config_section("connections"))
+    section = connections_section(composer)
     storage = composer.require(Storage).get
     vault = composer.require(SecretVault).get
     gate = composer.require(Gate).get

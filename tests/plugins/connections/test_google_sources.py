@@ -493,3 +493,28 @@ async def test_tasks_notes_in_create_and_patch() -> None:
     assert json.loads(patch.content) == {"notes": "改了"}
     assert GoogleTasks.dedupes_client_id is False
     assert GoogleCalendar.dedupes_client_id is True
+
+
+async def test_malformed_2xx_write_is_uncertain() -> None:
+    """写回了 2xx 却读不懂（缺字段）：按结果不明报，不当作失败或成功，也不重发。"""
+    h = _CalHarness()
+    h.env.fake.fail_once("POST", "/events", 200)
+    with pytest.raises(SourceWriteFailed) as info:
+        await h.source.create_event(A, EventDraft("会", T0, T0 + HOUR))
+    assert is_uncertain(info.value)
+    assert not info.value.retryable
+    assert len(h.env.fake.writes()) == 1
+    t = _TodoHarness()
+    t.env.fake.fail_once("POST", "/tasks", 200)
+    with pytest.raises(SourceWriteFailed) as todo:
+        await t.source.create_todo(A, TodoDraft("买菜"))
+    assert is_uncertain(todo.value)
+
+
+async def test_dropped_connection_after_send_is_uncertain() -> None:
+    """写发出之后连接断了（不是连不上）：结果不明。"""
+    h = _CalHarness()
+    h.env.fake.fail_once("POST", "/events", httpx.RemoteProtocolError("closed"))
+    with pytest.raises(SourceWriteFailed) as info:
+        await h.source.create_event(A, EventDraft("会", T0, T0 + HOUR))
+    assert is_uncertain(info.value)

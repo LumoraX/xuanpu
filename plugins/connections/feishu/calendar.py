@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
-from plugins.connections._common.errors import SourceUnavailable
+from plugins.connections._common.errors import SourceUnavailable, parse_written
 from plugins.connections.feishu.client import FeishuApi
 from plugins.connections.feishu.mapping import attendee_ids, event_from_feishu
 from server.kernel.connectors.sources import OutwardNotAllowed, check_timezone
@@ -119,8 +119,8 @@ class FeishuCalendar:
                   else {"idempotency_key": idempotency_key_for(draft.client_id)})
         data = await session.request("POST", f"/calendar/v4/calendars/{cid}/events",
                                      write=True, params=params, body=body)
-        return event_from_feishu(data["event"], source_id=self.source_id, calendar_id=cid,
-                                 attendees=())
+        return parse_written(lambda: event_from_feishu(
+            data["event"], source_id=self.source_id, calendar_id=cid, attendees=()))
 
     async def get_event(self, scope: Scope, external_id: str) -> ExternalEvent | None:
         """取一条；找不到或已取消返回 None。"""
@@ -173,8 +173,8 @@ class FeishuCalendar:
         elif patch.start is not None or patch.end is not None:
             raise ValueError("改时间要同时给开始与结束")
         data = await session.request("PATCH", path, write=True, params=_NO_NOTIFY, body=body)
-        return event_from_feishu(data["event"], source_id=self.source_id, calendar_id=cid,
-                                 attendees=attendees)
+        return parse_written(lambda: event_from_feishu(
+            data["event"], source_id=self.source_id, calendar_id=cid, attendees=attendees))
 
     async def delete_event(self, scope: Scope, external_id: str) -> None:
         """删；只删主人一个人的日程。"""

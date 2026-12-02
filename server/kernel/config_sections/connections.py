@@ -28,7 +28,8 @@ class ConnectionsSection(LaneSection):
 
     redirect_base_url: str | None = Field(default=None, pattern=r"^https?://[^\s/]+\S*$")
     """平台对外的地址，如 ``https://xuanpu.example.com``；回调地址是
-    ``{它}/v2/connections/{provider}/callback``。不配就连不了任何一家。"""
+    ``{它}/v2/connections/{provider}/callback``。不配用 ``server.public_url``，两个都没有就连不了
+    任何一家。"""
     return_path: str = "/more/connections"
     """回调处理完后浏览器跳回的界面路径。"""
     app_secrets_tenant: str = "platform"
@@ -43,6 +44,15 @@ class ConnectionsSection(LaneSection):
     """一次授权尝试的有效期（秒）。"""
     refresh_lease_seconds: float = Field(default=20.0, gt=0)
     """刷新令牌的租约时长（秒）：同一连接同时只有一个刷新。"""
+
+    def with_public_url(self, public_url: str | None) -> ConnectionsSection:
+        """回调地址的来源定下来：本段写了 ``redirect_base_url`` 用它，否则用平台的 ``public_url``。
+
+        回调地址只从配置来，不看请求的 Host 头，免得被人借 Host 把授权码引到别处。
+        """
+        if self.redirect_base_url is not None or public_url is None:
+            return self
+        return self.model_copy(update={"redirect_base_url": public_url})
 
 
 __all__ = ["ConnectionsSection", "OAuthAppSection"]

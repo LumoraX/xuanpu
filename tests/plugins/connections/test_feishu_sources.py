@@ -642,3 +642,18 @@ async def test_get_event_attendees_404_is_none() -> None:
     created = await h.source.create_event(A, EventDraft("会", T0, T0 + HOUR))
     h.env.fake.fail_once("GET", "/attendees", 404)
     assert await h.source.get_event(A, created.external_id) is None
+
+
+async def test_malformed_2xx_write_is_uncertain() -> None:
+    """写回了 ``code=0`` 却缺 ``event``/``task``：按结果不明报，不重发。"""
+    h = _CalHarness()
+    h.env.fake.fail_once("POST", "/events", {"code": 0, "data": {}})
+    with pytest.raises(SourceWriteFailed) as info:
+        await h.source.create_event(A, EventDraft("会", T0, T0 + HOUR))
+    assert is_uncertain(info.value)
+    assert len(h.env.fake.writes()) == 1
+    t = _TodoHarness()
+    t.env.fake.fail_once("POST", "/tasks", {"code": 0, "data": {"task": "oops"}})
+    with pytest.raises(SourceWriteFailed) as todo:
+        await t.source.create_todo(A, TodoDraft("买菜"))
+    assert is_uncertain(todo.value)
