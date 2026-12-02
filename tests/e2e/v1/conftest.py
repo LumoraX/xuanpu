@@ -16,6 +16,8 @@
 
 - **模型**在供应商出口换：``overrides={ProviderEgress: ScriptedEgress}``，L10 的真网关（取主人存的
   密钥、准入、预算、闸门、计量、记账）照常跑，见 ``_model``；
+- **时钟**经组合根的 ``WallClock`` 端口换成 ``ShiftedClock``（墙上时间加一个可调的偏移）：定时器、
+  处理器、用量的自然月都看这只钟，``advance_to`` 把它拨到某个时刻（晨报等到点的事）；
 - **对方平台**在 HTTP 层换：连接线的 ``connections.compose(composer, transport=...)`` 拿到
   ``httpx.MockTransport``，后面是有状态的假 Google（``tests/plugins/connections/fake_google.py``），
   仍包在连接线的出口白名单里。这是 ``compose_all`` 与生产唯一的不同：生产调
@@ -30,7 +32,8 @@ import asyncio
 import importlib
 import time
 from contextlib import AsyncExitStack
-from typing import TYPE_CHECKING, Any
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 import anyio
@@ -39,20 +42,25 @@ import pytest
 import yaml
 
 from cli.commands import _up_run
-from cli.commands._up_init import CONFIG_FILE, ensure_initialized
+from cli.commands._up_init import CONFIG_FILE, DB_FILE, ensure_initialized
 from plugins.connections.google.client import GOOGLE_HOSTS
 from scripts.acceptance import selfhost_up
 from server.api import create_app
 from server.bootstrap import open_platform
 from server.composition import Composer, connections, import_event_modules, lane_modules
+from server.kernel.clock import WallClock
 from server.kernel.config import load_config
+from server.kernel.events.clock import utc_now
 from server.kernel.models.providers import ProviderEgress
 from server.kernel.owner.ports import OwnerBootstrap
+from server.kernel.scope import OwnerId, ScopeIssuer
+from server.kernel.storage.ports import Storage
 from tests.e2e.v1._model import ScriptedEgress, ScriptedProvider
 from tests.plugins.connections.fake_google import FakeGoogle
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
+    from datetime import datetime
     from pathlib import Path
 
     from server.kernel.config import ServerConfig
@@ -114,6 +122,25 @@ def _routed(google: FakeGoogle) -> httpx.MockTransport:
     return httpx.MockTransport(handle)
 
 
+class ShiftedClock:
+    """可拨的钟：墙上时间加偏移（实现 ``WallClock``）；拨过之后照样往前走。"""
+
+    def __init__(self) -> None:
+        """不偏移。"""
+        self._offset = timedelta(0)
+
+    def __call__(self) -> datetime:
+        """带时区的「现在」。"""
+        return utc_now() + self._offset
+
+    def advance_to(self, at: datetime) -> None:
+        """把钟拨到 ``at``（只许往后拨）。"""
+        now = self()
+        if at < now:
+            raise AssertionError(f"钟只许往后拨：{at} 早于 {now}")
+        self._offset += at - now
+
+
 class V1World:
     """一个跑在临时数据目录上的第一版应用（见模块文档）。"""
 
@@ -122,6 +149,7 @@ class V1World:
         self.data_dir = data_dir
         self.model = ScriptedProvider()
         self.egress = ScriptedEgress(self.model)
+        self.clock = ShiftedClock()
         self.google = FakeGoogle(tokens={})
         self.google.token_owner = OWNER_EMAIL
         self._runner: asyncio.Task[None] | None = None
@@ -139,7 +167,8 @@ class V1World:
         ensure_initialized(self.data_dir, host="127.0.0.1", port=8420, public_url=None)
         config = load_config(self.data_dir / CONFIG_FILE, variables={})
         self.composer = compose_production(config, transport=_routed(self.google),
-                                           overrides={ProviderEgress: self.egress})
+                                           overrides={ProviderEgress: self.egress,
+                                                      WallClock: self.clock})
         await _up_run._migrate(config, self.composer, lambda _: None)
         ready, self._stopping = asyncio.Event(), asyncio.Event()
         self._runner = asyncio.create_task(self._serve(config, ready))
@@ -271,6 +300,19 @@ class V1World:
         resp = await self.http.get(f"/v2/queries/{name}", params=params)
         assert resp.status_code == 200, resp.text
         return resp.json()["data"]
+
+    async def stored(self, collection: str, doc_id: str) -> dict[str, Any] | None:
+        """主人名下存着的一份文档正文（看处理器记下的结果，如晨报跳过）；没有为 None。"""
+        owner = OwnerId(str((await self.get("/v2/me"))["owner_id"]))
+        issuer = cast("ScopeIssuer", self.composer.port(ScopeIssuer))
+        storage = cast("Storage", self.composer.port(Storage))
+        scope = await issuer.system(owner, actor_id="e2e")
+        doc = await storage.documents.get(scope, collection, doc_id)
+        return None if doc is None else dict(doc.body)
+
+    def sqlite_path(self) -> Path:
+        """数据目录里的 SQLite 库（控制面与核心存储同一个）。"""
+        return self.data_dir / DB_FILE
 
     async def get(self, path: str, **params: Any) -> Any:
         """GET 一条 v2 接口，交回 JSON。"""
