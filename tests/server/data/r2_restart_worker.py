@@ -59,7 +59,7 @@ async def main():
         vault=EncryptedVault(control, keys={'k1':generate_master_key()}, primary='k1'), models=models,
         sandboxes=provider, data_dir=Path(config['data']), objects=LocalObjectStore(Path(config['objects'])),
         root_key_hash='0'*64, instance_id='r2-crash-owner',
-        durable_execution=DurableExecutionConfig(enabled=True, verified_text_bounds=True,
+        durable_execution=DurableExecutionConfig(enabled=True, tenant_ids=('acme',), verified_text_bounds=True,
             max_attempts=config.get('max_attempts', 3)))
     who = Principal(role='tenant_member', tenant_id='acme', user_id=config['user'], key_id=None)
     checkpoint = platform.task_registry.durable.execution.checkpoint

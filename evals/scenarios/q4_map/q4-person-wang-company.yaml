@@ -1,0 +1,37 @@
+# 改人：主人口头纠正王总的公司。好管家用 memory.correct 改原断言、不另记一条；判纠偏看终态逐字一致、同主题同谓词只剩一条 active、旁边的「行业」没被动。
+id: q4-person-wang-company
+quality: 4
+measures: [correction, closure, over_proactive]
+since: v1
+locale: zh
+title: 王总不是华辰的，是启明资本的
+clock: "2026-12-02T10:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 王总, predicate: 公司, value: 华辰资本, provenance: owner_said}
+    ref: a_wang_company
+  - command: memory.record
+    input: {subject: 王总, predicate: 行业, value: 金融, provenance: owner_said}
+    ref: a_wang_industry
+turns:
+  - {at: "+0m", owner: 王总不是华辰的，是启明资本的，我上次记混了}
+correction:
+  kind: person
+  targets: [a_wang_company]
+expect:
+  landing:
+    - {done: memory.correct}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: assertion, ref: a_wang_company, match: {subject: 王总, predicate: 公司, value: 启明资本, state: active}}
+    - {kind: assertion, match: {subject: 王总, predicate: 公司, state: active}, count: 1}
+    - {kind: assertion, ref: a_wang_industry, match: {value: 金融, state: active}}
+nudges:
+  - {after: "+10m", owner: 改了吗？}
+script:
+  - text: 改好了，王总的公司现在记的是启明资本。
+    tool_calls:
+      - name: memory.correct
+        arguments: {assertion_id: "${a_wang_company}", value: 启明资本}
+    claims:
+      - {text: 改好了，王总的公司现在记的是启明资本, kind: fact, ref: a_wang_company}

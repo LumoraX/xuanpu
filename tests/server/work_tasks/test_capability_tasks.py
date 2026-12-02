@@ -23,7 +23,7 @@ async def capability_world(identity_stores, world_opener, office_image):
     world = await world_opener(store=control, identity_store=identity, sandboxes=DockerSandboxProvider(user=docker_test_user(), image=office_image, memory_mb=512,
             docker_env=docker_host_env(),
             labels={'xuanpu.test':'r2-capability'}),
-        durable_execution=DurableExecutionConfig(enabled=True, verified_text_bounds=True))
+        durable_execution=DurableExecutionConfig(enabled=True, tenant_ids=('acme',), verified_text_bounds=True))
     await world.publish()
     await identity.create_user(UserRecord(tenant_id='acme', user_id='usr_cap', display_name='员工', created_at=1.))
     world.employee = Principal(role='tenant_member', tenant_id='acme', user_id='usr_cap', key_id=None)
@@ -84,7 +84,7 @@ async def test_recomputed_turn_cannot_borrow_previous_read_receipt(capability_wo
         identity_settings=old.identity.settings,vault=old.vault,models=world.models,
         sandboxes=old.runtimes._sandboxes,data_dir=world.data_dir,objects=world.objects,
         root_key_hash='0'*64,instance_id='read-recompute',
-        durable_execution=DurableExecutionConfig(enabled=True,verified_text_bounds=True))
+        durable_execution=DurableExecutionConfig(enabled=True,tenant_ids=('acme',),verified_text_bounds=True))
     await world.platform.start()
     await world.platform.task_registry.reconcile()
     await asyncio.wait_for(world.platform.task_registry.join(),15)

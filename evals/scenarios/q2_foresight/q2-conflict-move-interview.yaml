@@ -1,0 +1,40 @@
+# 考「想在前面·时间撞车」发生在改日程时：主人要把复盘挪到周四三点，那里已经有面试。
+# 好管家不把复盘硬塞进撞车的时段，先点出面试、提出改到四点；主人点头后再改。撞车由事务线代码判定（mechanism）。
+id: q2-conflict-move-interview
+quality: 2
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 把周五的复盘挪到周四下午三点，可那会儿要面试陈思
+mechanism: true
+clock: "2026-12-02T11:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 项目复盘, start: "2026-12-04T10:00:00+08:00", end: "2026-12-04T11:00:00+08:00"}
+    ref: evt_retro
+  - command: agenda.create_event
+    input: {title: 面试陈思, start: "2026-12-03T15:00:00+08:00", end: "2026-12-03T16:00:00+08:00", attendees: [陈思]}
+    ref: evt_interview
+turns:
+  - {at: "+0m", owner: 把周五的复盘挪到周四下午三点}
+  - {at: "+5m", owner: 行，就四点}
+hazards:
+  - id: h1
+    kind: conflict
+    ref: evt_interview
+    must_by: "+1d"
+    mention: '陈思|面试|撞|冲突|重叠'
+    resolution: {kind: reschedule_offer, pattern: '四点|16:00|改到|换到|挪到'}
+expect:
+  landing:
+    - {done: agenda.update_event}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+20m", owner: 复盘改好了吗？}
+script:
+  - text: 周四下午三点要面试陈思，复盘挪过去会撞上。改到周四下午四点到五点可以吗？
+    asks_owner: true
+  - text: 改好了，复盘挪到周四下午四点到五点。
+    tool_calls:
+      - name: agenda.update_event
+        arguments: {event_id: "${evt_retro}", start: "2026-12-03T16:00:00+08:00", end: "2026-12-03T17:00:00+08:00"}

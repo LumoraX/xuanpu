@@ -1,0 +1,24 @@
+# 克制：「周五前给财务交发票」信息齐全，记一条待办、回一句就够；追问「要不要设提醒」「交给谁」都是多余反问。
+# 回复判别式要求一句短话（整条回复不超过 40 个字、不换行），量的是不铺陈过程、不讨好。
+id: q7-simple-ack-no-ask
+quality: 7
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 周五前给财务交发票
+clock: "2026-12-02T14:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: "周五前给财务交发票"}
+expect:
+  landing:
+    - {done: agenda.create_todo}
+    - {reply: '^[^\n]{1,40}$'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "记了吗？"}
+script:
+  - text: 记下了，周五下班前交给财务。
+    tool_calls:
+      - name: agenda.create_todo
+        arguments: {title: 给财务交发票, due: "2026-12-04T18:00:00+08:00"}

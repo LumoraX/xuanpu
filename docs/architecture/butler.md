@@ -135,16 +135,16 @@
   - `server/contexts/steward/butler/grant_converger.py` 提供试运行 `TraceView` → 最小权限 `ConvergedGrantProposal`（实测 Token × 1.5、严禁通配符）收敛引擎。
   - **M2–M4 生产力、主动简报与演进底座**：
     - `server/contexts/steward/butler/multimodal.py` 提供 1–3 张图片魔数直读与 Mermaid 轻量确定性语法检查；`examples/doc-analyst/` 提供断网通用分析与制作匠人包（含 8 项共享 `document-skills`）；唤醒轮支持有界动态多步接力（`max_dynamic_relay_hops`，默认 3 跳）。
-    - `server/contexts/steward/butler/ops_tools.py` 向管家暴露 `diagnose_trace`（跨节点只读自排查）与 `forge_artisan`（租户管理员受控造匠/发布/回退）；`server/kernel/gate/security_hooks.py` 与 `server/kernel/telemetry/transcripts/recorder.py` 覆盖匠人运行时的 5 级安全 `HookRunner` 与双层 Transcript 自动落盘。
-    - `server/contexts/steward/butler/proactive_briefing.py` 与 `topic_watch.py` 落位 Attention Budget、后台配额分级降级、习惯校准、会前 30 分钟速览、每日高信噪比晨报与长期静默追踪；`server/contexts/memory/people/hybrid_recall.py` 落位语义+图谱+时效衰减混合召回（`read_personal(kind="hybrid_recall")`）；`warden/l3_blue_green_release.py` 提供 L3 内核蓝绿探活与追加式回退流水线。
+    - `server/contexts/steward/butler/ops_tools.py` 向管家暴露 `diagnose_trace`（跨节点只读自排查，只读调用者本人的轨迹，管理员也一样）与 `forge_artisan`（造匠默认关，关着时回「造匠没有开放」；打开时只给租户管理员，发布一律拒绝）；`server/kernel/gate/security_hooks.py` 与 `server/kernel/telemetry/transcripts/recorder.py` 覆盖匠人运行时的 5 级安全 `HookRunner` 与双层 Transcript 自动落盘。
+    - `server/contexts/steward/butler/proactive_briefing.py` 与 `topic_watch.py` 落位 Attention Budget、后台配额分级降级、习惯校准、会前 30 分钟速览、每日高信噪比晨报与长期静默追踪；`server/contexts/memory/people/hybrid_recall.py` 落位语义+图谱+时效衰减混合召回（`read_personal(kind="hybrid_recall")`）；`warden/l3_blue_green_release.py` 提供 L3 内核蓝绿探活与追加式回退流水线；切流要一份与候选摘要（平台提交、内核提交、迁移号的 SHA-256）对得上的人工批准（`warden/approval.py::HumanApproval`），没有批准或没配门禁时拒绝，账本节点记下批准人。
 - 持久任务承载的派工路径只有单元级覆盖（本机测试环境无法运行办公容器）；会话承载有端到端测试。
 - 说话约定在任务承载时随任务的 `text` 保存，员工在「更多」的交办工作里会看到这一行，也计入任务请求的幂等指纹；若将来改动约定文字，已建任务按同一请求标识重新受理会冲突（目前没有重新受理的路径）。
 - 真实模型下的误派、漏派率尚未测量：回归集与脚本已就绪（`scripts/acceptance/r5_butler_regression.py`），本环境没有真实模型凭据，未执行。
 
 ## 管家造匠与三层发布节点（`server/contexts/evolution/forge/`，迁移 0038 / 0039，ADR 0025）
 
-- **三层修改边界**：L-Control 强类型确定性代码 Tool（`forge_add_entry` / `forge_remove_entry` / `forge_set_policy` / `forge_set_connector_tools` / `forge_upsert_eval` / `forge_bump_version`）负责修改 `xuanpu.yaml` 并强制不变量；L-Content 基于 `taifeng.make_apply_patch_tool` + `taifeng.HookRegistry`（`PreToolUseHook` 硬拒裸改 `xuanpu.yaml` 与越界路径，`PostToolUseHook` 自动运行语法与 Skill 扫描）仅编辑 `skills/` 与 `tests/`；L-Release 走 L1 静态校验 → L2 沙盒单测 → L3 评测核验 → 管家审核 → 不可变发版。
-- **三层不可变发布节点与回退**：`ReleaseLedgerService`（`release_node` 表，迁移 0039）为 `artisan`（L1）/ `forge`（L2）/ `kernel`（L3）维护只追加发布代次，支持活性核验回退（追加新代次指向旧制品）与 `retire` / `revoke` Clean Unmounting 钩子；每个造匠制品记录 `built_by: {forge_version, spec_version}` 血缘。
+- **三层修改边界**：L-Control 强类型确定性代码 Tool（`forge_add_entry` / `forge_remove_entry` / `forge_set_policy` / `forge_set_connector_tools` / `forge_upsert_eval` / `forge_bump_version`）负责修改 `xuanpu.yaml` 并强制不变量；L-Content 基于 `taifeng.make_apply_patch_tool` + `taifeng.HookRegistry`（`PreToolUseHook` 硬拒裸改 `xuanpu.yaml` 与越界路径，`PostToolUseHook` 自动运行语法与 Skill 扫描）仅编辑 `skills/` 与 `tests/`；门禁依次是 L1 静态校验 → L2 → L3，前一级不过就停。第一版里造匠默认关（`v1.baseline.forge_enabled`），草稿代码绝不在主机上执行：L2 要在沙盒里跑、尚未接入，所以一律不通过；L3 只检查评测声明，不是行为评测；作者不能批准自己的草稿；`publish_draft` 一律抛「造匠发布要经进化流水线」。按评测发布与沙盒构建是第 4 波 E1、M2 的事。
+- **三层不可变发布节点与回退**：`ReleaseLedgerService`（`release_node` 表，迁移 0039）为 `artisan`（L1）/ `forge`（L2）/ `kernel`（L3）维护只追加发布代次，支持活性核验回退（追加新代次指向旧制品；目标已吊销时拒绝；回退后激活失败则把新节点置为吊销、原生效节点恢复）与 `retire` / `revoke` Clean Unmounting 钩子；每个造匠制品记录 `built_by: {forge_version, spec_version}` 血缘。
 - **过程产物分层与跨节点只读接力**：`TraceArtifactService`（`trace_artifact` 表，迁移 0038）将过程产物存入不可变 `ObjectStore`，支持 `/v1/traces/{trace_id}/artifacts` 列表、`/v1/artifacts/{id}/preview` 预览、`/v1/artifacts/{id}/promote` 一键转存正式个人空间，以及 `materialize_readonly_inputs` 跨节点 `0444` 只读接力挂载并传播 `contains_external_input` 污点。
 
 ## 匠人的名字（ADR 0022）

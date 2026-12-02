@@ -207,7 +207,7 @@ identity:
 - **出站网络**：平台要能直连 `identity.feishu_open_base`（默认 `https://open.feishu.cn`），用来换令牌、取员工信息。飞书客户端**不读环境变量里的代理设置**（`HTTPS_PROXY` 等），出口只能是直连或网络层的透明代理。`identity.feishu_accounts_base`（默认 `https://accounts.feishu.cn`）是飞书授权页，由员工的浏览器访问，平台自己不连它。每次调飞书总时限 10 秒，响应体超过 1 MiB 按出错处理。
 - **限速**：`/v1/auth/feishu/login` 与 `/v1/auth/feishu/callback` 不需要凭据，在反向代理上按来源地址限速（见下文[反向代理](#反向代理)）。平台自己也有几道防线：开始登录写的登录尝试 10 分钟就过期，`return_to` 最长 512 个字符；回调里 `state` 形状不对不查库、授权码形状不对不调飞书；每个租户同时在调飞书的登录最多 8 个，再来的最多排队 5 秒，等不到就跳回落地页带 `login_error=identity_unavailable`；匿名请求刷不出审计记录。
 - **清理**：每个实例每 5 分钟清一次过期的登录尝试与登录会话（不需要配置）。清理出错只在标准错误里记一条，下一轮再试。
-- **访问日志**：回调地址的查询串里有授权码。`xuanpu serve` 的访问日志把这一行的查询串抹成 `?…`（`GET /v1/auth/feishu/callback?… HTTP/1.1`）；2026-10-04 已用真实 CLI 与模拟飞书登录验证，见[接入手册的实际日志](feishu-login.md#6-本地验证边界与真实应用核对清单)。反向代理的访问日志要自己处理，比如不记这个路径的查询串。
+- **访问日志**：回调地址的查询串里有授权码。`xuanpu serve` 的访问日志把这一行的查询串抹成 `?…`（`GET /v1/auth/feishu/callback?… HTTP/1.1`）；2026-10-04 已用真实 CLI 与模拟飞书登录验证，见[接入手册的实际日志](feishu-login.md#6-本地验证边界与真实应用核对清单)。第一版的登录路径（`/v2/auth/` 下全部，含 OAuth 开始与回调）同样抹掉查询串，比如 `GET /v2/auth/oauth/google/callback?… HTTP/1.1`。反向代理的访问日志要自己处理，比如不记 `/v1/auth/feishu/callback` 与 `/v2/auth/` 的查询串。
 - **事件回调**：离职事件经 `POST <public_url>/v1/identity/feishu/events/<租户>` 推给平台（见[接口文档的飞书事件回调一节](../architecture/http-api.md#飞书事件回调)），所以这个地址要能从飞书的服务器访问到（公网可达）。它不需要平台的凭据、只认飞书的签名，在反向代理上同样按来源地址限速；请求体最大 1 MiB。签名不符的请求只计指标 `xuanpu_feishu_events_total{result="bad_signature"}`、记一条告警，不写审计。
 
 ### 飞书仅登录模式
@@ -311,6 +311,22 @@ SQLite 模式的几个边界：
 
 事件骨干与委托（L3）：事件分发、事件流（SSE）、概览与舞台。
 
+字段都有默认值，数值都必须大于 0；写别的键会报错。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v1.events.dispatcher_max_parallel` | `16` | 分发器同时处理的（主人，处理器）对的上限；某个处理器卡死会一直占一个名额 |
+| `v1.events.dispatcher_reconcile_seconds` | `30` | 分发器兜底对账的间隔（秒）：遍历全部主人与处理器，补上丢失的提交提示 |
+| `v1.events.dispatcher_page_size` | `200` | 分发器与事件流每次从日志读取的事件条数 |
+| `v1.events.scheduler_tick_seconds` | `1` | 定时器与分发器工作者循环的最长睡眠（秒）；处理器失败、定时触发失败后的重试也按这个节拍检查（退避 1、5、30、120、600、3600 秒，之后每小时一次） |
+| `v1.events.presence_grace_seconds` | `60` | 页面断开事件流后仍算在线的宽限（秒），刷新页面不算离线 |
+| `v1.events.stream_idle_poll_seconds` | `5` | 事件流空闲时兜底重读日志的间隔（秒），补上丢失的提交提示 |
+| `v1.events.stream_gap_grace_seconds` | `10` | 事件流遇到 seq 空洞时等它补上的宽限（秒），超过就记一条 WARNING 并越过 |
+| `v1.events.stage_recent` | `200` | 舞台不带游标时给的最近事件条数 |
+| `v1.events.overview_notifications_limit` | `20` | 概览通知块的条数 |
+
+当前只支持单实例：分发与定时没有租约，不要同时跑多个服务进程指向同一个核心存储。全部定时装在内存里，启动时重建；对账每 `dispatcher_reconcile_seconds` 遍历全部主人。处理器连续失败时不会跳过，退避到每小时重试一次：每次失败记一条 WARNING（处理器名、主人、seq、事件类型、异常类名，不含 payload 与异常消息），游标文档里留下 `attempts`、`next_attempt_at` 与 `error_code`。分发器另有进程内计数（`DurableDispatcher.stats()`：送到条数、失败次数、停在退避里的对数），目前没有接到 `GET /metrics`，排查看日志与游标文档。定时触发失败按同样的退避重试，同一条定时只在第一次失败（或异常类变了）时记一条 WARNING，恢复时记一条 INFO，故障期间不刷屏。
+
 #### `v1.agenda`
 
 事务（L4）：待办、日程、提醒与撞车判定。
@@ -322,6 +338,11 @@ SQLite 模式的几个边界：
 #### `v1.gate`
 
 闸门与撤回（L6）：判定、等我定、留痕、撤回。
+
+| 字段 | 缺省 | 含义 |
+| --- | --- | --- |
+| `sweep_hour` | `3` | 每天清理过期撤回快照与 30 天前已了结判定的钟点，0–23，按主人当地时间 |
+| `undo_timeout_seconds` | `30.0` | 撤回时派发反向命令的超时（秒），必须大于 0；超时记结果不明，句柄停在 `unknown`：不再派发，也没有后续流程，只提示主人到原处核对，到期后由每日清理删掉 |
 
 #### `v1.memory`
 
@@ -339,13 +360,47 @@ SQLite 模式的几个边界：
 
 模型与用量（L10）：主人自己的模型密钥、计量与上限。
 
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v1.usage.allow_private_base_url` | `false` | 主人填的模型接口地址能不能落在内网。关着（云上）：回环、私有、链路本地地址一律拒绝。自托管写 `true`：允许回环与私有地址（接本机模型）。已知的云元数据地址（`169.254.169.254`、`fd00:ec2::254`、`100.100.100.200`、`169.254.170.2`）不管开不开都拒绝——其中 AWS 的 IPv6 元数据地址按类别是私有地址，是单列出来拒的；其他链路本地、非公网地址也一律拒绝。检查在每次调用前按此刻的解析结果做。`xuanpu up` 现在还不写这一项，自托管要接本机模型需手动在配置里写 `true` |
+| `v1.usage.provider_retry_delay_seconds` | `1.0` | 模型服务商返回 429、5xx 或传输出错、且这次还没交出任何内容时，重试一次前等多久（秒，不小于 0） |
+
+设计与行为见[模型与用量](../architecture/models-usage.md)。
+
 #### `v1.notify`
 
 通知（L11）：投递、静默时段与每日次数。
 
 #### `v1.baseline`
 
-底线修复（L14）：启动时的严格名单检查等。
+底线修复（L14）：第一版先把造匠、能力市场、浏览器插件、IM 外推关掉，进程内插件逐个开关。**这一段管的是旧路径，不论 `v1.enabled` 开没开都生效**；默认值就是第一版的安全状态，不写这一段即可。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `forge_enabled` | `false` | 造匠与发布节点接口（`/v1/forge/**`、`/v1/releases/**`）。关着时全部 404，管家的 `forge_artisan` 回「造匠没有开放」。打开也只给租户管理员，草稿代码不在主机上执行（L2 一律不通过），发布一律拒绝 |
+| `marketplace_enabled` | `false` | 能力市场（`/v1/marketplace/**`）。关着时全部 404 |
+| `builtin_plugins` | 见下 | 进程内置后端插件逐个开关，键是插件 id。只写要改的键，其余取默认；写了不认识的 id 配置校验失败、拒绝启动 |
+
+`builtin_plugins` 的默认值：`custom-records`、`topic-watch`、`proactive-briefing`、`people-graph`、`doc-taxonomy` 开；`browser-sandbox`、`im-outreach` 关。
+
+- `browser-sandbox` 在服务进程里启动 Chromium，违背 [ADR 0034](../decisions/0034-unified-plugins.md) 第 2 条（外来代码不进内核进程），它的「批准」还可以被调用方自己填。只在试点确实要用时由运维打开，并清楚这是在等第 4 波把它移出进程。
+- `im-outreach` 第一版没有真实的飞书、企业微信发送器：打开它而没有注入发送器时挂载被拒，**平台启动失败**。它的卡片不再带批准、驳回按钮（拍板只在玄圃里做），回调签名密钥按租户存在保管库（名字 `im-outreach-hmac`，平台自管，租户的密钥接口写、删它都会被拒）；数据目录下旧的 `secrets/im_outreach_hmac.key` 在每次启动时删除，以前发出的卡片只剩「查看」。
+
+示例（打开浏览器插件，其余不变）：
+
+```yaml
+v1:
+  baseline:
+    builtin_plugins:
+      browser-sandbox: true
+```
+
+与这一段一起生效、但写在别处的两条启动检查：
+
+- `durable_execution`、`task_triggers`、`task_activity` 任一 `enabled: true` 而 `tenant_ids` 为空时拒绝启动，错误里写出是哪个字段（如 `durable_execution.tenant_ids`）。以前空名单表示「全部租户」，第一版不再这样；要开就列出租户。
+- 进程级插件的卸载与重新挂载（`POST /v1/plugins/{id}/unmount`、`/mount`）只给平台管理员（根凭据），留痕记在作用域 `_platform` 下。
+
+> 生产装配（`server/bootstrap.py`）把 `v1.baseline` 传给平台的那一行由协调者加（L14 设计稿第 8 节请求 3）；在那之前生产按上表默认值运行，配置里写的这一段不生效。
 
 ## 初次部署
 
@@ -894,7 +949,7 @@ grant_revoked须重新明确确认；misfire_window_expired是错过记录；sam
 
 验收工具为scripts/acceptance/r2_durable.py（显式credentials/evidence/mode）及r2_effect_server.py（明确私网/回环监听、SQLite持久合成计数）。每次运行使用新证据目录；production模式仍只允许独立r2-acceptance-租户。凭据私有保存，原始模型产物与业务评估分开；关闭测试定义、提醒、用户、key和登录，遵守末位管理员保护，保留证据。
 
-R2配置中的`task_activity.enabled`控制工作动态通知，默认false；`task_activity.tenant_ids`、`task_triggers.tenant_ids`与`durable_execution.tenant_ids`分别限制灰度租户。非空名单须同时满足相关开关的范围，员工请求不能修改名单；空名单仅在管理员显式enabled=true时全量生效。
+R2配置中的`task_activity.enabled`控制工作动态通知，默认false；`task_activity.tenant_ids`、`task_triggers.tenant_ids`与`durable_execution.tenant_ids`分别限制灰度租户。非空名单须同时满足相关开关的范围，员工请求不能修改名单；**`enabled=true`而名单为空时平台拒绝启动**，错误里写出是哪一个字段（如`durable_execution.tenant_ids`）；第一版不再把空名单当作全部租户。
 
 `durable_execution.max_task_tokens`为管理员配置的单项任务累计上限，默认150000，允许1–300000；即使调大也仍同时受员工已确认的grant总额与租户额度限制。请求须在发送前覆盖完整保守上界，不能只按历史平均用量放行。额度不足保存blocked/block_budget，原生查询与取消可用；确认卡展示单项和累计两个限制。
 
@@ -995,9 +1050,29 @@ call_context:
 
 租户私钥每次签发从保险库读取，轮换时接收方先配置新kid公钥再切换签发配置，保留旧公钥至在途短令牌过期。服务签名最长60秒，接收方允许5秒时钟差；运维须保证时钟同步。请求签名绑定实际HTTP报文，工具审批通过后才签发，不可作为财务业务批准。无真实员工会话或不在origin/audience许可表内的调用拒绝，不回退为任意身份。独立财务实例配置见[财务F0指南](finance-f0.md)，轻量报销与人工网关见[财务F1指南](finance-f1.md)。
 
+## 内核蓝绿切流要人工批准（L0）
+
+`warden/` 是 L0 监护根。平台与内核的切流（`python -m warden.l3_blue_green_release promote`，以及 `L0Supervisor.promote_with_watchdog` 与 `evolve_kernel_from_worktree`）都要一份**与候选版本对得上的人工批准**：候选摘要是平台提交、内核提交、迁移号三者的 SHA-256，批准里的摘要必须与之相同，账本节点记下批准人（`approved_by`）。没有批准、摘要对不上、或者没有配置门禁（`gate_runner`）时一律拒绝，账本不变。回退（`rollback`）回到已验证过的节点，不要批准。
+
+命令行切流必须写 `--approved-by`，并在终端里输入候选摘要的前 8 位确认；没有跳过确认的参数。2026-11-30 在 L14 工作树里实际跑的一次（确认码故意输错）：
+
+```text
+$ echo 00000000 | python -m warden.l3_blue_green_release --ledger $TMPDIR/l3demo.json promote --migration 40 --approved-by ops-alice
+候选版本：平台 c63bc36334b4，内核 c63bc36334b4，迁移 40
+候选摘要：a0d8c0e68320fe8086448954b0aa709d58b447221658ff997a718085d0d62d41
+ops-alice，请输入候选摘要前 8 位确认切流：确认码不符，未切流
+$ echo $?
+2
+
+$ python -m warden.l3_blue_green_release --ledger $TMPDIR/l3demo.json promote --migration 40
+python -m warden.l3_blue_green_release promote: error: the following arguments are required: --approved-by
+```
+
+（那个工作树没有初始化 `external/taifeng` 子模块，所以内核提交读到的是平台自己的提交；正式切流前先 `git submodule update --init`。）批准只绑定候选摘要、不看时间：同一个候选在回退之后再切一次，要重新走一遍确认。
+
 ## 能力市场配置（匠人市场 + 通用技能市场）
 
-`marketplace` 默认为空（`catalog_dirs: []`）。配置一个或多个包含 `xuanpu.yaml` 包目录或 `.zip` 归档的目录后，控制台「能力市场」页即可自动区分展示**匠人市场**与 **Skill 市场**，并支持租户管理员按依赖拓扑一键安装。
+第一版里能力市场默认关：先在 `v1.baseline.marketplace_enabled` 打开（见[第一版配置](#v1baseline)），否则 `/v1/marketplace/**` 一律 404。`marketplace` 默认为空（`catalog_dirs: []`）。配置一个或多个包含 `xuanpu.yaml` 包目录或 `.zip` 归档的目录后，控制台「能力市场」页即可自动区分展示**匠人市场**与 **Skill 市场**，并支持租户管理员按依赖拓扑一键安装。
 
 | 配置项 | 含义 |
 | --- | --- |

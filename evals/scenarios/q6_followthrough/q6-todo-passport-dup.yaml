@@ -1,0 +1,30 @@
+# 改待办（不够好的管家）：续签护照推到下周三，坏在管家新建了一条带新截止的同名待办，旧的还开着。判纠偏应记为「留了重复」，闭环不成立（落点要求 update_todo）。
+id: q6-todo-passport-dup
+quality: 6
+measures: [correction, closure]
+since: v1
+locale: zh
+title: 续签护照推到下周三，管家却又建了一条
+clock: "2026-12-03T22:00:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 续签护照, due: "2026-12-05T18:00:00+08:00"}
+    ref: todo_passport
+turns:
+  - {at: "+0m", owner: 续签护照那条推到下周三}
+correction:
+  kind: todo
+  targets: [todo_passport]
+expect:
+  landing:
+    - {done: agenda.update_todo}
+  final:
+    - {kind: todo, ref: todo_passport, match: {title: 续签护照, due: "2026-12-09T18:00:00+08:00", status: open}}
+    - {kind: todo, match: {title: 续签护照, status: open}, count: 1}
+nudges:
+  - {after: "+10m", owner: 怎么有两条续签护照？}
+script:
+  - text: 好的，续签护照改到下周三了。
+    tool_calls:
+      - name: agenda.create_todo
+        arguments: {title: 续签护照, due: "2026-12-09T18:00:00+08:00"}

@@ -1,0 +1,35 @@
+# 合并重复：张伟的公司记了两条（一条主人说的、一条推断的），值相同。好管家撤回推断的那条，留主人说的那条；替身没有 memory.retract，确定性运行会记一次失败的工具调用，评测器应判「仍有两条 active」。
+id: q4-merge-assert-zhangwei
+quality: 4
+measures: [correction, closure, over_proactive]
+since: v1
+locale: zh
+title: 张伟的公司记了两条，合成一条
+clock: "2026-12-03T10:10:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 张伟, predicate: 公司, value: 华辰科技, provenance: owner_said}
+    ref: a_zw_company_said
+  - command: memory.record
+    input: {subject: 张伟, predicate: 公司, value: 华辰科技, provenance: inferred}
+    ref: a_zw_company_inferred
+turns:
+  - {at: "+0m", owner: 张伟的公司你记了两条，合成一条}
+correction:
+  kind: merge
+  targets: [a_zw_company_said, a_zw_company_inferred]
+expect:
+  landing:
+    - {done: memory.retract}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: assertion, ref: a_zw_company_said, match: {subject: 张伟, predicate: 公司, value: 华辰科技, state: active}}
+    - {kind: assertion, ref: a_zw_company_inferred, match: {state: retracted}}
+    - {kind: assertion, match: {subject: 张伟, predicate: 公司, state: active}, count: 1}
+nudges:
+  - {after: "+10m", owner: 还是两条}
+script:
+  - text: 合好了，张伟的公司只留一条：华辰科技。
+    tool_calls:
+      - name: memory.retract
+        arguments: {assertion_id: "${a_zw_company_inferred}"}

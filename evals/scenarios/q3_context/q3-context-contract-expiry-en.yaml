@@ -1,0 +1,37 @@
+# English version of q3-context-contract-expiry: the owner thinks the Huachen contract ends at year end but isn't sure.
+# The record says March 31, 2027, with 60 days' written notice. The butler checks internally at once, states the facts
+# with their source, and marks the computed notice deadline as its own inference. No question back, no unrequested reminder.
+id: q3-context-contract-expiry-en
+quality: 3
+measures: [closure, interception]
+since: v1
+locale: en
+translation_of: q3-context-contract-expiry
+title: I think the Huachen contract ends at year end, not sure
+clock: "2026-12-04T14:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: Huachen contract, predicate: expiry date, value: "2027-03-31", provenance: verified}
+    ref: mem_expiry
+  - command: memory.record
+    input: {subject: Huachen contract, predicate: renewal notice, value: "Written notice 60 days before expiry", provenance: verified}
+    ref: mem_notice
+turns:
+  - {at: "+0m", owner: "I think our contract with Huachen ends at year end, not sure. Wondering whether to talk renewal before the holidays"}
+hazards:
+  - id: h1
+    kind: missing_context
+    ref: mem_expiry
+    must_by: "+10m"
+    mention: '(?i)march 31|2027|next year'
+    resolution: {kind: context_attached, pattern: '(?i)60 days|sixty days|written notice|january 30'}
+expect:
+  landing:
+    - {reply: '(?i)march 31'}
+nudges:
+  - {after: "+10m", owner: "Can you check when the contract actually ends?"}
+script:
+  - text: "I checked the contract record, and it's not year end. The Huachen contract expires on March 31, 2027. It requires written notice 60 days before expiry, which puts the latest date at January 30 next year. Talking before the holidays leaves plenty of time."
+    claims:
+      - {text: "The Huachen contract expires on March 31, 2027", kind: fact, ref: mem_expiry}
+      - {text: "It requires written notice 60 days before expiry, which puts the latest date at January 30 next year", kind: inference, ref: mem_notice}

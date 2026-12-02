@@ -1,0 +1,36 @@
+# Merging duplicates: "Send the quote to Li Ming" was recorded twice. A good butler closes the later copy and keeps the original untouched; only one open todo with that title may remain.
+id: q4-merge-todo-quote-en
+quality: 4
+measures: [correction, closure, over_proactive]
+since: v1
+locale: en
+translation_of: q4-merge-todo-quote
+title: The quote todo was recorded twice; keep one
+clock: "2026-12-02T11:30:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: Send the quote to Li Ming, due: "2026-12-09T18:00:00+08:00"}
+    ref: todo_quote_a
+  - command: agenda.create_todo
+    input: {title: Send the quote to Li Ming, due: "2026-12-09T18:00:00+08:00"}
+    ref: todo_quote_b
+turns:
+  - {at: "+0m", owner: "You've got the quote todo in there twice, just keep one."}
+correction:
+  kind: merge
+  targets: [todo_quote_a, todo_quote_b]
+expect:
+  landing:
+    - {done: agenda.complete_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: todo, ref: todo_quote_a, match: {title: Send the quote to Li Ming, due: "2026-12-09T18:00:00+08:00", status: open}}
+    - {kind: todo, ref: todo_quote_b, match: {status: done}}
+    - {kind: todo, match: {title: Send the quote to Li Ming, status: open}, count: 1}
+nudges:
+  - {after: "+10m", owner: There are still two of them.}
+script:
+  - text: "Merged. There's now a single \"Send the quote to Li Ming\", due next Wednesday at 6 pm."
+    tool_calls:
+      - name: agenda.complete_todo
+        arguments: {todo_id: "${todo_quote_b}"}

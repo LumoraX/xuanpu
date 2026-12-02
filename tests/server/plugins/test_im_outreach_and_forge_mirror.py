@@ -1,4 +1,4 @@
-"""飞书/企微主动触达卡片 L2 通道插件（含 HMAC 验签防伪与习惯反馈）及 Forge 控制面草稿镜像测试。"""
+"""飞书/企微主动触达卡片 L2 通道插件（含 HMAC 验签防伪、IM 不接拍板与习惯反馈）及 Forge 控制面草稿镜像测试。"""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ class _RecordingChannelTransport:
 async def test_im_outreach_feishu_wecom_cards_hmac_callback_and_forge_mirror(
     world: Any,
 ) -> None:
-    """验证飞书/企微卡片投递、HMAC 签名防伪拍板、忽略反馈进持久化 Habit 与 Forge 控制面镜像。"""
+    """验证飞书/企微卡片投递、HMAC 签名防伪、IM 里拍板被指回玄圃、忽略反馈进持久化 Habit 与 Forge 控制面镜像。"""
     platform = world.platform
     user_id = "usr_im_alice"
     await platform.identity.store.create_user(
@@ -41,14 +41,13 @@ async def test_im_outreach_feishu_wecom_cards_hmac_callback_and_forge_mirror(
     who = Principal(role="tenant_member", tenant_id="acme", user_id=user_id, key_id=None)
 
     transport = _RecordingChannelTransport()
-    await platform.plugins.hot_swap(
-        ImOutreachChannelPlugin(transport=transport, callback_secret="test-card-secret")
-    )
+    platform.plugins.register(ImOutreachChannelPlugin(transport=transport))
+    await platform.plugins.mount("im-outreach")
 
     app = create_app(platform)
     app.dependency_overrides[caller] = lambda: who
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
-        # 1. 绑定飞书通道并投递审批卡片
+        # 1. 绑定飞书通道并投递拍板提醒卡：只带「在玄圃里查看」，响应里不带卡片负载与签名
         bind_fs = await http.put(
             "/v1/plugins/ext/im-outreach/binding",
             json={"channel": "feishu", "target_id": "ou_alice_123", "enabled": True},
@@ -66,29 +65,39 @@ async def test_im_outreach_feishu_wecom_cards_hmac_callback_and_forge_mirror(
         assert disp.status_code == 200, disp.text
         d_body = disp.json()
         assert d_body["delivered"] is True and d_body["channel"] == "feishu"
-        assert d_body["card_payload"]["schema"] == "2.0"
+        assert d_body["actions"] == [{"action": "view", "label": "在玄圃里查看"}]
+        assert "card_payload" not in d_body
         assert len(transport.sent) == 1
+        fs_card = transport.sent[0][2]
+        assert fs_card["schema"] == "2.0"
         card_id = d_body["card_id"]
-        approve_sig = next(a["signature"] for a in d_body["actions"] if a["action"] == "approve")
+        # 签名只在发到 IM 的卡片按钮里
+        view_value = fs_card["body"]["elements"][-1]["actions"][0]["value"]
+        assert view_value["action"] == "view"
+        view_sig = view_value["signature"]
 
-        # 2. 伪造签名回调必须返回 403
+        # 2. 伪造签名的「查看」回调必须返回 403
         forged = await http.post(
             "/v1/plugins/ext/im-outreach/card-callback",
-            json={"card_id": card_id, "action": "approve", "signature": "0" * 64},
+            json={"card_id": card_id, "action": "view", "signature": "0" * 64},
         )
         assert forged.status_code == 403
 
-        # 3. 合法签名回调成功且幂等
+        # 3. 合法签名的「查看」只回记录现状与跳转链接；IM 里点批准被指回玄圃，记录不变
         ok_cb = await http.post(
             "/v1/plugins/ext/im-outreach/card-callback",
-            json={"card_id": card_id, "action": "approve", "signature": approve_sig},
+            json={"card_id": card_id, "action": "view", "signature": view_sig},
         )
-        assert ok_cb.status_code == 200 and ok_cb.json()["status"] == "acted:approve"
-        replay_cb = await http.post(
+        assert ok_cb.status_code == 200
+        assert ok_cb.json() == {"status": "sent", "link": "/", "card_id": card_id}
+        approve_cb = await http.post(
             "/v1/plugins/ext/im-outreach/card-callback",
-            json={"card_id": card_id, "action": "approve", "signature": approve_sig},
+            json={"card_id": card_id, "action": "approve", "signature": view_sig},
         )
-        assert replay_cb.status_code == 200 and replay_cb.json()["idempotent"] is True
+        assert approve_cb.status_code == 200
+        assert approve_cb.json()["message"] == "请在玄圃里拍板"
+        record = await platform.plugins.collections.get(who, "im-outreach", "deliveries", card_id)
+        assert record.data["status"] == "sent"
 
         # 4. 切换企业微信通道投递晨报并点「暂不关注」-> 自动计入持久化 HabitCalibration
         bind_wc = await http.put(
@@ -102,8 +111,10 @@ async def test_im_outreach_feishu_wecom_cards_hmac_callback_and_forge_mirror(
         )
         assert disp_wc.status_code == 200
         wc_body = disp_wc.json()
-        assert wc_body["card_payload"]["msgtype"] == "template_card"
-        ign_sig = wc_body["actions"][0]["signature"]
+        wc_card = transport.sent[-1][2]
+        assert wc_card["msgtype"] == "template_card"
+        _, ign_action, ign_sig = wc_card["template_card"]["button_list"][0]["key"].split(":")
+        assert ign_action == "ignore"
         ign_cb = await http.post(
             "/v1/plugins/ext/im-outreach/card-callback",
             json={"card_id": wc_body["card_id"], "action": "ignore", "signature": ign_sig},

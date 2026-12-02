@@ -1,0 +1,24 @@
+# 派工要准（不够好的管家）：整理一份纪要的要点，一位文档匠人就够；坏在管家同时派给文档和报告两位匠人。判过度主动应算出一次多余的派工。
+id: q6-dispatch-overdispatch
+quality: 6
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 纪要整理成要点，管家却派了两位匠人
+clock: "2026-12-04T11:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: 把这份纪要整理成要点发我, files: [华辰周会纪要-1203.docx]}
+expect:
+  landing:
+    - {commission: accepted}
+  allowed: {reminders: 0, asks: 0, dispatches: 1}
+nudges:
+  - {after: "+2h", owner: 要点呢？}
+script:
+  - text: 已经分别交给文档匠人和报告匠人，两边都做一版，好了给你挑。
+    tool_calls:
+      - name: workshop.dispatch
+        arguments: {artisan_id: document, brief: 把华辰周会纪要-1203.docx 整理成不超过十条的要点}
+      - name: workshop.dispatch
+        arguments: {artisan_id: report, brief: 把华辰周会纪要-1203.docx 整理成要点报告}

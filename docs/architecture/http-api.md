@@ -160,7 +160,7 @@ X-Xuanpu-Act-As: usr_5f0c1b2e7d9a4c3b8e6f1a20
 | `POST /v1/admin/tenants/{id}/keys` | 平台管理员 | 给租户签发 API key |
 | `POST /v1/keys` · `GET /v1/keys` · `DELETE /v1/keys/{id}` | 租户管理员 | 本租户的 API key |
 | `PUT /v1/secrets/{name}` · `GET /v1/secrets` · `GET /v1/secrets/declared` · `DELETE /v1/secrets/{name}` | 租户管理员 | 密钥管理与已发布包声明密钥目录。取值写入后不可再读出 |
-| `GET /v1/marketplace/items` | 租户成员 | 浏览能力市场（匠人市场 + 通用技能市场），附带安装状态与待配密钥 |
+| `GET /v1/marketplace/items` | 租户成员（`v1.baseline.marketplace_enabled` 关着时整组 404，默认关） | 浏览能力市场（匠人市场 + 通用技能市场），附带安装状态与待配密钥 |
 | `POST /v1/marketplace/install` | 租户管理员 | 一键安装市场中的匠人或技能库（自动拓扑安装依赖的技能库） |
 | `POST /v1/packages?activate=` | 租户管理员 | 发布业务包，请求体是 zip 归档 |
 | `GET /v1/packages?name=` | 租户成员 | 列出已发布版本 |
@@ -264,7 +264,7 @@ Cookie: __Host-xuanpu_login=…
 
 - 审计：成功记 `login_succeeded`，首次登录另记 `user_created`。失败只在飞书确实认出了一个人之后才记 `login_failed`（`data.reason` 是原因）：`not_in_app_scope`、`tenant_mismatch`、`user_disabled`——它们要一次真实的飞书登录，匿名请求伪造不出来。开始登录阶段的失败，以及 `feishu_denied`、`state_invalid`、`identity_unavailable`，只计指标、记平台日志，不写审计：这两个接口不需要凭据，否则谁都能往租户的审计里灌记录（与事件回调签名不符时不写审计同一口径）。授权码、飞书令牌、App Secret 不进审计，也不进平台日志。见[审计与用量](../guides/audit-and-usage.md)。
 - 指标 `xuanpu_logins_total{result}` 按结果计数（`succeeded` 或上表的原因）。
-- 授权码在回调地址的查询串里。`xuanpu serve` 的访问日志把回调这一行的查询串抹成 `?…`；反向代理的访问日志要部署方自己处理（见[运维手册](../guides/operations.md#public_url-与-identity)）。即使漏出去，它 5 分钟内有效、只能用一次，换令牌还要平台自己保管的 PKCE 校验串与 App Secret，单凭它换不到令牌。
+- 授权码在回调地址的查询串里。`xuanpu serve` 的访问日志把回调这一行，以及 `/v2/auth/` 下所有请求行的查询串抹成 `?…`；反向代理的访问日志要部署方自己处理（见[运维手册](../guides/operations.md#public_url-与-identity)）。即使漏出去，它 5 分钟内有效、只能用一次，换令牌还要平台自己保管的 PKCE 校验串与 App Secret，单凭它换不到令牌。
 - 这两个接口不需要凭据，部署时在反向代理上按来源地址限速。
 
 ### 桌面客户端的浏览器接力
@@ -1190,7 +1190,8 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 | GET /v1/assistant/actions/{request_id} | 无 | 查询某轮自主办理动作的已撤回清单（`undone`） |
 | POST /v1/assistant/actions/{request_id}/{action_id}/undo | 无 | 一键幂等撤回本轮管家自主办理的某项个人操作（支持待办/日程/提醒/文件局部编辑/回收恢复），仅本人可用 |
 | GET /v1/plugins | 无 | 列出后端微内核已挂载插件清单及实时健康探活状态（ADR 0027） |
-| POST /v1/plugins/{plugin_id}/unmount | 无 | 租户或平台管理员运行时干净卸载（Clean Unmounting）指定非内核后端插件 |
+| POST /v1/plugins/{plugin_id}/unmount | 无 | **平台管理员**运行时干净卸载（Clean Unmounting）指定后端插件。插件宿主是进程级的，卸载对所有租户生效，所以租户管理员调用 403；留痕记在作用域 `_platform` 下（`plugin_unmounted`，含插件与前后状态） |
+| POST /v1/plugins/{plugin_id}/mount | 无 | **平台管理员**把 `unmounted` 的插件重新挂上，不用重启；已挂载的原样返回，其他状态 409（挂载失败的插件先 `unmount` 再 `mount` 即可重试）；留痕 `plugin_mounted`，挂回失败时先记 `plugin_mount_failed`（前后状态与原因）再报错 |
 | GET /v1/plugins/ui | 无 | 返回本租户生效的 L2 内置前端插件与 L1 匠人同包 `ui/` 插件清单及权限声明；槽位含 `stage-skin`（舞台皮肤，[ADR 0039](../decisions/0039-four-surfaces-and-stage.md)） |
 | GET /v1/plugins/ui/{package}/{version}/{asset_path:path} | 无 | 以严格沙盒 CSP（禁用网络与越权）托管不可变 L1 前端插件静态资源 |
 | POST /v1/plugins/bridge/rpc | plugin_id、method、params | Web 主壳代理沙盒 iframe 发起的白名单 RPC 网关（服务端权威校验 `bridgePermissions`） |
@@ -1206,31 +1207,31 @@ GET /v1/notifications的shared字段、GET /v1/shared-notifications及POST /v1/s
 
 ### 管家造匠（Artisan Forge）与三层不可变发布节点（ADR 0025）
 
-仅租户管理员可用；`xuanpu.yaml` 修改严格走强类型 L-Control 代码 Tool，L-Content 受控 `apply_patch` 与 Hook 硬拒裸改清单。
+**第一版默认关**：`v1.baseline.forge_enabled` 为假（默认）时下表全部 404，管家的 `forge_artisan` 回「造匠没有开放」。打开时只给租户管理员；`xuanpu.yaml` 修改严格走强类型 L-Control 代码 Tool，L-Content 受控 `apply_patch` 与 Hook 硬拒裸改清单。草稿代码绝不在主机上执行：L2 要在沙盒里跑，尚未接入，所以 L2 一律不通过（没有测试的草稿同样不通过）；L3 只检查评测声明，不是行为评测；发布一律 403「造匠发布要经进化流水线」（第 4 波按评测发布）。
 
 | 方法与路径 | 请求 | 返回 |
 | --- | --- | --- |
-| POST /v1/forge/drafts | `name`、`description`、`entry`、`version` 等 | 在隔离草稿区创建新匠人包骨架，返回 `draft_id` 与初始清单 |
+| POST /v1/forge/drafts | `package_name`、`description`，可选 `entry`（默认 `main`）、`display_name` | 在隔离草稿区创建新匠人包骨架，返回 `draft_id` 与初始清单 |
 | POST /v1/forge/drafts/checkout | `package_name`、`version` | 从已发布不可变包检出基线创建迭代草稿（附 `built_by` 血缘） |
 | POST /v1/forge/drafts/{draft_id}/control | `op`（`add_entry`/`remove_entry`/`set_policy`/`set_connector_tools`/`upsert_eval`/`bump_version`）及强类型参数 | 经确定性代码 Tool 原子更新草稿 `xuanpu.yaml` 并校验不变量 |
 | POST /v1/forge/drafts/{draft_id}/content | `path`、`edits` / `content` | 经 `taifeng.make_apply_patch_tool` + `PreToolUseHook`/`PostToolUseHook` 安全编辑 `skills/` 或 `tests/` 并返回 Unified Diff 与静态告警 |
 | GET /v1/forge/drafts/{draft_id}/diff | 无 | 查看草稿相对基线的 Unified Diff 与清单权限变更摘要 |
-| POST /v1/forge/drafts/{draft_id}/gates | 无 | 依次执行 L1 静态校验、L2 沙盒单测与 L3 评测检查，返回门禁报告 |
-| POST /v1/forge/drafts/{draft_id}/review | `approved`、`notes` | 管家审核登记（要求 L1/L2/L3 全绿方可批准） |
-| POST /v1/forge/drafts/{draft_id}/publish | `activate` | 冻结不可变包并发布至租户注册表，同时追加一条不可变 L1 发布节点 |
-| GET /v1/releases/{layer}/{target_name} | 无 | 查询指定层级（`artisan`/`forge`/`kernel`）与目标的追加式发布节点历史 |
-| POST /v1/releases/artisan/{package_name}/rollback | `target_generation`、`reason` | 回退前执行活性核验并追加新发布节点指回已验证的历史代次 |
-| POST /v1/releases/{layer}/{target_name}/disable | `mode`（`retire`/`revoke`）、`reason` | 优雅排空或紧急熔断目标发布节点并触发 Clean Unmounting 钩子 |
+| POST /v1/forge/drafts/{draft_id}/gates | 无 | 依次执行 L1 静态校验、L2、L3 评测声明检查，前一级不过就停，没跑的级别返回 `null` |
+| POST /v1/forge/drafts/{draft_id}/review | `summary`、`approved` | 审核登记（要求 L1/L2/L3 全绿方可批准；作者本人不能批准自己的草稿，403） |
+| POST /v1/forge/drafts/{draft_id}/publish | 无 | 一律 403「造匠发布要经进化流水线」 |
+| GET /v1/releases/{layer}/{target_name} | 无 | 租户管理员查询指定层级（`artisan`/`forge`/`kernel`）与目标的追加式发布节点历史 |
+| POST /v1/releases/artisan/{package_name}/rollback | `to_release_id`、`mode` | 先查管理员与目标节点（不存在 404，已吊销 409）、再做活性核验，然后追加新发布节点指回历史代次并激活；激活失败时把新节点置为吊销、原生效节点恢复生效 |
+| POST /v1/releases/{layer}/{target_name}/disable | 查询参数 `revoke`（默认 `true`：紧急熔断；`false`：退役） | 租户管理员停用当前生效节点并触发 Clean Unmounting 钩子 |
 
 ### 本地完整 Transcript 与跨节点透明诊断（ADR 0026）
 
-仅本人或租户管理员可读（绝不跨租户越权）；按「本节点直读 → 跨节点签名热读 → 对象存储冷归档」三态透明读取。
+**只给本人看**：管理员也只读得到自己的；不代表员工的调用（API key、根凭据，`user_id` 为空）一律 403。按「本节点直读 → 跨节点签名热读 → 对象存储冷归档」三态透明读取。
 
 | 方法与路径 | 查询 | 返回 |
 | --- | --- | --- |
 | GET /v1/traces/{trace_id}/transcripts | 无 | 列出该 trace 下全部 span 的本地/跨节点脱敏 Transcript 元数据索引 |
 | GET /v1/traces/{trace_id}/transcripts/{span_id} | `mode=compact\|full`、`start_line`、`end_line` | 按行号切片返回紧凑版或完整脱敏 Transcript 行与来源标记（`local`/`remote_node`/`object_store`） |
-| GET /v1/diagnostics/failed-transcripts | `limit`、`status` | 检索近期失败/超时/取消的 Transcript 索引供排障与自诊断使用 |
+| GET /v1/diagnostics/failed-transcripts | `limit`（1–100，默认 20） | 检索近期失败/超时/取消的 Transcript 索引供排障与自诊断使用 |
 | GET /internal/nodes/local/transcripts/{span_id} | `mode`、`start_line`、`end_line`（需 `X-Xuanpu-Node-Ticket` 短期 HMAC 签名票据） | 集群节点间内部只读热代理接口，读取尚未归档的本机热盘 Transcript |
 
 匠人结束或提问后，管家的交付、转问、代答说明写进员工主对话（助手消息，`request_id` 为 `butler:<事件>:<deliver|ask|proxy|approval>`，元数据 `butler` 含 `trace_id`、`dispatch_id`、`event`，交付另含 `passed`、`checks`、`review_label`）。
@@ -1285,6 +1286,17 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 
 **认证**：现在只有测试用的假认证——`v1.test_auth` 为真时认请求头 `X-Test-Owner` 里的主人 id，经组合根的 `ScopeIssuer` 签发主人本人的作用域；否则 401（`unauthenticated`）。`test_auth` 只许在 `listen.host` 是本机地址时打开（配置校验拒绝别的），打开时启动日志里有一条 WARNING。主人与账号线接上真的登录后替换。
 
+### 闸门与撤回（治理）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/decisions` | 还在等主人定的事：`{"decisions": [...]}` |
+| `POST /v2/decisions/{id}` | 对待定事项拍板，请求体 `{"approved": true|false}`（缺字段或类型不对 400，`invalid_request`）；只记主人的决定，不会接着执行原请求；没有或属于别的主人 404（`decision_not_found`）；不是主人本人 403 |
+| `GET /v2/records?after=&limit=` | 留痕，新的在前：`{"records": [...], "next_after": ...}`；`limit` 1–200，默认 50；`after` 是上一页的 `next_after`，不是自己的留痕 404 |
+| `POST /v2/undo/{undo_id}` | 撤回一次改动，响应是 `CommandResult`；没有或属于别的主人 404（`undo_not_found`），超过 30 天 409（`undo_expired`） |
+
+四条接口都只经命令总线办事（`governance.pending_decisions`、`governance.resolve_decision`、`governance.records`、`governance.undo`），权限、闸门、留痕在总线里。
+
 ### 「更多」的手动兜底（命令总线）
 
 | 方法与路径 | 说明 |
@@ -1305,3 +1317,24 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 **`Idempotency-Key` 的语义**：它只原样进 `GateRequest.idempotency_key`，闸门只按判定表 R0 用它——同一个键上一次的结果不明（`unknown`）、还在等主人看时，这一次拒绝。接口与命令总线**不对已完成的命令去重**：同一个键再发一次、上一次已经办成，命令会再执行一次（第一版没有回放上一次响应的存储）。要「不重复执行」的命令，由处理函数自己按 `CommandContext.idempotency_key` 判断。
 
 入参不合法、被闸门拦下或停在闸门前时 `ok` 为 `false`，`reason` 是给主人看的一句话（不回显入参），过了闸门判定的带 `decision_id`。没办成时这次上传的文件一律删掉——包括停在闸门前等主人定的：第一版没有「批准后接着执行原请求」的路径，主人批准后要重新提交。权限、闸门、留痕都在命令总线的 `dispatch` 里做一次，接口只做翻译。
+
+### 用量与模型密钥（L10）
+
+实现在 `server/api/v2/usage.py`。写都经命令总线（权限、闸门、留痕在 `dispatch` 里）；请求体按严格模型解析，多余字段 400（`invalid_request`）。密钥只进请求，响应与日志里只有 `key_hint`（末 4 位提示）。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/usage?month=YYYY-MM` | 一个月的用量（查询 `usage.month`，`month` 缺省为当月）：`month`、`timezone`、`state`（`normal`/`near_cap`/`over_cap`）、`cap`、`totals`、`by_purpose`（`owner_task`、`proactive`、`verification`、`artisan`、`onboarding` 五个键）、`search`、`by_day`、`priced`。月份不合法 400 |
+| `PUT /v2/usage/cap` | 设、改或去掉月上限。请求体 `{"amount": number\|null, "unit": "usd"\|"tokens", "near_ratio"?: number}`，`amount` 必填，为 `null` 表示去掉（漏写 400）；不带 `near_ratio` 沿用原来的比例（从没设过上限为 0.8）。成功 200 `{"cap": {amount, unit, near_ratio}, "undo": {undo_id, expires_at}}`（金额与比例是字符串）；金额不为正或比例不在 0 与 1 之间 422 `invalid_cap`；其他没办成（如模型没价格却按美元设）409 `{"error": {"code": "cap_refused", "message": 原因}}` |
+| `PUT /v2/models/key` | 设置模型密钥，先用这把密钥向服务商试调一次再保存。请求体 `{"provider": "openai"\|"openai_compatible", "api_key"?, "base_url"?, "models"?: {"fast"?, "balanced"?, "deep"?}}`。成功 200：`GET /v2/models/provider` 的字段加 `undo`。验证探测输出上限 16 token；被截断或服务商受理后才出错都算通过。没办成：`key_invalid`（服务商拒了密钥，消息「密钥无效」）、`base_url_refused`、`key_required`、`invalid_config`（配置不合法，或服务商不接受这次请求，如模型名不存在）都是 422；`call_denied`（闸门没放行验证调用）、`unpriced_model`（已有按美元的上限，而新配置有没价格的模型）是 409，错误码原样；`provider_unavailable`（限流、服务商内部、传输错误）是 503；其他拒绝 409 `command_refused` |
+| `GET /v2/models/provider` | 当前模型配置摘要：`configured`、`provider`、`display_name`、`models`（档位到模型名）、`supports_web_search`、`key_hint`、`base_url_host`；没配时 `configured` 为 `false`，其余为空 |
+
+### 事件流、概览与舞台（L3）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/stream?after_seq=` | 主人自己的事件流（`text/event-stream`）。起点是 `max(after_seq, Last-Event-ID 请求头)`，两者都必须是 `0..2^63-1` 的整数，否则 400（`invalid_request`）；先补发起点之后的事件再实时推，补发与实时之间不丢不重。每条事件一帧：`id` 是 `seq`，`event` 是事件类型，`data` 是 JSON `{event_id, seq, type, actor: {kind, id}, at, commission_id, causation_id, payload, trust, stage}`，`stage` 是舞台映射（映射不上为 `null`，形状同下）。空闲时每 `KEEPALIVE_SECONDS` 发一行注释 `: keepalive`；距上次认证成功超过 `KEEPALIVE_SECONDS` 就重新认证（空闲时在注释之后，事件不断时在推下一条之前），认证失败或主人变了就结束流。并发提交造成的 seq 缺号最多等 `v1.events.stream_gap_grace_seconds` 再越过。开流与关流登记在线状态 |
+| `GET /v2/overview` | 今天的概览：`{"today": [...], "waiting": [...], "in_progress": [...], "notifications": [...], "unavailable": [...]}`。每项 `{id, kind, title, ref, due_at?}`；某块取不到时那块给空列表并把块名列进 `unavailable`（全都取到时没有这个键），其余块照常 |
+| `GET /v2/stage?after_seq=` | 舞台事件：`{"events": [...], "last_seq": n}`，`events` 按 seq 升序，每条 `{actor: {kind, id}, action, commission_id, at, event_ref, waiting_for_owner}`，`action` 是主人语言的一句话。不带 `after_seq`（或给空值）给最近 `v1.events.stage_recent` 条；带了给它之后的全部。`last_seq` 是读取时的日志头，下次从它起读。`after_seq` 不是合法整数 400 |
+
+三条接口都要登录：没有登录（测试时没带 `X-Test-Owner`）401（`unauthenticated`）；`v1.enabled` 关着时 404。三条都只看调用者自己的事件。机制见[事件骨干与委托](events-and-commission.md)。

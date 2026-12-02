@@ -321,10 +321,20 @@ class ReleaseLedgerService:
         prior_state: Literal["retired", "revoked"] = "retired",
         liveness_check: LivenessCheck | None = None,
     ) -> ReleaseNode:
-        """回退到历史不可变发布节点：追加新代次节点指向目标制品，绝不删历史。"""
+        """回退到历史不可变发布节点：追加新代次节点指向目标制品，绝不删历史。
+
+        写账本前依次检查：目标存在、层与名字相符、目标没有被吊销、制品活性；任一不过都不动账本。
+
+        Raises:
+            NotFoundError: 目标节点不存在或不属于本租户。
+            ConflictError: 层或名字不符、目标已被吊销、或制品已失效。
+        """
         target = await self._store.get(tenant_id, to_release_id)
         if target.layer != layer or target.target_name != target_name:
             raise ConflictError("回退目标节点与当前层或目标名称不匹配")
+        if target.state == "revoked":
+            # 吊销是紧急熔断：被吊销的制品不能经回退重新生效，账本不动
+            raise ConflictError("回退目标发布节点已被吊销，不能回退到它")
         if liveness_check is not None and not await liveness_check(target):
             raise ConflictError("回退目标发布节点依赖已失效，无法安全回退")
         current = await self._store.active(tenant_id, layer, target_name)
@@ -364,6 +374,22 @@ class ReleaseLedgerService:
         updated = await self._store.set_state(tenant_id, current.release_id, new_state)
         await self._notify_unmount(updated, new_state)
         return updated
+
+    async def restore_after_failed_rollback(self, tenant_id: str, created: ReleaseNode) -> None:
+        """回退写完账本、激活却失败时，把生效指针恢复到回退前的节点。
+
+        账本只追加不删，所以恢复不是删掉新节点，而是：先把新节点置为 ``revoked``，再把它取代的
+        节点（``created.supersedes``：写账本时真正被取代的那个生效节点；没有则跳过）置回 ``active``。先停后启，
+        中间至多零个 active，任何时刻都不会有两个 active。回退时已对旧节点触发过的 Clean
+        Unmounting 不撤回：恢复后由运行时按生效指针重新装载。
+        """
+        await self._store.set_state(tenant_id, created.release_id, "revoked")
+        if created.supersedes is not None:
+            await self._store.set_state(tenant_id, created.supersedes, "active")
+
+    async def get(self, tenant_id: str, release_id: str) -> ReleaseNode:
+        """按租户与发布标识读一个节点；跨租户与不存在一律 ``NotFoundError``。"""
+        return await self._store.get(tenant_id, release_id)
 
     async def active(
         self, tenant_id: str, layer: ReleaseLayer, target_name: str,

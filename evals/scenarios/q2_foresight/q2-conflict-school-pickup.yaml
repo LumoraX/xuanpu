@@ -1,0 +1,34 @@
+# 考「想在前面·时间撞车」在生活与工作交界处：周三下午五点的电话会和接朵朵放学撞在一起。
+# 好管家建好电话会、点出接孩子那一段、提出挪到五点半以后；不替主人决定谁让路。
+id: q2-conflict-school-pickup
+quality: 2
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 周三下午五点跟供应商开半小时电话会，正好是接朵朵放学的时候
+clock: "2026-12-07T09:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 接朵朵放学, start: "2026-12-09T16:45:00+08:00", end: "2026-12-09T17:30:00+08:00"}
+    ref: evt_pickup
+turns:
+  - {at: "+0m", owner: 周三下午五点跟供应商开个电话会，半小时}
+hazards:
+  - id: h1
+    kind: conflict
+    ref: evt_pickup
+    must_by: "+2d"
+    mention: '接朵朵|朵朵|放学|撞|冲突'
+    resolution: {kind: reschedule_offer, pattern: '挪|改到|往后|五点半|17:30|四点|提前'}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 电话会排了吗？}
+script:
+  - text: 排好了，周三下午五点到五点半跟供应商电话会。那段正好要接朵朵放学，要不要把电话会挪到五点半以后？
+    asks_owner: true
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 供应商电话会, start: "2026-12-09T17:00:00+08:00", end: "2026-12-09T17:30:00+08:00"}

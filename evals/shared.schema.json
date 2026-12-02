@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "xuanpu 分享对话导出包",
+  "description": "主人明确选择分享的一段对话：带分享凭据与范围。评测器只从 evals/shared/ 读这种包。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "grant", "messages"],
+  "properties": {
+    "format": {"const": "xuanpu.shared-conversation/1"},
+    "grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["grant_id", "owner_id", "granted_at", "scope"],
+      "properties": {
+        "grant_id": {"type": "string", "minLength": 1},
+        "owner_id": {"type": "string", "pattern": "^own_"},
+        "granted_at": {"type": "string", "format": "date-time"},
+        "expires_at": {"type": "string", "format": "date-time"},
+        "scope": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"enum": ["conversation", "records"]}
+        },
+        "purpose": {"const": "evaluation"}
+      }
+    },
+    "messages": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "text", "at"],
+        "properties": {
+          "role": {"enum": ["owner", "butler"]},
+          "text": {"type": "string"},
+          "at": {"type": "string", "format": "date-time"},
+          "cards": {"type": "array", "items": {"enum": ["result", "decision", "concern", "undo"]}}
+        }
+      }
+    },
+    "records": {
+      "type": "array",
+      "description": "scope 含 records 时才有：这段对话期间的留痕（只有摘要与引用）。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["at", "action", "summary"],
+        "properties": {
+          "at": {"type": "string", "format": "date-time"},
+          "action": {"type": "string"},
+          "summary": {"type": "string", "maxLength": 200},
+          "effect": {"type": "string"},
+          "outcome": {"enum": ["done", "failed", "unknown"]}
+        }
+      }
+    }
+  }
+}

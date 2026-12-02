@@ -7,8 +7,11 @@ import os
 import stat
 from typing import TYPE_CHECKING, Any
 
+import pytest
+
 from server.contexts.evolution.forge.service import ArtisanForgeService
 from server.contexts.workshop.work_tasks.models import WorkTaskRecord
+from server.kernel.errors import PermissionDeniedError
 from server.kernel.telemetry.tracing.models import TraceOwner
 
 if TYPE_CHECKING:
@@ -31,7 +34,8 @@ async def test_forge_draft_survives_service_restart_and_l3_requires_evals(world:
     assert not l3_empty.passed
     assert any("至少声明 1 条" in e for e in l3_empty.errors)
 
-    # 2. 通过 L-Control 补齐评测用例后，L3（含 taifeng.FilesystemSkillRegistry.load）通过并可发版
+    # 2. 通过 L-Control 补齐评测用例后，L3（含 taifeng.FilesystemSkillRegistry.load）通过；
+    #    L2 第一版一律不过（草稿不在主机上跑），作者不能自批，发布一律拒绝
     await restarted.apply_control(
         world.admin,
         rec.draft_id,
@@ -41,11 +45,15 @@ async def test_forge_draft_survives_service_restart_and_l3_requires_evals(world:
     l1 = await restarted.run_l1_validate(world.admin, rec.draft_id)
     l2 = await restarted.run_l2_unit_tests(world.admin, rec.draft_id)
     l3 = await restarted.run_l3_eval_check(world.admin, rec.draft_id)
-    assert l1.passed and l2.passed and l3.passed
+    assert l1.passed and l3.passed
+    assert not l2.passed and l2.summary == "草稿没有测试，L2 不通过"
+    assert "只检查评测声明" in l3.summary
 
-    await restarted.review_draft(world.admin, rec.draft_id, summary="通过", approved=True)
-    draft, node = await restarted.publish_draft(world.admin, rec.draft_id)
-    assert draft.status == "published" and node.generation == 1
+    with pytest.raises(PermissionDeniedError, match="审核不能批准自己写的草稿"):
+        await restarted.review_draft(world.admin, rec.draft_id, summary="通过", approved=True)
+    with pytest.raises(PermissionDeniedError, match="造匠发布要经进化流水线"):
+        await restarted.publish_draft(world.admin, rec.draft_id)
+    assert await p.releases.history("acme", "artisan", "persist-bot") == ()
 
 
 async def test_sse_open_stream_enforces_fifo_queue_when_turn_active(

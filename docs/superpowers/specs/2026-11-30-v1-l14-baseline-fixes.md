@@ -145,7 +145,7 @@ class BaselineConfig(BaseModel):
 
 **核实**：`server/kernel/plugins/builtin/channel_plugins.py`：签名密钥由 `_load_or_create_signing_secret`（第 37–54 行）写在 `data_dir/secrets/im_outreach_hmac.key`，全进程一把，不在 `SecretVault`；默认发送器 `DryRunChannelTransport`（第 77–90 行）回 `{"accepted": True, "mode": "dry_run"}`，`platform.py` 第 453 行从不传发送器；`_card_callback`（第 298–323 行）验过 HMAC 后只把插件自己的 `deliveries` 记录改成 `acted:<动作>`，不连任何审批或决定；`_dispatch_card`（第 238–296 行）允许调用方发任意标题与正文的拍板卡，并在响应里带回签名（第 294 行）。
 
-**修法**：插件默认不登记（第 5.7 节）。登记时：签名密钥按租户存进 `SecretVault`（名字 `im-outreach-hmac`），旧的密钥文件不再读取并在启动时删除；回调只接受「查看」，批准、拒绝返回「请在玄圃里拍板」与跳转链接；没配发送器时拒绝挂载并说明原因，`DryRunChannelTransport` 只留给测试；响应里不再带签名。
+**修法**：插件默认不登记（第 5.7 节）。登记时：签名密钥按租户存进 `SecretVault`（名字 `im-outreach-hmac`，租户的密钥接口不许写、删它），旧的密钥文件不再读取并在启动时删除；回调只接受「查看」（以及非拍板卡上原有的「暂不关注」：它只影响提醒习惯，不是决定，实现时保留），批准、拒绝返回「请在玄圃里拍板」与跳转链接；没配发送器时拒绝挂载并说明原因，`DryRunChannelTransport` 只留给测试；响应里不再带签名。
 
 **为什么**：第一版只发消息给主人自己（产品目标第 6 节），拍板只在玄圃的「等我」里做（L6）；在 IM 里拍板要接 `Gate.resolve`，是第 3 波 N1 的事。
 
@@ -193,3 +193,7 @@ class BaselineConfig(BaseModel):
 
 1. **人物的开关（转 L7）**：规划总览第 8 条说人物没有开关；路由文件 `server/api/people.py` 归 L7。请 L7 在自己的配置段加 `people_enabled`（默认关，第一版的人物走 L7 的记忆），在路由工厂里按它决定挂不挂路由。
 2. **「名单为空即全开」的语义（转 L9、L4）**：`server/contexts/workshop/work_tasks/config.py`、`activity.py`（L9）与 `server/contexts/agenda/task_triggers/models.py`（L4）里的 `allows` 改为严格名单（`enabled and tenant in tenant_ids`）。本线先在 `platform.py` 启动时拦住空名单（第 5.7 节），两线改完后删掉这道检查。
+
+### 契约变更请求（第 1 波）
+
+3. **`v1.baseline` 接到生产装配（转协调者，W0b 文件）**：本线的开关经 `Platform(..., baseline=...)` 注入；`server/bootstrap.py::open_platform` 归 W0b，本线不改。请在 `Platform(...)` 的参数里加一行 `baseline=config.v1.baseline`（纯加法）。不加时生产按 `BaselineSection()` 的默认值运行——即第一版的安全状态（造匠、市场、浏览器、IM 外推都关着），但配置文件里写的 `v1.baseline` 不生效。

@@ -321,6 +321,7 @@ async def open_platform(config: ServerConfig) -> AsyncIterator[Platform]:
             shutdown_drain_seconds=config.shutdown_drain_seconds,
             proactive_interval=config.proactive_interval_seconds,
             proactive_scan_seconds=config.proactive_scan_seconds,
+            baseline=config.v1.baseline,
         )
         stack.push_async_callback(platform.close)
         yield platform

@@ -96,6 +96,18 @@ class GovernanceContract:
         await self.seed_decision(self.gov, A, PendingDecision("d1", "要发邮件", T0, None))
         assert [d.decision_id for d in await self.gov.pending_decisions(A)] == ["d1", "d2"]
 
+    async def test_record_additive_fields_default_none_and_round_trip(self) -> None:
+        """``Record`` 新增的 effect、target、origin、outcome、decision_id 默认 None，给了就原样读回。"""
+        plain = Record("r0", T0, BUTLER, "act", "做了", None)
+        assert (plain.effect, plain.target, plain.origin, plain.outcome,
+                plain.decision_id) == (None,) * 5
+        full = Record("r1", T0, BUTLER, "act", "做了", None, "owner_domain", "self",
+                      "owner_said", "done", "dec_1")
+        await self.seed_record(self.gov, A, full)
+        got = {r.id: r for r in await self.gov.records(A)}
+        assert got["r1"].decision_id == "dec_1" and got["r1"].origin == "owner_said"
+        assert got["r1"].effect == "owner_domain" and got["r1"].outcome == "done"
+
     async def test_isolates_owners(self) -> None:
         """主人 B 看不到主人 A 的待决与留痕，也撤不了，拿 A 的 id 翻页也不行。"""
         await self.seed_decision(self.gov, A, PendingDecision("d1", "要发邮件", T0, None))

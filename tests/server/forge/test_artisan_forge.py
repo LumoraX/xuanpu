@@ -21,10 +21,11 @@ from server.contexts.evolution.forge.control_tools import (
 )
 from server.contexts.evolution.forge.models import FORGE_VERSION, ReleaseNode
 from server.contexts.evolution.forge.service import verify_bidirectional_compatibility
+from server.kernel.config_sections.baseline import BaselineSection
 from server.kernel.errors import InvalidRequestError
 from server.kernel.owner.identity.models import UserRecord
 from server.kernel.owner.tenancy import Principal
-from spec import MANIFEST_FILENAME, PackageManifest, dump_manifest
+from spec import MANIFEST_FILENAME, PackageManifest, archive_digest, dump_manifest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -133,13 +134,34 @@ def test_l2_bidirectional_compatibility_with_existing_support_desk() -> None:
     assert verify_bidirectional_compatibility(REPO_ROOT / "examples" / "support-desk") is True
 
 
-async def test_full_forge_lifecycle_publish_rollback_and_clean_unmounting(world: Any) -> None:
-    """端到端：造匠 → L1/L2/L3 门禁 → 管家审核 → 发版 v0.1.0 → 迭代 v0.1.1 → 回退 R3→v0.1.0 → 熔断与干净卸载。"""
+async def _seed_two_releases(world: Any) -> tuple[ReleaseNode, ReleaseNode]:
+    """造匠发布已关闭：直接发布样例包两个版本，并在账本里登记两代 L1 节点（第二代取代第一代）。"""
     platform = world.platform
-    await platform.identity.store.create_user(UserRecord(
-        tenant_id="acme", user_id="usr_alice", display_name="Alice", created_at=1.0
-    ))
+    nodes: list[ReleaseNode] = []
+    for version in ("1.0.0", "1.0.1"):
+        archive = world.archive(version=version)
+        await platform.packages.publish(world.admin, archive, activate=True)
+        nodes.append(await platform.releases.promote(
+            "acme", layer="artisan", target_name="support-desk", version=version,
+            artifact_digest=archive_digest(archive), actor="test",
+        ))
+    return nodes[0], nodes[1]
+
+
+async def test_forge_lifecycle_gates_refuse_publish_then_rollback_and_clean_unmounting(
+    world: Any,
+) -> None:
+    """端到端：造匠草稿 → L-Content 护栏 → L-Control → 门禁（L2 不在主机跑、L3 不跑）→ 审核与发布被拒
+    → 账本两代节点 → 回退 R3→v1.0.0 → 熔断与干净卸载；L2 构造器账本不影响 L1。"""
+    platform = world.platform
+    platform.baseline = BaselineSection(forge_enabled=True)
+    for user_id, name in (("usr_alice", "Alice"), ("usr_bob", "Bob")):
+        await platform.identity.store.create_user(UserRecord(
+            tenant_id="acme", user_id=user_id, display_name=name, created_at=1.0
+        ))
     alice = Principal(role="tenant_admin", tenant_id="acme", key_id=None, user_id="usr_alice")
+    bob = Principal(role="tenant_admin", tenant_id="acme", key_id=None, user_id="usr_bob")
+    current = {"who": alice}
     unmounted: list[tuple[str, str]] = []
 
     async def on_unmount(node: ReleaseNode, state: str) -> None:
@@ -148,7 +170,7 @@ async def test_full_forge_lifecycle_publish_rollback_and_clean_unmounting(world:
     platform.releases.unmount_hooks.append(on_unmount)
 
     app = create_app(platform)
-    app.dependency_overrides[caller] = lambda: alice
+    app.dependency_overrides[caller] = lambda: current["who"]
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://x") as http:
         # 1. 创建草稿
@@ -194,59 +216,63 @@ async def test_full_forge_lifecycle_publish_rollback_and_clean_unmounting(world:
         })
         assert ctrl.status_code == 200
 
-        # 未跑门禁前禁止批准发布
+        # 未跑门禁前，另一名管理员也不能批准
+        current["who"] = bob
         premature = await http.post(f"/v1/forge/drafts/{draft1_id}/review", json={
             "summary": "试图跳过门禁", "approved": True,
         })
         assert premature.status_code == 409
 
-        # 4. 跑完 L1 + L2 + L3 门禁 → 管家审核 → 发布 v0.1.0（Generation 1）
+        # 4. 门禁：L1 通过；L2 不在主机上跑测试、一律不通过；L2 不过就不跑 L3
+        current["who"] = alice
         gates = (await http.post(f"/v1/forge/drafts/{draft1_id}/gates")).json()
-        assert gates["passed"] is True
-        rev1 = await http.post(f"/v1/forge/drafts/{draft1_id}/review", json={
-            "summary": "L1/L2/L3 全绿，权限边界清晰，准予发布", "approved": True,
+        assert gates["passed"] is False
+        assert gates["l1"]["passed"] is True
+        assert gates["l2"]["summary"] == "L2 要在沙盒里跑，尚未接入"
+        assert gates["l3"] is None
+
+        # 门禁没全过，另一名管理员仍不能批准；作者本人批准直接被拒
+        current["who"] = bob
+        rev_bob = await http.post(f"/v1/forge/drafts/{draft1_id}/review", json={
+            "summary": "L2 未过", "approved": True,
         })
-        assert rev1.status_code == 200
+        assert rev_bob.status_code == 409
+        current["who"] = alice
+        rev_self = await http.post(f"/v1/forge/drafts/{draft1_id}/review", json={
+            "summary": "自己批自己", "approved": True,
+        })
+        assert rev_self.status_code == 403
 
-        pub1_resp = await http.post(f"/v1/forge/drafts/{draft1_id}/publish")
-        assert pub1_resp.status_code == 200, pub1_resp.text
-        pub1 = pub1_resp.json()
-        rel1_id = pub1["release"]["release_id"]
-        assert pub1["release"]["generation"] == 1
-        assert pub1["release"]["version"] == "0.1.0"
-        assert await platform.packages.active_version("acme", "calc-artisan") == "0.1.0"
+        # 5. 发布一律拒绝，账本里没有 calc-artisan
+        pub = await http.post(f"/v1/forge/drafts/{draft1_id}/publish")
+        assert pub.status_code == 403 and "造匠发布要经进化流水线" in pub.text
+        assert await platform.releases.history("acme", "artisan", "calc-artisan") == ()
 
-        # 5. 从 v0.1.0 检出迭代为 v0.1.1（Generation 2），验证旧版自动 retired + Clean Unmounting
+        # 6. 账本里直接造两代节点：第二代取代第一代，旧版自动 retired 并干净卸载
+        rel1, rel2 = await _seed_two_releases(world)
+        assert (rel1.generation, rel2.generation) == (1, 2)
+        assert ("1.0.0", "retired") in unmounted
+
+        # 从已发布的不可变版本检出草稿，基线即该版本
         d2 = (await http.post("/v1/forge/drafts/checkout", json={
-            "package_name": "calc-artisan", "version": "0.1.0",
+            "package_name": "support-desk", "version": "1.0.0",
         })).json()
-        draft2_id = d2["draft_id"]
-        await http.post(f"/v1/forge/drafts/{draft2_id}/control", json={
-            "action": "bump_version", "params": {"bump": "patch"},
-        })
-        assert (await http.post(f"/v1/forge/drafts/{draft2_id}/gates")).json()["passed"] is True
-        await http.post(f"/v1/forge/drafts/{draft2_id}/review", json={
-            "summary": "小版本升级审核通过", "approved": True,
-        })
-        pub2 = (await http.post(f"/v1/forge/drafts/{draft2_id}/publish")).json()
-        assert pub2["release"]["generation"] == 2
-        assert pub2["release"]["version"] == "0.1.1"
-        assert ("0.1.0", "retired") in unmounted
+        assert d2["base_version"] == "1.0.0"
 
-        # 6. 秒级回退到 Generation 1（追加 Generation 3 指向 0.1.0，历史完整保留）
-        rb = (await http.post("/v1/releases/artisan/calc-artisan/rollback", json={
-            "to_release_id": rel1_id, "mode": "revoked",
+        # 7. 秒级回退到 Generation 1（追加 Generation 3 指向 1.0.0，历史完整保留）
+        rb = (await http.post("/v1/releases/artisan/support-desk/rollback", json={
+            "to_release_id": rel1.release_id, "mode": "revoked",
         })).json()
         assert rb["generation"] == 3
-        assert rb["version"] == "0.1.0"
-        assert rb["rollback_of"] == pub2["release"]["release_id"]
-        assert await platform.packages.active_version("acme", "calc-artisan") == "0.1.0"
-        assert ("0.1.1", "revoked") in unmounted
+        assert rb["version"] == "1.0.0"
+        assert rb["rollback_of"] == rel2.release_id
+        assert await platform.packages.active_version("acme", "support-desk") == "1.0.0"
+        assert ("1.0.1", "revoked") in unmounted
 
-        hist = (await http.get("/v1/releases/artisan/calc-artisan")).json()["items"]
+        hist = (await http.get("/v1/releases/artisan/support-desk")).json()["items"]
         assert [h["generation"] for h in hist] == [3, 2, 1]
 
-        # 7. 独立检验 L2 构造器与 L3 内核发布节点（互不干扰 L1）
+        # 8. 独立检验 L2 构造器与 L3 内核发布节点（互不干扰 L1）
         l2_r1 = await platform.releases.promote(
             "acme", layer="forge", target_name="artisan-forge",
             version="2026.11.27.1", artifact_digest="sha256:" + "a" * 64, actor="admin",
@@ -261,4 +287,4 @@ async def test_full_forge_lifecycle_publish_rollback_and_clean_unmounting(world:
         )
         assert l2_r2.generation == 2 and l2_rb.generation == 3 and l2_rb.version == "2026.11.27.1"
         # L1 匠人版本完全不受 L2 构造器变更与回退影响
-        assert await platform.packages.active_version("acme", "calc-artisan") == "0.1.0"
+        assert await platform.packages.active_version("acme", "support-desk") == "1.0.0"

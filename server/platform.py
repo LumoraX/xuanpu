@@ -56,6 +56,7 @@ from server.contexts.workshop.work_tasks.registry import TaskRegistry
 from server.contexts.workshop.work_tasks.runner import TaskRunner
 from server.contexts.workshop.work_tasks.service import WorkTaskService
 from server.kernel.audit import AuditLog
+from server.kernel.config_sections.baseline import BaselineSection, reject_open_allowlists
 from server.kernel.connectors.connector_process import install_kernel_mcp_log_guard
 from server.kernel.connectors.manual import ManualConnectorService
 from server.kernel.errors import (
@@ -83,6 +84,7 @@ from server.kernel.owner.tenancy import (
     verify_root_key,
     verify_secret,
 )
+from server.kernel.plugins.builtin_registry import refuse_reserved_secret
 from server.kernel.plugins.packages import PackageRegistry
 from server.kernel.quota import QuotaGuard
 from server.kernel.runtime.assembler import (
@@ -115,6 +117,7 @@ if TYPE_CHECKING:
     from server.kernel.models.routing import ModelClientFactory
     from server.kernel.owner.identity.service import IdentitySettings
     from server.kernel.owner.identity.store import IdentityStore
+    from server.kernel.plugins.builtin.channel_plugins import ChannelTransport
     from server.kernel.plugins.marketplace.config import MarketplaceConfig
     from server.kernel.runtime.instance_guard import InstanceGuard
     from server.kernel.runtime.sandbox import SandboxProvider
@@ -180,6 +183,8 @@ class Platform:
         manual_http_transport: httpx.AsyncBaseTransport | None = None,
         proactive_interval: float = 1800.0,
         proactive_scan_seconds: float = 60.0,
+        baseline: BaselineSection | None = None,
+        im_outreach_transport: ChannelTransport | None = None,
         now: Callable[[], float] = time.time,
     ) -> None:
         """
@@ -209,8 +214,22 @@ class Platform:
                 基地址来自 ``identity_settings``。
             butler: 管家（R5-C）开关与预算；None 时关闭。
             minimal_entry: 极简入口（R5-E）按租户启用；None 时全部租户仍是旧页。
+            baseline: 底线修复（L14）的开关：造匠、市场、各内置插件；None 用第一版的安全
+                默认值（造匠、市场、浏览器、IM 外推都关着）。
+            im_outreach_transport: IM 外推插件的发送器；只在 ``baseline`` 打开 IM 外推时用到。
             now: 取当前时间的函数，测试时可替换。
+
+        Raises:
+            ValueError: ``durable_execution``、``task_triggers``、``task_activity`` 任一打开而
+                ``tenant_ids`` 为空（空名单不再表示全部租户）。
         """
+        # 启动前先拦住「打开了但名单为空」的开关，免得空名单被当成对全部租户开放
+        reject_open_allowlists({
+            "durable_execution": durable_execution or DurableExecutionConfig(),
+            "task_triggers": task_triggers or TriggerConfig(),
+            "task_activity": task_activity or ActivityConfig(),
+        })
+        self.baseline = baseline if baseline is not None else BaselineSection()
         # 内核 MCP 客户端会把连接器 stdout 上的非 JSON 行原样写进日志；平台装配时给这些
         # logger 挂上过滤器（只记长度、截断长参数，见 connector_process 模块说明）
         install_kernel_mcp_log_guard()
@@ -416,16 +435,7 @@ class Platform:
         # 受保护知识问答：采样走助理路由同一配额与计量，来源删除即时使依赖上下文失效
         self.knowledge_contexts = KnowledgeContexts(self.knowledge, store.context_store, self.assistant.sample_protected)
         self.knowledge.removal_listeners.append(self.knowledge_contexts.source_removed)
-        from server.kernel.plugins.builtin.browser_plugin import BrowserSandboxBackendPlugin
-        from server.kernel.plugins.builtin.channel_plugins import ImOutreachChannelPlugin
-        from server.kernel.plugins.builtins import CustomRecordsPlugin
-        from server.kernel.plugins.domain_plugins import (
-            PeopleGraphBackendPlugin,
-            ProactiveBriefingBackendPlugin,
-            TopicWatchBackendPlugin,
-        )
         from server.kernel.plugins.host import PluginHost
-        from server.kernel.plugins.taxonomy_plugin import DocTaxonomyBackendPlugin
 
         self.plugins = PluginHost(self, data_dir=data_dir, now=now)
         self.butler = ButlerService(self, models, data_dir=data_dir, now=now)
@@ -444,16 +454,11 @@ class Platform:
 
         self.releases = ReleaseLedgerService(store.release_store, now=now)
         self.forge = ArtisanForgeService(self, self.releases, data_dir=data_dir, now=now)
-        for plugin in (
-            CustomRecordsPlugin(),
-            TopicWatchBackendPlugin(),
-            ProactiveBriefingBackendPlugin(),
-            PeopleGraphBackendPlugin(),
-            BrowserSandboxBackendPlugin(artifacts=self.trace_artifacts),
-            ImOutreachChannelPlugin(data_dir=data_dir),
-            DocTaxonomyBackendPlugin(),
-        ):
-            self.plugins.register(plugin)
+        from server.kernel.plugins.builtin_registry import register_builtin_plugins
+
+        # 内置插件按 v1.baseline 的开关逐个登记，关着的连模块都不导入
+        register_builtin_plugins(self, self.baseline.builtin_plugins,
+                                 im_transport=im_outreach_transport)
         self.dashboard = DashboardService(self, now=now)
         self.proactive = ProactiveService(workspace=self.workspace, control=store,
             identity=identity_store, sample=self.assistant.sample_proactive, now=now,
@@ -758,14 +763,16 @@ class Platform:
     # --- 密钥 ---
 
     async def put_secret(self, principal: Principal, name: str, value: str) -> None:
-        """写入或覆盖一条密钥。审计里只记名字。"""
+        """写入或覆盖一条密钥。审计里只记名字；平台自管的保留名（如 IM 回调签名密钥）不许经这里改。"""
         tenant_id = principal.require_tenant_admin()
+        refuse_reserved_secret(name)
         await self.vault.put(tenant_id, name, value, actor=principal.actor)
         await self.audit.control(principal, tenant_id, "secret_written", {"name": name})
 
     async def delete_secret(self, principal: Principal, name: str) -> bool:
-        """删除一条密钥。"""
+        """删除一条密钥；平台自管的保留名不许经这里删。"""
         tenant_id = principal.require_tenant_admin()
+        refuse_reserved_secret(name)
         deleted = await self.vault.delete(tenant_id, name)
         if deleted:
             await self.audit.control(principal, tenant_id, "secret_deleted", {"name": name})

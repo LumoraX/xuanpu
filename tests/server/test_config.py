@@ -423,3 +423,13 @@ async def test_metrics_token_reaches_the_platform(tmp_path: Path) -> None:
         assert platform.metrics_enabled
         assert platform.verify_metrics_token(token)
         assert not platform.verify_metrics_token(token + "x")
+
+
+async def test_v1_baseline_section_reaches_the_platform(tmp_path: Path) -> None:
+    """v1.baseline：生产装配把底线开关交给平台；缺省是第一版的安全状态。"""
+    plain = edited(data_dir=str(tmp_path / "plain"))
+    async with open_platform(parse_config(plain, variables=VARIABLES)) as platform:
+        assert platform.baseline.forge_enabled is False
+    text = edited(data_dir=str(tmp_path / "data"), v1__baseline__marketplace_enabled=True)
+    async with open_platform(parse_config(text, variables=VARIABLES)) as platform:
+        assert platform.baseline.marketplace_enabled is True

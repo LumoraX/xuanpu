@@ -160,7 +160,7 @@ async def recovery_world(identity_stores, world_opener, office_image, tmp_path, 
         docker_env=docker_host_env(),
         labels={'xuanpu.test':'r2-recovery'})
     world = await world_opener(store=control, identity_store=identity, sandboxes=provider,
-        durable_execution=DurableExecutionConfig(enabled=True, verified_text_bounds=True))
+        durable_execution=DurableExecutionConfig(enabled=True, tenant_ids=('acme',), verified_text_bounds=True))
     await world.platform.packages.publish(world.admin,
         pack_package(Path(__file__).resolve().parents[3]/'examples/office-assistant'), activate=True)
     await identity.create_user(UserRecord(tenant_id='acme',user_id='usr_recovery',display_name='员工',created_at=1.))

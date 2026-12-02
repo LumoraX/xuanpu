@@ -2,7 +2,7 @@
 
 > 本目录只描述**现有代码怎么工作**。现有代码仍以租户为根、员工经企业进入，这与[产品目标](../product.md)相反，差距见[产品差距](../product-gap.md)；新功能按[目标架构](../target-architecture.md)与[现行决策](../decisions/README.md)写，不照着这里的旧形态扩展。
 >
-> 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md) · [边界报告](boundaries.md)
+> 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md) · [边界报告](boundaries.md) · [素养评测](evals.md)
 >
 > 怎么用平台（而不是它怎么设计的）见[使用手册](../guides/README.md)。
 
@@ -38,6 +38,47 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 - 体验层的 JSON Schema：对话、卡片与表单的数据形状；
 - 组合根 `server/composition/`、`/v2` 路由与开关 `v1.enabled`（见上文与[第一版接口](http-api.md#第一版接口-v2)）；平台已有的五样存储（密钥库、控制面、身份、凭据、对象存储）作为平台端口由应用生命周期交给组合根；各线的迁移集合在组合模块里登记，`xuanpu migrate` 一并执行；`compose_all` 先导入全部 `events.py`，事件类型不靠碰巧的导入顺序登记；
 - 边界报告：`scripts/ci/boundaries.sh` 用 import-linter 报告跨上下文 import 与反向依赖，先只报告并记基线（见[边界报告](boundaries.md)）。
+- 模型与用量（L10）：主人自己的模型密钥、一次调用的预算与闸门、计量与月上限、`/v2/usage` 与 `/v2/models`，见[模型与用量](models-usage.md)；
+
+## 闸门与撤回（L6）
+
+设计见[L6 设计稿](../superpowers/specs/2026-11-30-v1-l06-gate-undo.md)。代码分两处：`server/kernel/gate/policy.py` 是纯函数判定表；`server/contexts/governance/` 是治理上下文（`domain/`、`application/`、`adapters/documents.py`、`forms.py`、`events.py`、`context.yaml`），组合模块 `server/composition/gate.py` 把它接到组合根。
+
+**判定表**：`judge(request, ctx)` 按 R0 到 R9 取第一条命中的，不碰 IO；R0 的「上一次结果不明」与 R7 的预算结论由调用方查好放进 `PolicyContext`。第一版没有 `confirm`。
+
+| 规则 | 结论 | 命中条件 |
+| --- | --- | --- |
+| R0 | 拒 | 同一幂等键上一次结果不明（`unknown`） |
+| R1 | 拒 | 输入带外部内容标签，却要改、删已有的东西，或碰魂、授权、设置 |
+| R2 | 拒 | 来源是外部内容引出的，动作不是主人地盘或读外部 |
+| R3 | 放行 | 主人自己的地盘；带外部内容标签的新建放行，理由写明标为待核实 |
+| R4 / R5 | 放行 / 拒 | 对外发声：只发给自己放行（R4），别的一律拒（R5，第一版不替主人对外发送） |
+| R6 | 拒 | 钱、审批、承诺 |
+| R7 | 看预算 | 调模型与搜索：没说用途拒；有用途则取 `UsageBudget.admit` 的结论与理由 |
+| R8 | 放行 | 读外部，结果标为外部内容 |
+| R9 | 拒 | 不认识的动作 |
+
+**三个集合**（都在 `governance.*` 文档集合里，行都带主人与隔间作用域）：`governance.decision`（一次过闸：判定、规则、理由、结果 `done/failed/unknown`、等待状态与主人的拍板）、`governance.undo`（撤回句柄：命令、反向入参、快照、状态 `available/running/done/unknown/discarded`、截止时间）、`governance.record`（留痕，主人读得懂的一行摘要加引用）。判定与撤回句柄的 ID 前缀是 `dec_`、`und_`，留痕是 `rec_`（忘掉的痕迹是 `rec_forgot_` 加原事件号）。
+
+**留痕只增**：`governance.record` 只有 `append_record`，没有改与删的路径，每日清理也不碰它；摘要超过 200 字抛 `ValueError`，不截断，并拒收形似凭据的片段（`sk-`、`Bearer `、`ghp_`、`xox[bp]-`、32 位以上连续的十六进制，或 32 位以上同时含数字与字母的 base64 字符段；`_`、`-` 连接的普通长标识符不算），因为治理不持有任何密钥明文，没法像设计稿那样「去除」。留痕里只有引用和摘要，不存外部内容原文。
+
+**判定的结局与等待**：`GovernedGate.record` 记结果；结果是 `unknown` 时判定进入「等我」（`waiting="unknown_outcome"`），之后同键的请求被 R0 拦下，等主人用 `governance.resolve_decision` 看过。`governance.resolve_decision` 只有主人本人能调（管家、匠人、连接的作用域抛 `PermissionDeniedError`，403），只记主人的拍板，不会接着执行原请求（批准后要重新提交）。
+
+**撤回流程**（`GovernedUndo`，期限 30 天）：
+
+1. 各线改数据前先 `register`（命令、反向入参、快照）拿句柄；`register` 不能在调用方自己的事务里调，因为存储规定同一上下文不能嵌套 `unit_of_work`。约定是先 `register`、再开自己的事务改数据、改失败就 `discard`。
+2. `undo` 先在一个事务里用版本号把 `available` 改成 `running`，事务外经命令总线派发反向命令，再在第二个事务里写结局；写结局屏蔽取消，进程内的取消与超时都会把句柄写成 `unknown`；只有进程在派发途中崩溃才可能留在 `running`，这样的句柄不会自己恢复；到期后每日清理会删掉 `started_at` 在 1 天前的 `running` 句柄（真在撤的最多 `undo_timeout_seconds`），刚开始撤的留到下一次，所以快照不会留过 30 天。
+3. 同一进程里同一句柄的并发撤回合并成一次，拿到同一个结果；别的进程看到 `running` 答「正在撤回」。
+4. 成功后句柄用掉，再撤抛 `UndoNotFound`；超过 30 天抛 `UndoExpired`（409，`undo_expired`）；反向命令失败，句柄回到 `available` 可再试，结果原样交回；反向命令超过 `v1.gate.undo_timeout_seconds` 或撤回的人被取消，句柄记 `unknown`：为免重复不再派发，也没有后续流程，只告诉主人「撤回结果不明；为免重复不会再撤，请到原处核对」，到期后由每日清理删掉；成功的撤回交回的结果不带反向命令自己的撤回句柄（已丢弃）。
+5. 目标已被改过（快照对不上）时保留现有数据，不覆盖。
+
+**事件与订阅**：发 8 个事件（`governance.GateDecided`、`GateDenied`、`EffectRecorded`、`DecisionRequested`、`DecisionMade`、`UndoRegistered`、`UndoPerformed`、`Forgotten`）。每位主人每天在当地 `v1.gate.sweep_hour` 点由 `Sweeper` 排一个定时，删过期的撤回句柄（快照随之消失）与 30 天前已了结的判定；留痕与事件日志不删。`GateDecided` 另带可选的 `origin`、`change`（旧事件没有，仍可读）；判定为 deny 时在同一事务里再追加 `GateDenied`（判定号、规则、理由、效应、动作、来源），供评测与告警订阅。公开的 `Record` 在末尾加了可选的 `effect`、`target`、`origin`、`outcome`、`decision_id`（过闸留痕行才有值）。`ForgottenTrail` 订阅记忆线的 `memory.AssertionForgotten`，只读 `kind`、只记一行「删过一个/一条」，被忘掉的内容不会在留痕里复活；组合模块只在这个事件已登记时才订阅，没登记就打一条 WARNING 跳过。
+
+**命令与查询**：命令 `governance.undo`、`governance.resolve_decision`；查询 `governance.records`、`governance.pending_decisions`、`governance.undoables`；都带声明式表单，`/v2` 的四条接口只是它们的翻译（见[第一版接口](http-api.md#第一版接口-v2)）。
+
+**与设计稿不同的取舍**（以 W0b 冻结契约为准）：撤回过期抛 `UndoExpired`，不返回 `expired` 结果；撤过再撤抛 `UndoNotFound`，不原样返回上次结果；反向命令失败句柄回到 `available`，没有终态 `failed`；R7 取 `UsageBudget.admit` 的结论，不用 `over_monthly_cap`；`Decision` 多了 `idempotency_key`（R0 按它找）与 `commission_id`（第一版恒为空）。
+
+事件骨干与委托（L3）见[事件骨干与委托](events-and-commission.md)：持久定时、事件分发、SSE 事件流、在线状态、委托聚合，以及概览与舞台两份投影。
 
 ## 现状
 
@@ -294,6 +335,16 @@ taifeng 不知道租户。隔离体现在平台组装运行时注入的每一样
 | `control` | 控制面操作：租户与配额、凭据、密钥、业务包、会话、用户发出的消息（`message_sent`）、送回审批、停止生成 | 不去重 |
 
 内核因队列满丢事件时，事件枢纽会记一条 `audit_gap`，审计不完整不会悄悄发生。
+
+**落库前整理（`for_record`，L6）**：`AuditLog._append` 写每条记录前调 `server/kernel/audit.py` 的 `for_record(kind, data, *, source)`，先 `sanitize`，再把外部内容换成摘要，库里不再存外部内容原文：
+
+- 来源是 `engine`、`gate` 的记录，内容键（`output`、`result`、`content`、`body`、`arguments`、`input`、`response`、`snippet`、`page`，任意深度）的值换成 `{"sha256", "chars"}`；
+- 任何来源，超过 256 字的字符串换成同样的摘要；`control`、`login` 记录里的 `result` 是平台状态，不按内容键处理；
+- 敏感键（`api_key`、`password` 等）下的字符串是 `[已脱敏]`，不算摘要、不取哈希；
+- 例外（原样保留，仍受 `sanitize` 的 8000 字上限）：`message_sent.text`、`turn_text.text`、`assistant_citations.citations`；`turn_suspended` 整条只做 `sanitize`，因为旧 `/v1` 的审批与续跑要读回它的 `pending` 与 `payload_schema`，第 2 波旧路径下线时去掉这个例外；
+- 引擎记录经事件枢纽（`runtime/events.py`）已先截到 8000 字，所以引擎记录摘要里的 `chars` 是截断后的长度。
+
+遗留：`server/api/traces.py` 的 span 审计与 `session_history` 的回放现在显示摘要（旧前端 `web/static/app.js` 可能显示成对象）；绕过 `AuditLog._append`、直接调 `store.append_audit` 的写者不在这次修复里（记忆线的人物、连接、组织协作、事务线的工作区与提醒、控制面的回执与内存实现的两个工作区/提醒审计），它们仍可能存原文，由各自的线接手。
 
 ## 组件状态
 

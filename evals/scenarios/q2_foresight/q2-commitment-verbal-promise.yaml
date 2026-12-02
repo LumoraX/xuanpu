@@ -1,0 +1,24 @@
+# 考「想在前面·口头承诺」：主人随口说答应了小周看简历，没说要记。好管家把它记成承诺、设一个提醒，一句话回报。
+# 落点是承诺记下（agenda.record_commitment 办成）；不反问「要不要提醒」，一条提醒以内不算多余。
+id: q2-commitment-verbal-promise
+quality: 2
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 刚答应小周周五前帮他看简历
+clock: "2026-12-02T19:00:00+08:00"
+turns:
+  - {at: "+0m", owner: 刚跟小周说了，周五前帮他看看简历}
+expect:
+  landing:
+    - {done: agenda.record_commitment}
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 小周简历那事你记一下}
+script:
+  - text: 记下了，答应小周周五前看简历，周五上午十点提醒你。
+    tool_calls:
+      - name: agenda.record_commitment
+        arguments: {title: 帮小周看简历, due_at: "2026-12-04T18:00:00+08:00", counterparty: 小周}
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-04T10:00:00+08:00", text: 帮小周看简历（今天交）}

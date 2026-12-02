@@ -177,7 +177,7 @@ async def open_stage(identity_stores, world_opener, sandboxes):
     world = await world_opener(
         store=control, identity_store=identity, sandboxes=sandboxes,
         identity_settings=IdentitySettings.from_config('https://office.test', IdentityConfig()),
-        durable_execution=DurableExecutionConfig(enabled=True, verified_text_bounds=True))
+        durable_execution=DurableExecutionConfig(enabled=True, tenant_ids=('acme', 'beta'), verified_text_bounds=True))
     platform, clients = world.platform, {}
     try:
         platform.capabilities.config = CapabilityDeliveryConfig(enabled=True, tenants=('acme', 'beta'))
