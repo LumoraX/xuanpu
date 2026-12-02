@@ -5,10 +5,11 @@
 //         name 取自路由：login、signup（首屏脚本登记）、more（按需加载 more.js）、me（按需加载 me/index.js）。
 //   首页：XV1.home.<part> = { mount(el, deps) }，part 为 stage / overview / conversation / composer，el 是 #xv1-<part>。
 //         第一次显示首页时各挂一次，之后切页只显隐、不重挂；模块缺席时挂载点留空。
-//   deps：{ api, t, me, locale, navigate(path, {replace}), route, stream, badge, formatDateTime(iso), loader, document }
+//   deps：{ api, t, me, locale, navigate(path, {replace}), refresh(path), route, stream, badge, formatDateTime(iso), loader, document }
 //         route = { name, path, rest: [路径余下的段], query: {参数} }；stream 是 XV1.stream.create({api, fetch, root}) 的实例
 //         （XV1.stream 不在时为 null，接口由事件流模块定义）；badge.set(count) 设顶栏通知计数（0 隐藏）；
-//         formatDateTime 按主人时区与当前语言格式化。
+//         formatDateTime 按主人时区与当前语言格式化；refresh(path) 重取 /v2/me 并重画（给了 path 时先换到该地址，
+//         不留历史，登录成功后用 refresh("/") 进首页）。
 //   站内链接：<a href="/..." data-xv1-link> 点击时不整页跳转，改走 navigate。
 //   启动：页面里由 DOMContentLoaded 自动调用 XV1.shell.start({ root: window })；测试里直接调 start 并注入 root。
 (function (root) {
@@ -217,20 +218,32 @@
       deps(route) {
         return {
           api: shell.api, t: XV1.i18n.t, me: shell.me, locale: shell.locale, navigate: shell.navigate, route,
+          refresh: path => shell.refresh(path),
           stream: shell.stream, badge: shell.badge, loader: shell.loader, document: env.document,
           formatDateTime: iso => XV1.i18n.formatDateTime(iso, shell.me && shell.me.timezone, shell.locale),
         };
       },
-      /** 重新取 /v2/me、定语言、重画顶栏与当前页（登录成功、改语言后调用）。 */
-      async refresh() {
+      /** 重新取 /v2/me、定语言、重画顶栏与当前页（登录成功、改语言后调用）；给了 path 时先换到该地址且不留历史。 */
+      async refresh(path) {
         shell.me = await loadMe(shell.api);
         shell.locale = applyLocale(env, shell.me);
         shell.badgeNode = drawTopbar(env, shell.me);
+        ensureStream(shell);
+        if (path) {
+          const url = new URL(path, env.location.href);
+          env.history.replaceState(null, "", url.pathname + url.search + url.hash);
+        }
         return shell.render();
       },
     };
     shell.badge = makeBadge(shell);
     return shell;
+  }
+
+  /** 已登录且事件流模块在时建一次事件流（启动时已登录，或登录成功后 refresh 时）。 */
+  function ensureStream(shell) {
+    if (shell.stream || !shell.me || !XV1.stream || typeof XV1.stream.create !== "function") return;
+    shell.stream = XV1.stream.create({ api: shell.api, fetch: shell.env.fetch, root: shell.env.win });
   }
 
   /** 启动：建请求客户端与加载器，取 /v2/me，画顶栏，按当前地址渲染。 */
@@ -253,9 +266,7 @@
     }
     shell.locale = applyLocale(env, shell.me);
     shell.badgeNode = drawTopbar(env, shell.me);
-    if (shell.me && XV1.stream && typeof XV1.stream.create === "function") {
-      shell.stream = XV1.stream.create({ api: shell.api, fetch: env.fetch, root: env.win });
-    }
+    ensureStream(shell);
     env.win.addEventListener("popstate", () => { shell.render(); });
     env.document.addEventListener("click", linkHandler(shell));
     shell.booted = true;

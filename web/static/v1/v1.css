@@ -199,6 +199,37 @@ a:hover { color: var(--xv1-accent); }
 .xv1-textarea { resize: vertical; min-height: 96px; }
 .xv1-input:focus, .xv1-textarea:focus, .xv1-select:focus { outline: none; border-color: var(--xv1-accent); box-shadow: 0 0 0 3px var(--xv1-accent-soft); }
 
+/* ---------- 注册与登录 ---------- */
+.xv1-auth {
+  max-width: 420px;
+  margin: 6vh auto 0;
+  padding: 28px 28px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.xv1-page .xv1-auth h1 { margin: 0; }
+.xv1-auth-tagline { margin: -6px 0 4px; }
+.xv1-auth-notice { margin: 0; padding: 10px 12px; border-radius: var(--xv1-radius-sm); background: var(--xv1-accent-soft); }
+.xv1-auth-notice.xv1-error { background: var(--xv1-attention-soft); }
+.xv1-auth-form { display: flex; flex-direction: column; gap: 12px; }
+.xv1-auth-field { display: flex; flex-direction: column; gap: 4px; }
+.xv1-auth-label { font-size: 13px; color: var(--xv1-ink-soft); }
+.xv1-auth-hint { font-size: 12px; }
+.xv1-auth-error { margin: 0; }
+.xv1-auth-form .xv1-button--primary { min-height: 40px; }
+.xv1-auth > .xv1-button--quiet { align-self: flex-start; padding: 0; min-height: 28px; }
+.xv1-auth-alt { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--xv1-line); }
+.xv1-auth-or { margin: 0; font-size: 13px; text-align: center; }
+.xv1-auth-oauth { width: 100%; }
+.xv1-auth-switch { color: var(--xv1-accent); font-size: 14px; }
+.xv1-auth-sent { display: flex; flex-direction: column; gap: 12px; }
+.xv1-auth-sent p { margin: 0; }
+
+@media (max-width: 900px) {
+  .xv1-auth { margin-top: 16px; padding: 20px 16px; }
+}
+
 /* 页面被嵌入时的拒绝说明 */
 .xv1-refused {
   max-width: 480px;
