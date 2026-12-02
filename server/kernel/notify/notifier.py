@@ -28,7 +28,7 @@ from server.kernel.storage.ports import NotFound, VersionConflict
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from datetime import date, datetime
+    from datetime import datetime
 
     from server.kernel.connectors.sources import SourceDirectory
     from server.kernel.events.ports import PresenceTracker
@@ -65,9 +65,12 @@ def timer_key(delivery_id: str) -> str:
     return f"notify.deliver:{delivery_id}"
 
 
-def batch_id(day: date, channel: str) -> str:
-    """静默结束时合并投递的投递号：当地静默结束那天 + 渠道。"""
-    return f"quiet-{day:%Y%m%d}:{channel}"
+def batch_id(local_end: datetime, channel: str) -> str:
+    """静默结束时合并投递的投递号：当地静默结束的日期与时刻 + 渠道。
+
+    带上时刻：主人当天把静默结束改晚，新攒的通知进新的批次，不会落进已经收口的那一批而永远不发。
+    """
+    return f"quiet-{local_end:%Y%m%d%H%M}:{channel}"
 
 
 def new_notification_id() -> str:
@@ -197,11 +200,11 @@ class OwnerNotifier:
             return
         # 静默结束再发：同一夜的共用一个合并投递，到点时再看在不在线、读没读
         quiet_end = next_local(now, profile.timezone, prefs.to_settings().quiet_end)
-        end_day = local_now(quiet_end, profile.timezone).date()
+        local_end = local_now(quiet_end, profile.timezone)
         plan.body["quiet_until"] = format_utc(quiet_end)
         for channel in channels:
             plan.body[channel] = "quiet"
-            plan.timers.append((batch_id(end_day, channel), quiet_end, True))
+            plan.timers.append((batch_id(local_end, channel), quiet_end, True))
 
     async def _channels(self, scope: Scope, prefs: NotifyPreferences,
                         profile: OwnerProfile) -> list[Channel]:

@@ -15,6 +15,7 @@ from server.kernel.errors import (
     NotFoundError,
     PlatformError,
 )
+from server.kernel.notify.email import EmailNotConfiguredError, SmtpTransactionalMail
 from server.kernel.owner import accounts as accounts_module
 from server.kernel.owner.accounts import REJECTED, SignupClosed
 from server.kernel.owner.directory import LoginTaken
@@ -23,6 +24,7 @@ from server.kernel.owner.identity.cookies import login_token_hash
 from server.kernel.owner.profiles import ProfileStore
 from server.kernel.owner.ratelimit import SignupThrottled
 from server.kernel.scope import OwnerId
+from tests.contracts.test_mail_l11 import RecordingTransport
 from tests.fakes.scope import scope_for
 from tests.server.owner.conftest import cheap_hashing, link_token
 
@@ -267,23 +269,52 @@ async def test_forgot_and_reset_kills_sessions(
 async def test_forgot_hides_mail_failure(
         accounts: AccountsFactory, mail: FakeTransactionalMail,
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """重置信发不出去（平台错误，如没配发信）照常返回，认识与不认识的邮箱看不出差别。"""
+    """重置信发不出去（没配发信）照常返回，认识与不认识的邮箱看不出差别。"""
     acc = accounts()
     await _registered(acc, mail)
 
-    class _Down(PlatformError):
-        """发信不可用。"""
-
-        code = "email_not_configured"
-        status = 503
-
     async def down(*_: object, **__: object) -> None:
         """总是发不出去。"""
-        raise _Down("没配发信")
+        raise EmailNotConfiguredError("没配发信")
 
     monkeypatch.setattr(mail, "send", down)
     assert await acc.forgot_password(EMAIL, client_ip=IP) is None
     assert await acc.forgot_password("nobody@x.com", client_ip=IP) is None
+
+
+async def test_forgot_bad_stored_address_still_quiet(
+        accounts: AccountsFactory, mail: FakeTransactionalMail,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """认识的账号存的地址带空白（过得了 normalize_email）：真事务邮件拒收，找回照常返回、不发信。"""
+    acc = accounts()
+    await _registered(acc, mail, email="a b@example.com")
+    transport = RecordingTransport()
+    real = SmtpTransactionalMail(transport, from_address="noreply@xuanpu.example")
+    monkeypatch.setattr(mail, "send", real.send)
+    assert await acc.forgot_password("a b@example.com", client_ip=IP) is None
+    assert transport.sent == []
+
+
+async def test_forgot_surfaces_non_mail_errors(
+        accounts: AccountsFactory, mail: FakeTransactionalMail,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """不是发信失败的平台错误（如存储）照常上抛，不被吞掉。"""
+    acc = accounts()
+    await _registered(acc, mail)
+
+    class _StorageDown(PlatformError):
+        """存储不可用。"""
+
+        code = "storage_unavailable"
+        status = 503
+
+    async def broken(*_: object, **__: object) -> None:
+        """总是存储出错。"""
+        raise _StorageDown("存储不可用")
+
+    monkeypatch.setattr(mail, "send", broken)
+    with pytest.raises(_StorageDown):
+        await acc.forgot_password(EMAIL, client_ip=IP)
 
 
 async def test_forgot_replaces_older_reset_link(accounts: AccountsFactory,

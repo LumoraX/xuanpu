@@ -53,7 +53,7 @@
 | 豁免、其余 | `delivered` | 不计 | 立即发 |
 
 5. **落库**：一个事务里写通知文档、当日计数（`notify.daycount/<当地日期>`，带期望版本；并发时整条重来，至多 5 次）、要立即投递的投递记录，追加 `NotificationPosted`（`outcome` 是送达或推迟；推迟的也进通知块）。
-6. **排投递**：提交之后才排定时器（存储不许嵌套事务）。「立即发」只在主人不在线（`PresenceTracker.online` 为假）时排：每个可用渠道一个定时器 `notify.deliver:<通知号>:<渠道>`，到点即发。「静默结束时合并发」不看此刻在不在线，渠道状态记 `quiet`，排一个同一夜共用的定时器 `notify.deliver:quiet-<当地静默结束日 YYYYMMDD>:<渠道>`，到静默结束。排定时器失败记 ERROR，投递记录与渠道状态留着，下次启动对账补排。
+6. **排投递**：提交之后才排定时器（存储不许嵌套事务）。「立即发」只在主人不在线（`PresenceTracker.online` 为假）时排：每个可用渠道一个定时器 `notify.deliver:<通知号>:<渠道>`，到点即发。「静默结束时合并发」不看此刻在不在线，渠道状态记 `quiet`，排一个同一夜共用的定时器 `notify.deliver:quiet-<当地静默结束日期与时刻 YYYYMMDDHHMM>:<渠道>`（带时刻：当天把静默结束改晚，新攒的通知进新批次，不会落进已收口的批次），到静默结束。排定时器失败记 ERROR，投递记录与渠道状态留着，下次启动对账补排。
 
 `remaining_today = max(0, daily_limit − 今天已计数)`，当地日按主人时区切换。
 
@@ -75,13 +75,15 @@
 
 邮件是纯文本：一条时主题「玄圃：<标题>」，多条时「玄圃：静默时段里有 N 件事」，英文主人用英文；正文每条截到 2,000 字，末尾附回到玄圃的链接（`v1.notify.public_base_url`，不配用 `server.public_url`，那也没配用 `http://localhost:8000`）；`Message-ID` 是 `<投递号@发件域>`，重试时不变，重复可辨认。发到主人自己的飞书用同样的文字，经 L5 的 `SelfMessenger.send_to_self`。
 
+SMTP 按步骤发（`aiosmtplib.SMTP`：连接含 STARTTLS → 登录 → `MAIL FROM` → `RCPT TO` 恰好一个收件人 → `DATA` → `QUIT`）。`DATA` 之前出错信还没交出去，照常归类（连不上、超时可重试）；`DATA` 时服务器带应答码拒收也照常归类；`DATA` 交出去之后超时、断线则 `after_data`、结果不明，投递标 `unknown`、不重发；`QUIT` 出错不影响结果。收件人必须恰好是一个裸地址（不含 `,;<>"` 与空白，`getaddresses` 解出恰好一个），否则不连 SMTP、不可重试的 `bad_address`；主题里的回车换行换成空格，头部仍不合法时不可重试的 `bad_message`。
+
 SMTP 错误归成短码，不存供应商原文：`auth`、`rejected`（5xx 与拒收）、`temporary`（4xx，可重试）、`unavailable`（连不上、超时、断开，可重试）、`unsupported`、`secret_missing`、`smtp_error`。口令只以 `SecretVault` 里的名字出现在配置里，发送那一刻才解出。
 
 **启动对账**（`on_ready`）：各主人停在 `sending` 的投递记录（启动时没有投递在跑，只能是上次发到一半停机留下的）按第 3 步标 `unknown`、不重发；停在 `scheduled` / `retry_wait` 的投递记录按原时间补排，渠道状态还是 `quiet` 的通知按批补排（同 key 改期是幂等的）。补上「提交了通知、还没排上定时器」时进程没了的空隙；电脑合上期间到点的定时器，L3 的定时器在重启后补发一次。
 
 ## 事务邮件
 
-`SmtpTransactionalMail`（`TransactionalMail` 的真实现，L1 发注册验证、找回口令用）走同一套 SMTP。它没有作用域（收信人可能还不是主人），所以不经主人的闸门、不计数、不留主人名下的痕；没配发信时抛 `EmailNotConfiguredError`（503），发送失败抛 `EmailSendFailedError`（503，保留投递错误链），不悄悄丢；L1 的找回口令接到这类平台错误只记 WARNING、照常回 202，免得「认识的邮箱 503、不认识的 202」成为探测账号的口子；收件人不像邮箱抛 `ValueError`。
+`SmtpTransactionalMail`（`TransactionalMail` 的真实现，L1 发注册验证、找回口令用）走同一套 SMTP。它没有作用域（收信人可能还不是主人），所以不经主人的闸门、不计数、不留主人名下的痕；收件人不是恰好一个合格地址抛 `EmailAddressRejectedError`（同时是 `ValueError`），没配发信抛 `EmailNotConfiguredError`（503），发送失败抛 `EmailSendFailedError`（503，保留投递错误链），三者同属 `TransactionalMailError`，不悄悄丢；L1 的找回口令只接这一类（存储等别的错误照常上抛），记 WARNING、照常回 202，免得「认识的邮箱 503、不认识的 202」成为探测账号的口子。
 
 ## 命令、查询与接口
 

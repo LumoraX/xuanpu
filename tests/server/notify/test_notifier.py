@@ -91,9 +91,9 @@ async def test_quiet_reminder_mail_now_decision_mail_at_eight(nw: World) -> None
     timers = {t.key: t for t in await nw.scheduler.pending(A, topic=DELIVER_TOPIC)}
     now_key = f"notify.deliver:{reminder.notification_id}:email"
     assert timers[now_key].at == nw.clock.now
-    batch = timers["notify.deliver:quiet-20261202:email"]
+    batch = timers["notify.deliver:quiet-202612020800:email"]
     assert batch.at == datetime(2026, 12, 2, 0, tzinfo=UTC)
-    assert batch.payload == {"delivery_id": "quiet-20261202:email", "batch": True}
+    assert batch.payload == {"delivery_id": "quiet-202612020800:email", "batch": True}
     body = await nw.doc(A, NOTIFICATION, decision.notification_id)
     assert body["email"] == "quiet"
 

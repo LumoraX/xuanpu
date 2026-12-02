@@ -2,7 +2,7 @@
 
 到点时（``workflow.TimerFired``，topic ``notify.deliver``）：
 
-1. 取投递记录；静默结束的合并投递（``quiet-YYYYMMDD:<渠道>``）第一次到点时现建，收进渠道状态为
+1. 取投递记录；静默结束的合并投递（``quiet-YYYYMMDDHHMM:<渠道>``）第一次到点时现建，收进渠道状态为
    ``quiet``、等到这时的通知；
 2. 终态（``done``、``failed``、``unknown``、``skipped``）直接返回——重投的事件不重做；
 3. 停在 ``sending``：上一次发到一半进程没了（或处理被取消），结果不明。标 ``unknown``、留痕，
@@ -161,6 +161,11 @@ class DeliveryHandler:
         try:
             receipt = await self._channels.send(scope, doc.body["channel"], doc.id, items)
         except DeliveryError as exc:
+            if exc.outcome_unknown:
+                # 正文交出去之后才出错：可能已经送达，不重发
+                await self._record(scope, decision_id, "unknown", None)
+                await self._close(scope, doc, "unknown", exc.code)
+                return
             await self._record(scope, decision_id, "failed", None)
             attempts = int(doc.body["attempts"])
             if exc.retryable and attempts < MAX_ATTEMPTS:
@@ -274,7 +279,7 @@ class DeliveryHandler:
         for channel in CHANNELS:
             for doc in await self._all(scope, NOTIFICATION, {channel: "quiet"}, order_by="at"):
                 until = parse_utc(doc.body["quiet_until"])
-                batches[batch_id(local_now(until, timezone).date(), channel)] = until
+                batches[batch_id(local_now(until, timezone), channel)] = until
         for delivery_id, until in batches.items():
             await self._scheduler.schedule(scope, key=timer_key(delivery_id), at=until,
                                            topic=DELIVER_TOPIC,

@@ -7,20 +7,23 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
+import aiosmtplib
 import pytest
 
 from server.kernel.gate.ports import EffectClass, GateDecision
 from server.kernel.notify.channels import Channels
 from server.kernel.notify.delivery import DeliveryHandler
-from server.kernel.notify.email import DeliveryError
+from server.kernel.notify.email import DeliveryError, SmtpTransport
 from server.kernel.notify.notifier import DELIVERY, NOTIFICATION
 from tests.fakes.gate import TableGate
 from tests.fakes.scheduler import FakeScheduler
 from tests.fakes.scope import FakeScopeIssuer
+from tests.fakes.secrets import MemorySecretVault
 from tests.fakes.sources import FakeSelfMessenger
 from tests.server.notify.conftest import HOUR, A, B, build_world
+from tests.server.notify.test_email import SECTION, SmtpFactory
 from tests.server.notify.test_notifier import note
 
 if TYPE_CHECKING:
@@ -272,7 +275,7 @@ async def test_quiet_end_combines_three_exempt(
     assert len(transport.sent) == 1
     assert transport.sent[0]["subject"] == "玄圃：静默时段里有 3 件事"
     finished = await nw.events(A, "notify.DeliveryFinished")
-    assert finished[0]["notification_id"] == "quiet-20261202:email"
+    assert finished[0]["notification_id"] == "quiet-202612020800:email"
     for nid in ids:
         assert (await nw.doc(A, NOTIFICATION, nid))["email"] == "done"
 
@@ -346,7 +349,7 @@ async def test_reconcile_reschedules_quiet_batch(
     await pump.advance(13 * HOUR)
     for ref in ("d1", "d2"):
         await nw.notifier.notify(A, note("decision", proactive=False, ref=ref))
-    await nw.scheduler.cancel(A, key="notify.deliver:quiet-20261202:email")
+    await nw.scheduler.cancel(A, key="notify.deliver:quiet-202612020800:email")
     assert await pump.handler.reconcile() == 1
     await pump.advance(9 * HOUR)
     assert len(transport.sent) == 1
@@ -390,7 +393,7 @@ async def test_reconcile_survives_one_bad_owner(
     await pump.advance(13 * HOUR)
     await nw.notifier.notify(A, note("decision", proactive=False, ref="d1"))
     await nw.notifier.notify(B, note("concern"))
-    await nw.scheduler.cancel(A, key="notify.deliver:quiet-20261202:email")
+    await nw.scheduler.cancel(A, key="notify.deliver:quiet-202612020800:email")
     original = nw.profiles.profile
 
     async def broken(scope: Scope) -> Any:
@@ -403,3 +406,75 @@ async def test_reconcile_survives_one_bad_owner(
     with caplog.at_level("ERROR"):
         assert await pump.handler.reconcile() == 1  # 只有 B 那条
     assert "投递对账失败" in caplog.text
+
+
+# ---- 合并评审后的修正：真 SMTP 传输（假客户端）走完整投递 ----
+
+
+async def _smtp(fail: dict[str, BaseException] | None = None) -> tuple[SmtpTransport, SmtpFactory]:
+    """真 SMTP 传输，客户端换成逐步记录的假的。"""
+    vault = MemorySecretVault()
+    await vault.put("operator", "smtp-pw", "pw", actor="test")
+    factory = SmtpFactory(fail)
+    return SmtpTransport(SECTION, vault, client=factory), factory
+
+
+async def test_timeout_after_data_not_retried_and_unknown(nw: World) -> None:
+    """DATA 之后超时：只发 1 次，不重试，投递标 unknown、留痕 unknown。"""
+    transport, factory = await _smtp({"data": aiosmtplib.SMTPReadTimeoutError("slow")})
+    handler, gate, _ = make_handler(nw, transport=cast("FakeTransport", transport))
+    pump = Pump(nw, handler)
+    outcome = await nw.notifier.notify(A, note("concern"))
+    await pump.advance(0)
+    await pump.advance(3 * HOUR)
+    assert len(factory.clients) == 1
+    delivery = await nw.doc(A, DELIVERY, f"{outcome.notification_id}:email")
+    assert (delivery["state"], delivery["error_code"], delivery["attempts"]) == (
+        "unknown", "after_data", 1)
+    assert [r.outcome for r in gate.decisions.values()] == ["unknown"]
+    assert await nw.scheduler.pending(A) == []
+
+
+async def test_multi_recipient_profile_email_rejected(nw: World) -> None:
+    """主人邮箱字段里拼了两个地址：不连 SMTP，failed（bad_address），不重试。"""
+    nw.profiles.set("own_a", email="a@example.com, evil@y.com")
+    transport, factory = await _smtp()
+    handler, gate, _ = make_handler(nw, transport=cast("FakeTransport", transport))
+    pump = Pump(nw, handler)
+    outcome = await nw.notifier.notify(A, note("concern"))
+    await pump.advance(0)
+    await pump.advance(3 * HOUR)
+    assert factory.clients == []
+    delivery = await nw.doc(A, DELIVERY, f"{outcome.notification_id}:email")
+    assert (delivery["state"], delivery["error_code"]) == ("failed", "bad_address")
+    assert [r.outcome for r in gate.decisions.values()] == ["failed"]
+
+
+async def test_crlf_title_is_sent_not_unknown(nw: World) -> None:
+    """标题带回车换行：照常发出（主题里换成空格），不成结果不明。"""
+    transport, factory = await _smtp()
+    handler, gate, _ = make_handler(nw, transport=cast("FakeTransport", transport))
+    pump = Pump(nw, handler)
+    outcome = await nw.notifier.notify(A, note("concern", title="撞车\r\nBcc: evil@y.com"))
+    await pump.advance(0)
+    delivery = await nw.doc(A, DELIVERY, f"{outcome.notification_id}:email")
+    assert delivery["state"] == "done"
+    assert factory.message()["Bcc"] is None
+    assert [r.outcome for r in gate.decisions.values()] == ["done"]
+
+
+async def test_quiet_end_moved_later_same_day_not_stranded(
+        setup: tuple[World, Pump, TableGate, FakeTransport]) -> None:
+    """当天 08:00 的批次收口后主人把静默结束改到 10:00：08:30 来的豁免通知 10:00 照样发出。"""
+    nw, pump, _gate, transport = setup
+    await pump.advance(13 * HOUR)  # 上海 23:00
+    await nw.notifier.notify(A, note("decision", proactive=False, ref="d1", title="第一件"))
+    await pump.advance(9 * HOUR)  # 08:00：第一批收口
+    assert [m["subject"] for m in transport.sent] == ["玄圃：第一件"]
+    await pump.advance(30 * 60)  # 08:30
+    prefs = await nw.notifier.preferences.get(A)
+    await nw.notifier.preferences.replace(A, prefs.model_copy(update={"quiet_end": "10:00"}))
+    late = await nw.notifier.notify(A, note("result", proactive=False, ref="c1", title="第二件"))
+    await pump.advance(90 * 60)  # 10:00
+    assert [m["subject"] for m in transport.sent] == ["玄圃：第一件", "玄圃：第二件"]
+    assert (await nw.doc(A, NOTIFICATION, late.notification_id))["email"] == "done"
