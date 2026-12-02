@@ -57,6 +57,17 @@ def test_parse_setup_link() -> None:
     line = '首位主人的设置链接：http://127.0.0.1:8000/setup?token=abc123'
     assert selfhost_up.parse_setup_token(line) == 'abc123'
     assert selfhost_up.parse_setup_token('别的行') is None
+    assert selfhost_up.parse_setup_token('首位主人的设置链接：http://x/setup') is None
+
+
+def test_parse_setup_link_from_real_owner_bootstrap() -> None:
+    """L1 真 ``OwnerAccounts.link`` 造的链接（令牌在 ``#token=`` 片段里）取得出令牌。"""
+    from server.kernel.owner.accounts import OwnerAccounts
+
+    accounts = OwnerAccounts.__new__(OwnerAccounts)
+    accounts._public_url = 'http://127.0.0.1:8420'
+    link = OwnerAccounts.link(accounts, 'setup', 'tok-1')
+    assert selfhost_up.parse_setup_token(f'首位主人的设置链接：{link}') == 'tok-1'
 
 
 def test_budget_rule(tmp_path: Path) -> None:
@@ -93,7 +104,7 @@ def _mock_client(seen: list[tuple[str, str]]) -> httpx.Client:
 def _lines() -> queue.Queue[str]:
     """带设置链接的假输出。"""
     lines: queue.Queue[str] = queue.Queue()
-    lines.put('首位主人的设置链接：http://x/setup?token=t1\n')
+    lines.put('首位主人的设置链接：http://x/setup#token=t1\n')
     return lines
 
 
@@ -127,6 +138,28 @@ def test_drive_model_key_body_matches_l10_key_body(monkeypatch: pytest.MonkeyPat
     parsed = KeyBody.model_validate(bodies['key'])
     assert parsed.provider == 'openai_compatible'
     assert parsed.api_key is not None and parsed.api_key.get_secret_value() == 'sk-test'
+
+
+def test_drive_signup_and_writes_match_l1(monkeypatch: pytest.MonkeyPatch) -> None:
+    """注册体用 L1 真 ``SignupBody`` 校验、带设置令牌；每个写请求都带 ``X-Requested-By: xuanpu``。"""
+    from server.api.v2.owner import SignupBody
+
+    monkeypatch.setattr(selfhost_up, '_wait_healthy', lambda *a, **k: None)
+    seen: list[tuple[str, str | None]] = []
+    bodies: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, request.headers.get('X-Requested-By')))
+        if request.url.path == '/v2/auth/signup':
+            bodies['signup'] = json.loads(request.content)
+        return httpx.Response(200, json={})
+
+    client = httpx.Client(base_url='http://x', transport=httpx.MockTransport(handler))
+    selfhost_up._drive(_args(['--model-base-url', 'http://m/v1']), StepTimer(), client,
+                       (None, _lines()))
+    parsed = SignupBody.model_validate(bodies['signup'])
+    assert parsed.setup_token == 't1'
+    assert all(value == 'xuanpu' for _, value in seen) and len(seen) == 4
 
 
 def test_drive_without_model_url_fails_clearly(monkeypatch: pytest.MonkeyPatch) -> None:

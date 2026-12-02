@@ -36,8 +36,8 @@ if TYPE_CHECKING:
 
     from server.kernel.config import ServerConfig
 
-SETUP_LINK = "http://127.0.0.1:8420/setup?token=t"
-RESET_LINK = "http://127.0.0.1:8420/reset?token=r"
+SETUP_LINK = "http://127.0.0.1:8420/setup#token=t"
+RESET_LINK = "http://127.0.0.1:8420/reset-password#token=r"
 FAKES = ["tests.fakes.composition"]
 ANY_HOST = "0.0.0.0"  # noqa: S104 —— 只写进配置与命令行，不绑定
 

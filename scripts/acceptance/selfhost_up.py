@@ -1,7 +1,7 @@
 """自托管验收计时：一条命令安装 → 起服务 → 首位主人 → 一条待办 → 一轮对话，十分钟内走完。
 
 步骤：执行安装命令（后台跑，因为 ``xuanpu up`` 前台常驻）→ 等 ``/healthz`` → 从输出取首位主人的
-设置链接 → ``POST /v2/auth/signup`` → ``POST /v2/commands/<待办命令>`` → ``POST /v2/conversation/messages``。
+设置链接（令牌在 ``#token=`` 片段里）→ ``POST /v2/auth/signup``（带 ``setup_token``，L1 写 ``xp_session``）→ ``POST /v2/commands/<待办命令>`` → ``POST /v2/conversation/messages``。
 每步计时，写 JSON 报告；总时长超过预算（缺省 600 秒）退出码为 1。
 
 ``--model-base-url`` 经 ``PUT /v2/models/key``（W0b 第 9 节）交给服务，请求体对齐 L10 的
@@ -33,6 +33,8 @@ if TYPE_CHECKING:
 
 DEFAULT_INSTALL = "curl -fsSL https://github.com/LumoraX/xuanpu/releases/latest/download/install.sh | sh"
 LINK_PREFIX = "首位主人的设置链接："
+WRITE_HEADERS = {"X-Requested-By": "xuanpu"}
+"""写请求带的防跨站头：注册之后都靠 ``xp_session`` cookie，缺它 L1 回 ``403 csrf_rejected``。"""
 BUDGET_SECONDS = 600.0
 STOP_SECONDS = 10.0
 """收尾时等进程组退出的时限（秒）；到时还在就 SIGKILL。"""
@@ -61,12 +63,19 @@ class StepTimer:
 
 
 def parse_setup_token(line: str) -> str | None:
-    """从输出行取设置链接里的 token；不是设置链接行返回 None。"""
+    """从输出行取设置链接里的 token；不是设置链接行、或链接里没有 token 时返回 None。
+
+    L1 的 ``OwnerBootstrap.setup_link`` 把令牌放在片段里（``{public_url}/setup#token=…``，不进服务端
+    日志）；查询串里的 ``?token=`` 也认，片段优先。
+    """
     if LINK_PREFIX not in line:
         return None
-    url = line.split(LINK_PREFIX, 1)[1].strip()
-    values = parse_qs(urlparse(url).query).get("token")
-    return values[0] if values else None
+    parts = urlparse(line.split(LINK_PREFIX, 1)[1].strip())
+    for raw in (parts.fragment, parts.query):
+        values = parse_qs(raw).get("token")
+        if values:
+            return values[0]
+    return None
 
 
 def finish(steps: dict[str, float], *, report_path: Path, budget: float,
@@ -213,19 +222,21 @@ def _drive(args: argparse.Namespace, timer: StepTimer, client: httpx.Client | No
     try:
         with timer.step("首位主人注册"):
             http.post("/v2/auth/signup", json={"email": args.email, "password": args.password,
-                                               "setup_token": token}).raise_for_status()
+                                               "setup_token": token},
+                      headers=WRITE_HEADERS).raise_for_status()
         with timer.step("创建一条待办"):
             http.post(f"/v2/commands/{args.todo_command}",
-                      json={"title": "验收：第一条待办"}).raise_for_status()
+                      json={"title": "验收：第一条待办"}, headers=WRITE_HEADERS).raise_for_status()
         if args.model_base_url:
             with timer.step("填模型密钥"):
-                http.put("/v2/models/key", json=_model_key_body(args)).raise_for_status()
+                http.put("/v2/models/key", json=_model_key_body(args),
+                         headers=WRITE_HEADERS).raise_for_status()
         with timer.step("第一轮对话"):
             if not args.model_base_url:
                 raise RuntimeError("没有给 --model-base-url，无法验收对话")
             http.post("/v2/conversation/messages",
                       data={"request_id": str(uuid.uuid4()), "text": "你好，介绍一下你自己"},
-                      files={"_": (None, "")}).raise_for_status()
+                      files={"_": (None, "")}, headers=WRITE_HEADERS).raise_for_status()
     finally:
         if owned:
             http.close()
