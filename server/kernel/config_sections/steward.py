@@ -7,9 +7,25 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from server.kernel.config_sections._base import LaneSection
+
+BUTLER_DENIED_COMMANDS = frozenset({
+    "memory.confirm", "memory.retract", "memory.forget", "memory.forget_entity",
+    "memory.forget_import", "memory.restore_revision", "memory.restore_entity",
+    "memory.merge_entities", "memory.unmerge_entities",
+    "steward.update_soul", "steward.reset_soul", "steward.set_butler_name",
+    "steward.set_outward_name",
+    "governance.resolve_decision", "governance.undo", "notify.update_settings",
+})
+"""管家在对话里永远不能直接调的命令：核实、撤回、忘记记忆，魂、名字与对外名义，替主人拍板与改设置。
+
+名字与对外名义是主人的（设计稿第 5 节「名字随时可起」）：管家只能出提议卡，主人点了才改。
+"""
+BUTLER_DENIED_PREFIXES = ("identity.", "owner.", "account.", "accounts.", "settings.",
+                          "models.", "connections.", "usage.")
+"""整族都不给管家的命令前缀：账号、身份、设置、模型密钥、连接、用量上限。"""
 
 
 class StewardSection(LaneSection):
@@ -37,9 +53,22 @@ class StewardSection(LaneSection):
         "agenda.create_todo", "agenda.update_todo", "agenda.complete_todo",
         "agenda.create_event", "agenda.update_event", "agenda.set_reminder",
         "agenda.create_matter", "agenda.record_commitment",
-        "steward.set_butler_name", "steward.set_outward_name",
     )
-    """管家在对话里可以直接调用的命令名单。"""
+    """管家在对话里可以直接调用的命令名单；黑名单里的命令在加载时就拒（见 ``_no_denied``）。
+
+    效应必须是 ``owner_domain``：内核配置段看不到各上下文的命令声明，这一条由管家的命令目录在
+    组合时核对（不对的记 ERROR、不给）。
+    """
+
+    @field_validator("butler_commands")
+    @classmethod
+    def _no_denied(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """拒绝黑名单里的命令与整族不给的前缀。"""
+        denied = [name for name in value
+                  if name in BUTLER_DENIED_COMMANDS or name.startswith(BUTLER_DENIED_PREFIXES)]
+        if denied:
+            raise ValueError(f"这些命令不能给管家在对话里直接调：{', '.join(denied)}")
+        return value
 
 
-__all__ = ["StewardSection"]
+__all__ = ["BUTLER_DENIED_COMMANDS", "BUTLER_DENIED_PREFIXES", "StewardSection"]

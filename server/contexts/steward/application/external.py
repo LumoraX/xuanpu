@@ -170,6 +170,10 @@ class ExternalLedger:
         labels.append(entry[1])
         return entry[0]
 
+    def count(self) -> int:
+        """账本里有几样外来的东西（句柄数）。"""
+        return len(self._observations)
+
     def has_values(self) -> bool:
         """本轮解析器是否已从外来内容里抽出过值（抽出过就算碰过外来内容）。"""
         return bool(self._values) or bool(self._answers)

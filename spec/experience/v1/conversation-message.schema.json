@@ -91,6 +91,17 @@
             "summary": {"type": "string"},
             "text": {"type": "string"}
           }
+        },
+        {
+          "description": "可选（v1 加法）：管家提议改它的名字或对外名义（没提议的那样为 null），由主人点了才改（调 PUT /v2/butler/profile）。",
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "summary", "name", "outward_mode"],
+          "properties": {
+            "kind": {"const": "profile_proposal"},
+            "summary": {"type": "string"},
+            "name": {"type": ["string", "null"], "minLength": 1, "maxLength": 20},
+            "outward_mode": {"enum": ["owner_confirmed_as_owner;grant_as_butler", "always_as_owner", "always_as_butler", null]}
+          }
         }
       ]
     }

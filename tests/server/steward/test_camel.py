@@ -152,18 +152,18 @@ async def test_external_values_taint_commands() -> None:
     assert payload["title"] == "交周报"
     assert labels == (EXTERNAL_LABEL,)
     created = await actions.run(A, "agenda.create_todo", payload,
-                                labels=(OWNER_LABEL, *labels), owner_words=True)
+                                labels=(OWNER_LABEL, *labels), owner_text="买牛奶")
     assert created.ok
     stored = await w.agenda.stored_label(A, created.data["id"])
     assert stored is not None and stored.trust == "external"
 
     mine = await actions.run(A, "agenda.create_todo", {"title": "买牛奶"},
-                             labels=(OWNER_LABEL,), owner_words=True)
+                             labels=(OWNER_LABEL,), owner_text="买牛奶")
     assert (await w.agenda.stored_label(A, mine.data["id"])) == OWNER_LABEL
     payload, labels = ledger.resolve({"todo_id": mine.data["id"],
                                       "title": {"$ext": "ext:1.todos.0.title"}})
     denied = await actions.run(A, "agenda.update_todo", payload,
-                               labels=(OWNER_LABEL, *labels), owner_words=True)
+                               labels=(OWNER_LABEL, *labels), owner_text="买牛奶")
     assert not denied.ok and denied.reason == R1_REASON
     todos = await w.agenda.list_todos(A)
     assert {t.title for t in todos} == {"交周报", "买牛奶"}

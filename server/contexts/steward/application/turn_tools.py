@@ -2,8 +2,13 @@
 
 ``TurnState`` 是一轮里攒下的东西（外来账本、领会、事项、委托、卡片……），只活在一轮里。
 
-给规划看的工具结果只说办没办成、对象的 id 与理由，**不回显命令交回的数据**（数据里可能有外来
-内容写成的标题等）；外来正文一律进账本，规划只拿句柄（CaMeL，设计稿第 5 节）。
+给规划看的工具结果只说办没办成、对象的 id 与闸门的理由，**不回显命令交回的数据，也不回显处理函数
+的出错原话**（里面可能有外来内容写成的标题等）；入参不合模式时只说哪个字段错在哪。外来正文一律进
+账本，规划只拿句柄（CaMeL，设计稿第 5 节）。
+
+本轮读过外来内容、或有外来的东西进了账本（搜索结果、含外来内容的旧对话）之后，``TurnState.tainted``
+为真：之后派的命令、先放放、搜索一律带外部标签（来源因此是 ``external_derived``），不派工、不出改魂与
+改名字的提议卡（合并评审 M1、I5）。
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from server.contexts.steward.application.filing import MatterUnavailable
 from server.contexts.steward.application.planner import (
     DISPATCH_ARTISAN,
     FOLLOW_UP_LATER,
+    PROPOSE_PROFILE,
     PROPOSE_SOUL,
     READ_EXTERNAL,
     REPLY,
@@ -30,6 +36,7 @@ from server.contexts.steward.application.planner import (
     UNDERSTAND,
     WEB_SEARCH,
     DispatchArtisanArgs,
+    ProposeProfileArgs,
     ProposeSoulArgs,
     ReadExternalArgs,
     SearchConversationArgs,
@@ -38,11 +45,12 @@ from server.contexts.steward.application.planner import (
 from server.contexts.steward.application.progress import FILING_DONE
 from server.contexts.steward.commission.api import CommissionStep
 from server.contexts.steward.domain.intent import Intent
-from server.contexts.steward.domain.messages import SoulProposalCard
+from server.contexts.steward.domain.messages import ProfileProposalCard, SoulProposalCard
 from server.contexts.workshop.api import JobSpec
 from server.kernel.connectors.sources import Observation
 from server.kernel.errors import PlatformError
-from server.kernel.scope import OWNER_LABEL
+from server.kernel.models.ports import BudgetExceeded, ModelNotConfigured
+from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -59,7 +67,7 @@ if TYPE_CHECKING:
     from server.contexts.steward.domain.messages import Card, Message
     from server.contexts.workshop.api import WorkshopApi
     from server.kernel.commands import CommandResult
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
 
 _log = logging.getLogger(__name__)
 
@@ -95,6 +103,18 @@ class TurnState:
     """本轮要到外面查、却没接搜索或搜索用不了。"""
     searched: bool = False
     """本轮真到外面搜过。"""
+    ledger_baseline: int = 0
+    """开轮时账本里已有几样（可信上下文旁的外来记忆句柄）；之后再进的都算本轮碰过外来内容。"""
+
+    @property
+    def tainted(self) -> bool:
+        """本轮是否碰过外来内容：读过外来内容，或开轮之后又有外来的东西进了账本。"""
+        return self.read_external or self.ledger.count() > self.ledger_baseline
+
+    def labels(self, *extra: Label) -> tuple[Label, ...]:
+        """本轮动手的标签：主人原话、用到的外来值的标签；碰过外来内容时再加外部（去重）。"""
+        tail = (EXTERNAL_LABEL,) if self.tainted else ()
+        return tuple(dict.fromkeys((OWNER_LABEL, *extra, *tail)))
 
     @property
     def butler_scope(self) -> Scope:
@@ -102,14 +122,18 @@ class TurnState:
         return self.scope.as_actor(BUTLER)
 
 
+def _where(exc: ValidationError) -> str:
+    """校验错误的简述：字段路径与原因，不回显入参。"""
+    return "；".join(f"{'.'.join(str(p) for p in e['loc']) or '(根)'}：{e['msg']}"
+                    for e in exc.errors(include_input=False))
+
+
 def _parse(model: type[_A], call: ToolCall) -> _A | str:
     """按模型校验工具参数；不合就交回给模型看的错误说明（不回显入参）。"""
     try:
         return model.model_validate(call.arguments or {})
     except ValidationError as exc:
-        where = "；".join(f"{'.'.join(str(p) for p in e['loc']) or '(根)'}：{e['msg']}"
-                         for e in exc.errors(include_input=False))
-        return f"{call.name} 的参数不合模式：{where}。"
+        return f"{call.name} 的参数不合模式：{_where(exc)}。"
 
 
 def _digest(payload: Any) -> str:
@@ -128,8 +152,10 @@ def result_text(command: str, result: CommandResult) -> str:
         if result.undo is not None:
             parts.append("可撤回")
         return "，".join(parts) + "。"
-    waiting = f"（判定 {result.decision_id}）" if result.decision_id else ""
-    return f"{command} 没办：{result.reason or '没说理由'}{waiting}。"
+    if result.decision_id is None:
+        # 没过闸门这一关的是处理函数自己拒的：它的原话可能带外来内容，规划只知道没办成
+        return f"{command} 没办成。"
+    return f"{command} 没办：{result.reason or '没说理由'}（判定 {result.decision_id}）。"
 
 
 class TurnTools:
@@ -162,8 +188,8 @@ class TurnTools:
         names = [REPLY, READ_EXTERNAL, SEARCH_CONVERSATION, FOLLOW_UP_LATER]
         if state.commission_id is not None:
             names.append(DISPATCH_ARTISAN)
-        if not state.read_external:
-            names.append(PROPOSE_SOUL)
+        if not state.tainted:
+            names.extend((PROPOSE_SOUL, PROPOSE_PROFILE))
         if needs:
             names.append(WEB_SEARCH)
         return [*self._catalog.model_tools(),
@@ -218,12 +244,12 @@ class TurnTools:
                                                     state.progress)
         if facts:
             state.fact_ids = await self._filing.file_facts(
-                state.scope, message, facts, tainted=state.ledger.has_values(),
-                progress=state.progress)
+                state.scope, message, facts, tainted=state.tainted, progress=state.progress)
             for fid in state.fact_ids:
                 await state.progress.put("owner_fact", fid, fid)
         recorded = await self._filing.file_commitments(state.scope, message, commitments,
-                                                       state.matter_id, state.progress)
+                                                       state.matter_id, state.progress,
+                                                       tainted=state.tainted)
         if files:
             lines.append(f"{len(files)} 份附件收进了资料库。")
         if facts:
@@ -241,7 +267,7 @@ class TurnTools:
         """挑或建事项；建不成就不挂事项，照实说。"""
         try:
             state.matter_id = await self._filing.resolve_matter(
-                state.scope, hint=hint, text=state.message.text, owner_words=True,
+                state.scope, hint=hint, text=state.message.text, tainted=state.tainted,
                 progress=state.progress)
         except MatterUnavailable:
             state.filing_failed = True
@@ -259,21 +285,37 @@ class TurnTools:
             DISPATCH_ARTISAN: self._dispatch,
             FOLLOW_UP_LATER: self._checks.park,
             PROPOSE_SOUL: self._propose_soul,
+            PROPOSE_PROFILE: self._propose_profile,
             WEB_SEARCH: self._checks.web_search,
         }
         handler = handlers.get(call.name, self._command)
         return await handler(state, call)
 
     async def _command(self, state: TurnState, call: ToolCall) -> str:
-        """命令目录里的命令：外来引用换成值、标签如实合并，以管家身份过闸。"""
+        """命令目录里的命令：外来引用换成值、标签如实合并，以管家身份过闸。
+
+        入参先按命令的模式校验（不合只说哪个字段错在哪）；处理函数抛的平台错误只交回错误码，
+        不交回原话。来源按入参是否逐字出自主人这句话定（``acting.origin_for``）。
+        """
         command = self._catalog.command_of(call.name)
         if command is None:
             return f"没有工具 {call.name}。"
         payload, ext_labels = state.ledger.resolve(call.arguments or {})
-        labels = tuple(dict.fromkeys((OWNER_LABEL, *ext_labels)))
+        try:
+            self._catalog.input_model(command).model_validate(payload)
+        except ValidationError as exc:
+            return f"{call.name} 的参数不合模式：{_where(exc)}。"
+        labels = state.labels(*ext_labels)
         key = state.progress.idempotency_key(command, _digest(payload))
-        result = await self._actions.run(state.scope, command, payload, labels=labels,
-                                         owner_words=True, idempotency_key=key)
+        try:
+            result = await self._actions.run(state.scope, command, payload, labels=labels,
+                                             owner_text=state.message.text,
+                                             idempotency_key=key)
+        except (ModelNotConfigured, BudgetExceeded):
+            raise
+        except PlatformError as exc:
+            _log.warning("命令 %s 出错（%s）", command, exc.code)
+            return f"{command} 没办成（{exc.code}）。"
         await self._checks.after_command(state, command, payload, labels, result)
         return result_text(command, result)
 
@@ -324,7 +366,7 @@ class TurnTools:
             return f"这件委托本轮已经派出去了（{state.job_id}），不再重复派。"
         # JobSpec 还带不了交代的标签（L9 契约请求未落地）：只派出自主人原话与可信数据的交代。
         # 这一轮读过外来内容，或交代里出现外来句柄，一律不派，免得外来内容以可信身份进匠人。
-        if state.read_external or _EXT_HANDLE.search(args.brief):
+        if state.tainted or _EXT_HANDLE.search(args.brief):
             return ("这一轮用到了外来内容，交代里可能夹着外面来的话；匠人暂时分不清来源，"
                     "这件不派，请主人用自己的话再交代一遍。")
         job_id = await self._workshop().dispatch(state.butler_scope, JobSpec(
@@ -342,9 +384,24 @@ class TurnTools:
         args = _parse(ProposeSoulArgs, call)
         if isinstance(args, str):
             return args
-        if state.read_external:
+        if state.tainted:
             return "这一轮读过外来内容，不出改魂提议。"
         if any(isinstance(c, SoulProposalCard) for c in state.cards):
             return "这一轮已经出过一张改魂提议卡了。"
         state.cards.append(SoulProposalCard(args.summary, args.text))
         return "改魂提议卡已备好，主人点了才改。"
+
+    async def _propose_profile(self, state: TurnState, call: ToolCall) -> str:
+        """出一张改名字或对外名义的提议卡（不改档案）；碰过外来内容的一轮不收，一轮只出一张。
+
+        名字与对外名义是主人的：管家不能直接改，主人点了卡（或在「更多」里填表）才改。
+        """
+        args = _parse(ProposeProfileArgs, call)
+        if isinstance(args, str):
+            return args
+        if state.tainted:
+            return "这一轮读过外来内容，不出改名字或对外名义的提议。"
+        if any(isinstance(c, ProfileProposalCard) for c in state.cards):
+            return "这一轮已经出过一张改名字或对外名义的提议卡了。"
+        state.cards.append(ProfileProposalCard(args.summary, args.name, args.outward_mode))
+        return "提议卡已备好，主人点了才改。"

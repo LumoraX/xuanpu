@@ -15,12 +15,13 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from server.contexts.steward.domain.claims import ButlerReply, Claim
 from server.contexts.steward.domain.intent import Intent
+from server.contexts.steward.domain.soul import OUTWARD_MODES
 from server.contexts.steward.domain.soul import system_prompt as soul_system_prompt
 from server.kernel.errors import PlatformError
 from server.kernel.models.ports import BudgetExceeded, ModelNotConfigured, ModelRequest
@@ -44,6 +45,7 @@ SEARCH_CONVERSATION = "search_conversation"
 DISPATCH_ARTISAN = "dispatch_artisan"
 FOLLOW_UP_LATER = "follow_up_later"
 PROPOSE_SOUL = "propose_soul"
+PROPOSE_PROFILE = "propose_profile"
 
 _TRUSTED = frozenset({"owner", "verified"})
 """能进规划上下文的标签可信度。"""
@@ -220,6 +222,27 @@ class ProposeSoulArgs(_Args):
     text: str
 
 
+OutwardModeArg = Literal["owner_confirmed_as_owner;grant_as_butler", "always_as_owner",
+                         "always_as_butler"]
+if get_args(OutwardModeArg) != OUTWARD_MODES:  # 与 domain.soul 的写法要一致
+    raise RuntimeError("OutwardModeArg 与 domain.soul.OUTWARD_MODES 不一致")
+
+
+class ProposeProfileArgs(_Args):
+    """``propose_profile`` 的入参：提议新名字或对外名义（至少给一样），只出提议卡，主人点了才改。"""
+
+    summary: str
+    name: str | None = Field(None, min_length=1, max_length=20)
+    outward_mode: OutwardModeArg | None = None
+
+    @model_validator(mode="after")
+    def _something(self) -> ProposeProfileArgs:
+        """名字与对外名义至少提议一样。"""
+        if self.name is None and self.outward_mode is None:
+            raise ValueError("name 与 outward_mode 至少给一样")
+        return self
+
+
 _TOOLS: dict[str, tuple[str, type[BaseModel]]] = {
     UNDERSTAND: ("先领会主人这句话：字面、真正的目的、前提、要记下的事实与约定", Intent),
     REPLY: ("给主人回复并收口这一轮", ReplyArgs),
@@ -229,6 +252,8 @@ _TOOLS: dict[str, tuple[str, type[BaseModel]]] = {
     DISPATCH_ARTISAN: ("把这件委托派给匠人", DispatchArtisanArgs),
     FOLLOW_UP_LATER: ("先放放，过几天再跟进", FollowUpLaterArgs),
     PROPOSE_SOUL: ("向主人提议改魂（出一张提议卡，主人点了才改）", ProposeSoulArgs),
+    PROPOSE_PROFILE: ("向主人提议改你的名字或对外名义（出一张提议卡，主人点了才改）",
+                      ProposeProfileArgs),
 }
 
 

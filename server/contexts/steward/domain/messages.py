@@ -66,7 +66,17 @@ class SoulProposalCard:
     text: str
 
 
-Card = ResultCard | DecisionCard | ConcernCard | UndoCard | SoulProposalCard
+@dataclass(frozen=True)
+class ProfileProposalCard:
+    """管家提议改名字或对外名义：摘要加提议的新值（没提议的那样为 None），主人点了才改。"""
+
+    summary: str
+    name: str | None
+    outward_mode: str | None
+
+
+Card = (ResultCard | DecisionCard | ConcernCard | UndoCard | SoulProposalCard
+        | ProfileProposalCard)
 
 
 @dataclass(frozen=True)
@@ -105,6 +115,9 @@ def _card_json(card: Card) -> dict[str, Any]:
                     "expires_at": card.expires_at.isoformat()}
         case SoulProposalCard():
             return {"kind": "soul_proposal", "summary": card.summary, "text": card.text}
+        case ProfileProposalCard():
+            return {"kind": "profile_proposal", "summary": card.summary, "name": card.name,
+                    "outward_mode": card.outward_mode}
 
 
 def _card_from_json(data: Mapping[str, Any]) -> Card:
@@ -121,6 +134,8 @@ def _card_from_json(data: Mapping[str, Any]) -> Card:
                         datetime.fromisoformat(data["expires_at"]))
     if kind == "soul_proposal":
         return SoulProposalCard(data["summary"], data["text"])
+    if kind == "profile_proposal":
+        return ProfileProposalCard(data["summary"], data["name"], data["outward_mode"])
     raise ValueError(f"未知的卡片类型：{kind!r}")
 
 

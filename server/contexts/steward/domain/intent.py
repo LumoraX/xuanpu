@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
-from datetime import datetime  # noqa: TC003  pydantic 运行时需要
-from typing import Literal
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -32,6 +34,71 @@ def said_in(value: str, text: str) -> bool:
     """
     wanted = _letters(value)
     return bool(wanted) and wanted in _letters(text)
+
+
+_ID_KEYS = ("id",)
+"""键名是 ``id`` 或以 ``_id`` 结尾的是引用，不是给人看的字。"""
+_ENUM_TOKEN = re.compile(r"^[a-z][a-z0-9_]*$")
+"""``owner_promised`` 这类枚举记号：模式里的固定值，不是给人看的字。"""
+SELF_SUBJECTS = frozenset({"self", "owner", "我", "主人"})
+"""指主人自己的主语写法。"""
+_OWNER_SPEAKS = ("我跟你说", "我和你说", "我告诉你", "跟你说", "和你说", "告诉你", "我说")
+"""主人自己在说的说法；去掉之后再找转述的痕迹。"""
+_HEARSAY = ("说", "告诉", "讲", "提到", "据", "听说", "表示", "称")
+"""转述别人的话的痕迹：出现了就不算主人亲口说自己的事。"""
+
+
+def _is_time(value: str) -> bool:
+    """ISO 时间或日期（结构化的值，不是主人的措辞）。"""
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _visible(payload: Any, key: str = "") -> list[str]:
+    """命令入参里给人看的字串：跳过引用 id、ISO 时间、枚举记号与空串。"""
+    if isinstance(payload, Mapping):
+        return [s for k, v in payload.items() for s in _visible(v, str(k))]
+    if isinstance(payload, list | tuple):
+        return [s for item in payload for s in _visible(item, key)]
+    if not isinstance(payload, str) or not payload.strip():
+        return []
+    if key in _ID_KEYS or key.endswith("_id") or _is_time(payload) \
+            or _ENUM_TOKEN.match(payload):
+        return []
+    return [payload]
+
+
+def verbatim_in(payload: Any, text: str) -> bool:
+    """命令入参是否逐字出自主人原话：至少有一个给人看的字串，且每个都在原话里（``said_in``）。
+
+    只有这样才能把来源记成 ``owner_said``；否则是管家拟的（I1）。
+    """
+    visible = _visible(payload)
+    return bool(visible) and all(said_in(v, text) for v in visible)
+
+
+def _hearsay(text: str) -> bool:
+    """原话里有没有转述别人的痕迹（先去掉主人自己「跟你说」这类说法）。"""
+    rest = text
+    for phrase in _OWNER_SPEAKS:
+        rest = rest.replace(phrase, "")
+    return any(mark in rest for mark in _HEARSAY)
+
+
+def fact_anchored(fact: FactDraft, text: str) -> bool:
+    """一条事实是否整条锚在主人原话里（I4）：值逐字在，主语也站得住，且不是转述。
+
+    主语是主人自己时，原话要有「我」；具名主语要逐字出现。拿不准一律交回 False（记 inferred）。
+    谓词是模型归一的键，不要求逐字。
+    """
+    if not said_in(fact.value, text) or _hearsay(text):
+        return False
+    if fact.subject.strip().casefold() in SELF_SUBJECTS:
+        return "我" in text
+    return said_in(fact.subject, text)
 
 
 class CommitmentDraft(BaseModel):

@@ -3,10 +3,10 @@
 - 撞车：``agenda.create_event``/``update_event`` 办成后，按入参的起止调 ``AgendaApi.conflicts``，
   牵涉这条的每处撞车记成本轮的候选（收口时进注意力预算，推出来的接在回复后面）。
 - 搜索：搜索词先过 ``scrub_query``（主人这句话里没提的、记忆里认识的人名剔掉），空了就不搜；
-  ``labels`` 如实——搜索词用到外来值（``$ext``）或本轮读过外来内容时带上外部标签，闸门的 R2 据此
+  ``labels`` 如实——搜索词用到外来值（``$ext``）或本轮碰过外来内容（``TurnState.tainted``）时带上外部标签，闸门的 R2 据此
   拒绝；只有搜索词纯出自主人这句话时才是 ``(OWNER_LABEL,)``。结果每条进账本，规划只拿句柄。
   没接搜索或搜索用不了，本轮记「到外面不可用」，收口时照实告诉主人。
-- 先放放：落成一条 ``parked`` 跟进。
+- 先放放：落成一条 ``parked`` 跟进；本轮碰过外来内容时标外部。
 """
 
 from __future__ import annotations
@@ -115,13 +115,11 @@ class TurnChecks:
                             known_people=await self._known_people(state))
         if not query:
             return "搜索词去掉主人没提过的人名后空了，这次不搜。"
-        labels = [OWNER_LABEL, *ext_labels]
-        if state.read_external:
-            labels.append(EXTERNAL_LABEL)  # 本轮读过外来内容，搜索词可能受它影响
+        # 本轮碰过外来内容（state.labels 会加上外部），搜索词可能受它影响
+        labels = state.labels(*ext_labels)
         try:
             found = await search.search(state.butler_scope, query,
-                                        purpose=UsagePurpose.OWNER_TASK,
-                                        labels=tuple(dict.fromkeys(labels)))
+                                        purpose=UsagePurpose.OWNER_TASK, labels=labels)
         except SearchUnavailable as exc:
             state.outside_unavailable = True
             return f"联网搜索用不了（{exc.reason}）；回复里照实说没法到外面查。"
@@ -148,7 +146,7 @@ class TurnChecks:
             args = FollowUpLaterArgs.model_validate(call.arguments or {})
         except ValidationError as exc:
             return f"{call.name} 的参数不合模式：{_errors(exc)}。"
-        label = EXTERNAL_LABEL if state.read_external else OWNER_LABEL
+        label = EXTERNAL_LABEL if state.tainted else OWNER_LABEL
         f = await self._followups.park(state.scope, ref=args.ref, reason=args.reason,
                                        days=args.days, label=label)
         return f"记下了，{args.days} 天后再提（跟进 {f.id}）。"

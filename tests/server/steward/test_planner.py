@@ -99,7 +99,7 @@ async def test_butler_dispatch_labels_and_origin() -> None:
     actions = ButlerActions(lambda: w.bus, catalog)
 
     plain = await actions.run(A, "agenda.create_todo", {"title": "买牛奶"},
-                              labels=(OWNER_LABEL,), owner_words=True)
+                              labels=(OWNER_LABEL,), owner_text="买牛奶")
     assert plain.ok
     req = last_request(w)
     assert req.origin is Origin.OWNER_SAID
@@ -108,7 +108,7 @@ async def test_butler_dispatch_labels_and_origin() -> None:
     assert req.scope.owner_id == A.owner_id
 
     drafted = await actions.run(A, "agenda.create_todo", {"title": "晨报里的待办"},
-                                labels=(OWNER_LABEL,), owner_words=False)
+                                labels=(OWNER_LABEL,), owner_text=None)
     assert drafted.ok
     assert last_request(w).origin is Origin.BUTLER_DRAFTED
 
@@ -118,7 +118,7 @@ async def test_butler_dispatch_labels_and_origin() -> None:
         {"todos": [{"title": "交周报"}]}))
     payload, ext_labels = ledger.resolve({"title": {"$ext": refs[0]}})
     tainted = await actions.run(A, "agenda.create_todo", payload,
-                                labels=(OWNER_LABEL, *ext_labels), owner_words=True)
+                                labels=(OWNER_LABEL, *ext_labels), owner_text="买牛奶")
     assert tainted.ok
     req = last_request(w)
     assert req.origin is Origin.EXTERNAL_DERIVED
@@ -135,12 +135,12 @@ async def test_butler_dispatch_drafted_for_outward_effects() -> None:
     w.bus._commands["agenda.create_todo"] = replace(original, effect=EffectClass.COMMITMENT,
                                                      change="none")
     result = await actions.run(A, "agenda.create_todo", {"title": "答应他"},
-                               labels=(OWNER_LABEL,), owner_words=True)
+                               labels=(OWNER_LABEL,), owner_text="买牛奶")
     assert not result.ok  # R6 拒
     assert last_request(w).origin is Origin.BUTLER_DRAFTED
     with pytest.raises(ValueError, match="labels"):
         await actions.run(A, "agenda.create_todo", {"title": "x"}, labels=(),
-                          owner_words=True)
+                          owner_text="买牛奶")
 
 
 def _obs(summary: str) -> Observation:

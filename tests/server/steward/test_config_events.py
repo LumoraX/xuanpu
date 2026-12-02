@@ -17,6 +17,7 @@ from server.contexts.steward.domain.messages import (
     ConcernCard,
     DecisionCard,
     Message,
+    ProfileProposalCard,
     ResultCard,
     SoulProposalCard,
     UndoCard,
@@ -56,7 +57,7 @@ def test_max_surfaced_range() -> None:
 def test_butler_commands_default() -> None:
     """管家可调命令的缺省清单。"""
     assert "agenda.create_todo" in StewardSection().butler_commands
-    assert "steward.set_outward_name" in StewardSection().butler_commands
+    assert "steward.set_outward_name" not in StewardSection().butler_commands
 
 
 def test_event_models_forbid_extra() -> None:
@@ -109,3 +110,20 @@ def test_soul_proposal_card_roundtrip() -> None:
     assert message_json(m)["cards"] == [
         {"kind": "soul_proposal", "summary": "摘要", "text": "新魂"}]
     assert message_from_body(message_body(m)) == m
+
+
+def test_profile_proposal_card_schema() -> None:
+    """名字与对外名义提议卡合契约（没提议的那样为 null）；不认识的对外名义、多余字段不合。"""
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    validator = jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker())
+    at = datetime(2026, 11, 30, 8, 0, tzinfo=UTC)
+    m = Message("msg_4", "butler", "改名？", at, (), (),
+                (ProfileProposalCard("对外用主人名义", None, "always_as_owner"),), OWNER_LABEL, 6)
+    data = message_json(m)
+    validator.validate(data)
+    assert message_from_body(message_body(m)) == m
+    bad = dict(data["cards"][0], outward_mode="as_anyone")
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(dict(data, cards=[bad]))
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(dict(data, cards=[dict(data["cards"][0], extra=1)]))

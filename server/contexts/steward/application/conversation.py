@@ -11,6 +11,11 @@
   空闲 ``lane_idle_seconds`` 秒后这条队列的任务退出，有新的再起。
 - ``recover`` 在启动时把库里没办完的请求按主人消息的序号重新排队。
 
+``receive`` 与 ``say`` 只收主人本人的话：作用域的执行者必须是主人本人
+（``actor.kind == "owner"`` 且 ``actor.id == owner_id``），否则抛 ``PermissionDeniedError``，什么都不存——
+管家、匠人、系统都不能以主人的名义说话（合并评审 I3）。上传的附件标 ``inferred``：文件里的字不是主人
+亲口说的（合并评审 M2）。
+
 主人的话与 ``MessageReceived`` 用主人的作用域写；回执、回复与它们的事件用管家执行者的作用域写。
 回执与回复都改写同一份请求记录，所以同一轮的这两次写由这一轮自己的锁串行，写前重读最新版本。
 """
@@ -31,10 +36,11 @@ from server.contexts.steward.api import ConversationReply
 from server.contexts.steward.application.ports import TurnOutcome
 from server.contexts.steward.butler.multimodal import sniff_image_media_type
 from server.contexts.steward.domain.claims import ButlerReply
+from server.contexts.steward.domain.labels import UNVERIFIED_LABEL
 from server.contexts.steward.domain.messages import Attachment, Message, message_json
 from server.contexts.steward.domain.wording import WORKING_ACK
 from server.contexts.steward.events import AckSent, MessageReceived, ReplySent
-from server.kernel.errors import InvalidRequestError, NotFoundError
+from server.kernel.errors import InvalidRequestError, NotFoundError, PermissionDeniedError
 from server.kernel.scope import OWNER_LABEL, Actor, OwnerInactive
 from server.kernel.storage.ports import BlobRef
 
@@ -104,6 +110,13 @@ def validate_request(request_id: str, text: str, files: Sequence[UploadedFile]) 
         if len(f.data) > MAX_FILE_BYTES:
             raise InvalidRequestError(f"文件 {f.name!r} 超过 25 MiB")
         _check_image(f)
+
+
+def require_owner_speaker(scope: Scope) -> None:
+    """说话的必须是主人本人；不是抛 ``PermissionDeniedError``（不把别人的话存成主人的话）。"""
+    actor = scope.actor
+    if actor.kind != "owner" or actor.id != scope.owner_id:
+        raise PermissionDeniedError("只有主人本人能在对话里说话")
 
 
 def _card_kinds(m: Message) -> list[str]:
@@ -185,6 +198,7 @@ class ConversationService:
                       files: Sequence[UploadedFile] = ()) -> ConversationReply:
         """收下主人一条话，至多等回执窗口；办完交回回复，没办完交回「在办」回执。"""
         started = self._monotonic()
+        require_owner_speaker(scope)
         validate_request(request_id, text, files)
         turn = await self._obtain(scope, request_id, text, files)
         if turn.reply is not None:
@@ -202,6 +216,7 @@ class ConversationService:
     async def say(self, scope: Scope, text: str, *, request_id: str,
                   files: Sequence[UploadedFile] = ()) -> ConversationReply:
         """同 ``receive``，但一直等到这一轮办完（给评测）；要有 ``run`` 在跑。"""
+        require_owner_speaker(scope)
         validate_request(request_id, text, files)
         turn = await self._obtain(scope, request_id, text, files)
         await turn.done.wait()
@@ -294,12 +309,12 @@ class ConversationService:
 
     async def _store_files(self, scope: Scope, message_id: str,
                            files: Sequence[UploadedFile]) -> tuple[Attachment, ...]:
-        """附件存进 ``steward/uploads/<消息 id>/<序号>``，交回引用。"""
+        """附件存进 ``steward/uploads/<消息 id>/<序号>``（标 ``inferred``），交回引用。"""
         out: list[Attachment] = []
         for i, f in enumerate(files):
             ref = await self._storage().blobs.put(
                 scope, f"{UPLOAD_PREFIX}/{message_id}/{i}", f.data,
-                content_type=f.content_type, label=OWNER_LABEL)
+                content_type=f.content_type, label=UNVERIFIED_LABEL)
             out.append(Attachment(ref.key, f.name, f.content_type, ref.size))
         return tuple(out)
 

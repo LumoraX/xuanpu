@@ -134,6 +134,8 @@ class TurnRunner:
         profile = await self._souls.ensure_onboarding_started(scope)
         purpose = self._purpose(profile, prior)
         ctx = await self._context(state, prior)
+        # 开轮时进账本的只是可信上下文旁的句柄；此后再进账本的外来东西都算本轮碰过外来内容
+        state.ledger_baseline = state.ledger.count()
         soul = await self._souls.soul(scope)
         messages = build_messages(ctx, system_prompt=planner_system_prompt(soul.text,
                                                                            profile.name))
