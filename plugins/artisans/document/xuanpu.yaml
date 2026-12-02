@@ -1,0 +1,28 @@
+apiVersion: xuanpu/v1
+metadata:
+  name: artisan-document
+  displayName: 文档匠人
+  version: 1.0.0
+  description: 在断网沙盒里读懂 docx、pdf、md 材料，起草、改写与比对文档，交付 docx 或 md。
+spec:
+  model:
+    tier: balanced
+  policy:
+    approval: standard
+    sandbox:
+      network: false
+      shell: true
+    budget:
+      maxSessionTokens: 300000
+      maxIterations: 24
+  skills:
+    dir: skills
+    entries:
+      - document-artisan
+  evals:
+    - name: document-delivers-manifest
+      entry: document-artisan
+      input: 请把要求整理成一份 md 文档，并写好交付清单。
+      expect:
+        contains:
+          - manifest.json
