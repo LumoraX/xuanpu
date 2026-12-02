@@ -5,7 +5,8 @@
 ``<data_dir>/xuanpu.db``，状态、沙盒、对象存储都用本机实现，第一版开着。
 
 已经初始化过（两个文件都在）时什么都不写。只有其中一个文件时报错，不自动补：主密钥一旦换掉，库里已
-加密的密钥就再也读不出来；根凭据的明文丢了，也不能凭空造一把对得上配置里摘要的。
+加密的密钥就再也读不出来；根凭据的明文丢了，也不能凭空造一把对得上配置里摘要的。两个文件都没了、库
+（或它的 WAL、对象目录）却还在时同样报错，不生成新主密钥。
 """
 
 from __future__ import annotations
@@ -92,6 +93,22 @@ def _half_initialized(data_dir: Path, *, missing: str) -> ConfigError:
         f"确定这是个全新的目录（没有 {DB_FILE}）就删掉 {ROOT_KEY_FILE}，再运行 xuanpu up。")
 
 
+_DATA_LEFTOVERS = (DB_FILE, f"{DB_FILE}-wal", f"{DB_FILE}-shm",
+                   f"{Path(DB_FILE).stem}-blobs")
+"""库留下的痕迹：库文件、WAL、共享内存文件、库文件旁的对象目录（``<库名>-blobs/``）。"""
+
+
+def _orphaned_data(data_dir: Path, leftovers: list[str]) -> ConfigError:
+    """配置与根凭据都没了、库还在的错误：说出有什么、为什么不生成新密钥、怎么办。"""
+    found = "、".join(leftovers)
+    return ConfigError(
+        f"数据目录 {data_dir} 里没有 {CONFIG_FILE} 和 {ROOT_KEY_FILE}，却有 {found}。"
+        f"不生成新的主密钥：库里已加密的密钥只认原来 {CONFIG_FILE} 里的主密钥，换一把就全都读不出来了。"
+        f"办法：从备份恢复 {data_dir / CONFIG_FILE} 与 {data_dir / ROOT_KEY_FILE}，再运行 xuanpu up；"
+        f"确定不要这些数据、想从头开始，就先把 {found} 挪出这个目录（别直接删，留作备份），"
+        "再运行 xuanpu up。")
+
+
 def _render_config(data_dir: Path, *, root_key_hash: str, master_key: str, host: str, port: int,
                    public_url: str | None) -> dict[str, Any]:
     """首次初始化写的配置：单人自托管的后端组合。"""
@@ -146,7 +163,8 @@ def ensure_initialized(data_dir: Path, *, host: str, port: int,
             （监听全部网卡时用 127.0.0.1）。
 
     Raises:
-        ConfigError: 只有 ``config.yaml``、``root.key`` 其中一个（半截初始化）。
+        ConfigError: 只有 ``config.yaml``、``root.key`` 其中一个（半截初始化）；或两个都没有、
+            库却还在（库文件、WAL 或对象目录）。
     """
     config_path = data_dir / CONFIG_FILE
     root_key_path = data_dir / ROOT_KEY_FILE
@@ -155,6 +173,10 @@ def ensure_initialized(data_dir: Path, *, host: str, port: int,
         return InitResult(config_path, root_key_path, created=False)
     if has_config or has_key:
         raise _half_initialized(data_dir, missing=ROOT_KEY_FILE if has_config else CONFIG_FILE)
+    # 密钥文件都没了、库还在：新铸的主密钥解不开库里的密钥，不能当全新目录初始化
+    leftovers = [name for name in _DATA_LEFTOVERS if (data_dir / name).exists()]
+    if leftovers:
+        raise _orphaned_data(data_dir, leftovers)
     data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(data_dir, 0o700)  # 目录早已存在时 mkdir 的权限不生效
     root_key, root_key_hash = generate_root_key()

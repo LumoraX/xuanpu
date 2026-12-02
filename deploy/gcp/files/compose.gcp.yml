@@ -11,7 +11,11 @@ services:
         # 配置还没渲染时让启动失败，而不是让 Docker 在宿主上建出一个同名目录。
         bind: {create_host_path: false}
       - ./volumes/data:/var/lib/xuanpu
-    # Debian 12 上不装 AppArmor 配置；沙盒靠 user namespace 与 seccomp。
+    # 与 docker/compose.yml 的 security_opt 只差一项：去掉 apparmor:xuanpu-platform。那份配置是给
+    # Ubuntu 24.04 放开非特权 user namespace 用的，这台 Debian 12 不装它（引用没加载的配置，容器起不来）；
+    # 去掉后 Docker 套用宿主的缺省配置 docker-default。seccomp 与基础文件一样是 unconfined（bubblewrap
+    # 要建 user/mount namespace，Docker 缺省的 seccomp 会拦），不是这里新放开的。docker-default 拦 mount，
+    # bubblewrap 在它下面能不能用要实测：部署与恢复演练都用 docker/sandbox_probe.py 核对（见 test-server.md）。
     security_opt: !override
       - no-new-privileges:true
       - seccomp:unconfined
@@ -21,6 +25,7 @@ services:
     volumes:
       - *config_mount
       - ./volumes/data:/var/lib/xuanpu
+    # 同上：只去掉 apparmor:xuanpu-platform，落到 docker-default。
     security_opt: !override
       - no-new-privileges:true
       - seccomp:unconfined

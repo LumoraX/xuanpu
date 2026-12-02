@@ -4,8 +4,9 @@
 设置链接 → ``POST /v2/auth/signup`` → ``POST /v2/commands/<待办命令>`` → ``POST /v2/conversation/messages``。
 每步计时，写 JSON 报告；总时长超过预算（缺省 600 秒）退出码为 1。
 
-``--model-base-url`` 经 ``PUT /v2/models/key``（W0b 第 9 节）交给服务，请求体 ``{base_url, api_key}``
-的真实形态属于 L10，联调时要核对。没给 ``--model-base-url`` 就跳过这一步，对话步骤明确报错。
+``--model-base-url`` 经 ``PUT /v2/models/key``（W0b 第 9 节）交给服务，请求体对齐 L10 的
+``server.api.v2.usage.KeyBody``：``{provider: "openai_compatible", base_url, api_key}``（多余字段会被拒；
+单测用真 ``KeyBody`` 校验，两边漂移即红）。没给 ``--model-base-url`` 就跳过这一步，对话步骤明确报错。
 真实整条链路要一台干净机器，本脚本的单测只覆盖计时、规则与请求顺序。
 """
 from __future__ import annotations
@@ -190,6 +191,12 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _model_key_body(args: argparse.Namespace) -> dict[str, str]:
+    """``PUT /v2/models/key`` 的请求体：验收走 OpenAI 兼容端点，字段名与 L10 的 ``KeyBody`` 一致。"""
+    return {"provider": "openai_compatible", "base_url": args.model_base_url,
+            "api_key": args.model_api_key}
+
+
 def _drive(args: argparse.Namespace, timer: StepTimer, client: httpx.Client | None = None,
            proc_lines: tuple[subprocess.Popen[str] | None, queue.Queue[str]] | None = None) -> None:
     """按顺序走完各步骤；``client`` 与 ``proc_lines`` 可注入，测试用假传输与假输出。"""
@@ -212,8 +219,7 @@ def _drive(args: argparse.Namespace, timer: StepTimer, client: httpx.Client | No
                       json={"title": "验收：第一条待办"}).raise_for_status()
         if args.model_base_url:
             with timer.step("填模型密钥"):
-                http.put("/v2/models/key", json={"base_url": args.model_base_url,
-                                                 "api_key": args.model_api_key}).raise_for_status()
+                http.put("/v2/models/key", json=_model_key_body(args)).raise_for_status()
         with timer.step("第一轮对话"):
             if not args.model_base_url:
                 raise RuntimeError("没有给 --model-base-url，无法验收对话")

@@ -43,6 +43,9 @@ if [ "${pos[0]:-}" = projects ] && [ "${pos[1]:-}" = get-iam-policy ]; then
   cat "$FAKE_STATE/policy.json" 2>/dev/null || echo '{"etag": "BwX"}'; exit 0; fi
 if [ "${pos[0]:-}" = projects ] && [ "${pos[1]:-}" = set-iam-policy ]; then
   cp "${pos[3]}" "$FAKE_STATE/policy.json"; exit 0; fi
+if [ "${pos[0]:-} ${pos[1]:-}" = "storage ls" ]; then
+  if [ -f "$FAKE_STATE/ls.out" ]; then cat "$FAKE_STATE/ls.out"; exit 0; fi
+  echo "ERROR: (gcloud.storage.ls) One or more URLs matched no objects." >&2; exit 1; fi
 if [ "${pos[0]:-} ${pos[1]:-} ${pos[2]:-}" = "storage buckets update" ] && [ -f "$FAKE_STATE/fail_update" ]; then
   echo "ERROR: transient failure" >&2; exit 1; fi
 verb=""; idx=0
@@ -181,8 +184,12 @@ def test_provision_resource_shapes(env: dict[str, str]) -> None:
         bind = [c for c in calls if f'secrets add-iam-policy-binding {name}' in c]
         assert bind and 'roles/secretmanager.secretAccessor' in bind[0]
     bucket = [c for c in calls if 'buckets add-iam-policy-binding' in c]
-    assert bucket and 'roles/storage.objectAdmin' in bucket[0]
+    # 备份只建对象、恢复只读：objectCreator 加 objectViewer，没有能删对象的 objectAdmin
+    assert any('roles/storage.objectCreator' in c for c in bucket)
+    assert any('roles/storage.objectViewer' in c for c in bucket)
+    assert not any('objectAdmin' in c for c in calls)
     assert any('--lifecycle-file=' in c for c in calls)
+    assert any('buckets update' in c and '--retention-period=30d' in c for c in calls)
     # 服务账号只授这两类角色，没有项目级绑定
     assert not any('projects add-iam-policy-binding' in c for c in calls)
 
@@ -226,14 +233,20 @@ def _backup_env(env: dict[str, str], tmp_path: Path) -> dict[str, str]:
 
 
 def test_backup_uploads_dated_objects(env: dict[str, str], tmp_path: Path) -> None:
-    """pg_dump 与 data_dir 打包两个对象，名字带当天日期。"""
+    """pg_dump 与 data_dir 打包两个对象，放在「日期/这次运行的时刻」下，先库后目录。
+
+    桶只写不删（还有保留期）：同一天再跑一次不能覆盖，所以每次运行一个新目录。
+    """
     result = _run(GCP / 'backup.sh', [], _backup_env(env, tmp_path))
     assert result.returncode == 0, result.stderr
-    today = datetime.date.today().isoformat()
+    today = datetime.datetime.now(datetime.UTC).date().isoformat()
     cps = [c for c in _calls(env) if c.startswith('storage cp')]
     assert len(cps) == 2
-    assert any(c.endswith(f'gs://my-bucket/xuanpu-test/{today}/postgres.dump') for c in cps)
-    assert any(c.endswith(f'gs://my-bucket/xuanpu-test/{today}/data.tar.gz') for c in cps)
+    run = re.compile(rf'gs://my-bucket/xuanpu-test/{today}/(\d{{6}}Z)/(postgres\.dump|data\.tar\.gz)$')
+    matches = [run.search(c) for c in cps]
+    assert all(matches), cps
+    assert [m.group(2) for m in matches if m] == ['postgres.dump', 'data.tar.gz']
+    assert len({m.group(1) for m in matches if m}) == 1
     docker = (Path(env['FAKE_STATE']) / 'docker.log').read_text()
     assert 'pg_dump' in docker and '-Fc' in docker
 
@@ -257,6 +270,21 @@ def test_restore_argument_checks(env: dict[str, str], tmp_path: Path) -> None:
     assert _calls(env) == []
 
 
+def _listing(env: dict[str, str], bucket: str, vm: str, runs: list[str]) -> None:
+    """让假 gcloud storage ls 列出这些次备份的 data.tar.gz（data.tar.gz 最后上传，在即完整）。"""
+    lines = [f'gs://{bucket}/{vm}/2026-11-30/{run}/data.tar.gz' for run in runs]
+    (Path(env['FAKE_STATE']) / 'ls.out').write_text('\n'.join(lines) + '\n')
+
+
+def test_restore_without_backup_that_day_fails(env: dict[str, str], tmp_path: Path) -> None:
+    """那天没有完整的备份：说清楚并失败，不下载、不动数据库。"""
+    result = _run(GCP / 'restore.sh', ['2026-11-30'], _backup_env(env, tmp_path))
+    assert result.returncode == 1
+    assert '没有完整的备份' in result.stderr
+    assert not [c for c in _calls(env) if c.startswith('storage cp')]
+    assert not (Path(env['FAKE_STATE']) / 'docker.log').exists()
+
+
 def test_restore_downloads_and_restores(env: dict[str, str], tmp_path: Path) -> None:
     """按日期下载两个对象，pg_restore 带 --clean --if-exists，数据目录被解开。"""
     benv = _backup_env(env, tmp_path)
@@ -268,11 +296,13 @@ def test_restore_downloads_and_restores(env: dict[str, str], tmp_path: Path) -> 
         '  case "${pos[3]}" in *data.tar.gz) mkdir -p "$FAKE_STATE/pk/data"; cp "$FAKE_STATE/calls.log" "$FAKE_STATE/pk/data/"; tar -czf "${pos[3]}" -C "$FAKE_STATE/pk" data ;; *) printf DUMP > "${pos[3]}";; esac\n'
         '  exit 0; fi\nverb=""; idx=0', 1)
     cp_script.write_text(body)
+    _listing(env, 'my-bucket', 'xuanpu-test', ['010203Z', '235959Z'])
     result = _run(GCP / 'restore.sh', ['2026-11-30'], benv)
     assert result.returncode == 0, result.stderr
     cps = [c for c in _calls(env) if c.startswith('storage cp')]
-    assert any('gs://my-bucket/xuanpu-test/2026-11-30/postgres.dump' in c for c in cps)
-    assert any('gs://my-bucket/xuanpu-test/2026-11-30/data.tar.gz' in c for c in cps)
+    # 同一天有几次备份时用最晚完整的那次
+    assert any('gs://my-bucket/xuanpu-test/2026-11-30/235959Z/postgres.dump' in c for c in cps)
+    assert any('gs://my-bucket/xuanpu-test/2026-11-30/235959Z/data.tar.gz' in c for c in cps)
     docker = (Path(env['FAKE_STATE']) / 'docker.log').read_text()
     assert re.search(r'pg_restore .*--clean --if-exists', docker)
     assert 'up -d' in docker
@@ -382,6 +412,13 @@ def test_network_is_dedicated(env: dict[str, str]) -> None:
             assert '--source-ranges=35.235.240.0/20' in c
 
 
+def test_retention_reapplied_every_run(env: dict[str, str]) -> None:
+    """保留策略每次运行都重设（幂等），中途失败的下一次补上；被攻破的虚拟机删不掉备份。"""
+    assert _run(GCP / 'provision.sh', [], env, PROVISION_ENV).returncode == 0
+    assert _run(GCP / 'provision.sh', [], env, PROVISION_ENV).returncode == 0
+    assert len([c for c in _calls(env) if '--retention-period=30d' in c]) == 2
+
+
 def test_lifecycle_retried_after_partial_failure(env: dict[str, str]) -> None:
     """桶建好但第一次设生命周期失败：下一次运行补上。"""
     state = Path(env['FAKE_STATE'])
@@ -443,8 +480,9 @@ def test_restore_reads_bucket_from_env_file(env: dict[str, str], tmp_path: Path)
     benv = _backup_env(env, tmp_path)
     del benv['BUCKET']
     (tmp_path / 'backup.env').write_text('BUCKET=from-file\n')
+    _listing(env, 'from-file', 'xuanpu-test', ['010203Z'])
     _run(GCP / 'restore.sh', ['2026-11-30'], benv, {'XUANPU_BACKUP_ENV': str(tmp_path / 'backup.env')})
-    assert any('gs://from-file/xuanpu-test/2026-11-30/postgres.dump' in c for c in _calls(env))
+    assert any('gs://from-file/xuanpu-test/2026-11-30/010203Z/postgres.dump' in c for c in _calls(env))
 
 
 def test_render_config_optional_unset_is_skipped(env: dict[str, str], tmp_path: Path) -> None:
@@ -483,8 +521,9 @@ def _render(env: dict[str, str], tmp_path: Path) -> subprocess.CompletedProcess[
 
 def test_restore_takes_source_vm_name(env: dict[str, str], tmp_path: Path) -> None:
     """第二个参数指定备份来自哪台虚拟机。"""
+    _listing(env, 'my-bucket', 'xuanpu-prod', ['010203Z'])
     _run(GCP / 'restore.sh', ['2026-11-30', 'xuanpu-prod'], _backup_env(env, tmp_path))
-    assert any('gs://my-bucket/xuanpu-prod/2026-11-30/postgres.dump' in c for c in _calls(env))
+    assert any('gs://my-bucket/xuanpu-prod/2026-11-30/010203Z/postgres.dump' in c for c in _calls(env))
 
 
 def test_drill_vm_does_not_back_up(env: dict[str, str]) -> None:

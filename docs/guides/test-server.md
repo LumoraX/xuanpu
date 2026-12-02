@@ -12,7 +12,7 @@
 | 栈 | `docker/compose.yml`（平台、`postgres:16-bookworm`、迁移任务）叠上 `deploy/gcp/files/compose.gcp.yml`（加 Caddy 自动签 TLS，配置从宿主 `/run/xuanpu/config.json` 挂入） |
 | 密钥 | Secret Manager 五个：`xuanpu-master-key`、`xuanpu-root-key-hash`、`xuanpu-google-client`、`xuanpu-feishu-app`、`xuanpu-smtp`；开机由 `xuanpu-config.service` 渲染进 tmpfs |
 | 入口 | 只开 80、443（虚拟机在专用网络 `xuanpu-net`）；SSH 只经 IAP（来源固定 `35.235.240.0/20`），OS Login |
-| 备份 | 每晚 03:30，`pg_dump` 加数据目录打包，传到 `gs://<项目>-xuanpu-backup/<虚拟机名>/<日期>/`，桶的生命周期 30 天删除 |
+| 备份 | 每晚 03:30，`pg_dump` 加数据目录打包，传到 `gs://<项目>-xuanpu-backup/<虚拟机名>/<日期>/<时刻>Z/`（UTC）；桶 30 天保留期（期内谁都删不掉、改不了）加 30 天生命周期删除，虚拟机只能往桶里写新对象与读，不能删 |
 | 健康 | 可用性检查每 5 分钟打 `https://<域名>/healthz`，失败发邮件 |
 | 第一版 | 配置里开着 `v1.enabled`，核心存储 `v1.core.backend: postgres`，按[部署与运维](operations.md#v1core)的「两个角色」：运行时角色 `xuanpu_app`（`NOSUPERUSER NOBYPASSRLS`，`postgres_dsn` 用它），迁移角色就是 Compose 的超级用户 `xuanpu`（`postgres_migrate_dsn` 与旧控制面都用它）。不开 `v1.test_auth` |
 
@@ -50,7 +50,7 @@ export ALERT_EMAIL=<告警邮箱>
 deploy/gcp/provision.sh
 ```
 
-缺任一必填变量，脚本以退出码 2 退出。`XUANPU_VM_NAME`（缺省 `xuanpu-test`）可以改虚拟机名，用于恢复演练。`deploy.sh` 认 `XUANPU_BACKUP=off`（缺省 on），关掉这台机器的每晚备份。备份桶的 30 天生命周期每次运行都会重设。可以重复执行：已存在的资源跳过，只会重做授权绑定。脚本建出：专用网络 `xuanpu-net` 与子网（自定义模式；不用 `default` 网络，因为它自带对 0.0.0.0/0 开放 22、3389 与 icmp 的规则，会让「SSH 只经 IAP」落空）、服务账号 `xuanpu-vm`（只在五个密钥上有 `secretAccessor`、在备份桶上有 `objectAdmin`）、备份桶、五个空密钥、静态 IP、两条防火墙规则、虚拟机、邮件通道、可用性检查与告警策略。结尾打印静态 IP。
+缺任一必填变量，脚本以退出码 2 退出。`XUANPU_VM_NAME`（缺省 `xuanpu-test`）可以改虚拟机名，用于恢复演练。`deploy.sh` 认 `XUANPU_BACKUP=off`（缺省 on），关掉这台机器的每晚备份。备份桶的 30 天生命周期与 30 天保留策略每次运行都会重设（`gcloud storage buckets update --retention-period=30d`，幂等；保留期满时生命周期的删除正好生效，两者不冲突）。可以重复执行：已存在的资源跳过，只会重做授权绑定。脚本建出：专用网络 `xuanpu-net` 与子网（自定义模式；不用 `default` 网络，因为它自带对 0.0.0.0/0 开放 22、3389 与 icmp 的规则，会让「SSH 只经 IAP」落空）、服务账号 `xuanpu-vm`（只在五个密钥上有 `secretAccessor`、在备份桶上有 `objectCreator`（备份只建对象）与 `objectViewer`（恢复要读、要列），没有能删对象的 `objectAdmin`：被攻破的虚拟机清不掉备份）、备份桶、五个空密钥、静态 IP、两条防火墙规则、虚拟机、邮件通道、可用性检查与告警策略。结尾打印静态 IP。
 
 实际输出（待补）：
 
@@ -108,7 +108,7 @@ gcloud monitoring uptime list-configs --project="$GCP_PROJECT"
 
 ## 4. 备份
 
-`xuanpu-backup.timer` 每天 03:30 触发 `xuanpu-backup.service`，调用 `backup.sh`：`pg_dump -Fc` 与数据目录打包，传到 `gs://<项目>-xuanpu-backup/<虚拟机名>/<YYYY-MM-DD>/postgres.dump` 与 `data.tar.gz`。手动跑一次：
+`xuanpu-backup.timer` 每天 03:30 触发 `xuanpu-backup.service`，调用 `backup.sh`：`pg_dump -Fc` 与数据目录打包，传到 `gs://<项目>-xuanpu-backup/<虚拟机名>/<YYYY-MM-DD>/<HHMMSS>Z/postgres.dump` 与 `data.tar.gz`（UTC，先传库、最后传数据目录）。桶只写不删、已有对象不能覆盖，所以每次运行一个新的时刻目录，同一天手动重跑也不会撞上。手动跑一次：
 
 ```bash
 gcloud compute ssh "${XUANPU_VM_NAME:-xuanpu-test}" --tunnel-through-iap --zone=<可用区> \
@@ -136,9 +136,23 @@ gcloud compute ssh "$XUANPU_VM_NAME" --tunnel-through-iap --zone=<可用区> \
   --command='sudo /opt/xuanpu/gcp/restore.sh 2026-11-30 xuanpu-test'
 ```
 
-第二个参数是备份来自哪台虚拟机（缺省 `xuanpu-test`）。没有传 `BUCKET` 时，`restore.sh` 读 `/etc/xuanpu/backup.env`（`deploy.sh` 已写入）。演练完 `gcloud compute instances delete "$XUANPU_VM_NAME"` 即可。
+日期按 UTC；那天有几次备份时用时刻最晚、且有 `data.tar.gz`（完整）的一次。第二个参数是备份来自哪台虚拟机（缺省 `xuanpu-test`）。没有传 `BUCKET` 时，`restore.sh` 读 `/etc/xuanpu/backup.env`（`deploy.sh` 已写入）。演练完 `gcloud compute instances delete "$XUANPU_VM_NAME"` 即可。
 
-脚本下载两个对象，停平台、起数据库、`pg_restore --clean --if-exists`，旧数据目录改名留底后解开备份，`up -d`。验收：主人能用原账号登录，数据在。缺日期、日期格式不对或找不到 `BUCKET` 时脚本以退出码 2 退出；下载下来的备份是空的则中止。
+脚本下载两个对象，停平台、起数据库、`pg_restore --clean --if-exists`，旧数据目录改名留底后解开备份，`up -d`。缺日期、日期格式不对或找不到 `BUCKET` 时脚本以退出码 2 退出；那天没有完整的备份（列不到 `data.tar.gz`，会带上 gcloud 的原话）或下载下来的备份是空的则中止，不动数据库。
+
+演练核对清单：
+
+1. 主人能用原账号登录，数据在。
+2. 平台容器落在 AppArmor 的 `docker-default` 上（叠加文件去掉了 `apparmor:xuanpu-platform`，见 `deploy/gcp/files/compose.gcp.yml`），而 `docker-default` 拦 `mount`：核对 bubblewrap 沙盒在它下面真能用。在仓库根目录执行（探针从本机经 IAP 送进容器）：
+
+   ```bash
+   gcloud compute ssh "$XUANPU_VM_NAME" --tunnel-through-iap --zone=<可用区> \
+     --command='cd /opt/xuanpu/docker && sudo docker inspect -f "{{.AppArmorProfile}}" $(sudo docker compose ps -q platform)'
+   gcloud compute ssh "$XUANPU_VM_NAME" --tunnel-through-iap --zone=<可用区> \
+     --command='cd /opt/xuanpu/docker && sudo docker compose exec -T platform python -' < docker/sandbox_probe.py
+   ```
+
+   第一条应打出 `docker-default`；第二条应打出 `sandbox-isolated`（探针真跑一段脚本：能写工作区、读不到平台配置与对象目录、网络只有 loopback）。第二条失败就是 bubblewrap 在 `docker-default` 下起不来：记进「已知缺口」，在宿主上装 `docker/xuanpu-platform.apparmor` 或另给平台容器一份放开 `mount` 与 `userns` 的配置，不要上线。
 
 实际输出（待补）：
 
@@ -166,7 +180,7 @@ gcloud compute ssh "${XUANPU_VM_NAME:-xuanpu-test}" --tunnel-through-iap --zone=
 
 ## 已知缺口
 
-- Debian 12 上不装 `xuanpu-platform` 的 AppArmor 配置（叠加文件里去掉了对应 `security_opt`）；沙盒靠 user namespace 与 seccomp。
+- Debian 12 上不装 `xuanpu-platform` 的 AppArmor 配置（叠加文件里去掉了对应 `security_opt`），平台容器落在 `docker-default` 上；seccomp 与基础 Compose 文件一样是 `unconfined`（bubblewrap 要建 namespace）。`docker-default` 下 bubblewrap 能否工作未在真实虚拟机上验过，见恢复演练核对清单第 2 项。
 - 办公执行（L9）的 rootless Docker 按 `docker/install_office_executor.py` 另装，本篇不含。
 - Caddy 的证书存在命名卷里，不进备份；重建虚拟机会重新签发。
 - 对象存储第一版用本地盘（在数据目录里），随数据目录一起备份。

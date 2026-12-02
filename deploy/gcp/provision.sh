@@ -31,7 +31,10 @@ gc() {
   gcloud "$@" --project="$GCP_PROJECT"
 }
 
-# 备份桶只负责创建；30 天生命周期每次运行都重设（幂等），避免“建好桶但设置失败”后永远缺规则。
+# 备份桶只负责创建；30 天生命周期与 30 天保留策略每次运行都重设（幂等），避免“建好桶但设置失败”后永远缺规则。
+# 两者相容：保留期内的对象谁都删不掉、也不能覆盖（生命周期也一样），满 30 天保留期到期，生命周期的
+# Delete（age 30）随即生效，所以旧备份照常清走。保留策略不锁定（锁定不可撤回），但虚拟机的服务账号没有
+# 改桶设置的权限，被攻破的虚拟机删不掉、也改不短已有的备份；只有项目管理员能解除。
 create_bucket() {
   gc storage buckets create "gs://${BUCKET}" --location="$GCP_REGION" --uniform-bucket-level-access
 }
@@ -40,6 +43,9 @@ apply_lifecycle() {
 {"rule": [{"action": {"type": "Delete"}, "condition": {"age": 30}}]}
 JSON
   gc storage buckets update "gs://${BUCKET}" --lifecycle-file="$WORK/lifecycle.json"
+}
+apply_retention() {
+  gc storage buckets update "gs://${BUCKET}" --retention-period=30d
 }
 
 # 数据访问审计日志：IAP、OS Login、Secret Manager、Compute 的管理读、数据读、数据写。
@@ -129,14 +135,19 @@ ensure gc compute networks describe "$NETWORK" -- \
 ensure gc compute networks subnets describe "$SUBNET" --region="$GCP_REGION" -- \
   gc compute networks subnets create "$SUBNET" --network="$NETWORK" --region="$GCP_REGION" --range=10.10.0.0/24
 
-# 服务账号：虚拟机用它读密钥、写备份桶，不授项目级角色。
+# 服务账号：虚拟机用它读密钥、往备份桶里写新备份与读备份（不能删），不授项目级角色。
 ensure gc iam service-accounts describe "$SA_EMAIL" -- \
   gc iam service-accounts create "$SA_NAME" --display-name="玄圃测试服务器"
 
 ensure gc storage buckets describe "gs://${BUCKET}" -- create_bucket
 retry 3 apply_lifecycle
-retry 5 gc storage buckets add-iam-policy-binding "gs://${BUCKET}" \
-  --member="serviceAccount:${SA_EMAIL}" --role=roles/storage.objectAdmin >/dev/null
+retry 3 apply_retention
+# 备份只要建对象（objectCreator，不含删与覆盖），恢复只要读与列（objectViewer）；不授 objectAdmin，
+# 免得被攻破的虚拟机清空备份。备份因此每次写进新的「日期/时刻」目录，不覆盖旧对象（见 backup.sh）。
+for role in roles/storage.objectCreator roles/storage.objectViewer; do
+  retry 5 gc storage buckets add-iam-policy-binding "gs://${BUCKET}" \
+    --member="serviceAccount:${SA_EMAIL}" --role="$role" >/dev/null
+done
 
 # 密钥只建空壳，值由人填；服务账号只能读这五个。
 for secret in "${SECRETS[@]}"; do

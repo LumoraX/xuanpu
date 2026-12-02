@@ -190,3 +190,17 @@ def test_apply_requires_fresh_backup(postgres_dsn: str, schema: str, tmp_path: P
             preflight.main([*base, *extra])
         assert raised.value.code not in (0, None)
         assert asyncio.run(_rows(postgres_dsn, schema)) == before
+
+
+def test_dsn_from_environment_is_preferred(monkeypatch: pytest.MonkeyPatch,
+                                           capsys: pytest.CaptureFixture[str]) -> None:
+    """帮助里推荐环境变量 XUANPU_PREFLIGHT_DSN（--dsn 会出现在 ps 里）；没给连接串时报错点名它。"""
+    with pytest.raises(SystemExit):
+        preflight.main(["--help"])
+    out = capsys.readouterr().out
+    assert "XUANPU_PREFLIGHT_DSN" in out and "ps" in out
+    monkeypatch.delenv("XUANPU_PREFLIGHT_DSN", raising=False)
+    with pytest.raises(SystemExit) as raised:
+        preflight.main([])
+    assert raised.value.code == 2
+    assert "XUANPU_PREFLIGHT_DSN" in capsys.readouterr().err

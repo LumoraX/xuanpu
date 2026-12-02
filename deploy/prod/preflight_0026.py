@@ -10,7 +10,9 @@
 台账两种形态都认：旧形态（``version`` 主键、没有 ``migration_set`` 列）与转换后形态
 （有 ``migration_set`` 列，行在集合 ``controlplane``）。已经是 ``26|local_credential`` 的库不碰。
 
-用法：``python deploy/prod/preflight_0026.py --dsn <连接串> [--schema public] [--apply --backup 文件]``。
+用法（推荐，连接串经环境变量给，不出现在 ``ps`` 里）：
+``XUANPU_PREFLIGHT_DSN=<连接串> python deploy/prod/preflight_0026.py [--schema public] [--apply --backup 文件]``。
+``--dsn <连接串>`` 仍然可用，但连接串（含口令）会出现在进程列表里，同机其他用户用 ``ps`` 看得见。
 这是命令行入口，所以允许从环境变量 ``XUANPU_PREFLIGHT_DSN`` 读连接串。
 """
 from __future__ import annotations
@@ -129,15 +131,19 @@ async def _run(dsn: str, schema: str, apply: bool) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """命令行入口：返回进程退出码。"""
-    parser = argparse.ArgumentParser(description="生产迁移 0026 对账（默认只读）")
+    parser = argparse.ArgumentParser(
+        description="生产迁移 0026 对账（默认只读）",
+        epilog="连接串推荐经环境变量 XUANPU_PREFLIGHT_DSN 给出："
+               "XUANPU_PREFLIGHT_DSN=postgresql://… python deploy/prod/preflight_0026.py")
     parser.add_argument("--dsn", default=os.environ.get("XUANPU_PREFLIGHT_DSN"),
-                        help="Postgres 连接串（缺省读环境变量 XUANPU_PREFLIGHT_DSN）")
+                        help="Postgres 连接串；缺省读环境变量 XUANPU_PREFLIGHT_DSN（推荐用它："
+                             "写在命令行上，连接串里的口令会出现在 ps 里）")
     parser.add_argument("--schema", default="public", help="控制面所在 schema，默认 public")
     parser.add_argument("--apply", action="store_true", help="修正台账并迁到最新（须配 --backup）")
     parser.add_argument("--backup", type=Path, default=None, help="不早于 24 小时的备份文件")
     args = parser.parse_args(argv)
     if not args.dsn:
-        parser.error("必须给 --dsn（或设置 XUANPU_PREFLIGHT_DSN）")
+        parser.error("必须设置 XUANPU_PREFLIGHT_DSN（或给 --dsn）")
     if args.apply:
         check_backup(args.backup, now=time.time())  # 先核对备份，再碰库
     return asyncio.run(_run(args.dsn, args.schema, args.apply))

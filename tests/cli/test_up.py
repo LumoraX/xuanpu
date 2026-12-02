@@ -129,7 +129,8 @@ def test_exit_code_documented() -> None:
     """退出码 3 写在 ``up`` 的帮助与命令行说明里。"""
     subparsers = argparse.ArgumentParser().add_subparsers()
     up.register(subparsers)
-    help_text = subparsers.choices["up"].format_help()
+    # argparse 按终端宽度折行，折行处是空格：先把空白规整成单个空格再比
+    help_text = " ".join(subparsers.choices["up"].format_help().split())
     assert "检查没过时以 3 退出" in help_text
     readme = Path(cli.main.__file__).with_name("README.md").read_text(encoding="utf-8")
     assert "检查没过时以 `3` 退出" in readme
@@ -185,6 +186,24 @@ def test_half_initialized_refuses(tmp_path: Path, present: str, missing: str) ->
         ensure_initialized(data_dir, host="127.0.0.1", port=8420, public_url=None)
     assert not (data_dir / missing).exists()
     assert (data_dir / present).read_bytes() == kept
+
+
+@pytest.mark.parametrize("leftover", ["xuanpu.db", "xuanpu.db-wal", "xuanpu-blobs"])
+def test_data_without_keys_refuses(tmp_path: Path, leftover: str) -> None:
+    """两个文件都没了、库还在：不生成新主密钥（库里的密钥会全读不出来），说出有什么、怎么办。"""
+    data_dir = tmp_path / "x"
+    data_dir.mkdir()
+    target = data_dir / leftover
+    if leftover.endswith("-blobs"):
+        target.mkdir()
+    else:
+        target.write_bytes(b"x")
+    with pytest.raises(ConfigError, match=leftover.replace(".", r"\.")) as caught:
+        ensure_initialized(data_dir, host="127.0.0.1", port=8420, public_url=None)
+    message = str(caught.value)
+    assert "备份" in message and "主密钥" in message
+    assert not (data_dir / "config.yaml").exists()
+    assert not (data_dir / "root.key").exists()
 
 
 def test_public_url_for_any_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

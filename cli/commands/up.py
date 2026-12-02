@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from pydantic import ValidationError
+
 from cli.commands._up_checks import EXIT_CHECKS_FAILED, Problem, run_checks
 from cli.commands._up_init import (
     CONFIG_FILE,
@@ -53,7 +55,8 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     parser = subparsers.add_parser(
         "up", help="单人自托管：检查、初始化、迁移并起服务",
         epilog=f"退出码：0 正常；检查没过时以 {EXIT_CHECKS_FAILED} 退出（缺什么、怎么装打到标准错误），"
-               f"配置不对（数据目录半截初始化、打开了旧功能、缺端口）也以 {EXIT_CHECKS_FAILED} 退出；"
+               "配置不对（数据目录半截初始化、库在而密钥文件没了、命令行覆盖不合法、打开了旧功能、"
+               f"缺端口）也以 {EXIT_CHECKS_FAILED} 退出；"
                "1 是别的出错")
     parser.add_argument("--data-dir", help="数据目录；缺省 ~/.xuanpu")
     parser.add_argument("--host", help=f"监听地址；首次缺省 {DEFAULT_HOST}")
@@ -99,15 +102,29 @@ def _listen(data_dir: Path, args: argparse.Namespace) -> tuple[str, int]:
 
 
 def _override(config: ServerConfig, args: argparse.Namespace) -> ServerConfig:
-    """命令行给的 ``--host``/``--port``/``--public-url`` 覆盖这一次运行（重新校验，不改文件）。"""
-    data = config.model_dump()
+    """命令行给的 ``--host``/``--port``/``--public-url`` 覆盖这一次运行（重新校验，不改文件）。
+
+    按别名导出再校验：``call_context`` 等段的字段只认别名（``keyId`` 等），按字段名导出会被拒。
+    整份重新校验而不是 ``model_copy``：``public_url`` 要规整，``v1.test_auth`` 要看监听地址。
+
+    Raises:
+        ConfigError: 覆盖后的配置不合法（如端口越界、对外地址不是合法的源）。
+    """
+    data = config.model_dump(by_alias=True)
     if args.host is not None:
         data["listen"]["host"] = args.host
     if args.port is not None:
         data["listen"]["port"] = args.port
     if args.public_url is not None:
         data["public_url"] = args.public_url
-    return ServerConfig.model_validate(data)
+    try:
+        return ServerConfig.model_validate(data)
+    except ValidationError as exc:
+        # 原样抛出会带调用栈、退出码 1，systemd 会反复重启；转成配置错误以 3 退出
+        problems = "".join(
+            f"\n  - {'.'.join(str(part) for part in item['loc']) or '<根>'}：{item['msg']}"
+            for item in exc.errors())
+        raise ConfigError(f"命令行覆盖不合法{problems}") from exc
 
 
 def _print_problems(problems: Sequence[Problem]) -> None:

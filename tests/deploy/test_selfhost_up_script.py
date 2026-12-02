@@ -107,6 +107,28 @@ def test_drive_sends_requests_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
                     ('PUT', '/v2/models/key'), ('POST', '/v2/conversation/messages')]
 
 
+def test_drive_model_key_body_matches_l10_key_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    """填模型密钥的请求体逐字段对齐 L10 的 ``KeyBody``：用真模型校验，两边漂移即红。"""
+    from server.api.v2.usage import KeyBody
+
+    monkeypatch.setattr(selfhost_up, '_wait_healthy', lambda *a, **k: None)
+    bodies: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == '/v2/models/key':
+            bodies['key'] = json.loads(request.content)
+        return httpx.Response(200, json={})
+
+    client = httpx.Client(base_url='http://x', transport=httpx.MockTransport(handler))
+    args = _args(['--model-base-url', 'http://fake-model/v1', '--model-api-key', 'sk-test'])
+    selfhost_up._drive(args, StepTimer(), client, (None, _lines()))
+    assert bodies['key'] == {'provider': 'openai_compatible', 'base_url': 'http://fake-model/v1',
+                             'api_key': 'sk-test'}
+    parsed = KeyBody.model_validate(bodies['key'])
+    assert parsed.provider == 'openai_compatible'
+    assert parsed.api_key is not None and parsed.api_key.get_secret_value() == 'sk-test'
+
+
 def test_drive_without_model_url_fails_clearly(monkeypatch: pytest.MonkeyPatch) -> None:
     """没给 --model-base-url：跳过填密钥，对话步骤明确报错。"""
     monkeypatch.setattr(selfhost_up, '_wait_healthy', lambda *a, **k: None)

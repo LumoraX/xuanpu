@@ -200,7 +200,7 @@ Google（与测试服务器同一个 Cloud 项目）：
 
 1. 平台的旧后台循环（`reminder_store.due`、`reminder_store.claim_deliveries`、`workspace_store.owners`、`workspace_store.task_owners`、`workspace_store.configure_activity`）在 SQLite 模式下照样轮询 B 层；请 L14/I1 在 `platform.py` 里按控制面后端（或旧功能全关）不起这些循环，然后把验收 3 的断言收紧为 0。在那之前验收 3 按「/v2 流程 0 次、后台只有这 5 个方法」验（清单在 `tests/server/test_selfhost_legacy_untouched.py` 的 `BACKGROUND_LEGACY_CALLS`）。
 2. L1 的 `v1.owner.signup` 字段合入后，`xuanpu up` 首次初始化会自动写 `signup: closed`（代码按字段在 `OwnerSection.model_fields` 里存在与否判断）；请 L1 保留这个字段名。
-3. `scripts/acceptance/selfhost_up.py` 用的接口形状：`POST /v2/auth/signup` 的 `setup_token`、设置链接里的 `token` 查询参数、`agenda.create_todo` 命令名、`PUT /v2/models/key` 的 `{base_url, api_key}`，要在 I1 集成时按 L1、L4、L10 的实现核对。
+3. `scripts/acceptance/selfhost_up.py` 用的接口形状：`POST /v2/auth/signup` 的 `setup_token`、设置链接里的 `token` 查询参数、`agenda.create_todo` 命令名、`PUT /v2/models/key` 的 `{base_url, api_key}`，要在 I1 集成时按 L1、L4、L10 的实现核对。（合并评审已按 L10 的 `KeyBody` 核对并改正：请求体是 `{provider: "openai_compatible", base_url, api_key}`，单测用真 `KeyBody` 校验。）
 4. `server/contexts/agenda/workspace/task_usage.py::bind_memory_usage` 直接读写内存控制面的私有字典 `_usage`；SQLite 模式下只在 `durable_execution` 路径可达（该功能在 SQLite 模式启动即拒绝），请 L4 在拆旧代码时去掉对私有字段的依赖。
 5. 根目录 `README.md` 第 120 行的 `uv run mypy packages/*/src` 已过时，转协调者。
 6. 删旧配置段或旧子存储的线，要同步改 `server/kernel/storage/controlplane/backends/sqlite.py` 的 `LEGACY_FEATURES` 与 `sqlite.py` 的 `LEGACY_SUB_STORES`（否则 SQLite 模式启动报 `AttributeError`）。

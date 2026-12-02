@@ -279,3 +279,48 @@ def test_startup_config_errors_exit_checks_failed(tmp_path: Path, monkeypatch: p
     monkeypatch.setattr(up, "serve", failing_serve)
     assert cli.main.main(["up", "--data-dir", str(tmp_path / "x")]) == up.EXIT_CHECKS_FAILED
     assert str(error) in capsys.readouterr().err
+
+
+# ---- 命令行覆盖保留别名、校验失败以 3 退出（合并评审第 3 项） ----
+
+
+_CALL_CONTEXT = {"issuer": "xuanpu", "keyId": "platform-ed25519-1",
+                 "privateKeySecret": "platform-signing-key",
+                 "allowedAudiences": {"https://finance.example": ["xuanpu-finance"]}}
+"""一段合法的 ``call_context``（形状同 examples/xuanpu.yaml），键用别名写。"""
+
+
+def _with_call_context(data_dir: Path) -> None:
+    """初始化数据目录，再往 config.yaml 里加一段带别名的 ``call_context``。"""
+    ensure_initialized(data_dir, host="127.0.0.1", port=8420, public_url=None)
+    path = data_dir / "config.yaml"
+    raw = yaml.safe_load(path.read_text())
+    raw["call_context"] = _CALL_CONTEXT
+    path.write_text(yaml.safe_dump(raw, allow_unicode=True))
+
+
+def test_override_keeps_aliased_sections(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """配置里有带别名的 ``call_context`` 时 ``--port`` 覆盖照常生效，别名段原样保留。"""
+    data_dir = tmp_path / "x"
+    _with_call_context(data_dir)
+    served = _no_checks(monkeypatch)
+    assert cli.main.main(["up", "--data-dir", str(data_dir), "--port", "9001"]) == 0
+    config = served[0]
+    assert config.listen.port == 9001
+    assert config.call_context is not None
+    assert config.call_context.key_id == "platform-ed25519-1"
+    assert config.call_context.private_key_secret == "platform-signing-key"
+
+
+@pytest.mark.parametrize("extra", [["--port", "0"], ["--public-url", "not a url"]])
+def test_invalid_override_exits_checks_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                              capsys: pytest.CaptureFixture[str],
+                                              extra: list[str]) -> None:
+    """命令行覆盖不合法：以 3 退出（服务管理器不再重启），说出哪项不对，不打调用栈。"""
+    data_dir = tmp_path / "x"
+    _with_call_context(data_dir)
+    _no_checks(monkeypatch)
+    assert cli.main.main(["up", "--data-dir", str(data_dir), *extra]) == up.EXIT_CHECKS_FAILED
+    err = capsys.readouterr().err
+    assert "命令行覆盖不合法" in err
+    assert "Traceback" not in err
