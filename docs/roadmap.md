@@ -61,7 +61,7 @@
   - [L5 连接](superpowers/specs/2026-11-30-v1-l05-connections.md)（[计划](superpowers/plans/2026-11-30-v1-l05-connections.md)）
   - [L6 闸门与撤回](superpowers/specs/2026-11-30-v1-l06-gate-undo.md)（[计划](superpowers/plans/2026-11-30-v1-l06-gate-undo.md)）
   - [L7 记忆](superpowers/specs/2026-11-30-v1-l07-memory.md)（[计划](superpowers/plans/2026-11-30-v1-l07-memory.md)）
-  - [L8 管家](superpowers/specs/2026-11-30-v1-l08-steward.md)
+  - [L8 管家](superpowers/specs/2026-11-30-v1-l08-steward.md)（[计划](superpowers/plans/2026-11-30-v1-l08-steward.md)）
   - [L9 匠人](superpowers/specs/2026-11-30-v1-l09-artisans.md)（[计划](superpowers/plans/2026-11-30-v1-l09-artisans.md)）
   - [L10 模型与用量](superpowers/specs/2026-11-30-v1-l10-models-usage.md)（[计划](superpowers/plans/2026-11-30-v1-l10-models-usage.md)）
   - [L11 通知](superpowers/specs/2026-11-30-v1-l11-notify.md)（[计划](superpowers/plans/2026-11-30-v1-l11-notify.md)）

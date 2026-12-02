@@ -150,3 +150,36 @@
 ## 匠人的名字（ADR 0022）
 
 `list_artisans` 给管家 `name`（业务包 `metadata.displayName`）与 `entry_name`（入口 skill 的 `display_name`），没有声明时等于包名、入口名；管家对员工用这些名字，派工参数仍是 `package`、`entry`。派工时显示名冻结进 `ArtisanRef.display_name`，回报（「某某已完成」「某某需要你回答」「某某有一项操作需要你确认」）用它，旧派工记录用包名。
+
+## 第一版管家（`/v2`，L8）
+
+> 设计稿：[L8 管家](../superpowers/specs/2026-11-30-v1-l08-steward.md)；计划：[L8 计划](../superpowers/plans/2026-11-30-v1-l08-steward.md)。代码在 `server/contexts/steward/{domain,application,adapters}/`、`events.py`、`forms.py`、`api.py`，接线在 `server/composition/steward.py`，接口在 `server/api/v2/conversation.py`（见 [HTTP 接口](http-api.md#和管家说话l8)）。只在 `v1.enabled` 开着时接上；上面各节的旧管家照旧服务 `/v1`。
+
+**一场对话与回执**（`application/conversation.py`，`ConversationService`）。主人的话先和 `steward.MessageReceived` 在一个事务里存下，再交给后台工作者 `steward.turns` 跑这一轮；请求只等 `v1.steward.ack_window_seconds`，过了就由服务端写一条「在办」回执（不调模型）、发 `steward.AckSent`，办完的回复写进同一场对话、发 `steward.ReplySent`。同一 `request_id` 只办一次（`steward.request` 文档）；同一主人的各轮按到达顺序排队；重启时 `recover()` 把停在「在办」的轮次补跑完。每条消息进全文索引 `steward.conversation`，`GET /v2/conversation/search` 与管家的 `search_conversation` 工具用同一个查询。进程内的入口 `ConversationApi.say` 等到这一轮办完，给评测用。`receive` 与 `say` 只收主人本人的话（作用域的执行者是 `owner` 且 id 等于主人 id），别的执行者一律 `PermissionDeniedError`（403），什么都不存。上传的附件存进 `steward/uploads/…` 时标 `inferred`，收进资料库也标 `inferred`：文件里的字不当主人的话，不进规划。
+
+**一轮管家**（`application/turn.py` 与 `turn_tools.py`、`turn_checks.py`、`turn_report.py`）：领会 → 对照记忆与事务 → 预见 → 定夺 → 办或派 → 禀报。
+
+- 模型只经 `ModelGateway.complete`：主人交代的事 `OWNER_TASK`（有委托带 `commission_id`），头几天的认识对话 `ONBOARDING`，晨报 `PROACTIVE`。没配模型或用量上限拦下时这一轮不崩：话照存、回执照发、附件照样归位，回复说明还没配模型。
+- 归位（`filing.py`）不问主人分类：附件经 `VaultApi.store` 收进资料库并挂到事项；事项由管家在 `agenda.list_matters` 里按内容挑，没有合适的以管家身份 `agenda.create_matter` 新建；领会出的事实经 `MemoryApi.record` 记下：整条锚在主人原话里（`domain/intent.py` 的 `fact_anchored`：值去掉空白、标点、大小写与全半角后逐字在原话里；主语是主人自己时原话要有「我」，具名主语要逐字出现；原话里有「说、告诉、讲、提到、据、听说、表示、称」这类转述痕迹的一律不算——「张三说他下个月要辞职」不是主人自己要辞职）、且本轮没碰过外来内容的才记 `owner_said`、标主人，锚不住的记 `inferred`、本轮碰过外来内容的记 `pending`，都不当主人的话，出处核对也只认 `owner_said` 的；约定记成 `agenda.record_commitment`。每归一样发 `steward.ItemFiled`。
+- 同一条话重跑一轮（重启补办、回复没写下后重来）不重复动手：事项、附件、事实、约定、委托、派工每办成一样就把引用记进 `steward.turn`（文档 id 是主人消息 id，只有引用），重跑时沿用；归位整步办完记一个标记，模型再领会出不同的东西也不再归一遍；管家派的命令带按主人消息 id 算的幂等键。
+- 一句交代只开一个委托（`CommissionApi.open`，`source_message_id` 指回原话）；派工只经 `WorkshopApi.dispatch`。匠人的 `workshop.JobAccepted` 推进并关掉委托、在对话里交回成果卡（消息 id 由委托与派工定，崩在收口前时重投不再出第二张卡）；`JobBlocked`、`JobFailed` 的回报必须带卡点、备选与要主人补的信息，缺一项就不发、只记一条不浮出的关注（`application/commissions.py`）。L9 的事件类型还没登记时，组合根记 WARNING 跳过这三个订阅。`JobSpec` 还带不了交代的标签，所以读过外来内容的一轮、或交代里夹着外来句柄时，管家不派工，请主人用自己的话再交代一遍。
+- 管家调的工具都是命令总线里的命令（名单 `v1.steward.butler_commands`），每次 `CommandBus.dispatch` 都带这次用到的数据标签与来源（`application/acting.py`）；作用域是管家（`Actor("butler", "butler")`），管家写的消息与事件都记在管家名下，舞台据此显示。名单在两处把关：配置加载时拒绝记忆的核实、撤回与忘记，魂、名字与对外名义，替主人拍板与改设置，以及 `identity.`、`owner.`、`account(s).`、`settings.`、`models.`、`connections.`、`usage.` 整族（`StewardSection` 的校验）；命令目录（`ToolCatalog`）只给效应是 `owner_domain` 的命令，混进别的效应的记 ERROR、不给。
+- 来源（`origin_for`）：用到外来值或本轮碰过外来内容 → `external_derived`；效应是对外、钱、审批、承诺 → `butler_drafted`；否则只有代码核实了入参里给人看的字串（跳过 `id`/`*_id` 引用、ISO 时间与枚举记号）至少有一个、且全都逐字在主人这句话里（`verbatim_in`），才记 `owner_said`，其余一律 `butler_drafted`。主人只说「嗯」、模型自己拟的待办是管家拟的；事项标题取自模型的提示或缺省的「随手收下的」、模型整理的约定，不逐字也都是管家拟的。
+- 本轮读过外来内容、或开轮之后有外来的东西进了账本（搜索结果、含外来内容的旧对话），之后派的命令、先放放、搜索一律带外部标签（来源因此是 `external_derived`），不派工，也不给 `propose_soul`、`propose_profile`（`TurnState.tainted`）。
+- 给规划看的命令结果只有办没办成、对象 id、可否撤回与闸门的理由（带判定号）；入参先按命令的模式校验，不合只说哪个字段错在哪；处理函数自己拒的、或抛的平台错误，只说「没办成」（带错误码），不交回处理函数的原话。
+- 撞车（`conflicts.py`）：建或改日程后马上问 `AgendaApi.conflicts`，有就在本轮回复里直接说并给出挪法。日程、待办、承诺的标题看不到存着的标签（`AgendaApi` 不交回，`source` 是随手填的，不能据它判定可信度），所以本轮刚建的那条带建它时的标签，另一条的标题与晨报里的标题一律按 `inferred` 标：话照样给主人看，下一轮不进规划。
+- 标签合并（`domain/labels.py`，`join_labels`）：一条回复、晨报或摘要用到几样数据时取最严——可信度 external > inferred > verified > owner 取最差，敏感度取最高，隔间随最严的那一样。
+- 搜索只在领会判定要到外面（主人要查或明摆着要查）时提供；搜索词里主人这句话没说过的人名会被剔掉；`WebSearch.search` 如实带标签——这一轮读过外来内容或用了外来值时带外部标签，闸门的 R2 据此拒绝。`WebSearch` 不在或报不可用时，回复「这件事我没法到外面查」，记一条 `pending` 的待核实（记不下就在回复里照实说没记下），发 `ConcernRaised(kind="outside_unavailable")`。
+- 回复里的每句主张要么追到一条断言，要么降成「待核实」，推演前加「我推测」（`domain/claims.py`）；记忆里没有的人，回复先说「我还不了解……」。
+
+**规划与读外部内容分开（CaMeL，`planner.py`、`external.py`）。** 规划那次模型调用只看主人的原话、`trust ∈ {owner, verified}` 的记忆与事务，以及外来数据的句柄（`ext:n`，带来源、种类、时间，不带正文）。外来正文只交给解析器：另一次不带工具的模型调用，按固定结构抽字段，产出的值一律 `trust="external"`。这些值进了命令调用，标签就带外部，闸门对改、删已有记录与改魂、设置一律拒绝；`propose_soul` 在读过外来内容的轮次里不提供。
+
+**禀报与跟进（`attention.py`、`followups.py`）。** 撞车、到期、停滞、等主人定、到外面不可用都先成候选，按 `影响 × 紧迫 × 置信 × 新鲜度` 确定性打分，只点前 `max_surfaced` 条（默认 3），其余记 `surfaced=false`；同一件事 `surface_dedupe_hours` 内不重复。委托 `stall_days` 天没推进提一句、`nudge_cooldown_days` 内不再提（`steward.FollowUpNudged`）。主人推后（`snoozed`）的跟进过了新的下次时间照样再提，推后不是取消；先放放的提过一次就了结（`done`）。跟进与关注都带着自己的标签，提过、推后、取消、撤回、打发掉时原样带着，不改成主人的。L3 的 `steward.CommissionOverdue` 与 L4 主人答应别人的 `agenda.CommitmentDue` 写成跟进（存成 `done`，不再按冷却期反复冒出来），在对话里说一句并以 `proactive=False` 通知；别人建的撞车日程（`agenda.EventScheduled`）进注意力预算，浮出的以 `proactive=True` 通知，每天次数与静默时段由 L11 的 `Notifier` 判，魂改不动。
+
+**晨报（`brief.py`）。** 定时器 `steward.brief.daily` 排在主人当地的晨报时刻（`Notifier.settings` 的 `brief_local_time` 加 `OwnerProfile.timezone`，跨夏令时按 `zoneinfo` 算），每次发完排下一次；通知设置改了（`notify.SettingsChanged`）就重排。先问 `UsageBudget.admit(PROACTIVE)`，不放行记 `skipped_budget`；收今天的撞车与到期、等主人定的事与该跟进的，过注意力预算后 1–3 条；没有就不发（`empty`）；措辞用一次 `PROACTIVE` 的模型调用，没配模型时用确定性模板。一个当地日只发一份（定时器重投不重发）。
+
+**魂与名字（`soul_service.py`、`forms.py`）。** 每位主人一份 `steward.soul`，没改过时读默认的 `butler/skills/butler/SOUL.md`（七条素养，含「已证实 / 待核实 / 推演」与「一到三件」，新旧路径共用）。`steward.update_soul`、`steward.reset_soul` 声明 `touches={"soul"}`，只有主人本人能改、外来标签一律拒绝，带撤回；管家只能出「改魂提议」卡。名字与对外名义也是主人的：`steward.set_butler_name`、`steward.set_outward_name` 不在管家能直接调的名单里（配置里写了加载就报错），管家只能经 `propose_profile` 出一张「改名字或对外名义」提议卡（`profile_proposal`，带提议的名字与/或对外名义），主人点了才经 `PUT /v2/butler/profile` 改，「更多」里的表单照样能改。名字只替换提示词里称呼那一行；对外名义头几天问一次，第一版只存设置；头几天的进度由管家以自己的执行者记。`PUT /v2/butler/profile` 先校验两项再派命令，后一条没办成时撤回先办成的那条再回 409。优先级：闸门、隔离、留痕、出处不进提示词，魂改不动；次数、静默时段、月上限只读设置；魂只进提示词。
+
+**存储与事件。** 集合 `steward.message`、`steward.request`、`steward.counter`、`steward.concern`、`steward.followup`、`steward.soul`、`steward.profile`、`steward.brief`、`steward.turn`，全文索引 `steward.conversation`，不写迁移；导出由通用导出覆盖，`StewardExportable.erase` 只补删索引。事件见 `server/contexts/steward/events.py`：`MessageReceived`、`AckSent`、`ReplySent{asks_owner, proactive, card_kinds}`、`ItemFiled`、`ConcernRaised{surfaced}`、`BriefComposed{outcome}`、`ConcernDismissed`、`FollowUpNudged`、`SoulChanged`、`ProfileChanged`，payload 只放引用与摘要。命令与查询：`steward.update_soul`、`reset_soul`、`set_butler_name`、`set_outward_name`、`snooze_followup`、`cancel_followup`、`restore_followup`、`dismiss_concern`；`steward.conversation_search`、`followups`、`concerns`、`soul`、`profile`，每条命令都有「更多」里的表单。
+
+**下线清单（第 2 波 I1 执行，本线不删）。** `server/api/assistant.py` 的 `/v1/assistant/route` 与 `server/contexts/steward/assistant/**`；`butler/service.py` 在 `product_v1.enabled` 时不再接新消息；旧 `ButlerConfig.reply_window_seconds=20` 随旧路径一起下线。

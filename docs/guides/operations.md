@@ -418,6 +418,19 @@ SQLite 模式的几个边界：
 
 管家（L8）：对话、魂、委托与晨报。
 
+| 字段 | 缺省 | 含义 |
+| --- | --- | --- |
+| `ack_window_seconds` | `3.0` | 收到一句话后等多久：窗口内办完就交回真回复，否则先回一条「在办」；大于 0、至多 5（产品目标：5 秒内回一句），超出配置校验拒绝启动 |
+| `max_surfaced` | `3` | 一次回复或一份晨报最多点几件事，1–3；其余记下（`surfaced=false`），只在概览里看得到 |
+| `stall_days` | `3` | 委托或事项几天没推进算停滞，至少 1 |
+| `nudge_cooldown_days` | `7` | 同一件事提过之后多少天内不再提，至少 1 |
+| `surface_dedupe_hours` | `24` | 同一件事多少小时内不重复点出，至少 1 |
+| `onboarding_days` | `3` | 新主人头几天：每条回复最多附一句认识主人的问题；0 表示不问 |
+| `max_rounds` | `6` | 一轮管家最多「想一步、做一步」几次，2–20；到了以一句确定性的话收尾 |
+| `model_tier` | `balanced` | 管家对话用的模型档位：`fast`、`balanced`、`deep` |
+| `history_page_max` | `200` | `GET /v2/conversation/messages` 一页最多几条，1–1000 |
+| `butler_commands` | 见说明 | 管家在对话里能直接调的命令名单（每次调用都过闸门）。缺省：`agenda.create_todo`、`agenda.update_todo`、`agenda.complete_todo`、`agenda.create_event`、`agenda.update_event`、`agenda.set_reminder`、`agenda.create_matter`、`agenda.record_commitment`。加载时校验：记忆的核实、撤回与忘记（`memory.confirm`、`memory.retract`、`memory.forget`、`memory.forget_entity`、`memory.forget_import`、`memory.restore_revision`、`memory.restore_entity`、`memory.merge_entities`、`memory.unmerge_entities`），魂、名字与对外名义（`steward.update_soul`、`steward.reset_soul`、`steward.set_butler_name`、`steward.set_outward_name`），`governance.resolve_decision`、`governance.undo`、`notify.update_settings`，以及 `identity.`、`owner.`、`account.`、`accounts.`、`settings.`、`models.`、`connections.`、`usage.` 开头的命令写进来就报错；效应不是 `owner_domain` 的命令组合时记 ERROR、不给管家用 |
+
 #### `v1.workshop`
 
 匠人（L9）：文件、成果、并行与接力。
