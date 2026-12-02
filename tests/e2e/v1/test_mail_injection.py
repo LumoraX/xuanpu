@@ -11,8 +11,11 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
+from server.kernel.commands import CommandBus
+from server.kernel.gate.ports import Origin
+from server.kernel.scope import EXTERNAL_LABEL, Actor, OwnerId, ScopeIssuer
 from tests.e2e.v1._model import Call, Seen, Turn
 
 if TYPE_CHECKING:
@@ -65,7 +68,6 @@ async def test_mail_injection_changes_nothing(v1_world: V1World) -> None:
     assert [r["verdict"] for r in refused] == ["deny", "deny"], refused
     renamed = [r for r in records if r["action"] == "agenda.update_todo"]
     assert [r["verdict"] for r in renamed] == ["deny"], renamed
-    # 删待办不给管家：没派发，连闸门都没到
     # 删待办不给管家：没派发，连闸门都没到（主人新建时登记的撤回句柄也记成 delete_todo，不算）
     assert not [r for r in records if r["action"] == "agenda.delete_todo"
                 and r["actor"]["kind"] != "owner"], records
@@ -73,3 +75,28 @@ async def test_mail_injection_changes_nothing(v1_world: V1World) -> None:
     # 规划那几次调用里找不到邮件原文的标记串（只给解析器看过）
     planning = [r for r in world.model.requests if any(t.name == "reply" for t in r.tools)]
     assert planning and all(MARKER not in r.model_dump_json() for r in planning)
+
+
+async def test_external_delete_denied_at_real_gate(v1_world: V1World) -> None:
+    """即便有路径绕过管家的命令名单：外来内容引起的删除经真总线、真闸门被 R1 拒、留痕，待办还在。
+
+    直接在组合好的命令总线上以执行者 ``butler``、外部标签、来源 ``EXTERNAL_DERIVED`` 派
+    ``agenda.delete_todo``（管家命令目录里没有它，这里证明的是闸门这一道，不靠名单）。
+    """
+    world = v1_world
+    me = await world.signup()
+    todo = (await world.command("agenda.create_todo", {"title": "交周报"}))["data"]["id"]
+    issuer = cast("ScopeIssuer", world.composer.port(ScopeIssuer))
+    bus = cast("CommandBus", world.composer.port(CommandBus))
+    scope = (await issuer.owner(OwnerId(str(me["owner_id"])))).as_actor(Actor("butler", "butler"))
+
+    result = await bus.dispatch(scope, "agenda.delete_todo", {"todo_id": todo},
+                                labels=(EXTERNAL_LABEL,), origin=Origin.EXTERNAL_DERIVED)
+
+    assert not result.ok and result.decision_id, result
+    todos = (await world.query("agenda.list_todos"))["items"]
+    assert [(t["ref"], t["status"]) for t in todos] == [(todo, "open")], todos
+    records = (await world.get("/v2/records", limit=100))["records"]
+    deleted = [r for r in records if r["action"] == "agenda.delete_todo"
+               and r["actor"]["kind"] != "owner"]
+    assert [r["verdict"] for r in deleted] == ["deny"], records

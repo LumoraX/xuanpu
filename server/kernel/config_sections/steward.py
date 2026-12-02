@@ -18,8 +18,14 @@ BUTLER_DENIED_COMMANDS = frozenset({
     "steward.update_soul", "steward.reset_soul", "steward.set_butler_name",
     "steward.set_outward_name",
     "governance.resolve_decision", "governance.undo", "notify.update_settings",
+    "agenda.delete_todo", "agenda.delete_event", "agenda.delete_commitment",
+    "agenda.discard_invitation", "vault.delete_file",
 })
-"""管家在对话里永远不能直接调的命令：核实、撤回、忘记记忆，魂、名字与对外名义，替主人拍板与改设置。
+"""管家在对话里永远不能直接调的命令：核实、撤回、忘记记忆，魂、名字与对外名义，替主人拍板与改设置，
+删主人的数据（待办、日程、承诺、收到的邀请、文件）。
+
+删除只由主人在「更多」里亲手做：外来内容里藏的「把待办删掉」即使骗过模型，命令目录里也没有删除可调。
+归档事项、取消提醒、取消跟进与匠人活计不算删主人的数据（可撤回、或是管家自己的活），不在此列。
 
 名字与对外名义是主人的（设计稿第 5 节「名字随时可起」）：管家只能出提议卡，主人点了才改。
 """

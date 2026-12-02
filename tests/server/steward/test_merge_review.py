@@ -141,9 +141,11 @@ def test_i1_verbatim_rule() -> None:
     "memory.confirm", "memory.retract", "memory.forget", "memory.forget_entity",
     "memory.restore_revision", "steward.update_soul", "steward.reset_soul",
     "steward.set_butler_name", "steward.set_outward_name", "models.set_key",
-    "notify.update_settings", "governance.resolve_decision"])
+    "notify.update_settings", "governance.resolve_decision",
+    "agenda.delete_todo", "agenda.delete_event", "agenda.delete_commitment",
+    "agenda.discard_invitation", "vault.delete_file", "memory.forget_import"])
 def test_i2_config_rejects_denied_commands(name: str) -> None:
-    """记忆确认与撤回、魂、名字与对外名义、账号与设置类的命令不能进允许清单。"""
+    """记忆确认与撤回、魂、名字与对外名义、账号与设置类、删主人数据的命令不能进允许清单。"""
     with pytest.raises(ValidationError):
         StewardSection(butler_commands=("agenda.create_todo", name))
 
