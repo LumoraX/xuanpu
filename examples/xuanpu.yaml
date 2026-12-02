@@ -324,6 +324,9 @@ approvals:
 #     smtp:
 #       host: email-smtp.us-east-1.amazonaws.com    # 托管服务用它的 SMTP 端点
 #       port: 587
+#       starttls: true                              # 连上后升级 TLS
+#       use_tls: false                              # 465 端口写 true（一连上就是 TLS）
+#       timeout_seconds: 10
 #       username: AKIAEXAMPLE
 #       password_secret: smtp-password              # 口令在密钥库里的名字
 #       password_tenant: operator                   # 口令所在的密钥库租户
