@@ -285,7 +285,7 @@ approvals:
 #   scopes: [openid, email, profile, "https://www.googleapis.com/auth/contacts.readonly"]
 
 # 第一版（product_v1）：/v2/ 下的新接口。默认关：/v2/ 一律 404，行为与以前一样。
-# 开着时可以不配 models（模型由主人自己填密钥）。除 core 与 gate 外各线的段落现在都是空的，见运维手册「第一版配置」。
+# 开着时可以不配 models（模型由主人自己填密钥）。除 core、gate、memory 外各线的段落现在都是空的，见运维手册「第一版配置」。
 # v1:
 #   enabled: false
 #   test_auth: false       # 只给测试用：认请求头 X-Test-Owner，不验凭据；正式部署必须关着
@@ -295,6 +295,7 @@ approvals:
 #     postgres_dsn: ${XUANPU_CORE_APP_DSN}           # postgres：运行时角色（NOSUPERUSER NOBYPASSRLS）
 #     postgres_migrate_dsn: ${XUANPU_CORE_MIGRATE_DSN}  # 迁移角色（能绕过行级安全）；默认同上
 #     postgres_schema: public
+#     pool_max_size: 10                              # 运行时连接池的连接数上限（至少 1）
 #     pool_acquire_timeout_seconds: 10
 #   owner: {}              # 主人与账号
 #   selfhost: {}           # 单人存储与部署
@@ -308,21 +309,63 @@ approvals:
 #     stream_gap_grace_seconds: 10         # 事件流等 seq 空洞补上的宽限（秒）
 #     stage_recent: 200                    # 舞台不带游标时给的最近事件条数
 #     overview_notifications_limit: 20     # 概览通知块的条数
-#   agenda: {}             # 事务
-#   connections: {}        # 连接
+#   agenda:                # 事务：事项、待办、日程、提醒、承诺
+#     tight_gap_minutes: 30              # 两条日程间隔不足这么多分钟算挨得太紧；0 只报重叠
+#     source_write_timeout_seconds: 10   # 写进正本（飞书、Google）最多等几秒，超时先存在玄圃这边
+#     source_read_timeout_seconds: 3     # 合并视图读每一家来源最多等几秒，超时的那一家这次算没读到
+#   connections:           # 连接（主人自己的 Google、飞书）；不写 google/feishu 就连不了那一家
+#     redirect_base_url: https://xuanpu.example.com  # 不写用 public_url；回调地址是 <它>/v2/connections/{google|feishu}/callback
+#     return_path: /more/connections                 # 回调办完后浏览器跳回的界面路径
+#     app_secrets_tenant: platform                   # 应用 secret 存在保管库的哪个租户下
+#     google:                                        # Google Cloud 里登记的 OAuth 应用
+#       client_id: 1234567890-abc.apps.googleusercontent.com
+#       client_secret_ref: google-client-secret      # 保管库里的密钥名，明文不进配置
+#     feishu:                                        # 飞书开放平台里的自建应用
+#       client_id: cli_a1b2c3d4e5
+#       client_secret_ref: feishu-app-secret
+#     http_timeout_seconds: 15.0                     # 调对方接口的超时（秒）
+#     attempt_ttl_seconds: 300                       # 一次授权尝试的有效期（秒）
+#     refresh_lease_seconds: 20.0                    # 刷新令牌的租约时长（秒）：同一连接同时只有一个刷新
 #   gate:                  # 闸门与撤回
 #     sweep_hour: 3        # 每天清理过期撤回快照的钟点（主人当地时间，0-23）
 #     undo_timeout_seconds: 30.0  # 撤回时反向命令的超时（秒）
-#   memory: {}             # 记忆
+#   memory:                # 记忆
+#     people_enabled: false  # 旧的人物接口 /v1/people/**；关着时一律 404（与 v1.enabled 无关）
+#     max_entities: 10000    # 每位主人最多记多少个实体，到上限明确报错
+#     max_assertions: 100000 # 每位主人最多记多少条断言，到上限明确报错
 #   steward: {}            # 管家
 #   workshop: {}           # 匠人
 #   usage:                 # 模型与用量
 #     allow_private_base_url: false        # 自托管写 true：模型接口可落在回环与私有地址（接本机模型）
 #     provider_retry_delay_seconds: 1.0    # 429 / 5xx 重试前等多久
-#   notify: {}             # 通知
+#   notify:                # 通知；不配 smtp 就只在页面里通知
+#     public_base_url: https://xuanpu.example.com   # 邮件里「回到玄圃」的链接
+#     smtp:
+#       host: email-smtp.us-east-1.amazonaws.com    # 托管服务用它的 SMTP 端点
+#       port: 587
+#       starttls: true                              # 连上后升级 TLS
+#       use_tls: false                              # 465 端口写 true（一连上就是 TLS）
+#       timeout_seconds: 10
+#       username: AKIAEXAMPLE
+#       password_secret: smtp-password              # 口令在密钥库里的名字
+#       password_tenant: operator                   # 口令所在的密钥库租户
+#       from_address: noreply@xuanpu.example.com
 #   baseline:              # 底线修复（管旧路径，与 v1.enabled 无关）；默认值即第一版的安全状态
 #     forge_enabled: false        # 造匠与发布节点接口；关着时 /v1/forge/**、/v1/releases/** 一律 404
 #     marketplace_enabled: false  # 能力市场；关着时 /v1/marketplace/** 一律 404
 #     builtin_plugins:            # 进程内置插件逐个开关，只写要改的键；不认识的 id 拒绝启动
 #       browser-sandbox: false    # 默认关：在服务进程里起浏览器
 #       im-outreach: false        # 默认关：第一版没有真实发送器，打开而没有注入发送器时挂载被拒、启动失败
+
+# 第一版 v1.owner：主人与账号（L1）。回调地址 <public_url>/v2/auth/oauth/{google,feishu}/callback；
+# 不配 public_url 时 /v2 不认登录 cookie。
+# v1:
+#   owner:
+#     signup: invite                    # open | invite | closed
+#     session_ttl_days: 30
+#     google: {client_id: xxx, client_secret: ${GOOGLE_SECRET}}
+#     feishu: {app_id: cli_xxx, app_secret: ${FEISHU_SECRET}, open_base: "https://open.feishu.cn", accounts_base: "https://accounts.feishu.cn"}
+#     accept_legacy_session: false
+#     legacy_backfill: off              # off | dry_run | apply
+#     export_retention_days: 7
+#     worker_interval_seconds: 30

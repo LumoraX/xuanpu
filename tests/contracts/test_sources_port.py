@@ -165,6 +165,9 @@ async def test_fake_web_search() -> None:
     assert [(h.summary, h.ref, h.label) for h in hits] == [
         ("北京明天晴", "https://weather.example.com", EXTERNAL_LABEL)]
     assert search.queries == [("own_a", "天气", UsagePurpose.VERIFICATION)]
+    await search.search(A, "天气", purpose=UsagePurpose.OWNER_TASK,
+                        labels=[EXTERNAL_LABEL])
+    assert search.labels == [None, (EXTERNAL_LABEL,)]
     assert await search.search(A, "没有的", purpose=UsagePurpose.OWNER_TASK) == []
     off = FakeWebSearch({}, unavailable="off", clock=FakeClock(T0))
     with pytest.raises(SearchUnavailable) as caught:

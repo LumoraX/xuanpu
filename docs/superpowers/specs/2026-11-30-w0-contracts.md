@@ -627,7 +627,9 @@ class SelfMessenger(Protocol):
 
 
 class WebSearch(Protocol):
-    async def search(self, scope: Scope, query: str, *, purpose: UsagePurpose) -> list[Observation]: ...
+    async def search(self, scope: Scope, query: str, *, purpose: UsagePurpose,
+                     labels: Sequence[Label] | None = None) -> list[Observation]: ...
+    # labels 是第 1 波加法（L5 契约变更请求 1）：引出这次搜索的输入带的标签，调用方如实传；不传＝来源不明
 
 
 SourceKind = Literal["calendar", "todo", "contact", "mail", "doc", "message", "self_message"]
@@ -761,13 +763,13 @@ W0b 只写协议、值类型与假实现；真实现归各线。值类型一律�
 - **命令行自动发现**：`cli/main.py` 自动发现 `cli/commands/*.py` 里的 `register(subparsers) -> None`；W0b 建好 `cli/commands/__init__.py`。
 - **组合根**：`server/composition/__init__.py` 定义 `Composer`，方法有 `provide(port_type, impl)`、`require(port_type)`、`register_command(spec)`、`register_query(spec)`、`register_exportable(e)`、`register_legacy_importable(e)`、`on_event(type, handler, name)`、`add_worker(name, coro_factory)`、`config_section(name)`、`ports()`。`compose_all(config)` 按文件名顺序调用 `server/composition/*.py` 的 `compose(composer)`，最后检查每个被 `require` 的端口都有实现；缺了就启动失败并说出缺哪个。另有 `add_resource(name, factory, *, provides=None)`（异步资源，如连接池：在应用的 lifespan 里、工作者启动之前按登记顺序进入，关停时反序退出；`provides` 是一个端口类型或一组端口类型，进入得到的值同时登记为其中每一个端口）、`require` 返回的 `Lazy[T]`（组合完成、资源进入之后 `.get()` 才能取到，之前取就报错——所以各线不必关心文件名顺序）、`on_ready(callback)`（资源进入后、工作者启动前回调）。W0b 为每条有后端的线建一个只含 `def compose(composer): pass` 的文件。`server/` 不得 import `tests/`：把全部端口接上假实现的组合模块在 `tests/fakes/composition.py`，测试与评测用 `compose_all(config, modules=[...])` 加载它；生产里开关关着时什么都不登记。
 - **平台端口**：平台已经打开的五样存储——`SecretVault`、`ControlPlaneStore`、`IdentityStore`、`CredentialStore`、`ObjectStore`（`server.composition.PLATFORM_PORTS`）——不由任何组合模块提供，而由应用的 lifespan 在 `run()` 之前用 `Composer.provide_platform(port_type, impl)` 交出（组合模块已经接上的不盖掉，测试里的假密钥库就是这样）。`compose_all` 收尾时把它们算作会有的，所以各线照常 `require`；`run()` 时被 `require` 的平台端口还没交出就抛 `MissingPort`。`Composer.promised_ports()` 列出「还没交出、但会有的」端口（资源会交出的与平台端口）。`SecretVault` 的假实现 `tests/fakes/secrets.py` 供 L5、L10 共用。
-- **核心存储**：W0b 的组合模块 `server/composition/core.py` 按配置段 `v1.core` 打开核心存储（`backend: memory | sqlite | postgres`；SQLite 缺省 `<data_dir>/core.db`；Postgres 分运行时角色 `postgres_dsn` 与迁移角色 `postgres_migrate_dsn`，`postgres_schema`，`pool_acquire_timeout_seconds`），作为 `Storage`、`EventReader`、`OwnerInventory` 三个端口交出，并登记文档与事件的 `Exportable`。`EventSubscriber`、`EventHandlerRegistry` 的真实现归 L3。
+- **核心存储**：W0b 的组合模块 `server/composition/core.py` 按配置段 `v1.core` 打开核心存储（`backend: memory | sqlite | postgres`；SQLite 缺省 `<data_dir>/core.db`；Postgres 分运行时角色 `postgres_dsn` 与迁移角色 `postgres_migrate_dsn`，`postgres_schema`，`pool_acquire_timeout_seconds`），作为 `Storage`、`EventReader`、`OwnerInventory` 三个端口交出，并登记文档与事件的 `Exportable`。（补记，来自 L2 对第 0 波的跟进：核心存储的迁移台账是自己的 `xp_core_schema_migrations`，不与控制面共用。）`EventSubscriber`、`EventHandlerRegistry` 的真实现归 L3。
 - **迁移集合登记**：各线在 `compose` 里用 `composer.migration_set("<集合>")` 声明要用的迁移集合；`Composer.migration_sets()` 是 `core` 加各线按声明顺序的集合。`xuanpu migrate` 先迁控制面（`controlplane`），再按 `v1.core.backend` 迁这些集合（不收尾、不检查端口，见 `declared_migration_sets`）；SQLite 核心存储打开时也迁这些集合（`SqliteStorage.open(..., migration_sets=...)`）。
 - **事件模块发现**：`compose_all` 先导入 `server/contexts` 与 `server/kernel` 下全部的 `events.py`，事件类型不靠别的模块碰巧先导入才登记。
 - **各线命令的 CI 检查**：`tests/server/test_v1_wiring.py` 组合全部真组合模块，再用 `tests/fakes/composition_filler.py` 只给「没交出、也不会有」的端口补假实现，开关与 `test_auth` 开着，`compose_all` 必须成功——没有表单、没声明效应、`change` 与效应不配的命令在这里让 CI 红。
 - **配置分段**：`server/kernel/config_sections/<线>.py` 各一个空的 pydantic 模型；`ServerConfig` 加 `v1: V1Config` 字段，`V1Config` 里每条线一个字段，带默认值。`v1.enabled` 为真时 `ServerConfig.models` 可以省略（模型由主人自己填密钥）。控制面配置 `backend` 加 `"sqlite"` 与 `sqlite: SqliteConfig(path: Path | None = None)`（默认 `<data_dir>/xuanpu.db`）。`V1Config` 另有 W0b 自己的 `core: CoreSection`（见「核心存储」）。`docs/guides/operations.md` 加「第一版配置」一节，每条线一个小标题。
 - **控制面后端登记**：`server/bootstrap.py::_stores()` 改为查一张「后端名 → 打开函数」的登记表；W0b 登记 `memory` 与 `postgres`，L2 在自己的文件里登记 `sqlite`，不改 `bootstrap.py`。`tests/server/conftest.py` 的 `store` 夹具同样改为按登记表参数化，L2 登记 SQLite。
-- **迁移按集合**：`server/kernel/storage/migrations/<集合>/NNNN_<名字>.{postgres,sqlite}.sql`；每个集合内号码连续；台账表加 `migration_set` 列。一个集合可以只有一种方言（`controlplane` 只有 Postgres；L2 的 `selfhost` 只有 SQLite），按后端选择要跑的集合；两种方言都有的集合，两边的版本号必须一致。现有 0001–0040 原样挪进集合 `controlplane`，已执行过的库升级时按摘要认出来，不重跑。第一版的集合：`core`、`owner`、`events`、`agenda`、`connections`、`governance`、`memory`、`steward`、`workshop`、`usage`、`notify`、`selfhost`。台账的 `migration_set` 列保留缺省值 `'controlplane'`（蓝绿回滚到旧代码时它照样写得进台账）。Postgres 上一次迁移的整批（全部集合的全部待执行脚本）是一个事务，开头取咨询锁，任何一个失败整批回滚；SQLite 一个脚本一个事务。
+- **迁移按集合**：`server/kernel/storage/migrations/<集合>/NNNN_<名字>.{postgres,sqlite}.sql`；每个集合内号码连续；台账表加 `migration_set` 列。一个集合可以只有一种方言（`controlplane` 只有 Postgres；L2 的 `selfhost` 只有 SQLite），按后端选择要跑的集合；两种方言都有的集合，两边的版本号必须一致。现有 0001–0040 原样挪进集合 `controlplane`，已执行过的库升级时按摘要认出来，不重跑。第一版的集合：`core`、`owner`、`events`、`agenda`、`connections`、`governance`、`memory`、`steward`、`workshop`、`usage`、`notify`、`selfhost`。台账的 `migration_set` 列保留缺省值 `'controlplane'`（蓝绿回滚到旧代码时它照样写得进台账）。Postgres 上一次迁移的整批（全部集合的全部待执行脚本）是一个事务，开头取咨询锁，任何一个失败整批回滚；SQLite 一个脚本一个事务。（补记，来自 L2 对第 0 波的跟进：Postgres 上核心存储与各线的集合用核心自己的台账 `xp_core_schema_migrations`，控制面仍用 `xp_schema_migrations`，两个迁移角色互不碰对方的台账；升级旧库的做法见运维手册 `v1.core` 一节。）
 - **开关**：`V1Config.enabled: bool = False`；`/v2/` 路由在关着时一律 404；`compose_all` 在关着时不调任何组合模块、什么都不接，`run()` 不打开资源、不启动工作者。
 - **边界报告**：`.importlinter` 写五份合约：分层（`server.api` → `server.contexts` → `server.kernel`）；上下文之间独立，只许 import 对方的 `api` 与 `events`（`server.contexts.steward.commission.api`、`.events` 也算公开入口）；`kernel` 不 import `contexts`；`domain` 不 import IO；`plugins` 不 import `server.contexts` 与 `server.platform`。`scripts/ci/boundaries.sh` 只报告、不阻断，把现有越界数写进 `docs/architecture/boundaries.md` 作为基线。第 1 波每条线合并时，越界数不得比基线多。
 - **打包与门禁**：`pyproject.toml` 的包清单加 `plugins`、`evals`；`AGENTS.md` 与 `.github/workflows/ci.yml` 的门禁 ruff、mypy 路径加 `plugins evals`；pytest 标记统一在 `pyproject.toml` 登记，加 `real_model`。
@@ -811,6 +813,7 @@ W0b 只写协议、值类型与假实现；真实现归各线。值类型一律�
 | L3 C7：概览的 `unavailable` | 第 8 节 |
 | L1 5、L12 1–3、L8 4、L9 4、L11 N6：接口表新增的行与形状 | 第 9 节 |
 | L2 1–4、L5 1、L5 6、L13 1、2：SQLite 配置与后端登记、命令行发现、夹具登记、单方言集合、`SecretVault` 进组合根、`plugins` 与 `evals` 进打包与门禁 | 第 10 节 |
+| 第 1 波 L5 1：`WebSearch.search` 加可选 `labels`（加法，协调者 2026-12-02 落在主干） | 第 7.4 节 |
 
 W0b 终审（2026-11-30）补进冻结前的：`CommandContext` 与处理函数的第三个参数、`CommandSpec.undoable` 与撤回强制、只读效应的 `change="none"`、留痕结果规则（第 6 节）；`AgendaApi` 的 `label`、`GovernanceApi.undo` 交回 `CommandResult`（第 7.7 节）；`SecretInputRefused`（第 7.2 节）；`as_actor` 不能换成主人（第 2 节）；平台端口、核心存储、迁移集合登记、事件模块发现、各线命令的 CI 检查（第 10 节）；各端口的 `XxxContract`（第 7 节开头的表）。
 

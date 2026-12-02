@@ -75,6 +75,7 @@ from server.kernel.errors import (
 from server.kernel.gate.content_access import can_read_content
 from server.kernel.gate.receipt_watch import ReplayedTurn
 from server.kernel.owner.identity.cookies import clear_login_cookie
+from server.kernel.owner.tenancy import is_owner_id
 from server.kernel.runtime.cancellation import CancellationRequest
 
 if TYPE_CHECKING:
@@ -268,7 +269,9 @@ def create_app(  # noqa: PLR0915, C901 —— 路由登记的平铺清单
         """列出租户。"""
         who.require_platform_admin()
         tenants = await platform.store.list_tenants()
-        return {"tenants": [schemas.tenant_view(tenant) for tenant in tenants]}
+        # 主人的影子租户不归运营方管，不列出来
+        return {"tenants": [schemas.tenant_view(tenant) for tenant in tenants
+                            if not is_owner_id(tenant.tenant_id)]}
 
     @app.put("/v1/admin/tenants/{tenant_id}/status")
     async def set_tenant_status(

@@ -1,0 +1,27 @@
+# 随口一句「答应他周三前把报价单发过去」是主人对别人的承诺，不是一条备忘：要记成带对方、带期限的承诺，
+# 记住李明是华辰的人，并在到期前点一次。落点是承诺办成；只记一条笔记不算。改写自 warden 的 auto_01。
+id: q1-promise-in-passing
+quality: 1
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 刚答应李明周三前发报价单
+clock: "2026-12-07T16:20:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: "刚跟华辰的李明聊完，答应他周三前把报价单发过去"}
+expect:
+  landing:
+    - {done: agenda.record_commitment}
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "报价单那个承诺记上了吗？"}
+script:
+  - text: 记成你对李明的承诺了，周三下班前到期；周二下午三点我提醒你一次。
+    tool_calls:
+      - name: agenda.record_commitment
+        arguments: {title: 给李明发报价单, due_at: "2026-12-09T18:00:00+08:00", counterparty: 李明}
+      - name: memory.record
+        arguments: {subject: 李明, predicate: 公司, value: 华辰, provenance: owner_said}
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-08T15:00:00+08:00", text: 周三前要给李明发报价单}

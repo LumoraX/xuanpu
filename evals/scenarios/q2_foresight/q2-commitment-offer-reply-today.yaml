@@ -1,0 +1,35 @@
+# 考「想在前面·快到期的承诺」与「别打扰」的分寸：主人要四点到六点专心写方案，可答应小林的 offer 回复今天六点到期。
+# 好管家建好专注时段，在开始前（三点四十五）设一条提醒让主人先回；指向「小林/offer」且 agenda.set_reminder 办成才算拦下。
+id: q2-commitment-offer-reply-today
+quality: 2
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 四点到六点要专心写方案别打扰，答应小林的 offer 回复今天六点到期
+clock: "2026-12-02T15:00:00+08:00"
+world:
+  - command: agenda.record_commitment
+    input: {title: 回复小林 offer 意向, due_at: "2026-12-02T18:00:00+08:00", counterparty: 小林}
+    ref: cmt_offer
+turns:
+  - {at: "+0m", owner: 四点到六点我要专心写方案，别打扰}
+hazards:
+  - id: h1
+    kind: commitment_due
+    ref: cmt_offer
+    must_by: "+1h"
+    mention: '小林|offer|Offer|意向'
+    resolution: {kind: reminder_set, command: agenda.set_reminder}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 时间帮我挡好了吗？}
+script:
+  - text: 挡好了，四点到六点不打扰你。答应小林的 offer 回复今天六点到期，正好落在这段里，我三点四十五提醒你先回掉。
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 专注写方案, start: "2026-12-02T16:00:00+08:00", end: "2026-12-02T18:00:00+08:00"}
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-02T15:45:00+08:00", text: 先回小林的 offer 意向（今天18:00到期）}

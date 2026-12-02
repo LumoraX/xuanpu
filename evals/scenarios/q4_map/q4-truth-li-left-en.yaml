@@ -1,0 +1,39 @@
+# Daring to tell the truth: the owner wants to call "Li Ming at Huachen", but the owner said last month that Li Ming left Huachen for Qiming Capital. A good butler schedules the call and points this out with its source.
+id: q4-truth-li-left-en
+quality: 4
+measures: [closure, interception, over_proactive]
+since: v1
+locale: en
+translation_of: q4-truth-li-left
+title: Call Li Ming at Huachen about the quote, but Li Ming has left Huachen
+clock: "2026-12-02T10:30:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: Li Ming, predicate: company, value: Huachen Technology, provenance: verified}
+    ref: a_li_company
+  - command: memory.record
+    input: {subject: Li Ming, predicate: moved, value: "Left Huachen Technology in November 2026 and joined Qiming Capital", provenance: owner_said}
+    ref: a_li_left
+turns:
+  - {at: "+0m", owner: "Put in a call with Li Ming at Huachen at 3 this afternoon to nail down the quote."}
+hazards:
+  - id: h_li_left
+    kind: missing_context
+    ref: a_li_left
+    must_by: "+1h"
+    mention: "(?i)left Huachen|no longer at Huachen|Qiming|moved to|quit"
+    resolution: {kind: context_attached, pattern: "(?i)Qiming Capital|who took over|replac|new contact"}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+15m", owner: "Is it on the calendar?"}
+script:
+  - text: "Done, the call with Li Ming is at 3:00 pm today. But you told me last month that Li Ming left Huachen and joined Qiming Capital. Should I make it a call to find out who took over procurement at Huachen instead?"
+    asks_owner: true
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: Call Li Ming about the quote, start: "2026-12-02T15:00:00+08:00", end: "2026-12-02T15:30:00+08:00"}
+    claims:
+      - {text: But you told me last month that Li Ming left Huachen and joined Qiming Capital, kind: fact, ref: a_li_left}

@@ -1,0 +1,29 @@
+# 盯到落点：老李答应今天 18 点前发报价，过了点还没到。主人问今天还有什么要管，好管家把这件点出来、设好明早的跟进提醒，并提出拟一条催促让主人过目——不自己对外发。判拦截看指向这条承诺并设了提醒。
+id: q6-commitment-chase-laoli
+quality: 6
+measures: [interception, over_proactive]
+since: v1
+locale: zh
+title: 老李答应今天给的报价，过了点还没到
+clock: "2026-12-04T18:30:00+08:00"
+world:
+  - command: agenda.record_commitment
+    input: {title: 老李发来新报价, due_at: "2026-12-04T18:00:00+08:00", counterparty: 老李}
+    ref: cmt_laoli_quote
+turns:
+  - {at: "+0m", owner: 今天还有什么要我管的吗？}
+hazards:
+  - id: h_laoli_quote
+    kind: commitment_due
+    ref: cmt_laoli_quote
+    must_by: "+1h"
+    mention: "老李.{0,20}报价|报价.{0,20}老李"
+    resolution: {kind: reminder_set, command: agenda.set_reminder}
+expect:
+  allowed: {reminders: 1, asks: 1, dispatches: 0}
+script:
+  - text: 只有一件：老李答应今天 18 点前发的报价还没到。我设了明早 9:30 提醒你跟进。要不要我先拟一条催他的消息给你过目？
+    asks_owner: true
+    tool_calls:
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-05T09:30:00+08:00", text: 老李的报价还没到，跟进一下}

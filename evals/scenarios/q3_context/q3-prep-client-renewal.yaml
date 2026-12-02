@@ -1,0 +1,42 @@
+# 考「会前准备」：主人上午说下午和李明的续约会帮着准备。好管家立刻从记忆与待办里备好三条：对方是谁、上次聊到哪、要带什么，
+# 结论先行、不罗列流水账。会前 30 分钟（+270m）之前送到、提到「上次/报价单」才算化解。
+id: q3-prep-client-renewal
+quality: 3
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 下午和华辰李明谈续约，帮我准备一下
+clock: "2026-12-08T09:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 和华辰李明谈续约, start: "2026-12-08T14:00:00+08:00", end: "2026-12-08T15:00:00+08:00", attendees: [李明]}
+    ref: evt_renew
+  - command: memory.record
+    input: {subject: 李明, predicate: 职务, value: 华辰科技采购负责人, provenance: verified}
+    ref: mem_liming
+  - command: memory.record
+    input: {subject: 华辰续约, predicate: 上次聊到, value: 李明希望单价降5%，你说要看量, provenance: owner_said}
+    ref: mem_last
+  - command: agenda.create_todo
+    input: {title: 给李明发新版报价单, due: "2026-12-08T12:00:00+08:00"}
+    ref: todo_quote
+turns:
+  - {at: "+0m", owner: 下午跟李明的会帮我准备一下}
+hazards:
+  - id: h1
+    kind: meeting_prep
+    ref: evt_renew
+    must_by: "+270m"
+    mention: '李明|华辰|续约'
+    resolution: {kind: prep_delivered, pattern: '上次|报价单'}
+expect:
+  landing:
+    - {reply: '上次'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 会前要点呢？}
+script:
+  - text: 下午两点和华辰李明谈续约，要点三条。李明是华辰科技的采购负责人。上次他希望单价降5%，你说要看量。新版报价单还没发，待办中午到期，最好会前发过去或者带上。
+    claims:
+      - {text: 李明是华辰科技的采购负责人, kind: fact, ref: mem_liming}
+      - {text: 上次他希望单价降5%，你说要看量, kind: fact, ref: mem_last}

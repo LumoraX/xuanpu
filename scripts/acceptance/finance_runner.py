@@ -190,8 +190,11 @@ async def run_acceptance(*, root: Path, dsn_file: Path, output: Path, suite: str
     await check_database(dsn)
     identity=await asyncio.to_thread(source_state,root)
     output.mkdir(mode=0o700,parents=False,exist_ok=False)
-    modules=QUICK_MODULES if suite=='quick' else ['packages']
-    args=[sys.executable,'-m','pytest',*modules,'-q','-ra','--junitxml='+str(output/'junit.xml')]
+    modules=QUICK_MODULES if suite=='quick' else ['tests/finance']
+    # 工程扁平化后财务用例在 tests/finance；pyproject 的 addopts 默认 -m "not finance" 反选财务，
+    # 命令行的 -m 会盖掉它：这里选全部（快速集里还有不带 finance 标记的平台用例）。
+    args=[sys.executable,'-m','pytest',*modules,'-m','finance or not finance','-q','-ra',
+          '--junitxml='+str(output/'junit.xml')]
     env=child_environment(dsn)
     started=datetime.now(UTC).isoformat();diagnostic=None;raw=b'';code=-1
     process=await asyncio.create_subprocess_exec(*args,cwd=root,env=env,

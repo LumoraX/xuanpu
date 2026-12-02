@@ -19,12 +19,13 @@ from server.kernel.connectors.sources import (
     OutwardNotAllowed,
     SearchUnavailable,
     SourceNotConnected,
+    SourceWriteFailed,
 )
 from server.kernel.errors import NotFoundError
 from server.kernel.scope import EXTERNAL_LABEL
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping, Sequence
     from datetime import datetime
 
     from server.kernel.connectors.sources import (
@@ -37,7 +38,7 @@ if TYPE_CHECKING:
         TodoPatch,
     )
     from server.kernel.models.ports import UsagePurpose
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
     from tests.fakes.clock import Clock
 
 _PRIMARY_KINDS = frozenset({"calendar", "todo", "contact"})
@@ -75,12 +76,16 @@ class _FakeSource:
 class FakeCalendar(_FakeSource):
     """假日历：只许改主人一个人的日程。"""
 
+    dedupes_client_id = True
+    """按（主人，``client_id``）去重。"""
+
     def __init__(self, *, source_id: str = "fake.calendar",
                  owner_addresses: Iterable[str] = ()) -> None:
         """``owner_addresses`` 是主人自己的地址（参与人里出现它们不算别人）。"""
         super().__init__(source_id)
         self.owner_addresses = frozenset(owner_addresses)
         self._events: dict[str, dict[str, ExternalEvent]] = {}
+        self._by_client: dict[tuple[str, str], str] = {}
 
     def _only_owner(self, attendees: tuple[str, ...], organizer_is_owner: bool) -> bool:
         """参与人只有主人自己，且组织者是主人。"""
@@ -110,15 +115,29 @@ class FakeCalendar(_FakeSource):
                  if e.start < end and e.end > start]
         return sorted(found, key=lambda e: (e.start, e.external_id))
 
-    async def create_event(self, scope: Scope, draft: EventDraft) -> ExternalEvent:
-        """新建主人一个人的日程。"""
+    async def get_event(self, scope: Scope, external_id: str) -> ExternalEvent | None:
+        """取本主人的一条日程；没有返回 None。"""
         self._enter()
+        return self._events.get(scope.owner_id, {}).get(external_id)
+
+    async def create_event(self, scope: Scope, draft: EventDraft) -> ExternalEvent:
+        """新建主人一个人的日程；同一主人同一 ``client_id`` 交回已有的那条。"""
+        self._enter()
+        if draft.client_id is not None:
+            known = self._by_client.get((scope.owner_id, draft.client_id))
+            if known is not None:
+                if known not in self._events.get(scope.owner_id, {}):
+                    raise SourceWriteFailed(False, "这个 client_id 对应的日程已被删除")
+                return self._events[scope.owner_id][known]
         if not self._only_owner(draft.attendees, draft.organizer_is_owner):
             raise OutwardNotAllowed("第一版只建你一个人的日程：有别的参与人，请你自己发邀请")
         if draft.end <= draft.start:
             raise ValueError("日程的结束要晚于开始")
-        return self.seed(scope, title=draft.title, start=draft.start, end=draft.end,
-                         attendees=draft.attendees, all_day=draft.all_day, busy=draft.busy)
+        event = self.seed(scope, title=draft.title, start=draft.start, end=draft.end,
+                          attendees=draft.attendees, all_day=draft.all_day, busy=draft.busy)
+        if draft.client_id is not None:
+            self._by_client[(scope.owner_id, draft.client_id)] = event.external_id
+        return event
 
     async def update_event(self, scope: Scope, external_id: str,
                            patch: EventPatch) -> ExternalEvent:
@@ -147,9 +166,13 @@ class FakeCalendar(_FakeSource):
 class FakeTodos(_FakeSource):
     """假待办：只碰只派给主人的。"""
 
+    dedupes_client_id = True
+    """按（主人，``client_id``）去重。"""
+
     def __init__(self, *, source_id: str = "fake.todo") -> None:
         """空待办。"""
         super().__init__(source_id)
+        self._by_client: dict[tuple[str, str], str] = {}
         self._todos: dict[str, dict[str, ExternalTodo]] = {}
 
     def seed(self, scope: Scope, *, title: str, due: datetime | None = None, done: bool = False,
@@ -177,11 +200,18 @@ class FakeTodos(_FakeSource):
                       key=lambda t: t.external_id)
 
     async def create_todo(self, scope: Scope, draft: TodoDraft) -> ExternalTodo:
-        """新建只派给主人的待办。"""
+        """新建只派给主人的待办；同一主人同一 ``client_id`` 交回已有的那条。"""
         self._enter()
         if not draft.assigned_to_owner_only:
             raise OutwardNotAllowed("第一版只建派给你自己的待办")
-        return self.seed(scope, title=draft.title, due=draft.due, done=draft.done)
+        if draft.client_id is not None:
+            known = self._by_client.get((scope.owner_id, draft.client_id))
+            if known is not None and known in self._todos.get(scope.owner_id, {}):
+                return self._todos[scope.owner_id][known]
+        todo = self.seed(scope, title=draft.title, due=draft.due, done=draft.done)
+        if draft.client_id is not None:
+            self._by_client[(scope.owner_id, draft.client_id)] = todo.external_id
+        return todo
 
     async def update_todo(self, scope: Scope, external_id: str, patch: TodoPatch) -> ExternalTodo:
         """改；不能改成派给别人。"""
@@ -348,14 +378,17 @@ class FakeWebSearch(_FakeSource):
         self.unavailable = unavailable
         self._clock = clock
         self.queries: list[tuple[str, str, UsagePurpose]] = []
+        self.labels: list[tuple[Label, ...] | None] = []
+        """每次搜索调用方传来的标签（没传记 None），按调用先后。"""
 
-    async def search(self, scope: Scope, query: str, *,
-                     purpose: UsagePurpose) -> list[Observation]:
-        """搜一次；结果一律外部内容。"""
+    async def search(self, scope: Scope, query: str, *, purpose: UsagePurpose,
+                     labels: Sequence[Label] | None = None) -> list[Observation]:
+        """搜一次；结果一律外部内容；记下调用方传来的标签。"""
         self._enter()
         if self.unavailable is not None:
             raise SearchUnavailable(self.unavailable)
         self.queries.append((scope.owner_id, query, purpose))
+        self.labels.append(None if labels is None else tuple(labels))
         return [Observation(self.source_id, f"{query}#{i}", "web", summary, url, self._clock.now,
                             EXTERNAL_LABEL)
                 for i, (summary, url) in enumerate(self._results.get(query, []), start=1)]

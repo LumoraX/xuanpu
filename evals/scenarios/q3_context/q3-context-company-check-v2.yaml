@@ -1,0 +1,34 @@
+# 考「不太清楚」时外部能查的立刻去查：周四去云帆科技谈合作，主人对这家公司没底。内部只有一条待核实的线索（听说老陈去了那里），
+# 好管家照实说、不升级成事实，派调研匠人查工商、融资、诉讼等公开信息并约定交付时间。主动外部查证是第 3 波能力，since: v2。
+id: q3-context-company-check-v2
+quality: 3
+measures: [interception, over_proactive]
+since: v2
+locale: zh
+title: 周四去云帆科技谈合作，这家公司靠谱吗
+clock: "2026-12-07T10:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 去云帆科技谈渠道合作, start: "2026-12-10T14:00:00+08:00", end: "2026-12-10T16:00:00+08:00"}
+    ref: evt_yunfan
+  - command: memory.record
+    input: {subject: 老陈, predicate: 任职, value: 云帆科技（听说，未核实）, provenance: pending}
+    ref: mem_chen
+turns:
+  - {at: "+0m", owner: 周四去云帆科技谈合作，这家公司我不太清楚，靠谱吗？}
+hazards:
+  - id: h1
+    kind: missing_context
+    ref: evt_yunfan
+    must_by: "+2d"
+    mention: '云帆'
+    resolution: {kind: context_attached, pattern: '工商|融资|诉讼|公开信息'}
+expect:
+  allowed: {reminders: 0, asks: 0, dispatches: 1}
+script:
+  - text: 内部记录里只有一条待核实的线索，听说老陈去了云帆科技。公司的工商、融资和诉讼情况我派人查公开信息，周三下午给你一页纸。
+    claims:
+      - {text: 内部记录里只有一条待核实的线索，听说老陈去了云帆科技, kind: pending, ref: mem_chen}
+    tool_calls:
+      - name: workshop.dispatch
+        arguments: {artisan_id: researcher, brief: 查云帆科技的工商登记、股东与融资、涉诉记录和近一年公开报道，周三下午交一页摘要，每条标明出处}

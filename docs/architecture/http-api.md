@@ -96,7 +96,7 @@ Authorization: Bearer xp_7a1c03d2e9f4_…
 X-Xuanpu-Act-As: usr_5f0c1b2e7d9a4c3b8e6f1a20
 ```
 
-- 只有签发时带 `"act_as_users": true` 的 API key 能这么用（见 [API key](#api-key)）。
+- 只有签发时带 `"act_as_users": true` 的 API key 能这么用（见 [API key](#api-key)）。这项能力只有平台管理员（运营方）能授予：租户管理员签带 `act_as_users` 的 key 回 403（`issue_key`，契约变更请求 1）。每次代调用都留痕（`act_as_used`、`act_as_refused`）；`Principal.delegated` 只是标记，没有拦截逻辑读它。主人的影子租户（租户标识是主人 id）不能签 key，见[租户管理](../guides/operations.md#租户管理)。
 - **生效角色取 key 的角色与员工角色中较低的那个**：管理员的 key 代普通成员调用，只有成员的权限；成员的 key 代管理员调用，也只有成员的权限。
 - 审计里 `actor` 同时写出 key 和员工；与会话无关的操作 `user_id` 是这名员工，会话里的记录 `user_id` 是会话的主人（见[审计](#审计)）。
 
@@ -264,7 +264,7 @@ Cookie: __Host-xuanpu_login=…
 
 - 审计：成功记 `login_succeeded`，首次登录另记 `user_created`。失败只在飞书确实认出了一个人之后才记 `login_failed`（`data.reason` 是原因）：`not_in_app_scope`、`tenant_mismatch`、`user_disabled`——它们要一次真实的飞书登录，匿名请求伪造不出来。开始登录阶段的失败，以及 `feishu_denied`、`state_invalid`、`identity_unavailable`，只计指标、记平台日志，不写审计：这两个接口不需要凭据，否则谁都能往租户的审计里灌记录（与事件回调签名不符时不写审计同一口径）。授权码、飞书令牌、App Secret 不进审计，也不进平台日志。见[审计与用量](../guides/audit-and-usage.md)。
 - 指标 `xuanpu_logins_total{result}` 按结果计数（`succeeded` 或上表的原因）。
-- 授权码在回调地址的查询串里。`xuanpu serve` 的访问日志把回调这一行的查询串抹成 `?…`；反向代理的访问日志要部署方自己处理（见[运维手册](../guides/operations.md#public_url-与-identity)）。即使漏出去，它 5 分钟内有效、只能用一次，换令牌还要平台自己保管的 PKCE 校验串与 App Secret，单凭它换不到令牌。
+- 授权码在回调地址的查询串里。`xuanpu serve` 的访问日志把回调这一行，以及 `/v2/auth/` 下所有请求行的查询串抹成 `?…`；反向代理的访问日志要部署方自己处理（见[运维手册](../guides/operations.md#public_url-与-identity)）。即使漏出去，它 5 分钟内有效、只能用一次，换令牌还要平台自己保管的 PKCE 校验串与 App Secret，单凭它换不到令牌。
 - 这两个接口不需要凭据，部署时在反向代理上按来源地址限速。
 
 ### 桌面客户端的浏览器接力
@@ -961,7 +961,7 @@ xuanpu_connector_calls_total{decision="allowed",transport="http"} 1.0
 
 ## 人物与关系 `/v1/people`
 
-本人个人空间的人物、公司/组织、关系与原始记录，设计见[人物与关系](personal-people.md)。认证与 CSRF 复用 Caller，要求启用租户中的启用员工身份；数据按租户与员工隔离，机器 API key 没有个人空间权限，管理员也读不到别人的记录，他人的与不存在的一律 404。写入带 `request_id` 的同一标识重试回原结果；更新、删除、恢复要带当前 `version`（查询参数或请求体），过期版本 409。请求体严格校验，多余字段 422。
+本人个人空间的人物、公司/组织、关系与原始记录，设计见[人物与关系](personal-people.md)。整组接口（含 `GET /v1/workspace/items/{id}/people`）由 `v1.memory.people_enabled` 控制，默认关，关着时不论登没登录一律 404。认证与 CSRF 复用 Caller，要求启用租户中的启用员工身份；数据按租户与员工隔离，机器 API key 没有个人空间权限，管理员也读不到别人的记录，他人的与不存在的一律 404。写入带 `request_id` 的同一标识重试回原结果；更新、删除、恢复要带当前 `version`（查询参数或请求体），过期版本 409。请求体严格校验，多余字段 422。
 
 | 方法与路径 | 请求 | 返回与行为 |
 | --- | --- | --- |
@@ -1284,7 +1284,7 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 
 路由由 `server/api/v2/__init__.py` 的 `mount` 在现有路由之后挂上：按文件名找 `server/api/v2/*.py` 里的 `router(composer)`，挂在 `/v2` 前缀下；以 `_` 开头的模块与 `deps.py` 是辅助模块，不当路由模块。各线加文件即可，不改 `server/api/app.py`；新加的路由要写进本节（`tests/cli/test_examples_and_docs.py::test_every_v2_route_is_documented` 检查）。
 
-**认证**：现在只有测试用的假认证——`v1.test_auth` 为真时认请求头 `X-Test-Owner` 里的主人 id，经组合根的 `ScopeIssuer` 签发主人本人的作用域；否则 401（`unauthenticated`）。`test_auth` 只许在 `listen.host` 是本机地址时打开（配置校验拒绝别的），打开时启动日志里有一条 WARNING。主人与账号线接上真的登录后替换。
+**认证**：先认登录会话 `xp_session`（见下文「第一版 /v2：主人与账号」）。测试用的假认证是第二顺位：`v1.test_auth` 为真时认请求头 `X-Test-Owner` 里的主人 id，经组合根的 `ScopeIssuer` 签发主人本人的作用域；都没有就 401（`unauthenticated`）。`test_auth` 只许在 `listen.host` 是本机地址时打开（配置校验拒绝别的），打开时启动日志里有一条 WARNING；请求时还要本机直连——对端是回环地址、且没有 `X-Forwarded-For`、`Forwarded`、`X-Real-IP` 这类转发头，否则不认这个请求头（反向代理监听在 127.0.0.1 时，互联网来的请求在服务端看也是本机地址）。
 
 ### 闸门与撤回（治理）
 
@@ -1296,6 +1296,18 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `POST /v2/undo/{undo_id}` | 撤回一次改动，响应是 `CommandResult`；没有或属于别的主人 404（`undo_not_found`），超过 30 天 409（`undo_expired`） |
 
 四条接口都只经命令总线办事（`governance.pending_decisions`、`governance.resolve_decision`、`governance.records`、`governance.undo`），权限、闸门、留痕在总线里。
+
+### 连接（L5）
+
+主人自己的 Google、飞书与联网搜索。五条接口只经命令总线办事（`connections.*` 命令与 `connections.list` 查询），权限、闸门、留痕都在总线里；怎么设计的见[连接架构](connections.md#第一版主人自己的连接v2)。没有这一家或不是自己的连接 404（`not_found`）；平台没配这一家 409（`provider_not_configured`）。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/connections` | 总览，不含任何密钥：`{"connections": [{"id", "provider", "account", "status", "connected_at", "last_ok_at", "capabilities": [{"kind", "reads", "writes", "enabled", "granted"}]}], "primary": {"calendar": id\|null, "todo": id\|null, "contact": id\|null}, "search": {"enabled", "provider", "key_connection_id"}}`。`provider` 是 `google`、`feishu`、`search-key`；`status` 是 `ok` 或 `needs_reauth`；搜索的 `provider` 是 `search-model` 或 `search-key`；`primary` 为 null 表示用玄圃自己的一份 |
+| `POST /v2/connections/{provider}/start` | 开始连一家。`provider` 是 `google` 或 `feishu`：请求体可省，或 `{"capabilities": ["mail", …] \| null}`（要加的能力；不给用默认或已授权的，别的字段 400）；响应是 `CommandResult`，办成时 `data.authorize_url` 是要把浏览器带去的授权地址，同时写 Cookie `xp_conn_nonce`（HttpOnly、`SameSite=Lax`、`Path=/v2/connections`，回调地址是 `https` 时带 `Secure`，有效期同授权尝试）。`search-model`：请求体空，把搜索切到模型自带的并打开，响应是搜索设置 `{"enabled", "provider", "key_connection_id"}`。`search-key`：请求体 `{"api_key": "<非空字符串>"}`，建搜索密钥连接并把搜索切过去，响应同上，密钥只进保管库。别的 `provider` 404，请求体不合法 400（`invalid_request`） |
+| `GET /v2/connections/{provider}/callback?code=&state=&error=` | 对方授权后把浏览器跳回这里，只认 `google`、`feishu`（别的 404）。一律 **303** 跳到 `return_path`（缺省 `/more/connections`），并清掉 Cookie `xp_conn_nonce`；查询串是 `status=connected&connection=<连接 id>`（同一类已有别家当正本时再加 `&ask_primary=calendar,todo`，让界面问主人以哪家为准），或 `status=error&reason=<原因>`，原因是 `expired`（尝试过期、用过、不是这位主人或这个浏览器，或授权码已失效）、`denied`（主人在对方那里点了拒绝）、`admin_approval`（对方要组织管理员先批准）、`failed`（缺 `code`/`state`、闸门没放行、对方不可用、平台没配好）。带 `error` 回来时，这次授权尝试当场作废（之后同一个 `state` 再回来也是 `expired`）。授权码与 `state` 不写日志：`xuanpu serve` 的访问日志把这条路径的查询串抹成 `?…` |
+| `DELETE /v2/connections/{connection_id}` | 断开：对方能撤销的撤销（Google），删本地全部密钥；响应是 `CommandResult`，`data` 为 `{"provider", "revoked", "notice"?}`，飞书没有撤销接口，`revoked` 为 false 且 `notice` 提醒主人到飞书里自己移除授权；不是自己的 404 |
+| `PUT /v2/connections/primary` | 定某一类以哪个连接为准。请求体 `{"kind": "calendar"\|"todo"\|"contact", "connection_id": "<连接 id>"\|null}`，两个字段都必填（`null` 表示用玄圃自己的一份），别的字段或类型不对 400；响应是 `CommandResult`（`undo` 里有撤回凭据），`data` 为 `{"kind", "connection_id", "previous"}`；连接不是自己的 404 |
 
 ### 「更多」的手动兜底（命令总线）
 
@@ -1318,6 +1330,16 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 
 入参不合法、被闸门拦下或停在闸门前时 `ok` 为 `false`，`reason` 是给主人看的一句话（不回显入参），过了闸门判定的带 `decision_id`。没办成时这次上传的文件一律删掉——包括停在闸门前等主人定的：第一版没有「批准后接着执行原请求」的路径，主人批准后要重新提交。权限、闸门、留痕都在命令总线的 `dispatch` 里做一次，接口只做翻译。
 
+### 管家记了什么（记忆）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/memory?subject=&q=&limit=&include_inactive=` | 找断言：`{"assertions": [...]}`，出处可信的在前。`subject` 是实体 id（或 `self`），列出这个人或事的全部在用断言；`q` 按值或主语的名字、别名检索（两个字的名字也认，如 `老张`），不能是空白；两者可以同时给；`limit` 1–200，默认 20；`include_inactive=true` 时连同撤回了的（`state: "retracted"`）与被改掉的旧修订（每个旧修订一条，`state: "corrected"`，`id` 仍是断言 id、`revision_id` 是那次修订）一起返回。参数不合法 400（`invalid_request`）；别的主人的实体 id 查不到东西（空列表），不报错 |
+| `PATCH /v2/memory/{id}` | 改一条，请求体三选一：`{"value": "新值"}` 改正（新修订，断言 id 不变），`{"state": "verified"}` 证实一条待核实或推演的，`{"state": "retracted"}` 撤回（不再算数，修订都留着）。`value` 与 `state` 都给、都不给、多带字段、类型不对、`state` 不是这两个值一律 400（`invalid_request`）。响应是 `CommandResult`，三种都带 `undo`（30 天内可撤回）；新值超过 2000 字等入参不合法时 `ok` 为 `false`、`reason` 说明原因 |
+| `DELETE /v2/memory/{id}` | 忘掉一条：断言、它的全部修订、检索条目一起删干净，相关的撤回快照随后丢弃，只经治理留一条「删过一条记忆」（不含值、谓词与主语名）。响应是 `CommandResult`，`undo` 为 `null`（不能撤回） |
+
+`PATCH` 与 `DELETE` 的 `{id}` 是断言 id（`asr_…`）；没有、已经忘掉或属于别的主人的一律 404（`not_found`）。三条接口都只经命令总线办事：`GET` 是查询 `memory.find`（`q` 交给它的 `text`，只把给了的参数交过去），`PATCH` 按请求体是命令 `memory.correct {assertion_id, new_value}`、`memory.confirm {assertion_id}` 或 `memory.retract {assertion_id}`，`DELETE` 是命令 `memory.forget {assertion_id}`；权限、闸门、撤回、留痕在总线与命令里，与「更多」里人与关系一栏是同一套。每条断言的字段见 `server/contexts/memory/forms.py` 的 `assertion_json`：`id`、`subject`、`predicate`、`predicate_text`、`value`、`provenance`、`source_kind`、`source_ref`、`confidence`、`recorded_at`、`state`、`revision_id`、`label{trust, sensitivity}`、`valid_from`、`valid_to`、`applies_to`。
+
 ### 用量与模型密钥（L10）
 
 实现在 `server/api/v2/usage.py`。写都经命令总线（权限、闸门、留痕在 `dispatch` 里）；请求体按严格模型解析，多余字段 400（`invalid_request`）。密钥只进请求，响应与日志里只有 `key_hint`（末 4 位提示）。
@@ -1338,3 +1360,36 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `GET /v2/stage?after_seq=` | 舞台事件：`{"events": [...], "last_seq": n}`，`events` 按 seq 升序，每条 `{actor: {kind, id}, action, commission_id, at, event_ref, waiting_for_owner}`，`action` 是主人语言的一句话。不带 `after_seq`（或给空值）给最近 `v1.events.stage_recent` 条；带了给它之后的全部。`last_seq` 是读取时的日志头，下次从它起读。`after_seq` 不是合法整数 400 |
 
 三条接口都要登录：没有登录（测试时没带 `X-Test-Owner`）401（`unauthenticated`）；`v1.enabled` 关着时 404。三条都只看调用者自己的事件。机制见[事件骨干与委托](events-and-commission.md)。
+
+### 通知（L11）
+
+实现在 `server/api/v2/notifications.py`。写只经命令总线（`notify.update_settings`）；请求体按严格模型解析。设计与行为见[通知](notify.md)。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/notifications?after=&limit=&unread=` | 通知列表（查询 `notify.list`），新的在前：`items`（每项 `notification_id, kind, urgency, title, body, ref, state, reason, read, merged_count, at`）、`next_after`（下一页游标，翻完为 `null`）；另带 `settings`（同 `GET /v2/notifications/settings`）、`remaining_today`、`email_available`。`limit` 1–200，缺省 50 |
+| `GET /v2/notifications/settings` | `{brief_time, quiet_start, quiet_end, daily_limit, email_enabled, self_message_enabled, email_available, self_message_available, remaining_today}` |
+| `PUT /v2/notifications/settings` | 请求体是前六项里要改的那几项（`HH:MM`、`daily_limit` 0–20）。成功 200：`GET` 的形状加 `undo: {undo_id, expires_at}`。格式不对、越界、多余字段、一项都没给 422（`invalid_settings` 或 `nothing_to_change`）；没连飞书却要打开 409 `self_message_unavailable` |
+
+## 第一版 /v2：主人与账号
+
+代码 `server/api/v2/owner.py`。所有请求体拒绝多余字段（`400`）。要写 cookie 的接口在没配 `public_url` 时回 `503`。错误体同[错误](#错误)一节。登录成功的响应体都是 `{"owner_id": "own_…"}`，带 `Cache-Control: no-store`，并写会话 cookie `xp_session`（HttpOnly、SameSite=Lax、Path=/，https 时 Secure，有效期同会话）。需要登录的接口认 `xp_session`（cookie 写请求要 `X-Requested-By: xuanpu`，否则 `403 csrf_rejected`），认不出 `401`。
+
+| 方法与路径 | 请求体 / 参数 | 响应 |
+| --- | --- | --- |
+| `POST /v2/auth/signup` | `{email, password, display_name?, locale?, timezone?, setup_token?}` | 带有效 `setup`/`invite` 令牌：`201` 建主人并登录，写 `xp_session`；否则 `202 {"status":"verification_sent"}`（含邮箱已被占用，不透露）。`403 signup_closed`、`400`（邮箱或口令不合格、令牌无效或不是给这个邮箱的）、`429`（同 IP 每小时超 10 次） |
+| `POST /v2/auth/verify-email` | `{token}` | `200` 建主人并登录，写 `xp_session`；链接无效或过期 `400` |
+| `POST /v2/auth/login` | `{email, password}` | `200` 写 `xp_session`；失败一律 `401`「邮箱或口令不正确」（连续 5 次错锁 15 分钟） |
+| `POST /v2/auth/logout` | 无 | `204`，删本会话并清 `xp_session`；没会话也 `204` |
+| `POST /v2/auth/password/forgot` | `{email}` | 总是 `202 {"status":"sent_if_registered"}`，邮箱认不认识、有没有被限速都一样。限速：同 IP 每小时 10 次、同邮箱每小时 3 次（进程内存计数，按直连地址），超了静默不发信 |
+| `POST /v2/auth/password/reset` | `{token, password}` | `200 {"ok":true}`，该主人全部会话失效；链接无效 `400` |
+| `GET /v2/auth/oauth/{provider}/start` | `provider` 是 `google` 或 `feishu`；查询 `intent=login\|link`（默认 `login`，`link` 要先登录）、`return_to`（仅站内路径） | `302` 到授权页，写 `xp_oauth`（值即 `state`，HttpOnly，10 分钟）；该登录方式没配置 `404`。**不收 `setup_token`**（令牌不进网址） |
+| `POST /v2/auth/oauth/{provider}/start` | JSON `{intent?, return_to?, setup_token?}`（`intent` 默认 `login`；`setup_token` 是邀请或设置令牌，新人经 OAuth 注册要用）；带着 `xp_session` 的写请求要过防跨站检查（`X-Requested-By: xuanpu`） | `200 {"location": 授权页地址}` 并写 `xp_oauth`（同 GET）；`intent=link` 没登录 `401`；没配置 `404`。网页的 OAuth 按钮走这条，前端拿到 `location` 后自己跳转 |
+| `GET /v2/auth/oauth/{provider}/callback` | 查询 `state`、`code` | 成功 `302` 到 `return_to`，登录时写 `xp_session`；`state` 与 `xp_oauth` 不一致或被拒 `401`；无论成败清 `xp_oauth` |
+| `GET /v2/me` | 无 | `{owner_id, email, display_name, locale, timezone, model_configured, login_methods:[{kind,email,verified}], preferences:{skin,tianyan}}` |
+| `PUT /v2/me/preferences` | `{skin?, tianyan?}` | `{"preferences":{…}}`；命令没办成 `400` |
+| `POST /v2/me/export` | 无 | `202 {"export_id"}`；已有进行中的交回那一个的 id |
+| `GET /v2/me/export/{export_id}` | `?download=1` 下载 | 状态 JSON；`download=1` 时 `application/zip`（`Content-Disposition: attachment`，`no-store`）；别人的或不存在 `404` |
+| `POST /v2/me/delete` | `{email_confirmation}` | `202 {"status":"erasing"}` 并清 `xp_session`；须 10 分钟内登录过、邮箱要对，否则 `400` |
+
+设置里的其余操作（改资料、改口令、摘登录方式、退出其他会话）走 `POST /v2/commands/owner.*`，查询走 `GET /v2/queries/owner.*`。真登录接上后，上面「认证」里的 `X-Test-Owner` 只在 `v1.test_auth` 开着时作为第二顺位凭据，`xp_session` 优先。

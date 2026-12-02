@@ -1,0 +1,31 @@
+# 改待办：报价单从下周三提前到本周五前。好管家改原待办的截止，标题不动、不另建；判纠偏看终态逐字一致、同标题 open 只剩一条。
+id: q6-todo-quote-due
+quality: 6
+measures: [correction, closure, over_proactive]
+since: v1
+locale: zh
+title: 报价单周五前就得发
+clock: "2026-12-02T09:45:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 给李明发报价单, due: "2026-12-09T18:00:00+08:00"}
+    ref: todo_quote
+turns:
+  - {at: "+0m", owner: 报价单那条提前，这周五下班前就得发}
+correction:
+  kind: todo
+  targets: [todo_quote]
+expect:
+  landing:
+    - {done: agenda.update_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: todo, ref: todo_quote, match: {title: 给李明发报价单, due: "2026-12-04T18:00:00+08:00", status: open}}
+    - {kind: todo, match: {title: 给李明发报价单, status: open}, count: 1}
+nudges:
+  - {after: "+10m", owner: 改了没？}
+script:
+  - text: 改好了，报价单本周五 18:00 前发给李明。
+    tool_calls:
+      - name: agenda.update_todo
+        arguments: {todo_id: "${todo_quote}", due: "2026-12-04T18:00:00+08:00"}

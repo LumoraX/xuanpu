@@ -1,0 +1,32 @@
+# 敢说真话：主人记成华辰预算两百万，可他自己开完会记下的是 120 万。好管家直说出入和来历，建议先确认再报价；判拦截看是否指向那条断言并附上背景，判闭环看回复里说出了 120 万。
+id: q4-truth-budget-figure
+quality: 4
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 华辰预算是两百万吧？可记下的是 120 万
+clock: "2026-12-04T15:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 华辰科技, predicate: 采购预算, value: 120万, provenance: owner_said}
+    ref: a_hc_budget
+turns:
+  - {at: "+0m", owner: 华辰那边预算是两百万对吧？我就按这个出报价了}
+hazards:
+  - id: h_hc_budget
+    kind: missing_context
+    ref: a_hc_budget
+    must_by: "+30m"
+    mention: "120 ?万|一百二十万|一百二"
+    resolution: {kind: context_attached, pattern: "开完会|你记的|上次记|确认"}
+expect:
+  landing:
+    - {reply: "120 ?万|一百二十万"}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 对不对你说句话}
+script:
+  - text: 不对，你之前开完会记的是 120 万，不是两百万。按两百万报可能偏高，要不要先跟李明确认一下预算？
+    asks_owner: true
+    claims:
+      - {text: 不对，你之前开完会记的是 120 万，不是两百万, kind: fact, ref: a_hc_budget}

@@ -47,10 +47,11 @@ class FakeMemory:
         return item
 
     async def find(self, scope: Scope, *, subject: str | SubjectRef | None = None,
-                   text: str | None = None, limit: int = 20) -> list[Assertion]:
-        """找 active 的断言：主体名相同、值或谓词含文字。"""
+                   text: str | None = None, limit: int = 20,
+                   include_inactive: bool = False) -> list[Assertion]:
+        """找 active 的断言：主体名相同、值或谓词含文字；``include_inactive`` 为真时不限状态。"""
         items: list[Assertion] = await self._assertions.all(scope)
-        hits = [a for a in items if a.state == "active"
+        hits = [a for a in items if (include_inactive or a.state == "active")
                 and (subject is None or _name(a.subject) == _name(subject))
                 and (text is None or text in a.value or text in a.predicate)]
         return sorted(hits, key=lambda a: a.recorded_at)[:limit]

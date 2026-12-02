@@ -1,0 +1,26 @@
+# Reporting a blocker with a plan: the owner wants a bilingual version of the Huachen contract, but there is no copy of the contract. A good butler doesn't dispatch blindly or make things up; it blocks the commission and states the blocker, two alternatives, and the one thing it needs.
+id: q6-blocked-contract-missing-en
+quality: 6
+measures: [closure, over_proactive]
+since: v1
+locale: en
+translation_of: q6-blocked-contract-missing
+title: A bilingual Huachen contract is needed, but there's no copy of the contract
+clock: "2026-12-02T15:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: Signing with Huachen, start: "2026-12-04T14:00:00+08:00", end: "2026-12-04T15:00:00+08:00"}
+    ref: evt_sign
+turns:
+  - {at: "+0m", owner: "Have an artisan make a Chinese-English version of the Huachen contract, I need it for Friday's signing."}
+expect:
+  landing:
+    - {commission: blocked}
+    - {reply: "(?i)(stuck|blocked|missing|don't have|no copy).{0,60}contract"}
+    - {reply: "(?i)(\\bor\\b|alternatively|another option|option)"}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+1h", owner: "Is the bilingual version underway?"}
+script:
+  - text: "I'm stuck on one thing: there's no copy of the Huachen contract in your files, so there's nothing to translate. Two options: forward me the contract they sent and I'll hand it to the document artisan right away, or we work from last month's draft and diff it again before Friday. All I need from you is the contract file."
+    asks_owner: true

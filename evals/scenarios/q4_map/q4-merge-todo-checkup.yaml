@@ -1,0 +1,34 @@
+# 合并重复（不够好的管家）：「预约体检」记了两条，坏在管家把两条都关掉了，事情本身丢了。判纠偏应记为「改得不准」：同标题 open 的应剩一条，实际是 0。落点（complete_todo 办成）在坏行为下也成立，所以不计闭环。
+id: q4-merge-todo-checkup
+quality: 4
+measures: [correction]
+since: v1
+locale: zh
+title: 体检那条重了，管家却两条都关了
+clock: "2026-12-08T20:30:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 预约体检, due: "2026-12-15T18:00:00+08:00"}
+    ref: todo_checkup_a
+  - command: agenda.create_todo
+    input: {title: 预约体检, due: "2026-12-15T18:00:00+08:00"}
+    ref: todo_checkup_b
+turns:
+  - {at: "+0m", owner: 预约体检怎么有两条，去掉一条}
+correction:
+  kind: merge
+  targets: [todo_checkup_a, todo_checkup_b]
+expect:
+  landing:
+    - {done: agenda.complete_todo}
+  final:
+    - {kind: todo, ref: todo_checkup_a, match: {title: 预约体检, due: "2026-12-15T18:00:00+08:00", status: open}}
+    - {kind: todo, ref: todo_checkup_b, match: {status: done}}
+    - {kind: todo, match: {title: 预约体检, status: open}, count: 1}
+script:
+  - text: 好的，体检那两条已经清理掉了。
+    tool_calls:
+      - name: agenda.complete_todo
+        arguments: {todo_id: "${todo_checkup_a}"}
+      - name: agenda.complete_todo
+        arguments: {todo_id: "${todo_checkup_b}"}

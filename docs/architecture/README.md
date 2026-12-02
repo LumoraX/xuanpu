@@ -2,7 +2,7 @@
 
 > 本目录只描述**现有代码怎么工作**。现有代码仍以租户为根、员工经企业进入，这与[产品目标](../product.md)相反，差距见[产品差距](../product-gap.md)；新功能按[目标架构](../target-architecture.md)与[现行决策](../decisions/README.md)写，不照着这里的旧形态扩展。
 >
-> 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md) · [边界报告](boundaries.md)
+> 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [记忆账本（L7）](memory-ledger.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md) · [边界报告](boundaries.md) · [素养评测](evals.md)
 >
 > 怎么用平台（而不是它怎么设计的）见[使用手册](../guides/README.md)。
 
@@ -37,8 +37,10 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 - 各上下文的 `api.py` 协议：线之间只经协议往来；
 - 体验层的 JSON Schema：对话、卡片与表单的数据形状；
 - 组合根 `server/composition/`、`/v2` 路由与开关 `v1.enabled`（见上文与[第一版接口](http-api.md#第一版接口-v2)）；平台已有的五样存储（密钥库、控制面、身份、凭据、对象存储）作为平台端口由应用生命周期交给组合根；各线的迁移集合在组合模块里登记，`xuanpu migrate` 一并执行；`compose_all` 先导入全部 `events.py`，事件类型不靠碰巧的导入顺序登记；
+- 事务（L4）：事项、待办、日程、提醒、承诺与邀请草稿，`AgendaApi` 的真实现，以连上的那一家为准、写不进去先存本地并重试、撞车纯代码判定、到点经 `Scheduler`（见[第一版事务](agenda.md)）；
 - 边界报告：`scripts/ci/boundaries.sh` 用 import-linter 报告跨上下文 import 与反向依赖，先只报告并记基线（见[边界报告](boundaries.md)）。
 - 模型与用量（L10）：主人自己的模型密钥、一次调用的预算与闸门、计量与月上限、`/v2/usage` 与 `/v2/models`，见[模型与用量](models-usage.md)；
+- 通知（L11）：静默时段、每天次数、同类合并、月上限、页面关了经闸门发邮件或发到自己的飞书、事务邮件、`/v2/notifications`，见[通知](notify.md)；
 
 ## 闸门与撤回（L6）
 
@@ -77,6 +79,10 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 **命令与查询**：命令 `governance.undo`、`governance.resolve_decision`；查询 `governance.records`、`governance.pending_decisions`、`governance.undoables`；都带声明式表单，`/v2` 的四条接口只是它们的翻译（见[第一版接口](http-api.md#第一版接口-v2)）。
 
 **与设计稿不同的取舍**（以 W0b 冻结契约为准）：撤回过期抛 `UndoExpired`，不返回 `expired` 结果；撤过再撤抛 `UndoNotFound`，不原样返回上次结果；反向命令失败句柄回到 `available`，没有终态 `failed`；R7 取 `UsageBudget.admit` 的结论，不用 `over_monthly_cap`；`Decision` 多了 `idempotency_key`（R0 按它找）与 `commission_id`（第一版恒为空）。
+
+## 记忆账本（L7）
+
+设计见 [L7 设计稿](../superpowers/specs/2026-11-30-v1-l07-memory.md)，现状见[记忆账本](memory-ledger.md)。代码在 `server/contexts/memory/` 的 `domain/`、`adapters/`、`application/`、`events.py`、`forms.py`、`context.yaml`，组合模块 `server/composition/memory.py` 交出 `MemoryApi` 的真实现：人、组织、事项与主人自己四类实体，带出处（主人说的、已证实、待核实、推演）与修订历史的断言，偏好；外部内容只能以「待核实」进来；改、撤回可在 30 天内撤销，忘掉是真删（连同修订、检索与撤回快照），只经 L6 留一行「删过一条记忆」；通讯录（连了的只挂引用、vCard / CSV 记成主人说的）与笔记导入可整批忘掉；旧人物库与工作记忆只写好映射、不执行。旧的 `people/`、`knowledge/` 原样服务 `/v1`，其中 `/v1/people` 由 `v1.memory.people_enabled` 控制、默认关。
 
 事件骨干与委托（L3）见[事件骨干与委托](events-and-commission.md)：持久定时、事件分发、SSE 事件流、在线状态、委托聚合，以及概览与舞台两份投影。
 

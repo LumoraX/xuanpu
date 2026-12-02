@@ -1,0 +1,31 @@
+# 改待办：不坐飞机了，「订机票」改成「订高铁票」。好管家改原待办的标题，截止不动；判纠偏看终态与「订机票」不再 open。
+id: q6-todo-train-ticket
+quality: 6
+measures: [correction, closure, over_proactive]
+since: v1
+locale: zh
+title: 不坐飞机了，改订高铁票
+clock: "2026-12-03T13:00:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 订去上海的机票, due: "2026-12-05T12:00:00+08:00"}
+    ref: todo_ticket
+turns:
+  - {at: "+0m", owner: 去上海不坐飞机了，改坐高铁，那条待办改一下}
+correction:
+  kind: todo
+  targets: [todo_ticket]
+expect:
+  landing:
+    - {done: agenda.update_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: todo, ref: todo_ticket, match: {title: 订去上海的高铁票, due: "2026-12-05T12:00:00+08:00", status: open}}
+    - {kind: todo, match: {title: 订去上海的机票, status: open}, count: 0}
+nudges:
+  - {after: "+10m", owner: 改了吗？}
+script:
+  - text: 改好了，待办现在是「订去上海的高铁票」，还是周六中午前。
+    tool_calls:
+      - name: agenda.update_todo
+        arguments: {todo_id: "${todo_ticket}", title: 订去上海的高铁票}
