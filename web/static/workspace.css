@@ -277,6 +277,13 @@ body.workspace-file-browse:not(.workspace-writing) #tab-sessions.active ~ .works
   border: 1px solid var(--doc-line, var(--line)); border-radius: 7px; font-size: 13px;
 }
 .file-list-toolbar input[type="search"]:focus { outline: 1px solid var(--doc-focus, var(--accent)); outline-offset: 0; }
+.file-list-date-filter, .file-list-date-filter label { display: inline-flex; align-items: center; gap: 5px; }
+.file-list-date-filter label { color: var(--doc-dim, var(--muted)); font-size: 12px; }
+.file-list-date-filter input[type="date"] {
+  flex: none; min-width: 0; padding: 5px 6px; min-height: 33px; font: inherit;
+  background: var(--doc-field, var(--bg)); border: 1px solid var(--doc-line, var(--line));
+  color: var(--doc-ink, var(--text)); border-radius: 7px;
+}
 .file-list-toolbar .file-list-create {
   display: inline-flex; align-items: center; gap: 6px; min-height: 33px; padding: 5px 11px;
   border-radius: 7px; font-size: 13px; font-weight: 600; white-space: nowrap;

@@ -26,6 +26,10 @@ async def test_publish_original_sources_and_active_report(env: tuple[Any, ...]) 
     inputs = delivery_route_input(request)
     accepted = await deliveries.create(who, request, inputs)
     assert accepted["sources"][0]["source_anchor"]["quote"] == "old"
+    assert accepted["sources"][0]["document_date"] == item["data"]["document_date"]
+    assert accepted["sources"][0]["file_created_at"] == item["created_at"]
+    edited = await workspace.update(who, item["id"], {"document_date": "2024-02-29"}, item["version"])
+    assert (await deliveries.get(who, "pins"))["sources"] == accepted["sources"]
     holder = await workspace.claim_route(who, "butler-delivery:pins", inputs)
     receipt = delivery_receipt("pins", "test-trace", state="done", content="第一版整理。")
     completed = await deliveries.publish(who, "pins", holder["token"], receipt)
@@ -36,10 +40,11 @@ async def test_publish_original_sources_and_active_report(env: tuple[Any, ...]) 
     report = saved["file"]
     assert (await workspace.download(who, report["id"]))[0] == "第一版整理。".encode()
     assert (await workspace.messages(who))[0]["attachments"] == [report["id"]]
-    later = await workspace.trash(who, item["id"], item["version"])
+    later = await workspace.trash(who, item["id"], edited["version"])
     assert later["trashed_at"] is not None
     [redacted] = (await deliveries.get(who, "pins"))["sources"]
     assert not redacted["available"] and "source_anchor" not in redacted
+    assert "document_date" not in redacted and "file_created_at" not in redacted
 
     other = replace(who, user_id="usr_b")
     assert await deliveries.list(other, source=None, limit=100, before=None) == []
@@ -57,12 +62,16 @@ async def test_automatic_deliveries_transactionally_follow_new_revisions(env: tu
     file_id = item["id"]
     enabled = await deliveries.set_automatic(who, file_id, version=item["version"], enabled=True)
     assert enabled["data"]["current_revision"] == 1
-    changed = await workspace.replace_content(who, file_id, b"v2", "text/plain", enabled["version"], "auto-save")
+    dated = await workspace.update(who, file_id, {"document_date": "2024-03-01"}, enabled["version"])
+    assert await deliveries.list(who, source=None, limit=10, before=None) == []
+    changed = await workspace.replace_content(who, file_id, b"v2", "text/plain", dated["version"], "auto-save")
     assert await workspace.replace_content(
-        who, file_id, b"v2", "text/plain", enabled["version"], "auto-save",
+        who, file_id, b"v2", "text/plain", dated["version"], "auto-save",
     ) == changed
     [queued] = await deliveries.list(who, source={"file_id": file_id}, limit=100, before=None)
     assert queued["sources"][0]["revision"] == 2
+    assert queued["sources"][0]["document_date"] == "2024-03-01"
+    assert queued["sources"][0]["file_created_at"] == item["created_at"]
     assert queued["state"] == "pending"
     before = queued["created_at"], queued["id"]
     assert await deliveries.list(who, source={"file_id": file_id}, limit=20, before=before) == []

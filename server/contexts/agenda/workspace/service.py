@@ -381,7 +381,7 @@ class WorkspaceService:
         if checked is not None:
             if len(state.items) >= 10000:
                 raise ConflictError("每人最多保存10000条工作台记录")
-            return new_item("file", checked, now)
+            return new_item(state, "file", checked, now)
         item = get_item(state, item_id or "", kind="file", active=True)
         check_version(item, version if version is not None else 0)
         if item["data"]["source_url"] is not None:

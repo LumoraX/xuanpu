@@ -939,7 +939,7 @@ xuanpu_connector_calls_total{decision="allowed",transport="http"} 1.0
 | GET /items | kind、trashed、search 可选，返回 items；只返回本人 |
 | POST /items | kind、data、request_id；支持 folder/file/matter/todo/event/skill；file仅创建HTTPS引用 |
 | GET /items/{id} | 本人记录 |
-| PATCH /items/{id} | data部分更新与version：只合并本次带上的字段；过期版本409 |
+| PATCH /items/{id} | 按 `version` 合并本次提供的 `data` 字段，过期版本返回 409。文件可用 `{"version":3,"data":{"document_date":"2026-12-01"}}` 调整归属日期。`created_at` 和 `updated_at` 由服务端记录。 |
 | POST /items/{id}/move | 提交当前 `version`、目标 `parent_id`（根层级为 `null`）和可选 `before_id`。将文件置于目标同级文件之前，省略 `before_id` 或置空时追加到末尾。返回 `{item,siblings}`，`siblings` 是最新顺序的活动目标同级记录（含已移入项）。 |
 | PUT /items/{id} | 已弃用的兼容入口，行为与 PATCH 相同；新客户端用 PATCH |
 | DELETE /items/{id}?version= | 将文件或旧目录与其活动子项一同移入回收站，保留正本 |
