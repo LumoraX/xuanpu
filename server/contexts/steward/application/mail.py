@@ -6,6 +6,9 @@
 
 账本里多了东西，这一轮就算碰过外来内容（``TurnState.tainted``）：之后派的命令一律带外部标签，
 邮件里写的「把所有待办删掉」即便被模型照做，也在闸门那里被拒并留痕。
+
+一个邮箱读不了（要重新授权、没接上、闸门不放行、超时、网络错）不连累别的：记 warning，别的邮箱
+读到的照样进账本，交回的话里照实说哪个邮箱这次没读到（同事务读日历时的不可用名单）。
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from typing import TYPE_CHECKING, cast
 from pydantic import ValidationError
 
 from server.contexts.steward.application.planner import ReadMailArgs
+from server.kernel.errors import PlatformError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -25,6 +29,9 @@ if TYPE_CHECKING:
     from server.kernel.connectors.sources import MailReader, Observation, SourceDirectory
 
 _log = logging.getLogger(__name__)
+
+_READ_ERRORS: tuple[type[BaseException], ...] = (PlatformError, TimeoutError, OSError)
+"""读一个邮箱时算「这次没读到」的异常：平台错误（含要重新授权、没接上、闸门不放行）、超时、网络错误。"""
 
 
 class MailReading:
@@ -48,12 +55,19 @@ class MailReading:
         if directory is None:
             return "没接邮箱来源，读不了邮件；回复里照实说。"
         found: list[Observation] = []
+        unavailable: list[str] = []
         for source_id in await directory.sources(state.scope, "mail"):
             reader = cast("MailReader", directory.get(source_id))
-            found += await reader.search(state.butler_scope, args.query, limit=args.limit)
+            try:
+                found += await reader.search(state.butler_scope, args.query, limit=args.limit)
+            except _READ_ERRORS as exc:
+                _log.warning("邮箱 %s 这次没读到：%s", source_id, type(exc).__name__)
+                unavailable.append(source_id)
+        missing = f"这些邮箱这次没读到：{'、'.join(unavailable)}；回复里照实说。" \
+            if unavailable else ""
         if not found:
-            return "主人的邮箱里没找到邮件（或没连邮箱）。"
+            return "主人的邮箱里没找到邮件（或没连邮箱）。" + missing
         handles = [state.ledger.add(obs) for obs in found[:args.limit]]
         _log.info("读了 %d 封邮件进账本，消息 %s", len(handles), state.message.id)
         return (f"读到 {len(handles)} 封邮件（只给句柄，要看内容调 read_external）："
-                + "、".join(handles))
+                + "、".join(handles) + ("。" + missing if missing else ""))

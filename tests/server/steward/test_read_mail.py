@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 from server.contexts.steward.application.planner import READ_EXTERNAL, READ_MAIL
+from server.kernel.connectors.sources import ReauthRequired
 from tests.fakes.gate import R1_REASON
 from tests.fakes.models import reply
 from tests.fakes.sources import FakeMail
@@ -57,3 +58,19 @@ async def test_read_mail_offered_and_empty_mailbox() -> None:
     assert READ_MAIL in offered
     assert "没找到邮件" in _planning(r)[-1]
     assert out.reply.text.startswith("没有邮件。")
+
+
+async def test_one_broken_mailbox_does_not_lose_the_others() -> None:
+    """一个邮箱读不了（要重新授权）：别的邮箱读到的照样进账本，并照实说哪个邮箱没读到。"""
+    r = rig()
+    broken = FakeMail(source_id="google.mail", clock=r.w.clock)
+    good = FakeMail(source_id="feishu.mail", clock=r.w.clock)
+    r.w.directory.connect(A.owner_id, "mail", broken)
+    r.w.directory.connect(A.owner_id, "mail", good)
+    broken.fail_next(ReauthRequired("con_x", "google"))
+    good.seed(A, summary="周五开会")
+    await turn(r, "看看邮件", [
+        model_reply(understand()), model_reply(tool_call(READ_MAIL)), answer("看过了。")])
+    result = _planning(r)[-1]
+    assert "读到 1 封邮件" in result and "ext:1" in result
+    assert "google.mail" in result and "没读到" in result
