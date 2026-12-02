@@ -38,6 +38,7 @@ from server.kernel.owner.identity.feishu import FeishuClient
 from server.kernel.owner.identity.passwords import PasswordHashing
 from server.kernel.owner.identity.store import IdentityStore
 from server.kernel.owner.legacy import LegacyBackfill, LegacySessions
+from server.kernel.owner.legacy_identity import LegacyIdentityEraser
 from server.kernel.owner.oauth import OwnerOAuth
 from server.kernel.owner.ports import OwnerBootstrap, OwnerProfiles
 from server.kernel.owner.profiles import DocumentOwnerProfiles
@@ -159,6 +160,8 @@ def compose(composer: Composer) -> None:
     for query in queries:
         composer.register_query(query)
     composer.register_exportable(OwnerExportable(directory, profiles))
+    composer.register_legacy_importable(
+        LegacyIdentityEraser(identity=identity, hashing=PasswordHashing(), clock=_now))
     composer.add_worker("owner.export", runner.run_forever)
     _add_backfill(composer, section, LegacyBackfill(
         identity=identity, control=control, directory=directory, accounts=accounts,

@@ -73,6 +73,24 @@ class BrokenExportable(RecordingExportable):
         await super().erase(scope)
 
 
+class VaultNamesExportable:
+    """探针：模拟疏忽的一条线，把影子租户在密钥库里的密钥**名字**导出（只写名字，不写取值）。"""
+
+    name = "vault_probe"
+
+    def __init__(self, vault: MemorySecretVault) -> None:
+        """记下密钥库。"""
+        self._vault = vault
+
+    async def export(self, scope: Scope, sink: ExportSink) -> None:
+        """每个名字写一行；取值不读。"""
+        names = await self._vault.names(scope.owner_id)
+        sink.write_jsonl("vault_probe/names", [{"name": n} for n in names])
+
+    async def erase(self, scope: Scope) -> None:
+        """不删（本用例只看导出）。"""
+
+
 class FakeLegacy:
     """记下 ``erase_legacy`` 收到的对应。"""
 
@@ -188,17 +206,19 @@ async def test_export_package_shape(env_factory: Any, directory: MemoryOwnerDire
 
 async def test_export_contains_no_secrets(env_factory: Any, directory: MemoryOwnerDirectory,
                                           storage: MemoryStorage) -> None:
-    """整包搜不到口令摘要、会话令牌与密钥取值。"""
-    core = DocumentExportable(storage, events=storage, inventory=storage)  # type: ignore[arg-type]
-    env: Env = await env_factory([core, OwnerExportable(directory, ProfileStore(storage))])
+    """整包搜不到口令摘要、会话令牌与密钥取值；密钥库的检查是真的：探针确实把名字导进了包。"""
     vault = MemorySecretVault()
+    core = DocumentExportable(storage, events=storage, inventory=storage)  # type: ignore[arg-type]
+    env: Env = await env_factory([core, OwnerExportable(directory, ProfileStore(storage)),
+                                  VaultNamesExportable(vault)])
     await vault.put(env.owner_id, "model-key", "sk-SECRET", actor="test")
     export_id = await _export(env)
     pkg = read_package(await env.runner.download(await env.scope(), export_id))
     blob = b"".join(pkg.values())
+    assert b"model-key" in blob  # 探针读了影子租户的密钥库，名字进了包
+    assert b"sk-SECRET" not in blob  # 取值不在包里
     assert b"$argon2id$" not in blob
     assert env.token_hash.encode() not in blob
-    assert b"sk-SECRET" not in blob
 
 
 async def test_export_failure_names_the_exportable(env_factory: Any,
