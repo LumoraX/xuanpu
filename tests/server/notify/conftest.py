@@ -75,6 +75,6 @@ def build_world(*, email_configured: bool = True) -> World:
 
 
 @pytest.fixture
-def world() -> World:
+def nw() -> World:
     """默认世界（配了发信）。"""
     return build_world()
