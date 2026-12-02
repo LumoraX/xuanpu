@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 
 WORKING_ACK = "收到，在办。"
 OUTSIDE_UNAVAILABLE = "这件事我没法到外面查"
+OUTSIDE_NOT_NOTED = "（这件事也没能记成待核实，回头请再提一次。）"
+"""没法到外面查、记待核实又没记下时接在回复后面的实话（不悄悄吞掉）。"""
 MODEL_NOT_CONFIGURED = (
     "还没配模型密钥，这句我先记下了，东西也收好了；在「更多 → 模型」里填上密钥后我接着办。"
 )

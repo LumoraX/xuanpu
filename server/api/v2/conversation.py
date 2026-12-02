@@ -7,7 +7,9 @@
 - ``GET /conversation/search?q=`` → ``{items}``；
 - ``GET /soul`` → ``{text, version, is_default}``；``PUT /soul {text}`` → ``steward.update_soul``；
 - ``GET /butler/profile`` → ``{name, outward_mode, outward_asked, onboarding}``；
-  ``PUT /butler/profile {name?, outward_mode?}`` → 各自一条命令。
+  ``PUT /butler/profile {name?, outward_mode?}`` → 各自一条命令：两项都先按命令的入参模型校验
+  （不合格 400，一条都不派）；先改的那条办成、后一条被拒时，经 ``UndoRegistry`` 撤回先改的那条再回
+  409，不留下主人拿不到撤回句柄的半截改动。
 
 只有一场对话：没有会话、没有「新对话」接口。改动一律经组合根里的 ``CommandBus.dispatch``（和「更多」
 里的表单同一条路，过闸、留痕、带撤回），以请求的主人本人的作用域发出；读走查询或对话入口，
@@ -20,7 +22,7 @@ from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from fastapi import APIRouter, Query, Request
 from fastapi.encoders import jsonable_encoder
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
@@ -35,9 +37,14 @@ from server.api.v2._body import (
 from server.api.v2.forms import ScopeDep  # noqa: TC001 —— FastAPI 运行时按标注解析依赖
 from server.contexts.steward.api import ConversationApi, UploadedFile
 from server.contexts.steward.domain.messages import message_json
-from server.contexts.steward.forms import OutwardMode  # noqa: TC001 —— 请求体模型字段要运行时解析
+from server.contexts.steward.forms import (  # noqa: TC001 —— 请求体模型字段要运行时解析
+    OutwardMode,
+    SetNameInput,
+    SetOutwardInput,
+)
 from server.kernel.commands import CommandBus
 from server.kernel.errors import ConflictError, InvalidRequestError
+from server.kernel.gate.ports import UndoRegistry
 
 if TYPE_CHECKING:
     from starlette.datastructures import FormData
@@ -198,19 +205,51 @@ def _butler_routes(api: APIRouter, composer: Composer) -> None:
     @api.put("/butler/profile")
     async def put_profile(body: ProfileBody, scope: ScopeDep) -> dict[str, Any]:
         """改名字与（或）对外名义：各一条命令；什么都没给 400，没办成 409。"""
-        return await _put_profile(_bus(composer), scope, body)
+        undo = cast("UndoRegistry", composer.port(UndoRegistry))
+        return await _put_profile(_bus(composer), undo, scope, body)
 
 
-async def _put_profile(commands: CommandBus, scope: Scope, body: ProfileBody) -> dict[str, Any]:
-    """按给了的字段依次派命令，交回改后的资料与各自的撤回句柄。"""
+def _profile_calls(body: ProfileBody) -> list[tuple[str, dict[str, Any]]]:
+    """要派的命令；两项都先按命令的入参模型校验，不合格 400（一条都不派）。"""
     calls: list[tuple[str, dict[str, Any]]] = []
-    if body.name is not None:
-        calls.append(("steward.set_butler_name", {"name": body.name}))
-    if body.outward_mode is not None:
-        calls.append(("steward.set_outward_name", {"mode": body.outward_mode}))
+    try:
+        if body.name is not None:
+            SetNameInput.model_validate({"name": body.name})
+            calls.append(("steward.set_butler_name", {"name": body.name}))
+        if body.outward_mode is not None:
+            SetOutwardInput.model_validate({"mode": body.outward_mode})
+            calls.append(("steward.set_outward_name", {"mode": body.outward_mode}))
+    except ValidationError as exc:
+        raise InvalidRequestError(f"资料不合格：{exc.error_count()} 处错") from exc
     if not calls:
         raise InvalidRequestError("name 与 outward_mode 至少给一项")
-    undo = [_undo_json(_check(await commands.dispatch(scope, name, payload)))
-            for name, payload in calls]
+    return calls
+
+
+async def _put_profile(commands: CommandBus, undo: UndoRegistry, scope: Scope,
+                       body: ProfileBody) -> dict[str, Any]:
+    """按给了的字段依次派命令，交回改后的资料与各自的撤回句柄。
+
+    后一条没办成时，把前面办成的按撤回句柄倒序撤回再回 409；撤回本身没办成也回 409，
+    并在理由里带上那个撤回号（主人可在「更多」里自己撤回）。
+    """
+    done: list[CommandResult] = []
+    for name, payload in _profile_calls(body):
+        result = await commands.dispatch(scope, name, payload)
+        if not result.ok:
+            await _roll_back(undo, scope, done)
+            raise ConflictError(result.reason or "这次改动没有办成")
+        done.append(result)
     current = await commands.query(scope, "steward.profile", {})
-    return {**current, "undo": undo}
+    return {**current, "undo": [_undo_json(r) for r in done]}
+
+
+async def _roll_back(undo: UndoRegistry, scope: Scope, done: list[CommandResult]) -> None:
+    """倒序撤回已办成的改动；撤不回的抛 409，理由里带撤回号。"""
+    for result in reversed(done):
+        if result.undo is None:
+            continue
+        back = await undo.undo(scope, result.undo.undo_id)
+        if not back.ok:
+            raise ConflictError(f"这次改动只办成了一半，先改的那项没能撤回（撤回号 "
+                                f"{result.undo.undo_id}）：{back.reason or '没说理由'}")

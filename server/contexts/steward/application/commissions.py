@@ -164,14 +164,28 @@ class CommissionReports:
         if c.state != "accepted":
             await self._commission().advance(
                 scope, c.id, CommissionStep("accepted", "成果交回了", ref=p.job_id))
+        await self._announce_result(scope, c, p.job_id, p.artifact_ids)
+        await self._commission().close(scope, c.id, "办成了")
+
+    async def _announce_result(self, scope: Scope, c: Commission, job_id: str,
+                               artifact_ids: list[str]) -> None:
+        """出成果卡并通知；消息 id 由（委托，派工）定，重投时已说过就不再说。
+
+        收口在这之后：崩在收口前时重投会走到这里，认出那张卡已在就只记 INFO 跳过（通知随卡一起
+        只发一次；若崩在卡与通知之间，那次通知就丢了，日志里有这一条）。
+        """
+        message_id = stable_id("msg_res_", c.id, job_id)
+        if await self._docs.get_message(scope, message_id) is not None:
+            _log.info("委托 %s 的成果卡已经发过（重投），不再发", c.id)
+            return
         text = result_text(short(c.brief))
         await post_butler_message(
             self._docs, scope, text=text, clock=self._clock, proactive=False,
-            cards=(ResultCard(short(c.brief), tuple(p.artifact_ids)),), commission_ids=(c.id,))
+            cards=(ResultCard(short(c.brief), tuple(artifact_ids)),), commission_ids=(c.id,),
+            message_id=message_id)
         await self._notifier().notify(scope, Notification(
             kind="result", urgency="digest", title="办好了", body=text, ref=c.id,
             proactive=False))
-        await self._commission().close(scope, c.id, "办成了")
 
     # ---- 卡住、失败 ----
 

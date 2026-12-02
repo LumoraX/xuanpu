@@ -5,7 +5,7 @@
 1. 领会里提到的人，记忆里（断言与实体）都没有 → 回复开头说「我还不了解某某」；
 2. 要到外面查、本轮没搜成且搜索没接或用不了 → 回复带上 ``OUTSIDE_UNAVAILABLE``，把主人这句话记成
    ``pending`` 的断言（值是主人的原话，所以标主人；原话不是主人的就标外来），并出一条
-   ``outside_unavailable`` 候选；
+   ``outside_unavailable`` 候选；没记下就在回复里照实加一句 ``OUTSIDE_NOT_NOTED``；
 3. 禀报：本轮候选（撞车、到外面不可用）加上到点的跟进，交给注意力预算；推出来的每条一句接在回复
    后面（到外面不可用那条上一步已经说了，不重复），至多 ``max_surfaced`` 条；跟进类的登记提过了。
    推出来的候选摘要引了外来内容时，整条回复随之标那条的标签（下一轮不进规划）；
@@ -22,7 +22,12 @@ from server.contexts.steward.application.external import external_label
 from server.contexts.steward.domain.attention import Candidate
 from server.contexts.steward.domain.labels import join_labels
 from server.contexts.steward.domain.onboarding import QUESTIONS, in_window, next_question
-from server.contexts.steward.domain.wording import OUTSIDE_UNAVAILABLE, concern_line, unknown_person
+from server.contexts.steward.domain.wording import (
+    OUTSIDE_NOT_NOTED,
+    OUTSIDE_UNAVAILABLE,
+    concern_line,
+    unknown_person,
+)
 from server.contexts.steward.proactive.rules import stable_id
 from server.kernel.errors import PlatformError
 from server.kernel.scope import OWNER_LABEL
@@ -111,6 +116,7 @@ class TurnReporter:
                 label=label))
         except PlatformError as exc:
             _log.warning("没法到外面查的事没记进记忆（%s），消息 %s", exc.code, message.id)
+            text = f"{text}{OUTSIDE_NOT_NOTED}"
         state.candidates.append(Candidate(
             stable_id("concern-outside", message.id), "outside_unavailable", ref=message.id,
             evidence_ref=None, summary=OUTSIDE_UNAVAILABLE, urgency=1.0, label=label))

@@ -3,6 +3,9 @@
 魂没改过时读 ``DEFAULT_SOUL_PATH``（``version=0``、``edited_by="default"``）；档案没存过时是
 ``ButlerProfile.initial()``。写档案与别的写者争用时重试至多 3 次，仍冲突就照实抛出
 （不吞冲突）。命令层（``forms.py``）负责事件与撤回，本服务只管读写。
+
+头几天的进度（``ensure_onboarding_started``、``mark_asked``）是管家在一轮里自己记的，一律以
+管家执行者写，不借主人的身份。
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import anyio
 
+from server.contexts.steward.application.acting import BUTLER
 from server.contexts.steward.domain.soul import DEFAULT_SOUL_PATH, ButlerProfile, Soul
 from server.kernel.storage.ports import VersionConflict
 
@@ -50,13 +54,16 @@ class SoulService:
         return await self._docs.get_profile(scope) or ButlerProfile.initial()
 
     async def ensure_onboarding_started(self, scope: Scope) -> ButlerProfile:
-        """头几天还没开始就从现在开始；已开始原样交回。"""
+        """头几天还没开始就从现在开始（以管家执行者写）；已开始原样交回。"""
         return await self._update(
-            scope, lambda p: p if p.onboarding_started_at is not None
+            scope.as_actor(BUTLER), lambda p: p if p.onboarding_started_at is not None
             else replace(p, onboarding_started_at=self._clock()))
 
     async def mark_asked(self, scope: Scope, key: str) -> ButlerProfile:
-        """记下某个问题问过了；``key == "outward"`` 时同时记下问过对外名义的时间。"""
+        """记下某个问题问过了（以管家执行者写）。
+
+        ``key == "outward"`` 时同时记下问过对外名义的时间。
+        """
         def apply(p: ButlerProfile) -> ButlerProfile:
             """给档案加上这个问题（已有就不重复）。"""
             asked = p.onboarding_asked if key in p.onboarding_asked \
@@ -66,7 +73,7 @@ class SoulService:
                 outward = self._clock()
             return replace(p, onboarding_asked=asked, outward_asked_at=outward)
 
-        return await self._update(scope, apply)
+        return await self._update(scope.as_actor(BUTLER), apply)
 
     async def _update(self, scope: Scope,
                       change: Callable[[ButlerProfile], ButlerProfile]) -> ButlerProfile:

@@ -42,7 +42,8 @@ async def post_butler_message(docs: StewardDocuments, scope: Scope, *, text: str
                               clock: Callable[[], datetime], proactive: bool,
                               cards: Sequence[Card] = (),
                               commission_ids: Sequence[str] = (),
-                              label: Label = OWNER_LABEL) -> Message:
+                              label: Label = OWNER_LABEL,
+                              message_id: str | None = None) -> Message:
     """以管家的身份往对话里写一条话，并在同一事务里发 ``ReplySent``（``reply_to`` 为空）。
 
     Args:
@@ -55,8 +56,9 @@ async def post_butler_message(docs: StewardDocuments, scope: Scope, *, text: str
         cards: 卡片。
         commission_ids: 相关的委托。
         label: 这条话用到的数据的标签（引了外来内容就如实标 external）。
+        message_id: 确定的消息 id（重投时据此认出已经说过）；缺省新起一个。
     """
-    message = Message(id=new_message_id(), role="butler", text=text, at=clock(),
+    message = Message(id=message_id or new_message_id(), role="butler", text=text, at=clock(),
                       attachments=(), commission_ids=tuple(commission_ids), cards=tuple(cards),
                       label=label, n=0, asks_owner=False, proactive=proactive, reply_to=None)
     sent = ReplySent(message_id=message.id, reply_to=None,
