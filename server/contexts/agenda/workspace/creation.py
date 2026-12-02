@@ -39,7 +39,7 @@ def create_in_state(state: WorkspaceState, actor: str, kind: str, checked: dict[
         return old
     if len(state.items) >= 10000:
         raise ConflictError("每人最多保存10000条工作台记录")
-    item = new_item(kind, checked, now)
+    item = new_item(state, kind, checked, now)
     check_relations(state, item)
     state.items[item["id"]] = item
     result = public(item)

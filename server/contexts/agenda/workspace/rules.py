@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import secrets
 from copy import deepcopy
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from server.contexts.agenda.workspace.models import WorkspaceState, fingerprint, validate_data
 from server.kernel.errors import ConflictError, InvalidRequestError, NotFoundError
@@ -135,8 +137,12 @@ def remember(state: WorkspaceState, request_id: str, payload: Any, result: dict[
     state.requests[request_id] = {"fingerprint": fingerprint(payload), "result": deepcopy(result)}
 
 
-def new_item(kind: str, data: dict[str, Any], now: float) -> dict[str, Any]:
-    """生成稳定、不含用户提供路径的记录标识。"""
+def new_item(state: WorkspaceState, kind: str, data: dict[str, Any], now: float) -> dict[str, Any]:
+    """生成记录标识，并以创建当时的本人日历日期初始化文件属性。"""
+    if kind == "file" and "document_date" not in data:
+        zone = ZoneInfo(state.settings["timezone"])
+        # 复制输入，保持旧客户端重试的请求指纹与接收时间无关。
+        data = {**data, "document_date": datetime.fromtimestamp(now, zone).date().isoformat()}
     item: dict[str, Any] = {
         "id": "ws_" + secrets.token_hex(16),
         "kind": kind,

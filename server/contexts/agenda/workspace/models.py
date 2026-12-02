@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -78,6 +79,7 @@ FileReferences = Annotated[list[FileReference], Field(max_length=MAX_FILE_REFERE
 class FileData(FolderData):
     """文件元数据；内容派生字段只由上传流程设置。"""
 
+    document_date: str | None = None
     matter_id: Identifier | None = None
     butler_delivery_id: Identifier | None = None
     butler_organize: bool = False
@@ -96,6 +98,18 @@ class FileData(FolderData):
     current_revision: int = Field(default=0, ge=0)
     source_url: str | None = Field(default=None, max_length=4096)
     input_kind: Literal["attachment"] | None = None
+
+    @field_validator("document_date")
+    @classmethod
+    def valid_document_date(cls, value: str | None) -> str:
+        """归属日期使用完整日历日期，显式设置时须提供有效值。"""
+        if value is None or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+            raise ValueError("归属日期须使用 YYYY-MM-DD 格式")
+        try:
+            date.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("归属日期须为有效的日历日期") from exc
+        return value
 
     @field_validator("source_url")
     @classmethod
@@ -341,8 +355,11 @@ def validate_data(kind: str, data: dict[str, Any]) -> dict[str, Any]:
     try:
         checked = models[kind].model_validate(data).model_dump()
         if kind == "file":
-            # 缺省的关联保留旧记录和上传幂等请求的序列化形态。
-            for name in ("references", "todo_list_matter_ids", "butler_delivery_id", "butler_organize", "input_kind"):
+            # 可选属性缺省时，保持旧创建请求的序列化形态和幂等指纹。
+            for name in (
+                "references", "todo_list_matter_ids", "butler_delivery_id",
+                "butler_organize", "input_kind", "document_date",
+            ):
                 if not checked[name]:
                     del checked[name]
         if kind == "todo":

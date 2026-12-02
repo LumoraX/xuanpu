@@ -143,7 +143,10 @@ async def test_delivery_external_pass_uses_public_query_only(
     butler: dict[str, Any], step: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """公开查证与私人材料物理隔开，外部出处只来自受控事件并标记待核实。"""
-    _, body = await _inputs(butler, "research")
+    file, body = await _inputs(butler, "research")
+    await butler["world"].platform.workspace.update(
+        butler["alice"], file["id"], {"document_date": "2004-02-29"}, file["version"],
+    )
     model = butler["world"].models
     original = model.session
     monkeypatch.setattr(model, "capabilities", taifeng.ModelCapabilities(
@@ -194,6 +197,8 @@ async def test_delivery_external_pass_uses_public_query_only(
     private_payload = json.dumps(private.model_dump(), ensure_ascii=False)
     assert "公开行业统计" in public_payload and "128 元" not in public_payload and "采购纪要" not in public_payload
     assert "128 元" in private_payload and "公开统计只能作为线索" in private_payload
+    assert "2004-02-29" in private_payload and "file_created_at" in private_payload
+    assert "2004-02-29" not in public_payload and "file_created_at" not in public_payload
     assert result["research_status"] == "unverified"
     assert result["external_evidence"] == [
         {"url": "https://example.test/survey", "title": "公开统计", "trust": "external", "status": "unverified"},

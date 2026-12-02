@@ -1,6 +1,6 @@
 // 原生个人工作区：所有模块使用同一权限、数据与版本规则。
 "use strict";
-const workspace = {kind:null, generation:0, parent:null, trashed:false, search:"", items:[], files:new Map(), settings:null, summary:null, matter:null, picking:false, fileEditor:null};
+const workspace = {kind:null, generation:0, parent:null, trashed:false, search:"", fileDate:"", items:[], files:new Map(), settings:null, summary:null, matter:null, picking:false, fileEditor:null};
 const workspaceNames = {file:"我的文件",folder:"文件",matter:"我的事项",todo:"我的待办",event:"我的日程",skill:"个人能力",settings:"助手设置",proactive:"业务跟进",task:"我的工作",definition:"执行安排",finance:"财务记录与审批",material:"输入记录","butler-delivery":"管家产物"};
 const workspaceDocumentKinds=new Set(["file","material","butler-delivery"]);
 const workspaceRecordStatus={active:"进行中",completed:"已完成",archived:"已归档",open:"待完成",done:"已完成"};
@@ -32,7 +32,7 @@ function resetWorkspace() {
   if(typeof resetWorkspaceButlerDeliveries==="function")resetWorkspaceButlerDeliveries();
   workspace.generation++; workspace.kind=null; workspace.settings=null; workspace.summary=null; workspace.items=[]; workspace.parent=null; workspace.matter=null;
   workspace.files.clear();
-  workspace.trashed=false; workspace.picking=false; workspace.search="";
+  workspace.trashed=false; workspace.picking=false; workspace.search=""; workspace.fileDate="";
   resetWorkspaceFileTree();
   $("workspace-window").classList.add("hidden"); $("workspace-nav").classList.add("hidden");
   $("workspace-content").replaceChildren(); $("workspace-toolbar").replaceChildren(); $("workspace-draft").replaceChildren();
@@ -66,7 +66,7 @@ async function openWorkspace(kind,options={}) {
 }
 function selectWorkspaceView(kind,{picking=false,matter=null,parent=null,preserveFileLink=false}={}) {
   if(!preserveFileLink && typeof clearWorkspaceFileLink==="function")clearWorkspaceFileLink();
-  workspace.kind=kind; workspace.parent=parent; workspace.search=""; workspace.trashed=false; workspace.picking=picking; workspace.matter=matter;
+  workspace.kind=kind; workspace.parent=parent; workspace.search=""; workspace.fileDate=""; workspace.trashed=false; workspace.picking=picking; workspace.matter=matter;
   if(isWorkspaceDocumentView() && !$("tab-sessions").classList.contains("active"))activateTab("sessions");
   $("workspace-window").classList.remove("hidden"); document.body.classList.add("workspace-open");
   for(const node of document.querySelectorAll("[data-workspace]"))node.setAttribute("aria-expanded",String(node.dataset.workspace===kind));
@@ -198,7 +198,7 @@ function trashWorkspaceItem(item) {
   return workspaceMutation(()=>api("DELETE",`${workspaceBase}/items/${item.id}?version=${item.version}`),"已移入回收站");
 }
 function workspaceTime(value) {
-  if(!value)return "";
+  if(!value && value!==0)return "";
   try {
     return new Date(value*1000).toLocaleString("zh-CN",{timeZone:workspace.settings?.timezone || browserTimezone()});
   } catch(error) {

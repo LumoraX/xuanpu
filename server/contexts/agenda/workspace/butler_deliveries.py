@@ -51,6 +51,15 @@ def _current_source(state: WorkspaceState, source: dict[str, Any]) -> bool:
     return bool(item and item["kind"] == "file" and item["trashed_at"] is None)
 
 
+def _file_source(item: dict[str, Any], revision: int) -> dict[str, Any]:
+    """受理时固定该版来源的文件属性，后续改归属日不改历史作业。"""
+    data = item["data"]
+    return {
+        "file_id": item["id"], "revision": revision, "title": data["name"],
+        "document_date": data["document_date"], "file_created_at": item["created_at"],
+    }
+
+
 def _source_view(state: WorkspaceState, source: dict[str, Any]) -> dict[str, Any]:
     """始终保留来源标识，只展示当前作用域可见的标题与原句。"""
     if _current_source(state, source):
@@ -168,7 +177,7 @@ class ButlerDeliveries:
             sources=[DeliveryFileSource(file_id=item["id"], revision=revision)],
             instructions="整理要点、待核实的问题和下一步建议。",
         )
-        sources = [{"file_id": item["id"], "revision": revision, "title": data["name"]}]
+        sources = [_file_source(item, revision)]
         self._queue(who, state, request, sources, delivery_route_input(request))
 
     async def _source(
@@ -187,7 +196,7 @@ class ButlerDeliveries:
         if not any(row["revision"] == source.revision for row in state.versions.get(source.file_id, [])):
             if source.revision != 0 or not data.get("source_url"):
                 raise NotFoundError("来源版本不存在")
-        result = {"file_id": source.file_id, "revision": source.revision, "title": data["name"]}
+        result = _file_source(file, source.revision)
         if source.source_anchor is not None:
             result["source_anchor"] = await read_source_anchor(
                 state, source.file_id, source.revision, source.source_anchor, self._read_object,
@@ -283,7 +292,8 @@ class ButlerDeliveries:
         while name.casefold() in occupied:
             suffix += 1
             name = f"{label} {suffix}"
-        record = new_item("file", validate_data("file", {"name": name, "butler_delivery_id": job["id"]}), self.now())
+        checked = validate_data("file", {"name": name, "butler_delivery_id": job["id"]})
+        record = new_item(state, "file", checked, self.now())
         check_relations(state, record)
         data = report.encode("utf-8")
         item = await store_file_revision(

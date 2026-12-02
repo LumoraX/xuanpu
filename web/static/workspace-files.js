@@ -28,11 +28,38 @@ function renderFileToolbar(box) {
   }
   const search=document.createElement("input");search.type="search";search.placeholder="筛选名称、标签";search.setAttribute("aria-label","搜索文件");search.value=workspace.search;
   search.addEventListener("change",()=>{workspace.search=search.value.trim();return refreshWorkspace();});
-  tools.append(search,wsButton(workspace.trashed?"返回文件":"回收站",()=>{workspace.trashed=!workspace.trashed;workspace.parent=null;return refreshWorkspace();},"ghost file-list-quiet"),
+  tools.append(search);
+  if(!workspace.trashed && !workspace.parent && !workspace.picking)tools.append(workspaceFileDateFilter());
+  tools.append(wsButton(workspace.trashed?"返回文件":"回收站",()=>{workspace.trashed=!workspace.trashed;workspace.parent=null;workspace.fileDate="";return refreshWorkspace();},"ghost file-list-quiet"),
     workspaceFileListMenu(secondary,"更多文件列表操作"));
   const chain=workspaceFilePath(workspace.files,workspace.parent);
   box.append(tools);
   if(chain.length)box.append(workspaceFileListLocation(chain));
+}
+
+function workspaceFileDateFilter() {
+  const group=wsText("div","","file-list-date-filter");
+  const label=wsText("label","归属日期");
+  const input=document.createElement("input");
+  input.type="date";
+  input.value=workspace.fileDate;
+  input.setAttribute("aria-label","按归属日期筛选");
+  const clear=wsButton("清除日期",()=>{
+    input.value="";
+    apply();
+    input.focus();
+  },"ghost file-list-quiet");
+  function apply() {
+    workspace.fileDate=input.value;
+    clear.hidden=!input.value;
+    $("workspace-content").replaceChildren();
+    renderWorkspaceFiles(workspace.items);
+  }
+  input.addEventListener("change",apply);
+  clear.hidden=!input.value;
+  label.append(input);
+  group.append(label,clear);
+  return group;
 }
 
 function workspaceFileListLocation(chain) {
@@ -159,6 +186,7 @@ function renderPersonAssociationPanel(container,editor) {
 
 class WorkspaceFileDraft {
   constructor(item,text,title,body,feedback,retry,generation,epoch,references) {
+    this.dates=workspaceEditorDateFields(this);
     this.item=item;
     this.savedText=text;
     this.title=title;
@@ -184,6 +212,14 @@ class WorkspaceFileDraft {
     this.attachments=new WorkspaceFileAttachments(this);
     this.outline=workspaceFileHeadingOutline(this);
     this.context=new WorkspaceFileContext(this);
+  }
+
+  get item() { return this.record; }
+
+  set item(record) {
+    this.record=record;
+    this.dates.render(record);
+    this.dates.root.classList.toggle("hidden",!record);
   }
 
   untitledName() {
@@ -494,7 +530,7 @@ function mountWorkspaceFileEditor(item,text,generation,epoch,references=item?.da
   title.addEventListener("keydown",event=>{
     if(event.key==="Enter" && !event.isComposing && event.keyCode!==229){event.preventDefault();body.focus();}
   });
-  canvas.append(title,editor.recovery.notice,editor.attachments.picker,editor.todos.inline.wrap,
+  canvas.append(title,editor.dates.root,editor.recovery.notice,editor.attachments.picker,editor.todos.inline.wrap,
     editor.attachments.notice,editor.context.root,editor.references.menu,editor.questions.actions,editor.questions.popup,
     editor.projectTodos.root,editor.questions.root,editor.todos.root);
   addWorkspaceFileCommands(canvas,editor);
@@ -523,8 +559,11 @@ async function openTextFileEditor(item) {
 }
 function renderWorkspaceFiles(items) {
   const box=$("workspace-content");
-  const files=items.filter(item=>isWorkspaceFileNode(item) && (workspace.search || workspace.trashed || (item.data.parent_id ?? null)===workspace.parent));
-  const empty=workspace.trashed?"回收站是空的。":workspace.search?"没有匹配的文件。":workspace.parent?"还没有子文件。":"还没有文件。";
+  const selectedDate=workspace.parent===null && workspace.fileDate;
+  const files=items.filter(item=>selectedDate
+    ? item.kind==="file" && item.data.document_date===selectedDate
+    : isWorkspaceFileNode(item) && (workspace.search || workspace.trashed || (item.data.parent_id ?? null)===workspace.parent));
+  const empty=workspace.trashed?"回收站是空的。":workspace.search || selectedDate?"没有匹配的文件。":workspace.parent?"还没有子文件。":"还没有文件。";
   const list=wsText("div","","file-list-rows");
   if(!files.length)list.append(wsText("p",empty,"workspace-empty"));
   for(const item of files.sort(compareWorkspaceTreeFiles))list.append(workspaceFileCard(item));
@@ -543,7 +582,8 @@ function workspaceFileCard(item) {
   const heading=wsText("div","","file-list-heading");
   const title=wsText("h3",data.name);title.title=data.name;
   const details=item.kind==="file"?(data.source_url?"外部文件链接":fileSize(data.size)+" · 版本 "+data.current_revision):"";
-  heading.append(title,wsText("p",[details,workspaceTime(item.updated_at),...(data.tags || [])].filter(Boolean).join(" · "),"meta"));
+  const day=data.document_date && "归属日期 "+data.document_date;
+  heading.append(title,wsText("p",[day,details,"更新于 "+workspaceTime(item.updated_at),...(data.tags || [])].filter(Boolean).join(" · "),"meta"));
   const actions=wsText("div","","file-list-row-actions");
   if(item.trashed_at) {
     actions.append(wsButton("恢复",()=>workspaceMutation(()=>api("POST",`${workspaceBase}/items/${item.id}/restore?version=${item.version}`)),"ghost file-list-primary"));

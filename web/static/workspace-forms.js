@@ -13,6 +13,86 @@ function localDateTime(stamp) {
   const date=new Date(stamp*1000);return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
 }
 function formTimestamp(value) { return value?new Date(value).getTime()/1000:null; }
+
+// 归属日期是文件的日历属性，创建与修改时间按工作台时区显示。
+function workspaceFileDateFields() {
+  const root=wsText("div","","file-date-properties");
+  root.setAttribute("role","group");
+  root.setAttribute("aria-label","文件日期");
+  const label=wsText("label","","file-date-property");
+  const day=document.createElement("input");
+  day.type="date";
+  day.name="document_date";
+  day.min="0001-01-01";
+  day.max="9999-12-31";
+  day.setAttribute("aria-label","归属日期");
+  label.append(wsText("span","归属日期"),day);
+  root.append(label);
+  const timestamps=[];
+  for(const [key,name] of [["created_at","创建时间"],["updated_at","最近修改时间"]]) {
+    const field=wsText("div","","file-date-property");
+    const time=document.createElement("time");
+    time.setAttribute("aria-label",name);
+    field.append(wsText("span",name),time);
+    root.append(field);
+    timestamps.push({key,field,time});
+  }
+  function render(item) {
+    if(!root.hasAttribute("aria-busy"))day.value=item?.data.document_date ?? "";
+    day.required=Boolean(item?.id);
+    for(const {key,field,time} of timestamps) {
+      field.classList.toggle("hidden",!item?.id);
+      if(!item?.id)continue;
+      time.dateTime=new Date(item[key]*1000).toISOString();
+      time.textContent=workspaceTime(item[key]);
+      time.title=workspace.settings?.timezone || browserTimezone();
+    }
+  }
+  return {root,day,render};
+}
+
+function workspaceEditorDateFields(editor) {
+  const fields=workspaceFileDateFields();
+  const feedback=wsText("span","","file-date-feedback");
+  feedback.setAttribute("role","status");
+  fields.root.append(feedback);
+  let latestChange=0;
+  fields.day.addEventListener("change",async()=>{
+    const date=fields.day.value;
+    if(!editor.current() || !editor.item)return;
+    if(!fields.day.validity.valid) {
+      fields.render(editor.item);
+      return;
+    }
+    if(date===editor.item.data.document_date && !fields.root.hasAttribute("aria-busy"))return;
+    const change=++latestChange;
+    // 日历和键盘都可以连续改日期；正在写入的版本先落库，随后只提交最新选择。
+    fields.root.setAttribute("aria-busy","true");
+    feedback.textContent="正在保存日期…";
+    try {
+      await editor.enqueue(async()=>{
+        if(change!==latestChange)return;
+        if(!await editor.save())throw new Error("请先处理正文保存提示。");
+        if(change!==latestChange || editor.item.data.document_date===date)return;
+        const saved=await saveWorkspaceRecordUpdate(editor.item,{document_date:date});
+        if(!editor.current())return;
+        editor.item=saved;
+        workspace.files.set(saved.id,saved);
+      });
+      if(change===latestChange)feedback.textContent="";
+    } catch(error) {
+      if(editor.current() && change===latestChange)feedback.textContent="归属日期未保存 · "+
+        (error.status===409 ? "文件已更新，请重新打开后再试。" : error.message);
+    } finally {
+      if(editor.current() && change===latestChange) {
+        fields.root.removeAttribute("aria-busy");
+        fields.render(editor.item);
+      }
+    }
+  });
+  return fields;
+}
+
 function workspaceParentChoices(records,item) {
   const nodes=new Map(records.filter(isWorkspaceFileNode).map(record=>[record.id,record]));
   const children=new Map();
@@ -46,6 +126,9 @@ async function recordForm(kind,item,onSave,onCancel) {
     const parent=item?.id ? data.parent_id : data.parent_id ?? workspace.parent;
     wsField(form,"parent_id","上级文件",parent || "","text",{options:workspaceParentChoices(refs.items,item)});
     if(kind==="file") {
+      const dates=workspaceFileDateFields();
+      dates.render(item);
+      form.append(dates.root);
       relational("matter_id","关联事项",matters,data.matter_id);
       wsField(form,"tags","标签（用逗号分隔）",(data.tags || []).join("，"));
       if(!item?.id)wsField(form,"source_url","在线文件链接",data.source_url || "","url",{required:true,maxLength:2048});
@@ -86,7 +169,10 @@ async function recordForm(kind,item,onSave,onCancel) {
       if(payload.end_at<=payload.start_at){status.textContent="结束时间必须晚于开始时间。";return;}
       payload.timezone=browserTimezone();
     }
-    if(kind==="file")payload.tags=payload.tags.split(/[,，]/).map(x=>x.trim()).filter(Boolean);
+    if(kind==="file") {
+      if(!payload.document_date)delete payload.document_date;
+      payload.tags=payload.tags.split(/[,，]/).map(x=>x.trim()).filter(Boolean);
+    }
     if(kind==="skill")payload.enabled=form.elements.enabled.checked;
     submit.disabled=true;status.textContent="正在保存…";
     try{await onSave(payload);}
