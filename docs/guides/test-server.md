@@ -83,7 +83,18 @@ export XUANPU_IMAGE=<镜像仓库，不含 tag>
 deploy/gcp/deploy.sh <版本>
 ```
 
-脚本把 `compose.yml`、`deploy/gcp/`、`deploy/legal/`（若存在）打包，经 IAP 上传，先等虚拟机的启动脚本写下 `/opt/xuanpu/.startup-done`（最多 10 分钟），再在虚拟机上：落位文件与 `.env`、启用单元、重渲染配置（`systemctl restart xuanpu-config.service`，只重渲染配置，不动 docker 服务；配置变了才 `docker compose restart platform`）、`docker compose pull`、`docker compose up -d --wait postgres`（等数据库健康）、`ensure_app_role.sh`（第一版的运行时角色，见上）、`docker compose run --rm migrate`、`docker compose up -d`。迁移失败时不会换容器。首次部署还会在虚拟机上启用 `xuanpu-config.service` 与备份定时器。
+脚本把 `compose.yml`、`deploy/gcp/`、`deploy/legal/`（若存在）打包，经 IAP 上传，先等虚拟机的启动脚本写下 `/opt/xuanpu/.startup-done`（最多 10 分钟），再在虚拟机上：落位文件与 `.env`、装并加载平台容器的 AppArmor 配置（见下）、启用单元、重渲染配置（`systemctl restart xuanpu-config.service`，只重渲染配置，不动 docker 服务；配置变了才 `docker compose restart platform`）、`docker compose pull`、`docker compose up -d --wait postgres`（等数据库健康）、`ensure_app_role.sh`（第一版的运行时角色，见上）、`docker compose run --rm migrate`、`docker compose up -d`。迁移失败时不会换容器。首次部署还会在虚拟机上启用 `xuanpu-config.service` 与备份定时器。
+
+**AppArmor 配置。** `docker/compose.yml` 给平台与迁移容器指定 `apparmor:xuanpu-platform`；叠加文件不改这一项。Debian 12 是 AppArmor 3.0，认不出仓库里给 Ubuntu 24.04 写的那份（`abi <abi/4.0>`、`userns,`、`flags=(unconfined)` 都是 AppArmor 4 的写法），所以测试服务器用 `deploy/gcp/files/xuanpu-platform.debian.apparmor`：同名、逐类放开（含 `mount`、`umount`、`pivot_root`），没有 `deny`。`install_units.sh` 在起容器之前把它装到 `/etc/apparmor.d/xuanpu-platform` 并 `apparmor_parser -r`（可重复执行；加载失败部署就失败，不退回 Docker 的 `docker-default`，那份配置拦 `mount`，bubblewrap 沙盒起不来）；开机时 `apparmor.service` 从 `/etc/apparmor.d` 先于 Docker 加载它。`apparmor` 与 `apparmor-utils` 由 `startup.sh` 装。部署后在仓库根目录核对（探针从本机经 IAP 送进容器）：
+
+```bash
+gcloud compute ssh "${XUANPU_VM_NAME:-xuanpu-test}" --tunnel-through-iap --zone=<可用区> \
+  --command='cd /opt/xuanpu/docker && sudo docker inspect -f "{{.AppArmorProfile}}" $(sudo docker compose ps -q platform)'
+gcloud compute ssh "${XUANPU_VM_NAME:-xuanpu-test}" --tunnel-through-iap --zone=<可用区> \
+  --command='cd /opt/xuanpu/docker && sudo docker compose exec -T platform python -' < docker/sandbox_probe.py
+```
+
+第一条应打出 `xuanpu-platform`；第二条应打出 `sandbox-isolated`（探针真跑一段脚本：能写工作区、读不到平台配置与对象目录、网络只有 loopback）。第二条失败说明沙盒在这台机器上起不来，不要上线。
 
 实际输出（待补）：
 
@@ -132,7 +143,7 @@ export XUANPU_BACKUP=off   # 演练机不跑每晚备份，免得写进共用的
 export XUANPU_DOMAIN=<演练用域名>
 deploy/gcp/provision.sh
 XUANPU_IMAGE=<镜像仓库> deploy/gcp/deploy.sh <版本>
-gcloud compute ssh "$XUANPU_VM_NAME" --tunnel-through-iap --zone=<可用区> \
+gcloud compute ssh "${XUANPU_VM_NAME:-xuanpu-test}" --tunnel-through-iap --zone=<可用区> \
   --command='sudo /opt/xuanpu/gcp/restore.sh 2026-11-30 xuanpu-test'
 ```
 
@@ -143,16 +154,7 @@ gcloud compute ssh "$XUANPU_VM_NAME" --tunnel-through-iap --zone=<可用区> \
 演练核对清单：
 
 1. 主人能用原账号登录，数据在。
-2. 平台容器落在 AppArmor 的 `docker-default` 上（叠加文件去掉了 `apparmor:xuanpu-platform`，见 `deploy/gcp/files/compose.gcp.yml`），而 `docker-default` 拦 `mount`：核对 bubblewrap 沙盒在它下面真能用。在仓库根目录执行（探针从本机经 IAP 送进容器）：
-
-   ```bash
-   gcloud compute ssh "$XUANPU_VM_NAME" --tunnel-through-iap --zone=<可用区> \
-     --command='cd /opt/xuanpu/docker && sudo docker inspect -f "{{.AppArmorProfile}}" $(sudo docker compose ps -q platform)'
-   gcloud compute ssh "$XUANPU_VM_NAME" --tunnel-through-iap --zone=<可用区> \
-     --command='cd /opt/xuanpu/docker && sudo docker compose exec -T platform python -' < docker/sandbox_probe.py
-   ```
-
-   第一条应打出 `docker-default`；第二条应打出 `sandbox-isolated`（探针真跑一段脚本：能写工作区、读不到平台配置与对象目录、网络只有 loopback）。第二条失败就是 bubblewrap 在 `docker-default` 下起不来：记进「已知缺口」，在宿主上装 `docker/xuanpu-platform.apparmor` 或另给平台容器一份放开 `mount` 与 `userns` 的配置，不要上线。
+2. 沙盒真能用：跑「2. 部署」里 AppArmor 配置一段的两条核对命令，第一条打出 `xuanpu-platform`（不是 `docker-default`），第二条打出 `sandbox-isolated`。
 
 实际输出（待补）：
 
@@ -180,7 +182,7 @@ gcloud compute ssh "${XUANPU_VM_NAME:-xuanpu-test}" --tunnel-through-iap --zone=
 
 ## 已知缺口
 
-- Debian 12 上不装 `xuanpu-platform` 的 AppArmor 配置（叠加文件里去掉了对应 `security_opt`），平台容器落在 `docker-default` 上；seccomp 与基础 Compose 文件一样是 `unconfined`（bubblewrap 要建 namespace）。`docker-default` 下 bubblewrap 能否工作未在真实虚拟机上验过，见恢复演练核对清单第 2 项。
+- 平台容器用的 AppArmor 配置在 Debian 12 上是 `deploy/gcp/files/xuanpu-platform.debian.apparmor`（AppArmor 3.0 的写法），和 Ubuntu 用的 `docker/xuanpu-platform.apparmor` 是两份，改一份要想着另一份；它在真实虚拟机上能否加载、bubblewrap 在它下面能否工作，要等部署与恢复演练跑过探针才算验过。
 - 办公执行（L9）的 rootless Docker 按 `docker/install_office_executor.py` 另装，本篇不含。
 - Caddy 的证书存在命名卷里，不进备份；重建虚拟机会重新签发。
 - 对象存储第一版用本地盘（在数据目录里），随数据目录一起备份。

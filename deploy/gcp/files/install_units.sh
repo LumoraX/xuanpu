@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 在虚拟机上把部署文件包落位：Compose 叠加文件、.env、systemd 单元；可重复执行。
+# 在虚拟机上把部署文件包落位：Compose 叠加文件、平台容器的 AppArmor 配置、.env、systemd 单元；可重复执行。
 # 用法：install_units.sh <域名> <镜像仓库> <版本> <备份桶>（由 deploy.sh 经 SSH 调用，以 root 运行）。
 set -euo pipefail
 
@@ -22,6 +22,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 install -m 0644 "$HERE/compose.gcp.yml" "$BASE/docker/compose.gcp.yml"
 install -m 0644 "$HERE/Caddyfile" "$BASE/docker/Caddyfile"
+
+# 平台容器的 AppArmor 配置（docker/compose.yml 按名字 xuanpu-platform 引用）：装 Debian 12 能解析的那份，
+# -r 重新加载，重复执行无害。必须在 compose up 之前（deploy.sh 先跑本脚本）；加载失败就让部署失败，
+# 不退回 docker-default（它拦 mount，bubblewrap 沙盒起不来）。
+install -m 0644 "$HERE/xuanpu-platform.debian.apparmor" /etc/apparmor.d/xuanpu-platform
+apparmor_parser -r /etc/apparmor.d/xuanpu-platform
 chmod 0755 "$BASE/gcp/backup.sh" "$BASE/gcp/restore.sh" "$HERE/render_config.sh" "$HERE/ensure_app_role.sh"
 
 # .env 只放非密钥项，随部署整体改写。

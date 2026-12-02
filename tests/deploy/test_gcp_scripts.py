@@ -640,3 +640,46 @@ def test_app_password_generated_once() -> None:
         assert 'if [ ! -f /etc/xuanpu/app_db_password ]; then' in text, name
         assert '(umask 077; openssl rand -hex 24 > /etc/xuanpu/app_db_password)' in text, name
         assert 'chmod 0600 /etc/xuanpu/app_db_password' in text, name
+
+
+# ---- Debian 上装玄圃自己的 AppArmor 配置（沙盒不落到 docker-default） ----
+
+
+def test_debian_apparmor_profile_is_valid_for_apparmor3() -> None:
+    """Debian 12 用的配置：名字是 xuanpu-platform，没有 AppArmor 4 才认的 abi 4.0 与 userns 规则，放开 mount。"""
+    text = (GCP / 'files/xuanpu-platform.debian.apparmor').read_text()
+    rules = [line.split('#', 1)[0].strip() for line in text.splitlines()]
+    body = '\n'.join(rule for rule in rules if rule)
+    assert 'profile xuanpu-platform' in body
+    assert 'abi <abi/4.0>' not in body and 'userns' not in body
+    assert 'flags=(unconfined)' not in body  # AppArmor 3.0 的解析器不认这个标志
+    for rule in ('mount,', 'umount,', 'pivot_root,', 'capability,', 'file,'):
+        assert rule in rules, rule
+    assert 'deny' not in body
+
+
+def test_install_units_loads_profile_before_compose_up() -> None:
+    """install_units.sh 把配置装进 /etc/apparmor.d 并 apparmor_parser -r；deploy.sh 先跑它再起容器。"""
+    text = (GCP / 'files/install_units.sh').read_text()
+    assert ('install -m 0644 "$HERE/xuanpu-platform.debian.apparmor" /etc/apparmor.d/xuanpu-platform'
+            in text)
+    assert 'apparmor_parser -r /etc/apparmor.d/xuanpu-platform' in text
+    remote = (GCP / 'deploy.sh').read_text()
+    assert remote.index('install_units.sh') < remote.index('docker compose up')
+    assert remote.index('install_units.sh') < remote.index('docker compose run --rm migrate')
+    startup = (GCP / 'files/startup.sh').read_text()
+    assert 'apt-get install -y apparmor apparmor-utils' in startup
+    assert (startup.index('apt-get install -y apparmor apparmor-utils')
+            < startup.index('"$BASE/gcp/files/install_units.sh" '))
+
+
+def test_overlay_keeps_base_security_opt() -> None:
+    """叠加文件不再改 security_opt：基础 compose 的 apparmor:xuanpu-platform 照常生效。"""
+    import yaml
+
+    overlay = yaml.safe_load((GCP / 'files/compose.gcp.yml').read_text())
+    for service in overlay['services'].values():
+        assert 'security_opt' not in service
+    assert '!override' not in (GCP / 'files/compose.gcp.yml').read_text()
+    base = (ROOT / 'docker/compose.yml').read_text()
+    assert 'apparmor:xuanpu-platform' in base

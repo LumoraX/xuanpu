@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 虚拟机的 startup-script（元数据）：装 Docker 与 Compose 插件、备好目录与数据库口令。
+# 虚拟机的 startup-script（元数据）：装 Docker 与 Compose 插件、AppArmor 工具，备好目录与数据库口令。
 # 每次开机都会跑，必须可重复执行。部署文件包与配置渲染由 deploy.sh 之后落位。
 set -euo pipefail
 
@@ -22,6 +22,13 @@ fi
 if ! command -v python3 >/dev/null 2>&1 || ! command -v openssl >/dev/null 2>&1; then
   apt-get update
   apt-get install -y python3 openssl
+fi
+
+# 平台容器的 AppArmor 配置要 apparmor_parser 加载（install_units.sh）；Debian 12 通常自带 apparmor，
+# apparmor-utils（aa-status 等排查工具）不自带：都显式装。
+if ! command -v apparmor_parser >/dev/null 2>&1 || ! command -v aa-status >/dev/null 2>&1; then
+  apt-get update
+  apt-get install -y apparmor apparmor-utils
 fi
 
 # 渲染密钥要用 gcloud；GCE 的 Debian 镜像通常自带，没有就装。
