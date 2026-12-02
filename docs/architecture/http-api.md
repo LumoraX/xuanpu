@@ -1354,7 +1354,7 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `GET /v2/butler/profile` | 管家资料（查询 `steward.profile`）：`{"name", "outward_mode", "outward_asked", "onboarding"}` |
 | `PUT /v2/butler/profile` | 改名字与（或）对外名义：`{"name"?, "outward_mode"?}`，至少一项、多余字段 400；分别转命令 `steward.set_butler_name`、`steward.set_outward_name`（`touches={"setting"}`），交回改后的资料加 `"undo": [...]`（每条命令一个撤回句柄）；`ok=false` 时 409 |
 
-消息的形状见 `spec/experience/v1/conversation-message.schema.json`；管家的回复另带可选 `claims[{text, kind: fact|pending|inference, assertion_id}]`（事实必须追到一条断言，否则降成待核实），卡片多一种 `soul_proposal`（管家提议怎么改魂，主人点了才改）。进程内的同一入口是 `server/contexts/steward/api.py` 的 `ConversationApi`（`say` 等到这一轮办完，给评测用）。
+消息的形状见 `spec/experience/v1/conversation-message.schema.json`；管家的回复另带可选 `claims[{text, kind: fact|pending|inference, assertion_id}]`（事实必须追到一条断言，否则降成待核实），卡片多两种：`soul_proposal`（管家提议怎么改魂，主人点了才改）与 `profile_proposal`（`{kind, summary, name, outward_mode}`，管家提议改它的名字或对外名义，没提议的那样为 `null`；主人点了由界面调 `PUT /v2/butler/profile`，管家自己改不了）。进程内的同一入口是 `server/contexts/steward/api.py` 的 `ConversationApi`（`say` 等到这一轮办完，给评测用）；它与 `POST /v2/conversation/messages` 一样只收主人本人的作用域，别的执行者 403（`permission_denied`），什么都不存。上传的文件存下时标 `inferred`。
 
 ### 用量与模型密钥（L10）
 

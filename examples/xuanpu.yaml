@@ -343,7 +343,7 @@ approvals:
 #     max_rounds: 6               # 一轮管家最多想几步
 #     model_tier: balanced        # fast / balanced / deep
 #     history_page_max: 200       # 翻对话一页最多几条
-#     butler_commands: [agenda.create_todo, agenda.create_event, agenda.record_commitment]  # 管家能直接调的命令（缺省见运维手册）
+#     butler_commands: [agenda.create_todo, agenda.create_event, agenda.record_commitment]  # 管家能直接调的命令（缺省与禁用名单见运维手册；记忆核实、魂、名字、对外名义写进来就报错）
 #   workshop:              # 匠人与资料库
 #     max_parallel_jobs: 3           # 同一主人同时在跑的派工上限
 #     max_job_seconds: 900           # 一次尝试最长多少秒，超时判失败

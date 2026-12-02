@@ -429,7 +429,7 @@ SQLite 模式的几个边界：
 | `max_rounds` | `6` | 一轮管家最多「想一步、做一步」几次，2–20；到了以一句确定性的话收尾 |
 | `model_tier` | `balanced` | 管家对话用的模型档位：`fast`、`balanced`、`deep` |
 | `history_page_max` | `200` | `GET /v2/conversation/messages` 一页最多几条，1–1000 |
-| `butler_commands` | 见说明 | 管家在对话里能直接调的命令名单（每次调用都过闸门）。缺省：`agenda.create_todo`、`agenda.update_todo`、`agenda.complete_todo`、`agenda.create_event`、`agenda.update_event`、`agenda.set_reminder`、`agenda.create_matter`、`agenda.record_commitment`、`steward.set_butler_name`、`steward.set_outward_name` |
+| `butler_commands` | 见说明 | 管家在对话里能直接调的命令名单（每次调用都过闸门）。缺省：`agenda.create_todo`、`agenda.update_todo`、`agenda.complete_todo`、`agenda.create_event`、`agenda.update_event`、`agenda.set_reminder`、`agenda.create_matter`、`agenda.record_commitment`。加载时校验：记忆的核实、撤回与忘记（`memory.confirm`、`memory.retract`、`memory.forget`、`memory.forget_entity`、`memory.forget_import`、`memory.restore_revision`、`memory.restore_entity`、`memory.merge_entities`、`memory.unmerge_entities`），魂、名字与对外名义（`steward.update_soul`、`steward.reset_soul`、`steward.set_butler_name`、`steward.set_outward_name`），`governance.resolve_decision`、`governance.undo`、`notify.update_settings`，以及 `identity.`、`owner.`、`account.`、`accounts.`、`settings.`、`models.`、`connections.`、`usage.` 开头的命令写进来就报错；效应不是 `owner_domain` 的命令组合时记 ERROR、不给管家用 |
 
 #### `v1.workshop`
 
