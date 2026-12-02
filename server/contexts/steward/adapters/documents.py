@@ -23,7 +23,12 @@ from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from server.contexts.steward.domain.followups import FollowUp
-from server.contexts.steward.domain.messages import Message, message_body, message_from_body
+from server.contexts.steward.domain.messages import (
+    Message,
+    MessagePage,
+    message_body,
+    message_from_body,
+)
 from server.contexts.steward.domain.soul import ButlerProfile, Soul
 from server.kernel.errors import NotFoundError
 from server.kernel.scope import OWNER_LABEL
@@ -71,14 +76,6 @@ class RequestRecord:
     reply_message_id: str | None
     state: Literal["queued", "working", "done"]
     version: int
-
-
-@dataclass(frozen=True)
-class MessagePage:
-    """一页消息（正序）；``next_before`` 是本页最早一条的 id，没有更早的时为 None。"""
-
-    items: tuple[Message, ...]
-    next_before: str | None
 
 
 @dataclass(frozen=True)

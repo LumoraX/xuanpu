@@ -129,6 +129,14 @@ def _claim_json(c: Claim) -> dict[str, Any]:
     return {"text": c.text, "kind": c.kind, "assertion_id": c.assertion_id}
 
 
+@dataclass(frozen=True)
+class MessagePage:
+    """一页消息（正序）；``next_before`` 是本页最早一条的 id，没有更早的时为 None。"""
+
+    items: tuple[Message, ...]
+    next_before: str | None
+
+
 def message_json(m: Message) -> dict[str, Any]:
     """对外的消息 JSON：契约的形状，另加 ``claims``（契约变更请求 1）。"""
     return {

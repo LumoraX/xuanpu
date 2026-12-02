@@ -314,8 +314,9 @@ def command_specs(*, souls: Callable[[], SoulService], docs: Callable[[], Stewar
 
 
 def query_specs(*, docs: Callable[[], StewardDocuments],
-                conversation: Callable[[], ConversationService]) -> list[QuerySpec]:
-    """管家线的四条查询：对话检索、跟进、关注、档案。"""
+                conversation: Callable[[], ConversationService],
+                souls: Callable[[], SoulService]) -> list[QuerySpec]:
+    """管家线的五条查询：对话检索、跟进、关注、档案、魂。"""
 
     async def search(scope: Scope, p: BaseModel) -> dict[str, Any]:
         """全文检索以前的对话。"""
@@ -348,9 +349,16 @@ def query_specs(*, docs: Callable[[], StewardDocuments],
         return {"name": pr.name, "outward_mode": pr.outward_mode,
                 "outward_asked": pr.outward_asked_at is not None, "onboarding": running}
 
+    async def soul(scope: Scope, p: BaseModel) -> dict[str, Any]:
+        """当前的魂：文字、版本（默认魂为 0）、是否还是默认。"""
+        current = await souls().soul(scope)
+        return {"text": current.text, "version": current.version,
+                "is_default": current.edited_by == "default"}
+
     return [
         QuerySpec("steward.conversation_search", SearchParams, search),
         QuerySpec("steward.followups", FollowUpsParams, followups),
         QuerySpec("steward.concerns", ConcernsParams, concerns),
         QuerySpec("steward.profile", NoInput, profile),
+        QuerySpec("steward.soul", NoInput, soul),
     ]

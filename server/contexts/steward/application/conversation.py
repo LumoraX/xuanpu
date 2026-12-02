@@ -45,13 +45,10 @@ if TYPE_CHECKING:
     from anyio.abc import TaskGroup
     from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
 
-    from server.contexts.steward.adapters.documents import (
-        MessagePage,
-        RequestRecord,
-        StewardDocuments,
-    )
+    from server.contexts.steward.adapters.documents import RequestRecord, StewardDocuments
     from server.contexts.steward.api import UploadedFile
     from server.contexts.steward.application.ports import ButlerTurnRunner
+    from server.contexts.steward.domain.messages import MessagePage
     from server.kernel.scope import OwnerId, Scope, ScopeIssuer
     from server.kernel.storage.ports import Storage
 

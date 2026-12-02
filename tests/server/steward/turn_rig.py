@@ -84,7 +84,8 @@ def rig(*, section: StewardSection | None = None) -> Rig:
     undo: Any = w.ports[UndoRegistry]
     for s in command_specs(souls=lambda: souls, docs=lambda: docs, undo=lambda: undo, clock=now):
         w.bus.register(s)
-    for q in query_specs(docs=lambda: docs, conversation=lambda: _NoConversation()):  # type: ignore[arg-type,return-value]
+    for q in query_specs(docs=lambda: docs, conversation=lambda: _NoConversation(),  # type: ignore[arg-type,return-value]
+                         souls=lambda: souls):
         w.bus.register_query(q)
     catalog = ToolCatalog(lambda: w.bus._commands, allow=section.butler_commands)
     actions = ButlerActions(lambda: w.bus, catalog)

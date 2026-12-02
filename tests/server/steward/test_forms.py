@@ -50,7 +50,8 @@ def build() -> tuple[World, StewardDocuments, SoulService, FakeUndo]:
     for s in command_specs(souls=lambda: souls, docs=lambda: docs, undo=lambda: undo,
                            clock=lambda: w.clock.now):
         w.bus.register(s)
-    for q in query_specs(docs=lambda: docs, conversation=lambda: _NoConversation(docs)):  # type: ignore[arg-type,return-value]
+    for q in query_specs(docs=lambda: docs, conversation=lambda: _NoConversation(docs),  # type: ignore[arg-type,return-value]
+                         souls=lambda: souls):
         w.bus.register_query(q)
     return w, docs, souls, undo
 
