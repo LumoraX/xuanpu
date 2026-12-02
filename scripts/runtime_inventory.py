@@ -12,8 +12,11 @@ import taifeng
 def collect() -> dict[str, Any]:
     """返回当前解释器实际加载的依赖及稳定执行接口。"""
     packages = {}
-    for name in ("taifeng", "taifeng-sandbox", "taifeng-stores", "xuanpu-server"):
-        spec = util.find_spec(name.replace("-", "_"))
+    # 发行包名 → 用来定位导入来源的顶层模块；玄圃整体是一个发行包 xuanpu，服务端模块是 server
+    distributions = (("taifeng", "taifeng"), ("taifeng-sandbox", "taifeng_sandbox"),
+                     ("taifeng-stores", "taifeng_stores"), ("xuanpu", "server"))
+    for name, module in distributions:
+        spec = util.find_spec(module)
         packages[name] = {"version": metadata.version(name),
                           "origin": None if spec is None else spec.origin}
     seams = ("CommandExecutor", "WorkspaceFS", "LocalWorkspaceFS", "EnginePool",

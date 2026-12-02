@@ -1,7 +1,9 @@
 // 原生个人工作区：所有模块使用同一权限、数据与版本规则。
 "use strict";
-const workspace = {kind:null, generation:0, parent:null, trashed:false, search:"", items:[], settings:null, summary:null, matter:null, picking:false};
-const workspaceNames = {file:"我的文件",folder:"文件夹",matter:"我的事项",todo:"我的待办",event:"我的日程",skill:"个人能力",settings:"助手设置",proactive:"业务跟进",task:"我的工作",definition:"执行安排",finance:"财务记录与审批"};
+const workspace = {kind:null, generation:0, parent:null, trashed:false, search:"", items:[], files:new Map(), settings:null, summary:null, matter:null, picking:false, fileEditor:null};
+const workspaceNames = {file:"我的文件",folder:"文件",matter:"我的事项",todo:"我的待办",event:"我的日程",skill:"个人能力",settings:"助手设置",proactive:"业务跟进",task:"我的工作",definition:"执行安排",finance:"财务记录与审批",material:"输入记录","butler-delivery":"管家产物"};
+const workspaceDocumentKinds=new Set(["file","material","butler-delivery"]);
+const workspaceRecordStatus={active:"进行中",completed:"已完成",archived:"已归档",open:"待完成",done:"已完成"};
 const workspaceBase = "/v1/workspace";
 function wsButton(text, action, kind="ghost") {
   const button=document.createElement("button"); button.type="button"; button.className=kind; button.textContent=text;
@@ -11,9 +13,27 @@ function wsText(tag,text,className="") {
   const node=document.createElement(tag); node.textContent=text; node.className=className; return node;
 }
 function workspaceCurrent(generation,epoch) { return generation===workspace.generation && epoch===conn.epoch && conn.ready; }
+function isWorkspaceDocumentView() { return workspaceDocumentKinds.has(workspace.kind) && !workspace.picking; }
+function clearWorkspaceFileEditor() {
+  workspace.fileEditor?.dispose();
+  workspace.fileEditor=null;
+  document.body.classList.remove("workspace-writing");
+}
+async function finishWorkspaceFileEdit() {
+  const editor=workspace.fileEditor;
+  if(!editor)return true;
+  if(!await editor.flush() || workspace.fileEditor!==editor)return false;
+  clearWorkspaceFileEditor();
+  return true;
+}
 function resetWorkspace() {
+  clearWorkspaceFileEditor();
+  if(typeof resetWorkspaceFileDiscovery==="function")resetWorkspaceFileDiscovery();
+  if(typeof resetWorkspaceButlerDeliveries==="function")resetWorkspaceButlerDeliveries();
   workspace.generation++; workspace.kind=null; workspace.settings=null; workspace.summary=null; workspace.items=[]; workspace.parent=null; workspace.matter=null;
+  workspace.files.clear();
   workspace.trashed=false; workspace.picking=false; workspace.search="";
+  resetWorkspaceFileTree();
   $("workspace-window").classList.add("hidden"); $("workspace-nav").classList.add("hidden");
   $("workspace-content").replaceChildren(); $("workspace-toolbar").replaceChildren(); $("workspace-draft").replaceChildren();
   $("workspace-feedback").textContent=""; $("assistant-name").textContent="玄圃助手";
@@ -28,6 +48,7 @@ async function startWorkspace() {
   $("workspace-nav").classList.remove("hidden"); $("attach-file").disabled=false;
   await refreshWorkspaceSummary();
   if (!chat.sessionId) await loadMainConversation();
+  if(typeof openWorkspaceRequestedFile==="function")await openWorkspaceRequestedFile();
 }
 async function refreshWorkspaceSummary() {
   if(!conn.ready || !conn.me?.user_id)return;
@@ -37,21 +58,35 @@ async function refreshWorkspaceSummary() {
   workspace.summary=summary;workspace.settings=settings; $("assistant-name").textContent=settings.assistant_name;
   for(const node of document.querySelectorAll("[data-count]")) node.textContent=summary.counts[node.dataset.count] || "";
 }
-async function openWorkspace(kind,{picking=false, matter=null}={}) {
+async function openWorkspace(kind,options={}) {
   if(!conn.ready || !conn.me?.user_id)return;
-  workspace.kind=kind; workspace.parent=null; workspace.search=""; workspace.trashed=false; workspace.picking=picking; workspace.matter=matter;
-  $("workspace-window").classList.remove("hidden"); document.body.classList.add("workspace-open");
-  for(const node of document.querySelectorAll("[data-workspace]"))node.setAttribute("aria-expanded",String(node.dataset.workspace===kind));
+  if(workspace.fileEditor && !await finishWorkspaceFileEdit())return;
+  selectWorkspaceView(kind,options);
   await refreshWorkspace();
 }
-function closeWorkspace() {
+function selectWorkspaceView(kind,{picking=false,matter=null,parent=null,preserveFileLink=false}={}) {
+  if(!preserveFileLink && typeof clearWorkspaceFileLink==="function")clearWorkspaceFileLink();
+  workspace.kind=kind; workspace.parent=parent; workspace.search=""; workspace.trashed=false; workspace.picking=picking; workspace.matter=matter;
+  if(isWorkspaceDocumentView() && !$("tab-sessions").classList.contains("active"))activateTab("sessions");
+  $("workspace-window").classList.remove("hidden"); document.body.classList.add("workspace-open");
+  for(const node of document.querySelectorAll("[data-workspace]"))node.setAttribute("aria-expanded",String(node.dataset.workspace===kind));
+  setWorkspaceTreeActive(parent);
+  if(parent)setWorkspaceTreeExpanded(parent);
+  renderWorkspaceFileTree();
+}
+async function closeWorkspace() {
+  if(workspace.fileEditor && !await finishWorkspaceFileEdit())return;
+  if(typeof clearWorkspaceFileLink==="function")clearWorkspaceFileLink();
   workspace.generation++; workspace.kind=null; workspace.picking=false;
   $("workspace-window").classList.add("hidden"); document.body.classList.remove("workspace-open");
   for(const node of document.querySelectorAll("[data-workspace]"))node.setAttribute("aria-expanded","false");
+  renderWorkspaceFileTree();
 }
 async function refreshWorkspace() {
+  if(workspace.fileEditor && !await finishWorkspaceFileEdit())return;
   const generation=++workspace.generation,epoch=conn.epoch,kind=workspace.kind;
   if(!kind)return;
+  if(kind==="file" && (workspace.trashed || $("workspace-file-tree").classList.contains("hidden")))renderWorkspaceFileTree();
   $("workspace-title").textContent=workspaceNames[kind]+(workspace.picking?" · 选择附件":"");
   $("workspace-feedback").textContent="正在加载…";
   $("workspace-content").replaceChildren(); $("workspace-toolbar").replaceChildren();
@@ -66,6 +101,10 @@ async function refreshWorkspace() {
       await renderWorkTaskList(generation,epoch);
     } else if(kind==="proactive") {
       await renderProactiveList(generation,epoch);
+    } else if(kind==="material") {
+      await renderWorkspaceMaterials(generation,epoch);
+    } else if(kind==="butler-delivery") {
+      await renderWorkspaceButlerDelivery(generation,epoch);
     } else if(kind==="settings") {
       const settings=await api("GET",workspaceBase+"/settings");
       if(!workspaceCurrent(generation,epoch))return;
@@ -76,9 +115,14 @@ async function refreshWorkspace() {
       if(workspace.search)params.set("search",workspace.search);
       const {items}=await api("GET",workspaceBase+"/items?"+params);
       if(!workspaceCurrent(generation,epoch))return;
-      workspace.items=items;
+      const visibleItems=kind==="file"?items.filter(item=>!item.data.butler_delivery_id):items;
+      workspace.items=visibleItems;
+      if(kind==="file" && !workspace.trashed && !workspace.search) {
+        workspace.files=new Map(visibleItems.filter(isWorkspaceFileNode).map(item=>[item.id,item]));
+        renderWorkspaceFileTree();
+      }
       renderWorkspaceToolbar(kind);
-      if(kind==="file")renderWorkspaceFiles(items);
+      if(kind==="file")renderWorkspaceFiles(visibleItems);
       else renderWorkspaceRecords(items.filter(x=>!workspace.matter || x.data.matter_id===workspace.matter));
       if(kind==="event" && !workspace.trashed)await appendCalendarReminders(generation,epoch);
       if(kind==="todo" && !workspace.trashed)await appendWorkspaceApprovals(generation,epoch);
@@ -101,18 +145,24 @@ function renderWorkspaceToolbar(kind) {
 function renderWorkspaceRecords(items) {
   const box=$("workspace-content");
   if(!items.length)box.append(wsText("p",workspace.trashed?"回收站是空的。":"这里还没有记录。直接在对话中告诉助手，或点击新建。","workspace-empty"));
-  const sorted=[...items].sort((a,b)=>(a.data.start_at || a.data.due_at || Infinity)-(b.data.start_at || b.data.due_at || Infinity));
+  const timestamp=item=>(item.kind==="event"?item.data.start_at:item.data.due_at) ?? Infinity;
+  const sorted=[...items].sort((a,b)=>timestamp(a)-timestamp(b));
   for(const item of sorted)box.append(workspaceRecordCard(item));
 }
 function workspaceRecordCard(item) {
   const card=wsText("article","","workspace-record"),data=item.data;
   card.append(wsText("h3",data.title || data.name));
   if(data.description)card.append(wsText("p",data.description));
-  const status={active:"进行中",completed:"已完成",archived:"已归档",open:"待完成",done:"已完成"};
-  if(data.status)card.append(wsText("span",status[data.status] || data.status,"tag"));
+  if(data.status)card.append(wsText("span",workspaceRecordStatus[data.status] || data.status,"tag"));
   if(item.kind==="skill")card.append(wsText("span",data.enabled?"对话中启用":"已停用","tag"));
+  if(item.kind==="todo" && data.start_at)card.append(wsText("p","开始 "+workspaceTime(data.start_at),"meta"));
   if(data.due_at)card.append(wsText("p","截止 "+workspaceTime(data.due_at),"meta"));
-  if(data.start_at)card.append(wsText("p",workspaceTime(data.start_at)+" — "+workspaceTime(data.end_at)+" · "+data.timezone,"meta"));
+  if(item.kind==="event" && data.start_at)card.append(wsText("p",workspaceTime(data.start_at)+" — "+workspaceTime(data.end_at)+" · "+data.timezone,"meta"));
+  if(item.kind==="todo" && data.butler_context) {
+    const note=wsText("details","","file-todo-context");
+    note.append(wsText("summary","管家补充"),wsText("p",data.butler_context));
+    card.append(note);
+  }
   card.append(wsText("p","更新于 "+workspaceTime(item.updated_at),"meta"));
   const actions=wsText("div","","row");
   if(item.trashed_at)actions.append(wsButton("恢复",()=>workspaceMutation(()=>api("POST",`${workspaceBase}/items/${item.id}/restore?version=${item.version}`))));
@@ -120,6 +170,8 @@ function workspaceRecordCard(item) {
     actions.append(wsButton("编辑",()=>editWorkspaceRecord(item.kind,item)));
     if(item.kind==="matter")actions.append(wsButton("查看事项",()=>showMatter(item)),wsButton("聊这件事",()=>talkAboutMatter(item)));
     if(item.kind==="todo")actions.append(wsButton(data.status==="done"?"重新打开":"完成",()=>patchWorkspaceItem(item,{status:data.status==="done"?"open":"done"})));
+    if(item.kind==="todo" || item.kind==="matter")actions.append(wsButton("被引用",()=>openWorkspaceBacklinks(item)));
+    if(item.kind==="todo" && data.source_file_id)actions.append(wsButton(data.source_anchor?"打开来源段落":"打开来源文件",()=>openWorkspaceTodoSource(item)));
     if(item.kind==="skill")actions.append(wsButton(data.enabled?"停用":"启用",()=>patchWorkspaceItem(item,{enabled:!data.enabled})));
     actions.append(wsButton("移入回收站",()=>trashWorkspaceItem(item)));
   }
@@ -138,9 +190,11 @@ async function workspaceMutation(work,success="已保存") {
     throw error;
   }
 }
-function patchWorkspaceItem(item,data) { return workspaceMutation(()=>api("PATCH",`${workspaceBase}/items/${item.id}`,{json:{data,version:item.version}})); }
+function saveWorkspaceRecordUpdate(item,data) { return api("PATCH",`${workspaceBase}/items/${encodeURIComponent(item.id)}`,{json:{data,version:item.version}}); }
+function patchWorkspaceItem(item,data) { return workspaceMutation(()=>saveWorkspaceRecordUpdate(item,data)); }
 function trashWorkspaceItem(item) {
-  if(!confirm(`将“${item.data.title || item.data.name}”移入回收站？${item.kind==="folder"?"文件夹内的内容也会移入，可在回收站恢复。":""}`))return;
+  const descendants=isWorkspaceFileNode(item)?"子文件也会一同移入，可在回收站恢复。":"";
+  if(!confirm(`将“${item.data.title || item.data.name}”移入回收站？${descendants}`))return;
   return workspaceMutation(()=>api("DELETE",`${workspaceBase}/items/${item.id}?version=${item.version}`),"已移入回收站");
 }
 function workspaceTime(value) {
@@ -151,6 +205,17 @@ function workspaceTime(value) {
     if(!(error instanceof RangeError))throw error;
     return new Date(value*1000).toLocaleString("zh-CN",{timeZone:"UTC"})+" UTC（所选时区暂不受浏览器支持）";
   }
+}
+// 从引用进入同一张待办卡片，继续使用原有编辑与完成操作。
+function showWorkspaceTodo(item) {
+  workspace.generation++;
+  $("workspace-title").textContent=workspaceNames.todo;
+  $("workspace-feedback").textContent="";
+  $("workspace-toolbar").replaceChildren(wsButton("返回待办",refreshWorkspace));
+  const card=workspaceRecordCard(item);
+  card.tabIndex=-1;
+  $("workspace-content").replaceChildren(card);
+  card.focus();
 }
 async function showMatter(item) {
   const generation=++workspace.generation,epoch=conn.epoch;
@@ -211,5 +276,7 @@ async function appendWorkspaceApprovals(generation,epoch) {
   }
 }
 for(const button of document.querySelectorAll("[data-workspace]"))button.addEventListener("click",()=>openWorkspace(button.dataset.workspace).catch(fail));
-$("workspace-close").addEventListener("click",closeWorkspace);
-document.addEventListener("keydown",event=>{if(event.key==="Escape" && workspace.kind)closeWorkspace();});
+$("workspace-close").addEventListener("click",()=>closeWorkspace().catch(fail));
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape" && !event.defaultPrevented && workspace.kind && !document.querySelector("dialog[open]"))closeWorkspace().catch(fail);
+});

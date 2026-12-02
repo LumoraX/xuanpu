@@ -107,7 +107,7 @@ def summarize(path: Path, *, returncode: int, expected_modules: list[str], suite
         skipped=sum(c.find('skipped') is not None for c in cases),
         missing_modules=[m for m in expected_modules if m.removesuffix('.py').replace('/','.') not in classes])
     finance_skips=[c for c in cases if c.find('skipped') is not None and
-        ('xuanpu-finance' in c.get('classname','') or 'test_finance' in c.get('classname',''))]
+        (c.get('classname','').startswith('tests.finance.') or 'test_finance' in c.get('classname',''))]
     result['skipped_cases']=[{'class':c.get('classname',''),'name':c.get('name','')}
         for c in cases if c.find('skipped') is not None]
     blocked=(returncode!=0 or not cases or result['missing_modules'] or result['failures'] or
@@ -190,7 +190,7 @@ async def run_acceptance(*, root: Path, dsn_file: Path, output: Path, suite: str
     await check_database(dsn)
     identity=await asyncio.to_thread(source_state,root)
     output.mkdir(mode=0o700,parents=False,exist_ok=False)
-    modules=QUICK_MODULES if suite=='quick' else ['packages']
+    modules=QUICK_MODULES if suite=='quick' else ['tests']
     args=[sys.executable,'-m','pytest',*modules,'-q','-ra','--junitxml='+str(output/'junit.xml')]
     env=child_environment(dsn)
     started=datetime.now(UTC).isoformat();diagnostic=None;raw=b'';code=-1

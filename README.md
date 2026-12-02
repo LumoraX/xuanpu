@@ -114,10 +114,10 @@ uv run xuanpu pack examples/support-desk -o support-desk.zip
 
 ```bash
 git submodule update --init --recursive    # 内核与适配包在 external/ 下
-uv sync --all-packages --all-extras
+uv sync --all-extras
 uv run pytest
-uv run ruff check --select F,S108,I,TC packages
-uv run mypy packages/*/src
+uv run ruff check --select F,S108,I,TC server web cli spec sdk finance tests
+uv run mypy server web cli spec sdk finance
 ```
 
 内核 `taifeng`（≥ 2026.11.14.1）与适配包 `taifeng-sandbox`、`taifeng-stores` 以 git submodule 放在 `external/` 下，开发期从子模块取源码；平台只 import `taifeng.__all__` 里的稳定接口。
@@ -127,6 +127,7 @@ uv run mypy packages/*/src
 - Postgres 相关用例对真实数据库执行。设置 `XUANPU_TEST_PG_DSN`（须装有 pgvector 扩展）使用已有服务，否则用 Docker 临时拉起 `pgvector/pgvector:pg16`；两者都没有时跳过。
 - 沙盒相关用例真的起隔离进程：macOS 用系统自带的 `sandbox-exec`；Linux 需要装 `bubblewrap` 并允许创建用户命名空间。容器后端的用例（含连接器容器、办公执行容器）在本机有 Docker 时才跑。
 - 对象存储的 S3 实现用 moto 在本机起一个 S3 服务来测，不连真实的 OSS。
+- 报销助手、订单助手和能力市场用例从仓内读取样例及来源记录。 [测试样本](tests/fixtures/catalog/SOURCE.md)
 
 ### CI 门禁
 
@@ -139,8 +140,8 @@ uv run mypy packages/*/src
   | --- | --- | --- |
   | `r3_contract` | `tests/server/r3_contract` | 约 34% |
   | `r4_contract+work_tasks+butler` | 平台服务下这三个目录 | 约 23% |
-  | `server 其余` | `server` 减去上面四个目录 | 约 22% |
-  | `其他包` | `packages` 减去 `server` | 约 20% |
+  | `server 其余` | `tests/server` 减去上面四个目录 | 约 22% |
+  | `其他包` | `tests` 减去 `tests/server` | 约 20% |
 
   后两片用「整体减去已列目录」的写法，新增测试目录或新包自动进兜底分片。`test_ci_shards.py` 对全量和每个分片各做一次 `--collect-only`，所有分片的并集必须等于全量、两两不相交，并检查运行命令仍带上述两个参数；改分片只改 `ci.yml` 的 matrix。
 

@@ -112,7 +112,7 @@ F3归档闭包扩展funding_case父子、实际材料、authority/decisions/rese
 
 `--preflight`在启动前只读显式固定凭据，检查秘密格式/权限/分离、公司制度与渠道前提，不连接外部资源或迁移。`getFinanceReadiness`仅当前同公司reviewer可读，从独立PG的read-only repeatable_read事务读取实际当前配置、授权代数及账户/渠道启停；配置摘要绑定作用域与版本。运行态独立附带模式、锁和后台任务故障。报告不持久化为批准，不新增业务表或平台库外键；逐单预检/HITL/原经办执行不受检查结果替代。
 
-仓库固定验收入口验证loopback实际finance_test库，使用真实pytest/JUnit生成模块覆盖/失败/跳过/源码和证据摘要。临时两库/独立非超级角色双向CONNECT拒绝是隔离机制演练，不代表正式凭据或原件IAM已验。正式制度批准、供应商、官方票样/签章、WORM、异机DR、模型与生产负载始终not_verified，关闭条件见[正式接入清单](../guides/finance-provider-acceptance.md)。
+仓库固定验收入口验证 loopback 的实际 `finance_test` 库，使用 pytest 执行 `tests/` 下的固定模块或全量测试，依据 JUnit 记录模块覆盖、失败、跳过、源码和证据摘要。浏览器及模型验收脚本从 `tests/server/identity/` 装配测试身份，浏览器验收从 `tests/finance/` 复用隔离财务配置。临时两库、独立非超级角色双向 CONNECT 拒绝是隔离机制演练，不代表正式凭据或原件 IAM 已验。正式制度批准、供应商、官方票样或签章、WORM、异机 DR、模型与生产负载始终 `not_verified`，关闭条件见[正式接入清单](../guides/finance-provider-acceptance.md)。
 
 ## F7 内部记录使用闭环
 

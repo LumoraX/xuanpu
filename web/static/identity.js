@@ -207,14 +207,19 @@ $("feishu-login").addEventListener("click", () => {
   conn.baseUrl = "";
   sessionStorage.removeItem("xuanpu.apiKey");
   localStorage.removeItem("xuanpu.baseUrl");
-  const tenant = new URLSearchParams(location.search).get("tenant");
+  const current = new URLSearchParams(location.search);
+  const tenant = current.get("tenant");
   const params = new URLSearchParams();
   if (tenant) params.set("tenant", tenant);
-  params.set("return_to", location.pathname + (tenant ? "?tenant=" + encodeURIComponent(tenant) : ""));
+  const destination = new URLSearchParams(tenant ? {tenant} : {});
+  const file = typeof requestedWorkspaceFile === "function" ? requestedWorkspaceFile() : null;
+  if (file) destination.set("file", file);
+  params.set("return_to", location.pathname + (destination.size ? "?" + destination : ""));
   location.assign("/v1/auth/feishu/login?" + params);
 });
 
 $("logout").addEventListener("click", async () => {
+  if (typeof finishWorkspaceFileEdit === "function" && !await finishWorkspaceFileEdit()) return;
   const cookieMode = !conn.apiKey;
   resetIdentity();
   const epoch = conn.epoch;

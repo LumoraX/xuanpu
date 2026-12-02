@@ -8,6 +8,12 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
 from server.contexts.agenda.workspace.models import SettingsData, WorkspaceState
+from server.contexts.agenda.workspace.postgres_materials import (
+    material_attachments,
+    material_message,
+    materials_page,
+    save_materials,
+)
 from server.contexts.agenda.workspace.postgres_proactive import load_proactive, save_proactive
 from server.contexts.agenda.workspace.postgres_reminders import save_reminders
 from server.contexts.agenda.workspace.postgres_task_execution import load_execution, save_execution
@@ -23,6 +29,8 @@ if TYPE_CHECKING:
 
     import asyncpg
     from taifeng_stores import SqlNamespace
+
+    from server.contexts.agenda.workspace.material_events import MaterialRow, MaterialWindow
 
 
 class PostgresWorkspaceStore:
@@ -41,6 +49,45 @@ class PostgresWorkspaceStore:
                 row = await current.fetchrow(sql, tenant, user, item_id, revision)
         return (json.loads(row['item']), json.loads(row['revision'])) if row is not None else None
 
+    async def file_answer_records(self, tenant: str, user: str, file_id: str, prefix: str) -> list[dict[str, Any]]:
+        """绑定本人和文件过滤条件，事务内复用同一连接。"""
+        sql = (
+            f"SELECT result FROM {self._t['workspace_request']} "
+            "WHERE tenant_id=$1 AND user_id=$2 AND starts_with(request_id,$3) "
+            "AND result#>>'{file_answer_source,file_id}'=$4"
+        )
+        conn = read_connection(self._pool, sql)
+        if conn is not None:
+            rows = await conn.fetch(sql, tenant, user, prefix, file_id)
+        else:
+            async with self._pool.acquire() as current:
+                rows = await current.fetch(sql, tenant, user, prefix, file_id)
+        return [json.loads(row["result"]) for row in rows]
+
+    async def delivery_records(
+        self, tenant: str, user: str, prefix: str, source: dict[str, Any] | None, *,
+        limit: int, before: tuple[float, str] | None,
+    ) -> list[dict[str, Any]]:
+        """有界查询本人整理作业，与当前资料校验复用事务连接。"""
+        created = "(result#>>'{butler_delivery_source,created_at}')::double precision"
+        ident = "(result#>>'{butler_delivery_source,id}') COLLATE \"C\""
+        sql = (
+            f"SELECT result FROM {self._t['workspace_request']} "
+            "WHERE tenant_id=$1 AND user_id=$2 AND starts_with(request_id,$3) "
+            "AND result?'butler_delivery_source' "
+            "AND ($4::jsonb IS NULL OR result#>'{butler_delivery_source,sources}' @> $4::jsonb) "
+            f"AND ($5::double precision IS NULL OR ({created},{ident}) < ($5::double precision,$6::text)) "
+            f"ORDER BY {created} DESC,{ident} DESC LIMIT $7"
+        )
+        params = tenant, user, prefix, json.dumps([source]) if source else None, *(before or (None, None)), limit
+        conn = read_connection(self._pool, sql)
+        if conn is not None:
+            rows = await conn.fetch(sql, *params)
+        else:
+            async with self._pool.acquire() as current:
+                rows = await current.fetch(sql, *params)
+        return [json.loads(row["result"]) for row in rows]
+
     def __init__(self, pool: asyncpg.Pool, *, namespace: SqlNamespace = DEFAULT_NAMESPACE) -> None:
         """表名来自已验证的 SqlNamespace，用户数据全为绑定参数。"""
         self._pool = pool
@@ -56,6 +103,7 @@ class PostgresWorkspaceStore:
                 "workspace_file_version",
                 "workspace_request",
                 "workspace_message",
+                "workspace_material",
                 "proactive_check",
                 "proactive_followup",
                 "proactive_scan_state",
@@ -266,6 +314,7 @@ class PostgresWorkspaceStore:
                 json.dumps(message),
                 json.dumps(message.get('sources', [])),
             )
+        await save_materials(conn, self._t["workspace_material"], tenant, user, old, state)
         await save_reminders(conn, self._t, tenant, user, state)
         await save_tasks(conn, self._t, tenant, user, old, state)
         await save_proactive(conn, self._t, tenant, user, old, state)
@@ -450,3 +499,15 @@ class PostgresWorkspaceStore:
                 "proposal:" + request_id,
             )
         return dict(json.loads(row["result"])) if row is not None else None
+
+    async def material_page(self, tenant: str, user: str, window: MaterialWindow) -> list[MaterialRow]:
+        """查本人范围内当前有效的原始资料页。"""
+        return await materials_page(self._pool, self._t, tenant, user, window)
+
+    async def material_message(self, tenant: str, user: str, message_id: int) -> dict[str, Any] | None:
+        """精确查本人未清空且不含共享来源的消息。"""
+        return await material_message(self._pool, self._t, tenant, user, message_id)
+
+    async def material_attachments(self, tenant: str, user: str, file_ids: set[str]) -> dict[str, dict[str, Any]]:
+        """批量查本人当前活动附件。"""
+        return await material_attachments(self._pool, self._t["workspace_item"], tenant, user, file_ids)

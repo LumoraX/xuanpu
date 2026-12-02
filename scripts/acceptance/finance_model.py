@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import importlib
 import json
 import stat
 import sys
@@ -52,6 +51,7 @@ async def platform_for(directory: Path, origin: str, finance_url: str, model: di
     from server.kernel.storage.controlplane import InMemoryControlPlane
     from server.kernel.storage.objectstore import LocalObjectStore
     from server.platform import ROOT_PRINCIPAL, Platform
+    from tests.server.identity.conftest import IdentityWorld
 
     store = InMemoryControlPlane()
     vault = EncryptedVault(store, keys={'k1': generate_master_key()}, primary='k1')
@@ -75,10 +75,9 @@ async def platform_for(directory: Path, origin: str, finance_url: str, model: di
                                  quota=QuotaLimits(max_daily_tokens=3_000_000))
     issued = await platform.issue_key(ROOT_PRINCIPAL, tenant_id='acme',
                                      name='f15-admin', role='tenant_admin')
-    identity = importlib.import_module('packages.xuanpu-server.tests.identity.conftest')
     world = SimpleNamespace(platform=platform, models=models,
                             admin=await platform.authenticate(issued.key))
-    ident = identity.IdentityWorld(world=world, http=None, feishu=None)
+    ident = IdentityWorld(world=world, http=None, feishu=None)
     people, cookies = {}, {}
     for actor, name in [('owner', 'F15合成报销人'), ('manager', 'F15合成负责人'),
                         ('finance', 'F15合成财务复核'), ('outsider', 'F15无财务授权员工')]:

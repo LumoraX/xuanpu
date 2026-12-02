@@ -21,7 +21,7 @@ from spec import load_openapi, validate_package
 from spec.skills import scan_skills
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
-CATALOG = Path(__file__).resolve().parents[3] / "lumorax-catalog"
+CATALOG = Path(__file__).resolve().parents[1] / "fixtures" / "catalog"
 COMMON = CATALOG / "skills" / "common-skills"
 WEB = CATALOG / "skills" / "web-skills"
 TRAVEL = CATALOG / "artisans" / "travel-planner"
@@ -87,7 +87,7 @@ def test_common_skills_and_artisans_validate_cleanly() -> None:
 
 
 def test_departure_window_script_calculates_exact_buffers() -> None:
-    """出发窗口脚本精确计算通行耗时、天气缓冲、方式缓冲与提醒时间，拒绝心算。"""
+    """仓内样例脚本能计算通行、天气和方式缓冲，并输出提醒与时间状态。"""
     script = COMMON / "skills" / "planning" / "departure-window" / "scripts" / "calc_departure.py"
 
     def run(mode: str, weather: str, duration_s: int, extra: int = 0, now: str = "2026-11-22T12:00:00+08:00") -> dict:

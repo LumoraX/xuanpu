@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from contextlib import AbstractAsyncContextManager
 
+    from server.contexts.agenda.workspace.material_events import MaterialRow, MaterialWindow
     from server.contexts.agenda.workspace.models import WorkspaceState
     from server.contexts.workshop.work_tasks.activity import ActivityConfig
 
@@ -15,8 +16,31 @@ if TYPE_CHECKING:
 class WorkspaceStore(Protocol):
     """领域在员工锁内检查关系、配额、版本并原子提交审计。"""
 
+    async def material_page(self, tenant: str, user: str, window: MaterialWindow) -> list[MaterialRow]:
+        """按时间区间和唯一锚点分页读取当前本人可见原始资料。"""
+        ...
+
+    async def material_message(self, tenant: str, user: str, message_id: int) -> dict[str, Any] | None:
+        """读取尚可在本人主对话查看的原始消息。"""
+        ...
+
+    async def material_attachments(self, tenant: str, user: str, file_ids: set[str]) -> dict[str, dict[str, Any]]:
+        """批量读取资料所关联的本人活动附件。"""
+        ...
+
     async def file_source(self, tenant: str, user: str, item_id: str, revision: int) -> tuple[dict[str, Any], dict[str, Any]] | None:
         """内部只读固定版本；调用者负责当前身份和显式发布授权。"""
+        ...
+
+    async def file_answer_records(self, tenant: str, user: str, file_id: str, prefix: str) -> list[dict[str, Any]]:
+        """列出本人一个文件的问答请求及已完成回执。"""
+        ...
+
+    async def delivery_records(
+        self, tenant: str, user: str, prefix: str, source: dict[str, Any] | None, *,
+        limit: int, before: tuple[float, str] | None,
+    ) -> list[dict[str, Any]]:
+        """按本人及明确来源读取整理作业与回执。"""
         ...
 
     def transaction(

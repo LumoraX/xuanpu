@@ -13,7 +13,7 @@ import pytest
 from web import static_dir
 
 COURTYARD_SCRIPTS = ["courtyard-art.js", "courtyard-model.js", "courtyard-scene.js", "stage-skins.js", "skins/control-center/skin.js", "courtyard-card.js", "courtyard-stage.js"]
-ENTRY_SCRIPTS = ["entry.js", "plugin-host.js", "builtin-plugins.js", "bubble-format.js", "entry-attachments.js", "entry-notifications.js", "capture-card.js", "people-graph.js", "contacts-drawer.js", "board-drawer.js", "workbench-drawer.js", "cards.js", "module-cards.js", "collab-cards.js", *COURTYARD_SCRIPTS, "progress-card.js", "dashboard.js", "tips.js", "entry-boot.js"]
+ENTRY_SCRIPTS = ["entry.js", "workspace-chat-context.js", "plugin-host.js", "builtin-plugins.js", "bubble-format.js", "entry-attachments.js", "entry-notifications.js", "capture-card.js", "people-graph.js", "contacts-drawer.js", "board-drawer.js", "workbench-drawer.js", "cards.js", "module-cards.js", "collab-cards.js", *COURTYARD_SCRIPTS, "progress-card.js", "dashboard.js", "tips.js", "entry-boot.js"]
 
 
 def test_entry_behavior() -> None:
@@ -35,7 +35,7 @@ def test_entry_assets_and_fingerprints() -> None:
     html = (directory / "entry.html").read_text(encoding="utf-8")
     urls = re.findall(r'(?:src|href)="(/assets/[^"]+\.(?:js|css)\?v=[0-9a-f]{16})"', html)
     names = [url.split("?")[0].removeprefix("/assets/") for url in urls]
-    assert names == ["entry.css", "courtyard.css", *ENTRY_SCRIPTS]
+    assert names == ["entry.css", "courtyard.css", "workspace-chat-context.css", *ENTRY_SCRIPTS]
     for url in urls:
         name = url.split("?")[0].removeprefix("/assets/")
         digest = hashlib.sha256((directory / name).read_bytes()).hexdigest()[:16]
@@ -59,6 +59,7 @@ def test_entry_only_uses_original_endpoints() -> None:
     assert paths <= {
         "/v1/me", "/v1/auth/logout", "/v1/auth/feishu", "/v1/auth/password", "/v1/workspace/messages", "/v1/workspace/items",
         "/v1/workspace/files", "/v1/workspace/settings", "/v1/assistant/messages", "/v1/assistant/proposals", "/v1/assistant/pending",
+        "/v1/workspace/input-context", "/v1/workspace/file-search",
         "/v1/assistant/actions", "/v1/assistant/dispatches", "/v1/assistant/groups", "/v1/assistant/artisans",
         "/v1/assistant/task-boards", "/v1/artifacts", "/v1/diagnostics/failed-transcripts", "/v1/releases/artisan",
         "/v1/plugins", "/v1/plugins/ui", "/v1/plugins/bridge",

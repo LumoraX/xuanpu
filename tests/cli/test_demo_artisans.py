@@ -15,7 +15,7 @@ import taifeng
 from spec import load_openapi, validate_package
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
-CATALOG = Path(__file__).resolve().parents[3] / "lumorax-catalog" / "artisans"
+CATALOG = Path(__file__).resolve().parents[1] / "fixtures" / "catalog" / "artisans"
 EXPECTED = {
     "order-desk": ("orders", "apis/orders.yaml", {"listOrders", "getOrder", "shippingReport", "markShipped"},
                    {"markShipped"}),

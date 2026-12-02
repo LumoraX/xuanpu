@@ -17,6 +17,7 @@ const REMINDER_HINT_RE = /提醒|闹钟|定时|叫我|remind/i;
 
 // 新代际：中止在途请求、关掉流、清空页面上的全部个人状态。
 function resetEntry() {
+  if(typeof resetWorkspaceChatContext==="function")resetWorkspaceChatContext();
   entry.epoch += 1;
   entry.controller.abort();
   entry.controller = new AbortController();
@@ -452,7 +453,7 @@ async function uploadAttachmentFiles(fileList) {
   const files = [...fileList].slice(0, Math.max(0, 8 - entry.attachments.length));
   for (const file of files) {
     const reqId = requestId();
-    const params = new URLSearchParams({ name: file.name, request_id: reqId });
+    const params = new URLSearchParams({ name: file.name, request_id: reqId, source: "attachment" });
     const response = await fetch("/v1/workspace/files?" + params, {
       method: "POST",
       credentials: "same-origin",
@@ -491,6 +492,7 @@ async function sendMessage(text) {
   const attached = entry.attachments.slice();
   const cleanText = String(text || "").trim() || (attached.length ? "请帮我读取并自动整理我上传的文档：" + attached.map(f => f.name).join("、") : "");
   if (!entry.me || !cleanText) return;
+  if(typeof resetWorkspaceChatContext==="function")resetWorkspaceChatContext();
   const epoch = entry.epoch, id = requestId(), live = { bubble: null, traceId: null };
   entry.inflight += 1;
   entry.shown.add(id + ":user");

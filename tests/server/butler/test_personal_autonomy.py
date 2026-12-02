@@ -105,10 +105,18 @@ async def test_personal_autonomy_bundle_and_undo(butler: dict[str, Any], step: A
 async def test_multi_step_personal_actions_read_file_and_save_doc(butler: dict[str, Any], step: Any) -> None:
     """同一轮可连续读上传文本文件、建待办、勾选完成、查今日全景并保存整理好的 Markdown 文档。"""
     world, alice = butler["world"], butler["alice"]
-    uploaded = await world.platform.workspace.upload(
-        alice, "meeting-notes.md", "# 周会纪要\n- 完成 Q4 报价核对\n".encode(),
-        "text/markdown", "upload-1",
+    matter = await world.platform.workspace.create(alice, "matter", {"title": "Q4 报价"}, "matter-1")
+    notes = "# 周会纪要\n- 完成 Q4 报价核对\n- @Q4 报价\n"
+    start = notes.index("@")
+    reference = {"kind": "matter", "id": matter["id"], "start": start, "end": start + len("@Q4 报价")}
+    upload = await butler["http"].post(
+        "/v1/workspace/files", params={"name": "meeting-notes.md", "request_id": "upload-1"},
+        content=notes.encode(), headers={
+            "Content-Type": "text/markdown", "X-Workspace-References": json.dumps([reference]),
+        },
     )
+    assert upload.status_code == 200, upload.text
+    uploaded = upload.json()
     world.models.script(
         step(calls=[("r1", "read_personal", {"kind": "file_content", "item_id": uploaded["id"]})]),
         step(calls=[
@@ -129,6 +137,8 @@ async def test_multi_step_personal_actions_read_file_and_save_doc(butler: dict[s
     )
     assert len(receipt["executed_actions"]) == 2
     assert "完成 Q4 报价核对" in str(world.models.requests[1])
+    assert "reference_offset_unit" in str(world.models.requests[1])
+    assert matter["id"] in str(world.models.requests[1])
     todos = await world.platform.workspace.list(alice, kind="todo")
     assert len(todos) == 1 and todos[0]["data"]["status"] == "open"
     files = await world.platform.workspace.list(alice, kind="file")

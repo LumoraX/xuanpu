@@ -1,0 +1,79 @@
+openapi: 3.0.3
+info:
+  title: 高德地图 REST API（只读子集）
+  version: 1.0.0
+servers:
+  - url: https://restapi.amap.com
+paths:
+  /v3/ip:
+    get:
+      operationId: ipLocate
+      summary: 按请求 IP 推算所在城市
+      parameters:
+        - {name: ip, in: query, description: 可选，指定 IP, schema: {type: string}}
+      responses:
+        "200": {description: 城市与 adcode}
+  /v3/geocode/geo:
+    get:
+      operationId: geocode
+      summary: 地址转坐标
+      parameters:
+        - {name: address, in: query, required: true, description: 结构化地址, schema: {type: string}}
+        - {name: city, in: query, description: 城市, schema: {type: string}}
+      responses:
+        "200": {description: 地理编码结果}
+  /v3/geocode/regeo:
+    get:
+      operationId: regeocode
+      summary: 坐标转地址
+      parameters:
+        - {name: location, in: query, required: true, description: "经度,纬度", schema: {type: string}}
+      responses:
+        "200": {description: 逆地理编码结果}
+  /v3/place/text:
+    get:
+      operationId: searchPoi
+      summary: 关键字检索兴趣点
+      parameters:
+        - {name: keywords, in: query, required: true, description: 关键字, schema: {type: string}}
+        - {name: city, in: query, description: 城市, schema: {type: string}}
+        - {name: citylimit, in: query, description: 是否仅返回指定城市, schema: {type: boolean}}
+      responses:
+        "200": {description: 兴趣点列表}
+  /v3/direction/driving:
+    get:
+      operationId: planDrivingRoute
+      summary: 驾车路线规划
+      parameters:
+        - {name: origin, in: query, required: true, description: "起点 经度,纬度", schema: {type: string}}
+        - {name: destination, in: query, required: true, description: "终点 经度,纬度", schema: {type: string}}
+      responses:
+        "200": {description: 路线与耗时（秒）}
+  /v3/direction/transit/integrated:
+    get:
+      operationId: planTransitRoute
+      summary: 公共交通路线规划
+      parameters:
+        - {name: origin, in: query, required: true, description: "起点 经度,纬度", schema: {type: string}}
+        - {name: destination, in: query, required: true, description: "终点 经度,纬度", schema: {type: string}}
+        - {name: city, in: query, required: true, description: 起点所在城市, schema: {type: string}}
+      responses:
+        "200": {description: 换乘方案与耗时（秒）}
+  /v3/direction/walking:
+    get:
+      operationId: planWalkingRoute
+      summary: 步行路线规划
+      parameters:
+        - {name: origin, in: query, required: true, description: "起点 经度,纬度", schema: {type: string}}
+        - {name: destination, in: query, required: true, description: "终点 经度,纬度", schema: {type: string}}
+      responses:
+        "200": {description: 路线与耗时（秒）}
+  /v3/weather/weatherInfo:
+    get:
+      operationId: getWeather
+      summary: 查询实况或预报天气
+      parameters:
+        - {name: city, in: query, required: true, description: 城市 adcode, schema: {type: string}}
+        - {name: extensions, in: query, description: base 为实况，all 为预报, schema: {type: string, enum: [base, all]}}
+      responses:
+        "200": {description: 天气}

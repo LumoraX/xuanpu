@@ -11,6 +11,13 @@ from server.contexts.agenda.reminders.notification_state import (
     native_notification_current,
     proactive_notification_current,
 )
+from server.contexts.agenda.workspace.material_events import (
+    MaterialEvent,
+    MaterialRow,
+    input_file,
+    new_material_events,
+    personal_message,
+)
 from server.contexts.agenda.workspace.models import WorkspaceState
 from server.contexts.agenda.workspace.notifications import (
     validate_notifications,
@@ -25,11 +32,60 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
 
     from server.contexts.agenda.reminders.models import NotificationRecord, ReminderRecord
+    from server.contexts.agenda.workspace.material_events import MaterialWindow
     from server.kernel.storage.controlplane.models import AuditRecord
 
 
 class InMemoryWorkspaceStore:
     """按员工加锁，私有副本验证后一次提交。"""
+
+    async def material_page(self, tenant: str, user: str, window: MaterialWindow) -> list[MaterialRow]:
+        """按已提交的事件查当前本人、活动且未清空的正本。"""
+        owner = (tenant, user)
+        state = self._states.get(owner)
+        if state is None:
+            return []
+        events = sorted(self._materials.get(owner, {}).values(), key=lambda event: event.cursor, reverse=True)
+        floor = int(state.settings.get("_chat_cleared_after_id", 0))
+        result: list[MaterialRow] = []
+        for event in events:
+            if not window.start <= event.created_at < window.end or event.cursor >= window.before:
+                continue
+            if event.message_id is not None:
+                if event.message_id <= floor:
+                    continue
+                message = state.messages[event.message_id - 1]
+                if not personal_message(message):
+                    continue
+                record = message
+            else:
+                item = state.items.get(event.file_id or "")
+                if item is None or item["trashed_at"] is not None or not input_file(item):
+                    continue
+                record = item
+            result.append(MaterialRow(event, deepcopy(record)))
+            if len(result) >= window.limit:
+                break
+        return result
+
+    async def material_message(self, tenant: str, user: str, message_id: int) -> dict[str, Any] | None:
+        """与投影视图使用同一清空和共享来源规则。"""
+        state = self._states.get((tenant, user))
+        if state is None or not int(state.settings.get("_chat_cleared_after_id", 0)) < message_id <= len(state.messages):
+            return None
+        message = state.messages[message_id - 1]
+        return deepcopy(message) if personal_message(message) else None
+
+    async def material_attachments(self, tenant: str, user: str, file_ids: set[str]) -> dict[str, dict[str, Any]]:
+        """仅返回此人当前有权限访问的附件。"""
+        state = self._states.get((tenant, user))
+        if state is None:
+            return {}
+        return {
+            file_id: deepcopy(item)
+            for file_id in file_ids
+            if (item := state.items.get(file_id)) is not None and item["trashed_at"] is None and input_file(item)
+        }
 
     async def file_source(self, tenant: str, user: str, item_id: str, revision: int) -> tuple[dict[str, Any], dict[str, Any]] | None:
         """同步复制已提交元数据，不嵌套另一份员工写事务。"""
@@ -40,11 +96,45 @@ class InMemoryWorkspaceStore:
         version = next((r for r in state.versions.get(item_id, []) if r['revision'] == revision), None)
         return (deepcopy(item), deepcopy(version)) if item is not None and version is not None else None
 
+    async def file_answer_records(self, tenant: str, user: str, file_id: str, prefix: str) -> list[dict[str, Any]]:
+        """只复制该员工的文件问答回执。"""
+        state = self._states.get((tenant, user))
+        if state is None:
+            return []
+        return [
+            deepcopy(row["result"]) for key, row in state.requests.items()
+            if key.startswith(prefix) and row["result"].get("file_answer_source", {}).get("file_id") == file_id
+        ]
+
+    async def delivery_records(
+        self, tenant: str, user: str, prefix: str, source: dict[str, Any] | None, *,
+        limit: int, before: tuple[float, str] | None,
+    ) -> list[dict[str, Any]]:
+        """从已提交的请求中筛选本人整理作业，不读取其他员工。"""
+        state = self._states.get((tenant, user))
+        if state is None:
+            return []
+        found = []
+        for key, row in state.requests.items():
+            detail = row["result"].get("butler_delivery_source")
+            if not key.startswith(prefix) or detail is None:
+                continue
+            order = detail["created_at"], detail["id"]
+            if before is not None and order >= before:
+                continue
+            if source is not None and not any(
+                all(entry.get(k) == v for k, v in source.items()) for entry in detail["sources"]
+            ):
+                continue
+            found.append((order, row["result"]))
+        return [deepcopy(result) for _, result in sorted(found, key=lambda pair: pair[0], reverse=True)[:limit]]
+
     def __init__(self, audit: Callable[[list[AuditRecord]], None]) -> None:
         """注入同步批量审计，在提交前记录。"""
         self._audit = audit
         self._activity_config = ActivityConfig()
         self._states: dict[tuple[str, str], WorkspaceState] = {}
+        self._materials: dict[tuple[str, str], dict[str, MaterialEvent]] = {}
         self._epochs: dict[tuple[str, str], int] = {}
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._tenant_locks: dict[str, asyncio.Lock] = {}
@@ -292,7 +382,11 @@ class InMemoryWorkspaceStore:
             state.pending_reminder_actors = {}
             state.pending_reminder_cancellations = []
             state.audits = []
-            self._states[owner] = deepcopy(state)
+            events = list(new_material_events(original, state))
+            committed = deepcopy(state)
+            if events:
+                self._materials.setdefault(owner, {}).update((event.id, event) for event in events)
+            self._states[owner] = committed
 
     async def chat_cleared_after_id(self, tenant: str, user: str) -> int:
         """返回本人主对话清空游标；未清空过为 0。"""

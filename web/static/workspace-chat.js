@@ -3,6 +3,7 @@
 const workspaceChat={attachments:[],matter:null,request:null,loading:0};
 function resetWorkspaceChat() {
   closeAttachmentMenu();
+  if(typeof resetWorkspaceChatContext==="function")resetWorkspaceChatContext();
   workspaceChat.attachments=[];workspaceChat.matter=null;workspaceChat.request=null;workspaceChat.loading++;
   $("attachment-chips").replaceChildren();$("attachment-input").value="";$("attach-file").disabled=true;
 }
@@ -16,7 +17,9 @@ function renderAttachmentChips() {
   const box=$("attachment-chips");box.replaceChildren();
   if(workspaceChat.matter) {
     const chip=wsText("span","事项："+workspaceChat.matter.data.title,"attachment-chip");
-    chip.append(wsButton("×",()=>{workspaceChat.matter=null;workspaceChat.request=null;renderAttachmentChips();}));box.append(chip);
+    const remove=wsButton("×",()=>{workspaceChat.matter=null;workspaceChat.request=null;renderAttachmentChips();});
+    remove.setAttribute("aria-label","移除关联事项 "+workspaceChat.matter.data.title);
+    chip.append(remove);box.append(chip);
   }
   for(const item of workspaceChat.attachments) {
     const chip=wsText("span",item.data.name,"attachment-chip");
@@ -36,6 +39,7 @@ function workspaceRouteExtras(text) {
   return {request_id:workspaceChat.request.id,attachments,input_files,matter_id,...(workspace.settings?{timezone:workspace.settings.timezone}:{})};
 }
 function workspaceRouteAccepted() {
+  if(typeof resetWorkspaceChatContext==="function")resetWorkspaceChatContext();
   workspaceChat.attachments=[];workspaceChat.request=null;renderAttachmentChips();
 }
 async function loadMainConversation() {
@@ -64,6 +68,7 @@ function renderWorkspaceHistory(records,files,target) {
   for(const item of records) {
     if(!personalHistoryRecord(item))continue;
     const node=wsText("div",item.text,"msg "+item.role);
+    node.dataset.workspaceMessageId=String(item.id);
     if(item.metadata?.proposal_id)node.dataset.proposalId=item.metadata.proposal_id;
     target.append(node);
     if(item.metadata?.route?.handoff_draft)target.append(wsButton("核对交接说明草稿",()=>openCollaboration("received",item.metadata.route.handoff_draft,item.metadata.route.proposal_id)));
@@ -164,6 +169,7 @@ $("message").addEventListener("paste",event=>{
 });
 function clearWorkspaceConversationContext() {
   closeAttachmentMenu();
+  if(typeof resetWorkspaceChatContext==="function")resetWorkspaceChatContext();
   workspaceChat.matter=null;workspaceChat.request=null;
   $("workspace-draft").replaceChildren();$("workspace-draft").classList.add("hidden");renderAttachmentChips();
 }
@@ -171,7 +177,10 @@ function renderMessageFileCards(items,target=$("transcript")) {
   if(!items.length)return;
   const card=wsText("div","","msg user attachment-chips");
   for(const item of items) {
-    const button=wsButton("▤ "+item.data.name,()=>item.data.source_url?openWorkspace("file"):downloadWorkspaceFile(item));
+    const button=wsButton("▤ "+item.data.name,()=>{
+      if(item.data.butler_delivery_id)return openWorkspaceButlerOutput(item);
+      return item.data.source_url?openWorkspace("file"):downloadWorkspaceFile(item);
+    });
     card.append(button);
   }target.append(card);
 }

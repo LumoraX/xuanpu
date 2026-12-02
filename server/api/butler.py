@@ -17,15 +17,18 @@ from __future__ import annotations
 
 import json
 import time
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Path, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
 from server.api.localization import request_locale
 from server.contexts.steward.butler.approval_summary import load_pending_approval_details
+from server.contexts.steward.butler.file_answer import (
+    FileAnswerBody,  # noqa: TC001 —— FastAPI 运行时解析
+)
 from server.contexts.steward.butler.grant_converger import (
     MAX_BUDGET_TOKENS,
     MIN_BUDGET_TOKENS,
@@ -36,8 +39,13 @@ from server.contexts.steward.butler.personal_actions import undo_executed_action
 from server.contexts.steward.butler.service import (
     ButlerMessageBody,  # noqa: TC001 —— FastAPI 运行时解析
 )
+from server.contexts.steward.butler.todo_enrichment import (
+    todo_enrichment_actions,
+    todo_undo_key,
+    undo_todo_enrichment,
+)
 from server.contexts.steward.butler.topic_watch import evaluate_watch_signal
-from server.kernel.errors import NotFoundError
+from server.kernel.errors import InvalidRequestError, NotFoundError
 from server.kernel.telemetry.tracing.models import TraceOwner
 from spec.localization import display_name_for
 
@@ -101,6 +109,10 @@ def butler_router(platform: Platform) -> APIRouter:
     async def message(body: ButlerMessageBody, who: Caller,
                       request: Request) -> dict[str, Any] | StreamingResponse:
         """员工对管家说一句话；返回回执（``mode`` 为 butler 或 route），要流时以 SSE 推送。"""
+        if body.file_answer_id is not None:
+            raise InvalidRequestError("文件问答请从文件选区入口发起")
+        if body.delivery_request is not None:
+            raise InvalidRequestError("后台整理请从资料或文件入口发起")
         if "text/event-stream" not in request.headers.get("accept", ""):
             return await platform.butler.message(who, body)
         opened = await platform.butler.open_stream(who, body)
@@ -115,6 +127,14 @@ def butler_router(platform: Platform) -> APIRouter:
 
         return StreamingResponse(frames(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @router.post("/v1/workspace/files/{file_id}/answers")
+    async def ask_file(
+        file_id: Annotated[str, Path(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$")],
+        body: FileAnswerBody, who: Caller,
+    ) -> dict[str, Any]:
+        """保存带文件来源的问题并返回当前状态，回答在后台生成。"""
+        return await platform.butler.ask_file(who, file_id, body)
 
     @router.get("/v1/assistant/artisans")
     async def artisans(request: Request, who: Caller) -> dict[str, Any]:
@@ -293,12 +313,17 @@ def butler_router(platform: Platform) -> APIRouter:
         if record is None:
             record = await platform.workspace.find_message(who, request_id)
         actions = (record["metadata"].get("route", {}).get("executed_actions") or []) if record else []
-        if not actions:
+        todo_actions = await todo_enrichment_actions(platform, who, request_id)
+        if not actions and not todo_actions:
             raise NotFoundError("自主办理记录不存在")
         undone_ids: list[str] = []
         for item in actions:
             aid = str(item.get("action_id") or "")
             if aid and await platform.workspace.find_message(who, f"{request_id}:undo:{aid}"):
+                undone_ids.append(aid)
+        for action in todo_actions:
+            aid = action["action_id"]
+            if await platform.workspace.route_outcome(who, todo_undo_key(request_id, aid)):
                 undone_ids.append(aid)
         return {"request_id": request_id, "undone": undone_ids}
 
@@ -311,6 +336,10 @@ def butler_router(platform: Platform) -> APIRouter:
         actions = (record["metadata"].get("route", {}).get("executed_actions") or []) if record else []
         target = next((a for a in actions if a.get("action_id") == action_id), None)
         if target is None:
+            todo_actions = await todo_enrichment_actions(platform, who, request_id)
+            for action in todo_actions:
+                if action.get("action_id") == action_id:
+                    return await undo_todo_enrichment(platform, who, request_id, action)
             raise NotFoundError("自主办理记录不存在")
         undo_key = f"{request_id}:undo:{action_id}"
         prior = await platform.workspace.find_message(who, undo_key)

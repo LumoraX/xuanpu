@@ -11,7 +11,7 @@ from server.api.app import create_app
 from server.kernel.plugins.marketplace import MarketplaceConfig, MarketplaceService
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
-CATALOG = Path(__file__).resolve().parents[3] / "lumorax-catalog"
+CATALOG = Path(__file__).resolve().parents[1] / "fixtures" / "catalog"
 
 
 async def test_marketplace_lists_artisans_and_skill_libraries_with_filters(world: Any) -> None:

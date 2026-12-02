@@ -19,9 +19,13 @@ if TYPE_CHECKING:
 
 
 def create_in_state(state: WorkspaceState, actor: str, kind: str, checked: dict[str, Any],
-                    request_id: str, now: float, proposal_id: str | None = None) -> dict[str, Any]:
+                    request_id: str, now: float, proposal_id: str | None = None,
+                    *, idempotency_payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """调用者已完成身份和字段验证，员工事务内原子创建与保存建议回执。"""
-    payload = {"op": "create", "kind": kind, "data": checked}
+    payload = (
+        {"op": "create", "kind": kind, "data": checked}
+        if idempotency_payload is None else idempotency_payload
+    )
     decision_key = 'proposal:' + proposal_id if proposal_id is not None else None
     if decision_key is not None:
         decision = {"action": "confirm", "data": {"kind": kind, "data": checked}}

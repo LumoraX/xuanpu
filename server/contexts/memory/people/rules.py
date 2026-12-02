@@ -45,9 +45,19 @@ def find_person_mentions(
             key = clean.casefold()
             refs = candidates.setdefault(key, [])
             if not any(ref["person_id"] == record["id"] for ref in refs):
-                refs.append({"person_id": record["id"], "label": clean, "source": source})
+                refs.append({
+                    "person_id": record["id"], "label": clean, "source": source,
+                    "name": record["name"], "organization": profile.get("organization", ""),
+                    "title": profile.get("title", ""),
+                })
 
     matches: list[dict[str, Any]] = []
+    # Unicode 大小写折叠可能产生多个字符，返回前换算为原文位置。
+    offsets = {0: 0}
+    cursor = 0
+    for index, char in enumerate(text, start=1):
+        cursor += len(char.casefold())
+        offsets[cursor] = index
     lowered = text.casefold()
     for key, refs in candidates.items():
         start = 0
@@ -56,6 +66,9 @@ def find_person_mentions(
             if position < 0:
                 break
             end = position + len(key)
+            if position not in offsets or end not in offsets:
+                start = position + 1
+                continue
             # 拉丁词只在词边界命中，中文和混合姓名按原文连续片段处理。
             if key.isascii() and re.search(r"[a-z0-9_]", key):
                 before = lowered[position - 1] if position else " "
@@ -63,10 +76,11 @@ def find_person_mentions(
                 if (before.isalnum() or before == "_") or (after.isalnum() or after == "_"):
                     start = position + 1
                     continue
+            start_index, end_index = offsets[position], offsets[end]
             matches.append({
-                "start": position,
-                "end": end,
-                "text": text[position:end],
+                "start": start_index,
+                "end": end_index,
+                "text": text[start_index:end_index],
                 "candidates": [dict(item) for item in refs],
             })
             start = end

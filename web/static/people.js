@@ -352,6 +352,7 @@ function renderPersonDetail(detail, graph, epoch, generation) {
   header.append(
     peopleEl("h3", p.name + (p.aliases?.length ? "（" + p.aliases.join(" / ") + "）" : "")),
     peopleBtn("编辑名片", () => showPersonForm(person, epoch, generation), "ghost"),
+    peopleBtn("被引用", () => openWorkspaceBacklinks({kind:"person",id:person.id}), "ghost"),
     peopleBtn("合并到其他档案", () => showMergeForm(person, epoch, generation), "ghost")
   );
   box.append(header);
@@ -688,6 +689,7 @@ async function loadOrgGraphDetail(orgId, epoch, generation) {
     const org = detail.org, p = org.profile || {};
     host.replaceChildren(
       peopleEl("h3", org.name),
+      peopleBtn("被引用", () => openWorkspaceBacklinks({kind:"organization",id:org.id}), "ghost"),
       peopleEl("p", [p.aliases?.length ? "简称：" + p.aliases.join("、") : "", p.city, p.address].filter(Boolean).join(" · "), "meta"),
       p.summary ? peopleEl("p", p.summary) : peopleEl("span", "")
     );

@@ -276,3 +276,7 @@ approvals:
 #   enabled: false
 #   client_id: ${GOOGLE_CONTACTS_CLIENT_ID}
 #   client_secret: ${GOOGLE_CONTACTS_CLIENT_SECRET}
+#   auth_base: https://accounts.google.com            # 以下三项只写源；接模拟服务端时才需要改
+#   token_base: https://oauth2.googleapis.com
+#   people_api_base: https://people.googleapis.com
+#   scopes: [openid, email, profile, "https://www.googleapis.com/auth/contacts.readonly"]

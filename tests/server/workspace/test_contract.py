@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import pytest
 
+from server.contexts.agenda.workspace.models import FileReference
 from server.kernel.errors import (
     ConflictError,
     InvalidRequestError,
@@ -70,28 +71,152 @@ async def test_typed_crud_idempotency_and_isolation(env):
         await service.list(who)
 
 
-async def test_folders_cycles_collisions_and_recursive_recycle(env):
-    """目录回收按批次还原，原本已删除子项不会意外复活。"""
-    service, who, _, _ = env
-    folder = await service.create(who, "folder", {"name": "资料"}, "folder")
-    child = await service.create(
-        who, "folder", {"name": "子目录", "parent_id": folder["id"]}, "child"
+async def test_file_answers_share_durable_claim_and_preserve_selected_revision(env):
+    """选区、可恢复认领和可见结果共享一条原子回执，正文版本保持独立。"""
+    service, who, control, _ = env
+    original = await service.upload(
+        who, "原文", "\ufeff首行🙂\r\n下一段🙂\r\n".encode(), "text/plain", "answer-file",
     )
+    file_id = original["id"]
+    edited = await service.replace_content(who, file_id, b"latest", "text/plain", 1, "answer-edit")
+    other_file = (await service.upload(who, "旁边的文件", b"other", "text/plain", "other-file"))["id"]
+    other = replace(who, user_id="usr_b", role="tenant_admin")
+    route_id = "butler-file-answer:question"
+    route_input = {"text": "解释一下", "file_answer_id": file_id}
+
+    pending = await service.file_answers.create(
+        who, file_id, "question", "解释一下", 1, 5, 10, route_input=route_input,
+    )
+    assert pending == {
+        "id": "question", "file_id": file_id, "question": "解释一下",
+        "source_revision": 1, "source_anchor": {
+            "start": 5, "end": 10, "quote": "下一段🙂", "origin_unique": True,
+        },
+        "state": "pending", "answer": None, "error": None, "created_at": 1000.0,
+    }
+    assert await service.file_answers.list(who, file_id) == [pending]
+    assert await service.file_answers.list(who, other_file) == []
+    with pytest.raises(NotFoundError):
+        await service.file_answers.get(who, other_file, "question")
+    with pytest.raises(NotFoundError):
+        await service.file_answers.list(other, file_id)
+    with pytest.raises(NotFoundError):
+        await service.file_answers.create(
+            other, file_id, "question", "解释一下", 1, 5, 10, route_input=route_input,
+        )
+    with pytest.raises(ConflictError):
+        await service.file_answers.create(
+            who, file_id, "question", "解释一下", 1, 5, 6, route_input=route_input,
+        )
+    with pytest.raises(NotFoundError):
+        await service.file_answers.create(
+            who, file_id, "missing", "解释一下", 9, 5, 10, route_input=route_input,
+        )
+
+    rows = await control.workspace_store.stale_routes("acme", "route:butler-file-answer:", 1001.0)
+    [(user_id, key, job)] = rows
+    assert (user_id, key, job["butler_input"], job["resumes"]) == ("usr_a", "route:" + route_id, route_input, -1)
+    claimed = await service.claim_route(who, route_id, route_input)
+    await service.complete_route(who, route_id, claimed["token"], {
+        "file_answer": {"state": "done", "answer": "该段是原始版本中的选区。"},
+    })
+    done = {**pending, "state": "done", "answer": "该段是原始版本中的选区。"}
+    assert await service.file_answers.get(who, file_id, "question") == done
+    assert await service.file_answers.create(
+        who, file_id, "question", "解释一下", 1, 5, 10, route_input=route_input,
+    ) == done
+
+    waiting = await service.file_answers.create(
+        who, file_id, "retry", "解释一下", 1, 5, 10, route_input=route_input,
+    )
+    failed = await service.claim_route(who, "butler-file-answer:retry", route_input)
+    await service.complete_route(who, "butler-file-answer:retry", failed["token"], {
+        "file_answer": {"state": "failed", "error": "本轮无法回答"},
+    })
+    assert await service.file_answers.list(who, file_id) == [
+        done, {**waiting, "state": "failed", "error": "本轮无法回答"},
+    ]
+    assert await service.get(who, file_id) == edited
+
+
+@pytest.mark.parametrize("parent_kind", ["folder", "file"])
+async def test_file_tree_cycles_collisions_and_recursive_recycle(env, parent_kind):
+    """文件和旧目录均可挂子文件，移动与回收受本人、活动引用和版本约束。"""
+    service, who, _, _ = env
+
+    async def create_parent(name, request_id, parent_id=None):
+        """分别构造新版文件和兼容旧目录的两级父节点。"""
+        if parent_kind == "folder":
+            return await service.create(
+                who, "folder", {"name": name, "parent_id": parent_id}, request_id
+            )
+        return await service.upload(who, name, b"text", "text/plain", request_id, parent_id)
+
+    root = await create_parent("资料", "root")
+    child = await create_parent("子项", "child", root["id"])
     file = await service.upload(who, "a.txt", b"data", "text/plain", "file", parent_id=child["id"])
     old = await service.upload(who, "old.txt", b"old", "text/plain", "old", parent_id=child["id"])
+    other = replace(who, user_id="usr_b")
+    with pytest.raises(NotFoundError):
+        await service.upload(other, "越权文件", b"", "text/plain", "foreign", parent_id=root["id"])
+    moved = await service.update(who, file["id"], {"parent_id": None}, file["version"])
+    moved = await service.update(who, file["id"], {"parent_id": child["id"]}, moved["version"])
+    assert moved["data"]["parent_id"] == child["id"]
     await service.trash(who, old["id"], 1)
     with pytest.raises(ConflictError):
-        await service.create(who, "folder", {"name": "资料"}, "duplicate")
+        await create_parent("资料", "duplicate")
     with pytest.raises(ConflictError):
-        await service.update(who, folder["id"], {"parent_id": child["id"]}, 1)
-    trashed = await service.trash(who, folder["id"], 1)
+        await service.update(who, root["id"], {"parent_id": file["id"]}, root["version"])
+    trashed = await service.trash(who, root["id"], root["version"])
     assert len(await service.list(who, trashed=True)) == 4
     with pytest.raises(ConflictError):
-        await service.restore(who, file["id"], 2)
-    await service.restore(who, folder["id"], trashed["version"])
+        await service.upload(who, "失效文件", b"", "text/plain", "trashed", parent_id=child["id"])
+    with pytest.raises(ConflictError):
+        await service.restore(who, file["id"], moved["version"] + 1)
+    await service.restore(who, root["id"], trashed["version"])
     assert len(await service.list(who)) == 3
     assert (await service.get(who, old["id"]))["trashed_at"] is not None
     assert (await service.download(who, file["id"]))[0] == b"data"
+
+
+async def test_file_placement_keeps_order_across_writes_and_reload(env):
+    """拖动同时持久化层级和顺序，旧接口改层级时清除原有顺序。"""
+    service, who, _, _ = env
+    parent = await service.create(who, "folder", {"name": "Parent"}, "placement-parent")
+    archived = await service.upload(who, "Alpha", b"text", "text/plain", "placement-alpha")
+    backlog = await service.upload(who, "Beta", b"text", "text/plain", "placement-beta")
+    project = await service.create(who, "folder", {"name": "Project"}, "placement-project")
+    reordered = await service.move_file(
+        who, project["id"], project["version"], parent_id=None, before_id=archived["id"]
+    )
+    assert [entry["data"]["name"] for entry in reordered["siblings"]] == [
+        "Project", "Alpha", "Beta", "Parent",
+    ]
+    archived = await service.replace_content(
+        who, archived["id"], b"draft", "text/plain", archived["version"], "placement-edited"
+    )
+    assert archived["file_order"] == 2
+    assert (await service.get(who, project["id"]))["file_order"] == 1
+    with pytest.raises(ConflictError):
+        await service.move_file(
+            who, archived["id"], archived["version"], parent_id=parent["id"], before_id=backlog["id"]
+        )
+    assert (await service.get(who, archived["id"])) == archived
+    nested = await service.move_file(who, archived["id"], archived["version"], parent_id=parent["id"])
+    assert nested["item"]["data"]["parent_id"] == parent["id"]
+    assert nested["siblings"] == [nested["item"]]
+    with pytest.raises(ConflictError):
+        await service.move_file(who, parent["id"], parent["version"], parent_id=archived["id"])
+    other = replace(who, user_id="usr_b")
+    private = await service.create(other, "folder", {"name": "私有"}, "placement-private")
+    with pytest.raises(NotFoundError):
+        await service.move_file(who, backlog["id"], backlog["version"], parent_id=private["id"])
+    with pytest.raises(NotFoundError):
+        await service.move_file(
+            who, backlog["id"], backlog["version"], parent_id=None, before_id=private["id"]
+        )
+    moved = await service.update(who, archived["id"], {"parent_id": None}, nested["item"]["version"])
+    assert "file_order" not in moved
 
 
 async def test_versions_quota_and_concurrent_cas(env):
@@ -117,6 +242,54 @@ async def test_versions_quota_and_concurrent_cas(env):
     await service.trash(who, file["id"], 2)
     assert (await service.summary(who))["used_bytes"] == 9
     assert (await service.summary(who))["counts"]["file"] == 0
+
+
+@pytest.mark.parametrize("kind", ["file", "todo"])
+async def test_file_references_share_the_saved_version_and_keep_identity(env, kind):
+    """正文和引用同步版本化，目标回收或同名替换后仍保留既有标识。"""
+    service, who, _, _ = env
+
+    async def target(request_id):
+        """创建待引用的同名文件或待办。"""
+        if kind == "todo":
+            return await service.create(who, "todo", {"title": "报价"}, request_id)
+        return await service.upload(who, "报价", b"source", "text/plain", request_id)
+
+    first = await target("target")
+    ref = FileReference(kind=kind, id=first["id"], start=2, end=5)
+    initial = "🙂@报价".encode()
+    doc = await service.upload(who, "备忘", initial, "text/plain", "note", references=[ref])
+    assert await service.upload(
+        who, "备忘", initial, "text/plain", "note", references=[ref],
+    ) == doc
+    with pytest.raises(ConflictError):
+        await service.upload(who, "备忘", initial, "text/plain", "note")
+    assert await service.download_with_references(who, doc["id"]) == (
+        initial, "text/plain", "备忘", 1, [ref.model_dump()],
+    )
+
+    await service.trash(who, first["id"], first["version"])
+    same_name = await target("replacement")
+    assert same_name["id"] != first["id"]
+    moved = FileReference(kind=kind, id=first["id"], start=3, end=6)
+    body = "补🙂@报价".encode()
+    saved = await service.replace_content(
+        who, doc["id"], body, "text/plain", doc["version"], "edit", references=[moved],
+    )
+    assert saved["data"]["references"] == [moved.model_dump()]
+    with pytest.raises(InvalidRequestError):
+        await service.upload(who, "临时", initial, "text/plain", "new-old", references=[ref])
+    cleared = await service.replace_content(
+        who, doc["id"], b"empty", "text/plain", saved["version"], "clear-refs",
+    )
+    assert "references" not in cleared["data"]
+    assert await service.download_with_references(who, doc["id"]) == (
+        b"empty", "text/plain", "备忘", 3, [],
+    )
+    assert await service.download_with_references(who, doc["id"], 2) == (
+        body, "text/plain", "备忘", 2, [moved.model_dump()],
+    )
+    assert (await service.versions(who, doc["id"]))[0]["references"] == [ref.model_dump()]
 
 
 async def test_file_person_association_is_explicit_and_versioned(env):

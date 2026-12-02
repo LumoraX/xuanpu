@@ -2,6 +2,7 @@
 
 > **说明**：正式官方通用技能库与标准业务匠人（`common-skills`、`travel-planner`、`driver-dispatch`、`expense-helper`、`order-desk`）已迁出至同级独立生态目录 `../lumorax-catalog/`（按 `skills/`、`plugins/`、`artisans/` 组织），经 `marketplace.catalog_dirs` 挂载到控制台「能力市场」安装使用。
 > 本目录只保留平台自包含的最小教学样例、离线 mock 替身、契约测试夹具与配置样板。
+> 报销助手、订单助手及共享技能的离线回归使用[仓内目录样本](../tests/fixtures/catalog/SOURCE.md)。
 
 | 内容 | 是什么 | 在哪篇文档里用到 |
 | --- | --- | --- |

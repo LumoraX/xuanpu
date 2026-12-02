@@ -21,9 +21,9 @@
 | 7 | **内核进化没有人工审批**：L0 门禁一过就切流 | `warden/worktree_evolve.py`、`supervisor.py` | [0038](decisions/0038-self-evolution.md) 第 1、3 条 |
 | 8 | **多项能力不能逐个开放**：平台无条件挂载 7 个插件（含在进程内 import playwright 的浏览器插件、IM 外推）；人物、造匠、能力市场没有开关；持久执行等三个开关在名单为空时对全部租户开放 | `server/platform.py`；`server/kernel/config.py`；`server/contexts/workshop/work_tasks/config.py`（`allows`） | [0034](decisions/0034-unified-plugins.md) 第 2、4 条 |
 | 9 | **IM 拍板卡不接真正的确认**：一键批准只改插件内状态；回调签名密钥存在数据目录文件里，不进 `SecretVault`；默认发送器是空转 | `server/kernel/plugins/builtin/channel_plugins.py` | [0035](decisions/0035-gates-labels-and-records.md) 第 4、6 条 |
-| 10 | **发不了版**：工程扁平化后 `docker/deploy.sh`、财务镜像与验收工具仍指向已删除的 `packages/`；`tests/finance` 有 6 项与沙盒无关的失败 | `docker/deploy.sh`；`docker/finance/`；`scripts/acceptance/finance_*.py` | 完成定义 |
-| 11 | **单独检出时全量测试必红**：4 个测试文件硬依赖仓外 `../lumorax-catalog`，不 skip，CI 也不检出 | `tests/cli/test_travel_skills.py`、`test_demo_artisans.py`、`tests/server/test_marketplace.py`、`test_skill_assembly.py` | 完成定义 |
-| 12 | **管家唤醒测试 41 项失败**：`tests/server/butler` 在 `main@5ba2735` 起即失败（`test_wakeup` 等，CancelledError 转 TimeoutError、`Invalid delay: NaN`） | `tests/server/butler/test_wakeup.py` | 完成定义 |
+| 10 | **发版路径待更新**：工程扁平化后 `docker/deploy.sh` 和财务镜像仍指向已删除的 `packages/`。财务验收的测试路径及 JUnit 模块名已对齐现有目录 | `docker/deploy.sh`、`docker/finance/` | 完成定义 |
+| 11 | **目录测试样本已进仓**。报销助手和订单助手从 Git 历史恢复，另外五个样本覆盖技能库、市场安装和匠人装配 | [目录测试样本来源](../tests/fixtures/catalog/SOURCE.md) | 已修复 |
+| 12 | **管家唤醒用例在本机通过**。先前的超时出现在受 Seatbelt 限制的测试环境中，样例连接器无法启动本机隔离进程 | `uv run pytest -q tests/server/butler/test_wakeup.py` | 测试环境限制 |
 | 13 | **生产迁移要先对账**：生产曾单独执行旧号 `0026_desktop_handoff`，主线改为 `0027_desktop_handoff`、`0026_local_credential` | [部署与运维](guides/operations.md) | 发版前置 |
 
 ## 2. 生产现状
@@ -61,7 +61,19 @@
 
 ### 内容工作台计划
 
-“AFFiNE × Notion × VS Code：玄圃内容工作台”计划见[设计计划](superpowers/plans/2026-11-30-affine-notion-vscode-butler.md)。它把文档、子文档、对话和附件统一为原始资料入口，借鉴 AFFiNE 的空间、Notion 的内容管理与 AI 面板、VS Code 的上下文提示，由管家在后台完成轻处理、关联、补全、整理和调查。实施时与阶段 3 的事件骨干、阶段 4 的记忆账本和阶段 5 的管家回路衔接。
+“AFFiNE × Notion × VS Code：玄圃内容工作台”把文件、对话和附件作为原始资料入口，由管家后台完成关联、补全、整理和调查。 [设计计划](superpowers/plans/2026-11-30-affine-notion-vscode-butler.md)
+
+个人工作站支持在左侧展开、折叠、拖动父子文件，直接新建和自动保存正文，以及通过 `/` 把正文或选区复制到子文件。可以从左侧把文件拖到正文生成引用，也可以用 `@` 显式引用文件、人物、公司、事项和待办。引用和正文版本一起保存，可供管家读取。
+
+写作页可从 `/` 新建原生待办，录入时用 `@` 绑定人物或事项，并按需设置起止时间。正文原句旁的复选框和待办列表操作同一条记录。待办可以跳回创建时的段落，管家按文件来源版本补充上下文。
+
+选中文字即可问管家。回答随文件保存，可回看提问时的选区并插入当前正文。后台回答期间可继续写作。
+
+文件可插入项目待办清单，并同「我的待办」共用完成状态。项目的待办增删或状态变化后，清单会读取最新记录。
+
+文件查找、写作恢复和反向引用已进入个人工作站。按天的输入记录显示文件、附件和对话原话；候选提示复用本人档案与事项。管家能按固定来源整理，在主对话和管家产物交付。后续开放遵循产品版本，持续用真实使用场景度量输入到交付的闭环。 [实施与验收](superpowers/plans/2026-11-30-affine-notion-vscode-butler.md#82-实施与验收)
+
+文件区采用并排侧栏和写作面，文件列表把次要操作收进菜单，窄屏写作页单独占满屏幕。明暗主题覆盖导航、查找、写作和上下文浮层。
 
 ## 4. 已经写好、可以接着用的
 

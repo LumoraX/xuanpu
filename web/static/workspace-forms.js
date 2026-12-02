@@ -13,14 +13,38 @@ function localDateTime(stamp) {
   const date=new Date(stamp*1000);return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
 }
 function formTimestamp(value) { return value?new Date(value).getTime()/1000:null; }
+function workspaceParentChoices(records,item) {
+  const nodes=new Map(records.filter(isWorkspaceFileNode).map(record=>[record.id,record]));
+  const children=new Map();
+  for(const record of nodes.values()) {
+    const parent=record.data.parent_id;
+    if(!children.has(parent))children.set(parent,[]);
+    children.get(parent).push(record.id);
+  }
+  const excluded=new Set(),pending=item?.id?[item.id]:[];
+  while(pending.length) {
+    const identifier=pending.pop();
+    if(excluded.has(identifier))continue;
+    excluded.add(identifier);
+    for(const child of children.get(identifier) || [])pending.push(child);
+  }
+  const options=[["","无上级文件"]];
+  for(const record of nodes.values()) {
+    if(excluded.has(record.id))continue;
+    const parent=nodes.get(record.data.parent_id);
+    options.push([record.id,parent?`${parent.data.name} / ${record.data.name}`:record.data.name]);
+  }
+  return options;
+}
 async function recordForm(kind,item,onSave,onCancel) {
   const data=item?.data || {},form=document.createElement("form");form.className="workspace-form";
   const refs=await api("GET",workspaceBase+"/items");
-  const folders=refs.items.filter(x=>x.kind==="folder" && x.id!==item?.id),matters=refs.items.filter(x=>x.kind==="matter");
+  const matters=refs.items.filter(x=>x.kind==="matter");
   const relational=(name,label,records,current)=>wsField(form,name,label,current || "","text",{options:[["","不关联"],...records.map(x=>[x.id,x.data.name || x.data.title])]});
   if(kind==="folder" || kind==="file") {
     wsField(form,"name","名称",data.name || "","text",{required:true,maxLength:255});
-    relational("parent_id","所在文件夹",folders,item?.id ? data.parent_id : data.parent_id ?? workspace.parent);
+    const parent=item?.id ? data.parent_id : data.parent_id ?? workspace.parent;
+    wsField(form,"parent_id","上级文件",parent || "","text",{options:workspaceParentChoices(refs.items,item)});
     if(kind==="file") {
       relational("matter_id","关联事项",matters,data.matter_id);
       wsField(form,"tags","标签（用逗号分隔）",(data.tags || []).join("，"));
@@ -32,6 +56,7 @@ async function recordForm(kind,item,onSave,onCancel) {
     if(kind==="matter")wsField(form,"status","进展",data.status || "active","text",{options:[["active","进行中"],["completed","已完成"],["archived","已归档"]]});
     if(kind==="todo") {
       wsField(form,"status","状态",data.status || "open","text",{options:[["open","待完成"],["done","已完成"]]});
+      wsField(form,"start_at","开始时间（当前设备时区，可留空）",localDateTime(data.start_at),"datetime-local");
       wsField(form,"due_at","截止时间（当前设备时区，可留空）",localDateTime(data.due_at),"datetime-local");
     }
     if(kind==="event") {
@@ -54,6 +79,9 @@ async function recordForm(kind,item,onSave,onCancel) {
     for(const [key,value] of values)payload[key]=String(value).trim();
     for(const name of ["parent_id","matter_id"])if(name in payload)payload[name]=payload[name] || null;
     for(const name of ["due_at","start_at","end_at"])if(name in payload)payload[name]=formTimestamp(payload[name]);
+    if(kind==="todo" && payload.start_at!==null && payload.due_at!==null && payload.due_at<payload.start_at) {
+      status.textContent="截止时间不能早于开始时间。";return;
+    }
     if(kind==="event") {
       if(payload.end_at<=payload.start_at){status.textContent="结束时间必须晚于开始时间。";return;}
       payload.timezone=browserTimezone();

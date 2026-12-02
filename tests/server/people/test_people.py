@@ -241,7 +241,9 @@ async def test_mentions_return_stable_candidates_for_fixed_associations(env) -> 
     assert mentions.status_code == 200, mentions.text
     items = mentions.json()["items"]
     assert len(items) == 1 and items[0]["text"] == "赵总"
-    assert {candidate["person_id"] for candidate in items[0]["candidates"]} == {first["id"], second["id"]}
+    assert {candidate["person_id"]: candidate["organization"] for candidate in items[0]["candidates"]} == {
+        first["id"]: "甲公司", second["id"]: "乙公司",
+    }
 
     note = await client.post(
         "/v1/people/notes",

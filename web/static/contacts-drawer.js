@@ -53,6 +53,7 @@ const abState = {
   orgsById: new Map(),
   mattersById: new Map(),
   notesById: new Map(),
+  filesById: new Map(),
   selectedPersonId: null,
   selectedOrgId: null,
   selectedMatterId: null,
@@ -159,6 +160,7 @@ function closeContactsDrawer(resetData = false) {
     abState.orgsById = new Map();
     abState.mattersById = new Map();
     abState.notesById = new Map();
+    abState.filesById = new Map();
     abState.selectedPersonId = null;
     abState.selectedOrgId = null;
     abState.selectedMatterId = null;
@@ -192,6 +194,11 @@ async function openContactsDrawer(options = {}) {
   if (options.orgId) { abState.tab = "orgs"; abState.selectedOrgId = options.orgId; }
   if (options.matterId) { abState.tab = "matters"; abState.selectedMatterId = options.matterId; }
   if (options.noteId) { abState.tab = "notes"; abState.selectedNoteId = options.noteId; }
+  if (options.fileId) {
+    abState.tab = "files";
+    abState.selectedFileId = options.fileId;
+    abState.query = "";
+  }
   if (options.query !== undefined) abState.query = String(options.query || "");
   abState.editing = options.create ? "create" : null;
   abState.addingNote = false;
@@ -212,12 +219,13 @@ async function refreshContactsData() {
   abState.error = "";
   renderContactsDrawer();
   try {
-    const [pRes, oRes, mRes, nRes, fRes, kRes, memRes] = await Promise.all([
+    const [pRes, oRes, mRes, nRes, fRes, legacyRes, kRes, memRes] = await Promise.all([
       entryApi("GET", "/v1/people?limit=100"),
       entryApi("GET", "/v1/people/orgs?limit=100").catch(() => ({ items: [] })),
       entryApi("GET", "/v1/workspace/items?kind=matter").catch(() => ({ items: [] })),
       entryApi("GET", "/v1/people/notes?limit=100").catch(() => ({ items: [] })),
       entryApi("GET", "/v1/workspace/items?kind=file").catch(() => ({ items: [] })),
+      entryApi("GET", "/v1/workspace/items?kind=folder"),
       entryApi("GET", "/v1/me/knowledge/sources").then((r) => ({ ok: true, items: r.items || [] })).catch(() => ({ ok: false, items: [] })),
       entryApi("GET", "/v1/me/work-memory").then((r) => ({ ok: true, items: r.items || [] })).catch(() => ({ ok: false, items: [] })),
     ]);
@@ -226,7 +234,8 @@ async function refreshContactsData() {
     abState.orgs = oRes.items || [];
     abState.matters = (mRes.items || []).filter((m) => !m.trashed_at);
     abState.notes = (nRes.items || []).filter((n) => !n.trashed_at);
-    abState.files = (fRes.items || []).filter((f) => !f.trashed_at);
+    const legacy = (legacyRes.items || []).filter((file) => file.kind === "folder");
+    abState.files = [...(fRes.items || []), ...legacy].filter((file) => !file.trashed_at);
     abState.knowledgeEnabled = Boolean(kRes.ok || memRes.ok);
     abState.knowledgeSources = kRes.items || [];
     abState.workMemories = (memRes.items || []).filter((m) => m && m.status === "confirmed");
@@ -234,6 +243,7 @@ async function refreshContactsData() {
     abState.orgsById = new Map(abState.orgs.map((o) => [o.id, o]));
     abState.mattersById = new Map(abState.matters.map((m) => [m.id, m]));
     abState.notesById = new Map(abState.notes.map((n) => [n.id, n]));
+    abState.filesById = new Map(abState.files.map((file) => [file.id, file]));
     abState.loadingList = false;
 
     if (abState.tab === "knowledge" && !abState.knowledgeEnabled) abState.tab = "people";
@@ -284,7 +294,7 @@ async function abSyncSelectionForTab() {
     return;
   }
   if (abState.tab === "files") {
-    if (!abState.selectedFileId || !abState.files.some((f) => f.id === abState.selectedFileId)) {
+    if (!abState.filesById.has(abState.selectedFileId)) {
       abState.selectedFileId = abState.files.length ? abState.files[0].id : null;
     }
     renderContactsDrawer();
@@ -407,8 +417,21 @@ function abFilteredFiles() {
   return abState.files.filter((f) => {
     if (!q) return true;
     const d = f.data || {};
-    return [d.name, d.mime_type].filter(Boolean).join(" ").toLowerCase().includes(q);
+    const parentName = abState.filesById.get(d.parent_id)?.data?.name;
+    return [d.name, d.mime_type, parentName].filter(Boolean).join(" ").toLowerCase().includes(q);
   });
+}
+
+function abFileAncestors(file) {
+  const ancestors = [];
+  const visited = new Set([file.id]);
+  let parent = abState.filesById.get(file.data?.parent_id);
+  while (parent && !visited.has(parent.id)) {
+    visited.add(parent.id);
+    ancestors.push(parent);
+    parent = abState.filesById.get(parent.data?.parent_id);
+  }
+  return ancestors.reverse();
 }
 
 function abAvatarNode(name, sizeClass, person) {
@@ -677,7 +700,9 @@ function buildAbListPane() {
         row.appendChild(abAvatarNode("文", "sm org", null));
         const info = el("div", null, "ab-row-info");
         info.appendChild(el("span", d.name || "未命名文件", "ab-row-name"));
-        info.appendChild(el("div", [d.mime_type, abFormatSize(d.size)].filter(Boolean).join(" · "), "ab-row-sub"));
+        const parentName = abState.filesById.get(d.parent_id)?.data?.name;
+        const metadata = [parentName, f.kind !== "folder" ? abFormatSize(d.size) : ""].filter(Boolean).join(" · ");
+        if (metadata) info.appendChild(el("div", metadata, "ab-row-sub"));
         row.appendChild(info);
         list.appendChild(row);
       }
@@ -714,7 +739,7 @@ function buildAbDetailPane() {
     return buildNoteDetailView(pane, note);
   }
   if (abState.tab === "files") {
-    const file = abState.files.find((f) => f.id === abState.selectedFileId);
+    const file = abState.filesById.get(abState.selectedFileId);
     if (!file) { pane.appendChild(el("p", "在左侧选择一份文件查看详情或下载。", "ab-empty")); return pane; }
     return buildFileDetailView(pane, file);
   }
@@ -1176,11 +1201,32 @@ function buildFileDetailView(pane, file) {
   const hero = el("div", null, "ab-hero");
   hero.appendChild(abAvatarNode("文", "lg org", null));
   const heroMain = el("div", null, "ab-hero-main");
-  heroMain.append(
-    el("h3", d.name || "未命名文件", "ab-hero-name"),
-    el("div", [d.mime_type, abFormatSize(d.size), d.current_revision ? "版本 v" + d.current_revision : ""].filter(Boolean).join(" · "), "ab-hero-sub")
-  );
+  const heading = el("h3", d.name || "未命名文件", "ab-hero-name");
+  heading.id = "ab-file-detail-title";
+  heading.tabIndex = -1;
+  heroMain.append(heading);
   hero.appendChild(heroMain);
+  if (file.kind !== "folder") {
+    const metadata = [abFormatSize(d.size), d.current_revision ? "版本 v" + d.current_revision : ""].filter(Boolean).join(" · ");
+    heroMain.append(el("div", metadata, "ab-hero-sub"));
+    hero.appendChild(buildAbFileActions(file));
+  }
+  pane.appendChild(hero);
+  appendAbFileRelations(pane, file);
+  if (d.matter_id && abState.mattersById.has(d.matter_id)) {
+    const m = abState.mattersById.get(d.matter_id);
+    const sec = el("div", null, "ab-section");
+    sec.appendChild(el("h4", "所属项目", "ab-sec-title"));
+    const chip = button("", () => { abState.tab = "matters"; loadMatterDetail(d.matter_id); }, "ab-rel-pill matter clickable");
+    chip.append(el("span", "项目", "ab-rel-type"), el("strong", (m.data && m.data.title) || d.matter_id, "ab-rel-target"));
+    sec.appendChild(chip);
+    pane.appendChild(sec);
+  }
+  return pane;
+}
+
+function buildAbFileActions(file) {
+  const d = file.data || {};
   const actions = el("div", null, "ab-hero-actions");
   const dl = el("a", "下载原件", "ab-act-btn primary-soft");
   dl.href = "/v1/workspace/files/" + encodeURIComponent(file.id) + "/content";
@@ -1197,18 +1243,27 @@ function buildFileDetailView(pane, file) {
       if (box) { box.value = `帮我读取工作台文件「${d.name || file.id}」并整理要点`; box.focus(); }
     }, "ab-act-btn")
   );
-  hero.appendChild(actions);
-  pane.appendChild(hero);
-  if (d.matter_id && abState.mattersById.has(d.matter_id)) {
-    const m = abState.mattersById.get(d.matter_id);
-    const sec = el("div", null, "ab-section");
-    sec.appendChild(el("h4", "所属项目", "ab-sec-title"));
-    const chip = button("", () => { abState.tab = "matters"; loadMatterDetail(d.matter_id); }, "ab-rel-pill matter clickable");
-    chip.append(el("span", "项目", "ab-rel-type"), el("strong", (m.data && m.data.title) || d.matter_id, "ab-rel-target"));
-    sec.appendChild(chip);
-    pane.appendChild(sec);
+  return actions;
+}
+
+function appendAbFileRelations(pane, file) {
+  const children = abState.files.filter((child) => child.id !== file.id && child.data?.parent_id === file.id);
+  const groups = [["上级文件", abFileAncestors(file)], ["子文件", children]];
+  for (const [label, relatives] of groups) {
+    if (!relatives.length) continue;
+    const section = el("section", null, "ab-section");
+    const links = el("div", null, "ab-rel-grid");
+    for (const relative of relatives) {
+      links.append(button(relative.data?.name || "未命名文件", () => {
+        abState.selectedFileId = relative.id;
+        abState.query = "";
+        renderContactsDrawer();
+        $("ab-file-detail-title")?.focus();
+      }, "ab-rel-pill clickable"));
+    }
+    section.append(el("h4", label, "ab-sec-title"), links);
+    pane.appendChild(section);
   }
-  return pane;
 }
 
 function buildKnowledgePane() {

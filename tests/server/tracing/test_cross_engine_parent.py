@@ -50,9 +50,12 @@ async def _settled(world: Any, trace_id: str, *, spans: int) -> Any:
 async def test_artisan_root_hangs_under_dispatch_span(world: Any, step: Any) -> None:
     """管家根 → 派工 span → 匠人根，同一条 trace、记录完整；派工 span 随状态推进。"""
     enable(world)
+    # 通用夹具启动时管家尚未开启，本用例要接上真实的唤醒循环。
+    world.platform.butler.start()
     await world.publish()
     alice = await employee(world)
     world.models.script_for("INSTR-", step(text="T-1 已处理完"))
+    world.models.script_for("artisan_round_finished", step(text="T-1 的结果已核对。"))
     world.models.script(
         step(calls=[("c1", "dispatch_artisan", {"package": "support-desk", "entry": "triage",
                                                  "instruction": INSTRUCTION})]),
@@ -70,7 +73,7 @@ async def test_artisan_root_hangs_under_dispatch_span(world: Any, step: Any) -> 
     assert dispatch.span_id == dispatch_span(record.dispatch_id)
     assert dispatch.parent_span_id == butler_root.span_id and dispatch.ref == record.dispatch_id
     assert artisan.parent_span_id == dispatch.span_id and artisan.ref == record.host_ref
-    assert artisan.state == "completed"
+    assert dispatch.state == artisan.state == "completed"
     assert not view.trace.incomplete, view.trace
     assert len(view.trace.sources) >= 3
     traces = await world.platform.store.trace_store.list(ALICE)

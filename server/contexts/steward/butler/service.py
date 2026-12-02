@@ -21,11 +21,18 @@ from typing import TYPE_CHECKING, Any
 from weakref import WeakValueDictionary
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from server.contexts.agenda.api import DELIVERY_ROUTE_PREFIX, delivery_receipt
 from server.contexts.steward.assistant.service import RouteBody
+from server.contexts.steward.butler.delivery import ButlerDeliveryJobs
 from server.contexts.steward.butler.dispatcher import Dispatcher
 from server.contexts.steward.butler.engine import ButlerEngines, TurnTimeout
+from server.contexts.steward.butler.file_answer import (
+    FILE_ANSWER_ROUTE_PREFIX,
+    file_answer_failure,
+    run_file_answer,
+)
 from server.contexts.steward.butler.groups.rater import ButlerDivergenceRater
 from server.contexts.steward.butler.groups.runner import GroupRunner
 from server.contexts.steward.butler.groups.trace import TracedGroupStore
@@ -37,6 +44,10 @@ from server.contexts.steward.butler.session_queue import (
     SessionQueueCoordinator,
 )
 from server.contexts.steward.butler.task_board import board_view
+from server.contexts.steward.butler.todo_enrichment import (
+    TODO_ENRICHMENT_ROUTE_PREFIX,
+    prepare_todo_enrichment,
+)
 from server.contexts.steward.butler.tools import ButlerTools, has_draft
 from server.contexts.steward.butler.turn import ButlerTurn, TurnRegistry
 from server.contexts.steward.butler.wake_apply import WakeEffects
@@ -46,7 +57,13 @@ from server.contexts.workshop.work_tasks.models import TERMINAL as WORK_TASK_TER
 from server.contexts.workshop.work_tasks.models import (
     InputFile,  # noqa: TC001 —— Pydantic 运行时解析
 )
-from server.kernel.errors import PlatformError, RouteBusyError, RuntimeUnavailableError
+from server.kernel.errors import (
+    ConflictError,
+    InvalidRequestError,
+    PlatformError,
+    RouteBusyError,
+    RuntimeUnavailableError,
+)
 from server.kernel.ids import new_id
 
 if TYPE_CHECKING:
@@ -54,6 +71,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from server.contexts.steward.assistant.reminders import RouteOutcome
+    from server.contexts.steward.butler.file_answer import FileAnswerBody
     from server.contexts.steward.butler.proactive_briefing import ProactiveBriefingService
     from server.contexts.steward.butler.session_queue import MergePayload
     from server.contexts.steward.butler.topic_watch import TopicWatchStore
@@ -88,6 +106,9 @@ class ButlerMessageBody(BaseModel):
     input_files: list[InputFile] = Field(default_factory=list, max_length=8)
     location: ClientLocation | None = None
     mode: MessageMode = "default"
+    todo_enrichment_id: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$")
+    file_answer_id: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$")
+    delivery_request: dict[str, Any] | None = None
 
     @field_validator("timezone")
     @classmethod
@@ -98,6 +119,31 @@ class ButlerMessageBody(BaseModel):
         except (KeyError, ValueError) as exc:
             raise ValueError("无效时区") from exc
         return value
+
+    @model_validator(mode="after")
+    def enrichment_uses_own_source(self) -> ButlerMessageBody:
+        """文内作业的来源已锁定，避免附带另一个轮次的材料。"""
+        if sum(value is not None for value in (self.todo_enrichment_id, self.file_answer_id, self.delivery_request)) > 1:
+            raise ValueError("一轮只能处理一项文内作业")
+        if self.job_kind() and (self.input_files or self.location or self.mode == "interrupt_merge"):
+            raise ValueError("文内作业不接收额外材料、位置或轮次合并")
+        return self
+
+    def job_kind(self) -> str | None:
+        """普通对话不带内部作业类型。"""
+        if self.file_answer_id is not None:
+            return "file_answer"
+        if self.delivery_request is not None:
+            return "delivery"
+        return "todo_enrichment" if self.todo_enrichment_id is not None else None
+
+    def route_id(self) -> str:
+        """区分用户对话、文件待办、文件选区问答的请求命名空间。"""
+        prefix = {
+            None: "butler:", "todo_enrichment": TODO_ENRICHMENT_ROUTE_PREFIX,
+            "file_answer": FILE_ANSWER_ROUTE_PREFIX, "delivery": DELIVERY_ROUTE_PREFIX,
+        }[self.job_kind()]
+        return prefix + self.request_id
 
 
 class ButlerService:
@@ -118,6 +164,7 @@ class ButlerService:
         self.tools = ButlerTools(platform, self.dispatcher, self.turns, pending=self.pending,
                                  groups=self.groups, now=now)
         self.engines = ButlerEngines(platform, models, self.tools, self.turns, data_dir=data_dir)
+        self.delivery_jobs = ButlerDeliveryJobs(self, platform, self.engines)
         self.groups.use_rater(ButlerDivergenceRater(platform, self.engines))
         self.pending.bind_ruling(self.groups.rule)
         self.wakeup = Wakeup(platform, WakeEffects(platform, self.pending, now=now,
@@ -155,6 +202,18 @@ class ButlerService:
         p = self._platform
         return p.butler_config.allows(tenant) and p.runtimes.defaults.execution_trace.allows(tenant)
 
+    async def ask_file(self, who: Principal, file_id: str, source: FileAnswerBody) -> dict[str, Any]:
+        """先保存文件选区和可恢复的作业，再启动一轮独立问答。"""
+        body = ButlerMessageBody(request_id=source.request_id, text=source.question, file_answer_id=file_id)
+        anchor = source.source_anchor
+        item = await self._platform.workspace.file_answers.create(
+            who, file_id, source.request_id, source.question, source.source_revision, anchor.start, anchor.end,
+            route_input=body.model_dump(exclude={"request_id", "mode"}, exclude_none=True),
+        )
+        if item["state"] == "pending":
+            self._start(who, body, detached=True)
+        return item
+
     async def message(self, who: Principal, body: ButlerMessageBody) -> dict[str, Any]:
         """处理一句话，返回回执。未开启的租户走既有分流。
 
@@ -171,16 +230,17 @@ class ButlerService:
             merge = await self.session_queue.interrupt_and_prepare_merge(
                 user_key, body.request_id, body.text)
         use_queue = (
-            merge is None
+            body.job_kind() is None and merge is None
             and self.session_queue.active_slot(user_key) is not None
             and (body.mode in ("queue", "interrupt_merge")
                  or self._platform.butler_config.serialize_user_turns)
-            and f"{user_key}:{body.request_id}" not in self._running
+            and f"{user_key}:{body.route_id()}" not in self._running
         )
         if use_queue:
             await self._platform.workspace.append_message(
                 who, "user", body.text, body.request_id + ":user",
-                attachments=[f.item_id for f in body.input_files])
+                attachments=[f.item_id for f in body.input_files],
+                attachment_versions={f.item_id: f.revision for f in body.input_files})
             _, position = await self.session_queue.enqueue(
                 user_key, body.request_id,
                 lambda: self._start(who, body, detached=True).task)
@@ -217,17 +277,18 @@ class ButlerService:
             merge = await self.session_queue.interrupt_and_prepare_merge(
                 user_key, body.request_id, body.text)
         use_queue = (
-            merge is None
+            body.job_kind() is None and merge is None
             and self.session_queue.active_slot(user_key) is not None
             and (body.mode in ("queue", "interrupt_merge")
                  or self._platform.butler_config.serialize_user_turns)
-            and f"{user_key}:{body.request_id}" not in self._running
+            and f"{user_key}:{body.route_id()}" not in self._running
         )
         if use_queue:
             # SSE 入口与 JSON 入口保持一致：同员工前轮进行中时先落盘原文并按 FIFO 入队
             await self._platform.workspace.append_message(
                 who, "user", body.text, body.request_id + ":user",
-                attachments=[f.item_id for f in body.input_files])
+                attachments=[f.item_id for f in body.input_files],
+                attachment_versions={f.item_id: f.revision for f in body.input_files})
             _, position = await self.session_queue.enqueue(
                 user_key, body.request_id,
                 lambda: self._start(who, body, detached=True).task,
@@ -296,23 +357,24 @@ class ButlerService:
                detached: bool = False, merge: MergePayload | None = None) -> _RunningTurn:
         """登记并启动一轮后台任务；同一句话已在本进程里跑则复用。"""
         user_key = f"{who.tenant_id}:{who.user_id}"
-        key = f"{user_key}:{body.request_id}"
+        key = f"{user_key}:{body.route_id()}"
         running = self._running.get(key)
         if running is None:
             running = _RunningTurn(trace_id=new_id("trc"), detached=detached)
             running.task = asyncio.create_task(self._serve(who, body, running, merge=merge))
             self._running[key] = running
             running.task.add_done_callback(functools.partial(self._finished, key))
-            self.session_queue.register_active(ActiveSessionSlot(
-                user_key=user_key,
-                request_id=body.request_id,
-                text=merge.merged_text if merge is not None else body.text,
-                who=who,
-                task=running.task,
-                on_superseded=running.mark_superseded,
-                merged_request_ids=merge.merged_request_ids if merge is not None else (),
-                merge_count=merge.merge_count if merge is not None else 0,
-            ))
+            if body.job_kind() is None:
+                self.session_queue.register_active(ActiveSessionSlot(
+                    user_key=user_key,
+                    request_id=body.request_id,
+                    text=merge.merged_text if merge is not None else body.text,
+                    who=who,
+                    task=running.task,
+                    on_superseded=running.mark_superseded,
+                    merged_request_ids=merge.merged_request_ids if merge is not None else (),
+                    merge_count=merge.merge_count if merge is not None else 0,
+                ))
         return running
 
     async def resume_stale(self, tenant: str) -> int:
@@ -324,21 +386,38 @@ class ButlerService:
         from server.contexts.steward.butler.wakeup import principal
 
         started = 0
-        for user, key, claim in await self._platform.workspace.stale_routes(tenant, "butler:"):
-            request_id = key.removeprefix("route:butler:")
-            raw = claim.get("butler_input")
-            if raw is None or f"{tenant}:{user}:{request_id}" in self._running:
-                continue
-            who = principal(tenant, user)
-            body = ButlerMessageBody.model_validate({**raw, "request_id": request_id})
-            if int(claim.get("resumes", 0)) >= _MAX_RESUMES:
-                await self._report_failure(who, body)
-                await self._platform.workspace.release_route(who, "butler:" + request_id,
-                                                             str(claim["token"]))
-                continue
-            self._start(who, body, detached=True)
-            started += 1
+        for prefix in ("butler:", TODO_ENRICHMENT_ROUTE_PREFIX, FILE_ANSWER_ROUTE_PREFIX, DELIVERY_ROUTE_PREFIX):
+            for user, key, claim in await self._platform.workspace.stale_routes(tenant, prefix):
+                route_id = key.removeprefix("route:")
+                raw = claim.get("butler_input")
+                if raw is None or f"{tenant}:{user}:{route_id}" in self._running:
+                    continue
+                who = principal(tenant, user)
+                body = ButlerMessageBody.model_validate({**raw, "request_id": route_id.removeprefix(prefix)})
+                if int(claim.get("resumes", 0)) >= _MAX_RESUMES:
+                    await self._give_up_stale(who, body, str(claim["token"]))
+                    continue
+                self._start(who, body, detached=True)
+                started += 1
         return started
+
+    async def _give_up_stale(self, who: Principal, body: ButlerMessageBody, token: str) -> None:
+        """结束再次中断的作业，文件问答失败直接显示在文件。"""
+        workspace = self._platform.workspace
+        if body.file_answer_id is None and body.delivery_request is None:
+            await self._report_failure(who, body)
+            await workspace.release_route(who, body.route_id(), token)
+            return
+        claim_body = body.model_dump(exclude={"request_id", "mode"}, exclude_none=True)
+        try:
+            claim = await workspace.claim_route(who, body.route_id(), claim_body)
+            if claim["state"] != "complete":
+                finish = (file_answer_failure(body.request_id, None, "回答中断，可以重新提问。")
+                          if body.file_answer_id is not None else
+                          delivery_receipt(body.request_id, None, state="failed", error="整理中断，可以重试。"))
+                await workspace.complete_route(who, body.route_id(), claim["token"], finish)
+        except ConflictError:
+            logger.info("文件问答恢复权已由其他工作者取得")
 
     def _finished(self, key: str, task: asyncio.Task[dict[str, Any]]) -> None:
         """后台轮次结束：移出登记；没人等待时取走异常（已在 ``_serve`` 里记日志并写进主对话）。"""
@@ -350,20 +429,20 @@ class ButlerService:
                      running: _RunningTurn, *, merge: MergePayload | None = None) -> dict[str, Any]:
         """后台的一轮：认领、续租、处理、完成。回复窗口过后失败的，在主对话写明并保留原话。"""
         p = self._platform
-        lock = self._locks.setdefault(f"{who.tenant_id}:{who.user_id}:{body.request_id}",
+        route_id = body.route_id()
+        lock = self._locks.setdefault(f"{who.tenant_id}:{who.user_id}:{route_id}",
                                       asyncio.Lock())
         async with lock:
-            # 先保存原话：之后任何一步失败，员工的输入都还在主对话里，可以按同一标识重试
-            await p.workspace.append_message(
-                who, "user", body.text, body.request_id + ":user",
-                attachments=[f.item_id for f in body.input_files])
+            job_kind = body.job_kind()
+            if job_kind is None:
+                # 对话先保存员工原话，文内作业只登记路由任务。
+                await p.workspace.append_message(
+                    who, "user", body.text, body.request_id + ":user",
+                    attachments=[f.item_id for f in body.input_files],
+                    attachment_versions={f.item_id: f.revision for f in body.input_files})
             claim_body = body.model_dump(exclude={"request_id", "mode"}, exclude_none=True)
             try:
-                claim = await p.workspace.claim_route(
-                    who,
-                    "butler:" + body.request_id,
-                    claim_body,
-                )
+                claim = await p.workspace.claim_route(who, route_id, claim_body)
             except RouteBusyError:
                 # 同一句话正由另一实例处理（租约未过期）：照常回「进行中」，结果由那边写进主对话
                 return {"mode": "butler", "state": "running", "request_id": body.request_id,
@@ -373,17 +452,23 @@ class ButlerService:
             # 记下原始输入：进程中途退出后，唤醒循环据此按同一标识重跑（R6-D）
             resumes = int(claim.get("resumes", 0)) + (1 if "butler_input" in claim else 0)
             await p.workspace.annotate_route(
-                who, "butler:" + body.request_id, claim["token"],
+                who, route_id, claim["token"],
                 {"butler_input": body.model_dump(mode="json", exclude={"request_id", "mode"}, exclude_none=True),
-                 "resumes": resumes})
-            renewer = asyncio.create_task(self._renew(who, body.request_id, claim["token"]))
+                 "resumes": resumes,
+                 **({"job_kind": job_kind} if job_kind else {})})
+            worker = asyncio.current_task() if job_kind == "delivery" else None
+            renewer = asyncio.create_task(self._renew(who, route_id, claim["token"], worker=worker))
+            completed = False
             try:
                 receipt = await self._handle(
                     who, body, running.trace_id, running.hear, running.push_step,
                     on_focus=running.push_focus, on_plan=running.push_plan, merge=merge,
                 )
-                await p.workspace.complete_route(who, "butler:" + body.request_id,
-                                                 claim["token"], receipt)
+                if body.delivery_request is not None:
+                    receipt = await p.workspace.butler_deliveries.publish(who, body.request_id, claim["token"], receipt)
+                else:
+                    await p.workspace.complete_route(who, route_id, claim["token"], receipt)
+                completed = True
                 return receipt
             except asyncio.CancelledError:
                 raise
@@ -394,17 +479,28 @@ class ButlerService:
             finally:
                 renewer.cancel()
                 await asyncio.gather(renewer, return_exceptions=True)
-                await p.workspace.release_route(who, "butler:" + body.request_id, claim["token"])
+                # 问答未写回执时保留租约，过期后由其他工作者重跑。
+                if completed or job_kind not in ("file_answer", "delivery"):
+                    await p.workspace.release_route(who, route_id, claim["token"])
 
-    async def _renew(self, who: Principal, request_id: str, token: str) -> None:
+    async def _renew(
+        self, who: Principal, route_id: str, token: str, *, worker: asyncio.Task[Any] | None = None,
+    ) -> None:
         """一轮进行中每 20 秒续一次 60 秒租约；进程退出后租约在一分钟内过期，可按同一标识重跑。"""
         while True:
             await asyncio.sleep(_RENEW_SECONDS)
-            await self._platform.workspace.renew_route(who, "butler:" + request_id, token,
-                                                       _LEASE_SECONDS)
+            try:
+                await self._platform.workspace.renew_route(who, route_id, token, _LEASE_SECONDS)
+            except ConflictError:
+                if worker is None:
+                    raise
+                worker.cancel()
+                return
 
     async def _report_failure(self, who: Principal, body: ButlerMessageBody) -> None:
         """员工已经离开等待（拿到了进行中回执）：失败写进主对话，说明原话已保留、可以重说。"""
+        if body.job_kind() is not None:
+            return
         try:
             await self._platform.workspace.append_message(
                 who, "assistant", "刚才这件事没有处理完：管家暂时无法处理。你的原话已保留，可以稍后再说一次。",
@@ -416,6 +512,12 @@ class ButlerService:
         """降级：既有分流，回执与 ``/v1/assistant/route`` 同形。"""
         from server.api.assistant import route_view
 
+        if body.file_answer_id is not None:
+            raise RuntimeUnavailableError("当前管家不可用，无法回答文件问题")
+        if body.delivery_request is not None:
+            raise RuntimeUnavailableError("当前管家不可用，无法整理文件")
+        if body.todo_enrichment_id is not None:
+            raise RuntimeUnavailableError("当前管家不可用，待办仍已保存")
         outcome = await self._platform.assistant.route(who, RouteBody(
             text=body.text, request_id=body.request_id, timezone=body.timezone,
             attachments=[f.item_id for f in body.input_files], input_files=body.input_files))
@@ -429,7 +531,19 @@ class ButlerService:
                       merge: MergePayload | None = None) -> dict[str, Any]:
         """跑一轮管家并写助手消息；失败统一成可重试的错误，输入已保留。"""
         p, tenant = self._platform, who.require_tenant()
+        if body.delivery_request is not None:
+            return await self.delivery_jobs.run(who, body.request_id, trace_id, body.delivery_request)
+        if body.file_answer_id is not None:
+            turn = ButlerTurn(
+                who=who, request_id=body.request_id, trace_id=trace_id,
+                timezone=body.timezone, user_text=body.text,
+            )
+            return await run_file_answer(p, self.engines, turn, body.file_answer_id, enabled=self.enabled(tenant))
         await p.quota.check_new_turn(tenant)
+        enrichment = (await prepare_todo_enrichment(p, who, body.todo_enrichment_id)
+                      if body.todo_enrichment_id is not None else None)
+        if enrichment is not None and not bool((await p.workspace.settings(who)).get("auto_execute_personal", True)):
+            raise InvalidRequestError("当前关闭了私人事务自主办理，待办仍已保存")
         effective_text = merge.merged_text if merge is not None else body.text
         turn = ButlerTurn(
             who=who, request_id=body.request_id, trace_id=trace_id,
@@ -438,19 +552,25 @@ class ButlerService:
             on_focus=on_focus, on_plan=on_plan,
             merged_request_ids=merge.merged_request_ids if merge is not None else (),
             prior_in_flight=merge.prior_in_flight if merge is not None else None,
+            todo_enrichment=enrichment,
         )
-        self.session_queue.bind_turn(f"{who.tenant_id}:{who.user_id}", body.request_id, turn)
+        if enrichment is None:
+            self.session_queue.bind_turn(f"{who.tenant_id}:{who.user_id}", body.request_id, turn)
         await p.sessions.admit_routing(tenant)
         try:
             from server.contexts.steward.butler.multimodal import collect_inline_images
 
-            images = await collect_inline_images(p, who, body.input_files)
-            payload = await self._payload(who, body, merge=merge)
-            reply = (
-                await self.engines.run(turn, payload, attachments=images)
-                if images
-                else await self.engines.run(turn, payload)
-            )
+            if enrichment is not None:
+                reply = ("这条待办已有管家补全的背景。" if enrichment.existing_context
+                         else await self.engines.run(turn, enrichment.payload(body.timezone)))
+            else:
+                images = await collect_inline_images(p, who, body.input_files)
+                payload = await self._payload(who, body, merge=merge)
+                reply = (
+                    await self.engines.run(turn, payload, attachments=images)
+                    if images
+                    else await self.engines.run(turn, payload)
+                )
         except TurnTimeout as exc:
             reply = _timed_out(turn, exc)
         except PlatformError:
@@ -467,9 +587,10 @@ class ButlerService:
         butler_meta: dict[str, Any] = {"trace_id": turn.trace_id}
         if turn.merged_request_ids:
             butler_meta["merged_request_ids"] = list(turn.merged_request_ids)
-        await p.workspace.append_message(
-            who, "assistant", outcome.message or "已办妥。", body.request_id + ":assistant",
-            metadata={"route": saved, "butler": butler_meta})
+        if enrichment is None:
+            await p.workspace.append_message(
+                who, "assistant", outcome.message or "已办妥。", body.request_id + ":assistant",
+                metadata={"route": saved, "butler": butler_meta})
         result: dict[str, Any] = {
             "mode": "butler", "state": "done", "request_id": body.request_id,
             "trace_id": turn.trace_id,
@@ -479,6 +600,8 @@ class ButlerService:
         }
         if turn.merged_request_ids:
             result["merged_request_ids"] = list(turn.merged_request_ids)
+        if enrichment is not None:
+            result["job_kind"] = "todo_enrichment"
         return result
 
     def _outcome(self, turn: ButlerTurn, reply: str) -> RouteOutcome:
@@ -569,7 +692,7 @@ class ButlerService:
         self.wakeup.start()
 
     async def close(self) -> None:
-        """先停后台轮次、队列与唤醒，再关引擎池。被取消的一轮不写半截回复，认领随之释放。"""
+        """先停后台轮次、队列与唤醒，再关引擎池。文内问答可从租约恢复。"""
         await self.session_queue.close()
         running = [r.task for r in self._running.values()]
         for task in running:
