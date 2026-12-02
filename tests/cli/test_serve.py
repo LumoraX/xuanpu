@@ -82,6 +82,22 @@ def _access_record(path: str) -> logging.LogRecord:
             "/v1/sessions?code=x",
             '10.0.0.1:5000 - "GET /v1/sessions?code=x HTTP/1.1" 302',
         ),
+        (
+            "/v2/auth/oauth/google/callback?code=c&state=s",
+            '10.0.0.1:5000 - "GET /v2/auth/oauth/google/callback?… HTTP/1.1" 302',
+        ),
+        (
+            "/v2/auth/oauth/feishu/start?return_to=/x",
+            '10.0.0.1:5000 - "GET /v2/auth/oauth/feishu/start?… HTTP/1.1" 302',
+        ),
+        (
+            "/v2/auth/setup?setup_token=t",
+            '10.0.0.1:5000 - "GET /v2/auth/setup?… HTTP/1.1" 302',
+        ),
+        (
+            "/v2/me?x=1",
+            '10.0.0.1:5000 - "GET /v2/me?x=1 HTTP/1.1" 302',
+        ),
     ],
 )
 def test_access_log_hides_the_callback_query(path: str, logged: str) -> None:

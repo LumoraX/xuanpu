@@ -264,7 +264,7 @@ Cookie: __Host-xuanpu_login=…
 
 - 审计：成功记 `login_succeeded`，首次登录另记 `user_created`。失败只在飞书确实认出了一个人之后才记 `login_failed`（`data.reason` 是原因）：`not_in_app_scope`、`tenant_mismatch`、`user_disabled`——它们要一次真实的飞书登录，匿名请求伪造不出来。开始登录阶段的失败，以及 `feishu_denied`、`state_invalid`、`identity_unavailable`，只计指标、记平台日志，不写审计：这两个接口不需要凭据，否则谁都能往租户的审计里灌记录（与事件回调签名不符时不写审计同一口径）。授权码、飞书令牌、App Secret 不进审计，也不进平台日志。见[审计与用量](../guides/audit-and-usage.md)。
 - 指标 `xuanpu_logins_total{result}` 按结果计数（`succeeded` 或上表的原因）。
-- 授权码在回调地址的查询串里。`xuanpu serve` 的访问日志把回调这一行的查询串抹成 `?…`；反向代理的访问日志要部署方自己处理（见[运维手册](../guides/operations.md#public_url-与-identity)）。即使漏出去，它 5 分钟内有效、只能用一次，换令牌还要平台自己保管的 PKCE 校验串与 App Secret，单凭它换不到令牌。
+- 授权码在回调地址的查询串里。`xuanpu serve` 的访问日志把回调这一行，以及 `/v2/auth/` 下所有请求行的查询串抹成 `?…`；反向代理的访问日志要部署方自己处理（见[运维手册](../guides/operations.md#public_url-与-identity)）。即使漏出去，它 5 分钟内有效、只能用一次，换令牌还要平台自己保管的 PKCE 校验串与 App Secret，单凭它换不到令牌。
 - 这两个接口不需要凭据，部署时在反向代理上按来源地址限速。
 
 ### 桌面客户端的浏览器接力

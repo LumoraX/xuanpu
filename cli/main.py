@@ -195,13 +195,18 @@ def _console_dir() -> Path | None:
 
 
 FEISHU_CALLBACK_PATH = "/v1/auth/feishu/callback"
+V2_AUTH_PREFIX = "/v2/auth/"
+"""第一版登录路径的前缀：其下的查询串（OAuth 授权码与 state、设置令牌、回跳地址）一律不进访问日志。"""
 """飞书登录的回调路径：查询串里有授权码，访问日志里要抹掉。
 
 与 ``identity.urls.CALLBACK_PATH`` 相同（有测试守着）。"""
 
 
 class CallbackQueryFilter(logging.Filter):
-    """把 uvicorn 访问日志里飞书登录回调的查询串抹成 ``?…``：那里有授权码与 state。
+    """把 uvicorn 访问日志里登录相关请求的查询串抹成 ``?…``：那里有授权码、state 与令牌。
+
+    抹的范围：飞书登录回调（``/v1``），以及 ``/v2/auth/`` 下的全部路径（OAuth 开始与回调、
+    第一位主人的设置令牌）。
 
     uvicorn 记访问日志时，参数依次是客户端地址、方法、带查询串的路径、HTTP 版本、状态码；这里只改
     第三个，记录照常输出。授权码 5 分钟有效、只能用一次，换令牌还要平台自己保管的 PKCE 校验串，
@@ -213,7 +218,7 @@ class CallbackQueryFilter(logging.Filter):
         args = record.args
         if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
             path, sep, _ = args[2].partition("?")
-            if sep and path == FEISHU_CALLBACK_PATH:
+            if sep and (path == FEISHU_CALLBACK_PATH or path.startswith(V2_AUTH_PREFIX)):
                 record.args = (args[0], args[1], f"{path}?…", args[3], args[4])
         return True
 
@@ -237,7 +242,7 @@ def uvicorn_config(app: FastAPI, config: ServerConfig) -> uvicorn.Config:
     ``shutdown_drain_seconds`` 加 5 秒，到期 uvicorn 取消还没发完的响应，那几轮对话转到后台，
     由平台关闭时的那一段收尾。uvicorn 的这一项只收整秒，带小数的向上取整（只会多等，不会少等）。
 
-    访问日志装上 ``CallbackQueryFilter``（飞书登录回调的授权码不进日志）。uvicorn 在构造配置时
+    访问日志装上 ``CallbackQueryFilter``（登录回调的授权码与令牌不进日志）。uvicorn 在构造配置时
     重设日志，所以过滤器在构造之后再装。
     """
     import uvicorn
