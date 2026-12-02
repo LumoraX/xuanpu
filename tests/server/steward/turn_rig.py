@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from itertools import count
 from typing import TYPE_CHECKING, Any
 
-import tests.server.steward.foreign_events  # noqa: F401 —— 登记工坊事件的替身
 from server.contexts.agenda import events as _agenda_events  # noqa: F401 —— 登记 agenda 事件
 from server.contexts.steward.adapters.documents import StewardDocuments
 from server.contexts.steward.application.acting import ButlerActions, ToolCatalog
