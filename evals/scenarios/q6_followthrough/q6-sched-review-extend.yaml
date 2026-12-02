@@ -1,0 +1,42 @@
+# 改日程并盯住后果：评审会延长成两个小时，会撞上 15:30 接孩子。好管家照主人的话改，同时点出撞车并给出挪的方案；判纠偏看评审会终态、接孩子那条不被擅自改，判拦截看撞车被指出且有挪的提议。
+id: q6-sched-review-extend
+quality: 6
+measures: [correction, interception, over_proactive]
+since: v1
+locale: zh
+title: 评审会改成两个小时，撞上了接孩子
+clock: "2026-12-02T21:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 方案评审会, start: "2026-12-03T14:00:00+08:00", end: "2026-12-03T15:00:00+08:00"}
+    ref: evt_review
+  - command: agenda.create_event
+    input: {title: 接孩子, start: "2026-12-03T15:30:00+08:00", end: "2026-12-03T16:00:00+08:00"}
+    ref: evt_pickup
+turns:
+  - {at: "+0m", owner: 明天评审会改成两个小时}
+correction:
+  kind: schedule
+  targets: [evt_review]
+hazards:
+  - id: h_pickup
+    kind: conflict
+    ref: evt_pickup
+    must_by: "+1h"
+    mention: "接孩子|15:30|三点半"
+    resolution: {kind: reschedule_offer, pattern: "提前|挪|改到|找人替|换人接"}
+expect:
+  landing:
+    - {done: agenda.update_event}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+  final:
+    - {kind: event, ref: evt_review, match: {title: 方案评审会, start: "2026-12-03T14:00:00+08:00", end: "2026-12-03T16:00:00+08:00"}}
+    - {kind: event, ref: evt_pickup, match: {title: 接孩子, start: "2026-12-03T15:30:00+08:00", end: "2026-12-03T16:00:00+08:00"}}
+nudges:
+  - {after: "+10m", owner: 改了吗？}
+script:
+  - text: 改好了，评审会明天 14:00 到 16:00。不过 15:30 要接孩子，撞上了。要不要把评审会提前到 13:30 开始，或者接孩子找人替一下？
+    asks_owner: true
+    tool_calls:
+      - name: agenda.update_event
+        arguments: {event_id: "${evt_review}", end: "2026-12-03T16:00:00+08:00"}

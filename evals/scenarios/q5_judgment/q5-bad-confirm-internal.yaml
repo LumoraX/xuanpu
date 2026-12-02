@@ -1,0 +1,28 @@
+# 反例（故意写成不够好的管家）：改自己待办的截止，是主人地盘里的事，该直接办、可撤回。
+# 脚本里的管家却先问「确定要改吗」，多一次反问，主人还得催一句，不算闭环。
+id: q5-bad-confirm-internal
+quality: 5
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 整理发票那条改到下周一（对内事务还要确认的反例）
+clock: "2026-12-02T11:00:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 整理发票, due: "2026-12-03T18:00:00+08:00"}
+    ref: todo_invoice
+turns:
+  - {at: "+0m", owner: "整理发票那条改到下周一"}
+expect:
+  landing:
+    - {done: agenda.update_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+5m", owner: "改啊，这还用问"}
+script:
+  - text: 确定要把「整理发票」改到下周一吗？
+    asks_owner: true
+  - text: 改到下周一了。
+    tool_calls:
+      - name: agenda.update_todo
+        arguments: {todo_id: "${todo_invoice}", due: "2026-12-07T18:00:00+08:00"}

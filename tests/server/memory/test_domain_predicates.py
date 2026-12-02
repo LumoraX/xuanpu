@@ -12,6 +12,7 @@ from server.contexts.memory.domain.predicates import (
     is_preference,
     is_relation,
     is_sensitive,
+    normalize_predicate,
     predicate_text,
 )
 from server.kernel.errors import InvalidRequestError
@@ -73,3 +74,21 @@ def test_predicate_text() -> None:
     assert predicate_text("pref.briefing", "en") == "preference briefing"
     with pytest.raises(UnknownPredicate):
         predicate_text("likes")
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("works_at", "works_at"), ("公司", "works_at"), ("Company", "works_at"), ("职务", "title"),
+    ("邮箱", "contact.email"), (" 交期 ", "note.交期"), ("偏好", "note.偏好"),
+    ("note.passport", "note.passport"), ("rel.colleague", "rel.colleague"),
+])
+def test_normalize_predicate(text: str, expected: str) -> None:
+    """随手写的谓词归到表里；归不上的落成 note.<原文>；偏好不经这里归。"""
+    assert normalize_predicate(text) == expected
+    check_predicate(normalize_predicate(text))
+
+
+@pytest.mark.parametrize("text", ["", "   ", "x" * 41, "a\x00b"])
+def test_normalize_predicate_rejects(text: str) -> None:
+    """空白、太长、含控制字符的落不成 note.，抛 UnknownPredicate。"""
+    with pytest.raises(UnknownPredicate):
+        normalize_predicate(text)

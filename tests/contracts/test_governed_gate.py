@@ -63,7 +63,9 @@ class TestGovernanceService(GovernanceContract):
         async with self.storage.unit_of_work(scope) as uow:
             await docs.append_record(uow, scope, RecordItem(
                 id=record.id, at=record.at, actor=record.actor, kind="outcome",
-                action=record.action, summary=record.summary, undo_id=record.undo_id))
+                action=record.action, summary=record.summary, undo_id=record.undo_id,
+                effect=record.effect, target=record.target, origin=record.origin,
+                outcome=record.outcome, decision_id=record.decision_id))
             if record.undo_id is not None:
                 await docs.put_undo(uow, scope, UndoEntry(
                     id=record.undo_id, command="notes.restore_title",

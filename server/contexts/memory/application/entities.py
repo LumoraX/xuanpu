@@ -221,6 +221,10 @@ class Entities:
         rows = await self._docs.all_entities(store, scope, where=where, order_by="created_at")
         return [e for e, _ in rows if key in names_of(e)]
 
+    async def by_name(self, scope: Scope, name: str) -> list[EntityRecord]:
+        """事务外按名字或别名精确找（全部种类、没被合并的），按建立时间正序。"""
+        return await self.exact(self._storage().documents, scope, name)
+
     async def find(self, scope: Scope, *, kind: str | None = None, q: str | None = None,
                    limit: int = 20) -> list[EntityRecord]:
         """按种类与名字找实体，不含已合并的。

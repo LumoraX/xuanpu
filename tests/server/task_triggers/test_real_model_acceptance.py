@@ -36,7 +36,7 @@ async def test_real_gateway_trigger_delivers_verified_total_once(trigger_world,m
         profiles={tier:ModelProfile(env['LLM_BOOTSTRAP_MODEL']) for tier in ('fast','balanced','deep')}),platform.vault))
     platform.runtimes._models=models
     service=platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     body=await request_for(w)
     body['template']['text']='请按部门汇总金额，分组列为部门、金额列为金额，没有币种列。实际执行表格汇总脚本，交付CSV、XLSX、报告和来源行证据。'

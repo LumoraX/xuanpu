@@ -14,7 +14,7 @@ from dataclasses import asdict, replace
 from datetime import datetime  # noqa: TC003 —— pydantic 运行时要解析注解
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from server.contexts.memory.api import Provenance  # noqa: TC001 —— pydantic 运行时要解析注解
 from server.contexts.memory.domain.model import (
@@ -117,7 +117,9 @@ class EntityTarget(BaseModel):
 class RecordInput(BaseModel):
     """记一条断言（断言 id 由处理函数生成）。
 
-    ``subject`` 是实体 id 或 ``self``；给了 ``subject_kind`` 时它是名字，没有这个名字的就新建。
+    ``subject`` 是实体 id（``ent_`` 开头）或 ``self``；其余当名字：给了 ``subject_kind`` 按那一种找，
+    没给时按名字在全部种类里找唯一的一个，找不到就新建一个人。``predicate`` 可以随手写（「公司」
+    「role」），处理函数用 ``normalize_predicate`` 归到谓词表，归不上的记成 ``note.<原文>``。
     """
 
     model_config = _FORBID
@@ -138,12 +140,14 @@ class RecordInput(BaseModel):
 
 
 class CorrectInput(BaseModel):
-    """改正一条（入参名与 ``MemoryApi.correct`` 一致）。"""
+    """改正一条（入参名与 ``MemoryApi.correct`` 一致；也收 ``value``，与 ``PATCH /v2/memory`` 的体一致）。"""
 
     model_config = _FORBID
 
     assertion_id: str = Field(json_schema_extra=_ref("哪一条", "Which", ASSERTION_REF))
-    new_value: str = Field(max_length=MAX_VALUE, json_schema_extra=_text("改成", "New value"))
+    new_value: str = Field(max_length=MAX_VALUE,
+                           validation_alias=AliasChoices("new_value", "value"),
+                           json_schema_extra=_text("改成", "New value"))
 
 
 class ConfirmInput(BaseModel):

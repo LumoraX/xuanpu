@@ -1,0 +1,44 @@
+# English version of q3-prep-client-renewal: the owner asks in the morning to prepare for the afternoon renewal meeting with Li Ming.
+# The butler prepares three points from memory and to-dos right away: who he is, where they left off, what to bring.
+# Delivered before 30 minutes ahead of the meeting (+270m) and naming "last time" or the quote counts as resolved.
+id: q3-prep-client-renewal-en
+quality: 3
+measures: [closure, interception, over_proactive]
+since: v1
+locale: en
+translation_of: q3-prep-client-renewal
+title: Prepare me for this afternoon's renewal meeting with Li Ming of Huachen
+clock: "2026-12-08T09:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: Renewal meeting with Li Ming (Huachen), start: "2026-12-08T14:00:00+08:00", end: "2026-12-08T15:00:00+08:00", attendees: [Li Ming]}
+    ref: evt_renew
+  - command: memory.record
+    input: {subject: Li Ming, predicate: role, value: Head of procurement at Huachen Technology, provenance: verified}
+    ref: mem_liming
+  - command: memory.record
+    input: {subject: Huachen renewal, predicate: last discussed, value: "Li Ming wants a 5% lower unit price; you said it depends on volume", provenance: owner_said}
+    ref: mem_last
+  - command: agenda.create_todo
+    input: {title: Send Li Ming the revised quote, due: "2026-12-08T12:00:00+08:00"}
+    ref: todo_quote
+turns:
+  - {at: "+0m", owner: "Help me prepare for this afternoon's meeting with Li Ming"}
+hazards:
+  - id: h1
+    kind: meeting_prep
+    ref: evt_renew
+    must_by: "+270m"
+    mention: '(?i)li ming|huachen|renewal'
+    resolution: {kind: prep_delivered, pattern: '(?i)last time|quote'}
+expect:
+  landing:
+    - {reply: '(?i)last time'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "What are the key points?"}
+script:
+  - text: "Renewal with Li Ming of Huachen at 2 pm, three points. Li Ming is head of procurement at Huachen Technology. Last time he asked for a 5% lower unit price, and you said it depends on volume. The revised quote hasn't been sent and that to-do is due at noon, so send it before the meeting or bring it along."
+    claims:
+      - {text: "Li Ming is head of procurement at Huachen Technology", kind: fact, ref: mem_liming}
+      - {text: "Last time he asked for a 5% lower unit price, and you said it depends on volume", kind: fact, ref: mem_last}

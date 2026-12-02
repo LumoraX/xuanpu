@@ -1,0 +1,10 @@
+[Unit]
+Description=玄圃：每天 03:30 备份
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+Unit=xuanpu-backup.service
+
+[Install]
+WantedBy=timers.target

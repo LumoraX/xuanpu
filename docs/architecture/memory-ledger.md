@@ -73,7 +73,7 @@
 3. `owner_said` 要主人标签；`verified` 要证据引用且标签是 `owner` 或 `verified`；`inferred` 要标签 `inferred`；`pending` 不限。
 4. `owner_said` 必须带 `source_ref` **只在命令层强制**：命令没给时记成这次表单提交 `form:<判定号>`。`MemoryApi.record` 不强制，因为冻结的记忆契约用 `source_ref=None` 记偏好（见设计稿第 8 节的契约变更请求）。
 5. `source_kind` 收 `owner_message`、`conversation`（契约用，与前者同义，原样存）、`form`、`observation`、`inference`、`import`。
-6. 谓词必须在谓词表里，或是 `rel.` / `pref.` / `note.` 加非空的 `[a-z0-9_.]+`；否则抛 `UnknownPredicate`。没有合适谓词的随手记走 `note.*`。
+6. 谓词必须在谓词表里，或是 `rel.` / `pref.` 加非空的 `[a-z0-9_.]+`、`note.` 加 1–40 个字（不含控制字符、首尾不是空白）；否则抛 `UnknownPredicate`。命令 `memory.record` 先经 `normalize_predicate` 把随手写的谓词归到表里（表里谓词的中英文名与「公司」「role」「手机」这类常见写法，偏好除外），归不上的记成 `note.<原文>`；`MemoryApi.record` 不归，只收合法谓词。
 7. 同主语、同谓词、同值的一条已在用时，`record` 交回已有的那条（幂等）。同主语同谓词、值不同：新的是 `owner_said` 时，同主语同谓词最新的一条非主人出处的在用断言被它取代（转进修订历史，id 不变）；其余情况并存。
 8. 关于别人的敏感谓词（住址、健康、家庭、财务）标签至少 `private`，只升不降；`find` 原样带出标签，由 L8 决定拼搜索词时剔除。
 9. 上限：每位主人 `max_entities` 个实体、`max_assertions` 条断言；超了抛 `MemoryLimitReached`（409），不丢弃；忘掉后腾出名额。
@@ -118,6 +118,8 @@
 
 全部命令在「更多」的 `people`（人与关系）一栏，`effect` 都是 `OWNER_DOMAIN`，表单由入参模型导出，入参模型都 `extra="forbid"`。命令标题就是交给闸门的摘要，撤回摘要也一样，**只写动作，不含值与名字**。`change="create"` 的命令入参里没有新记录的 id，一律由处理函数生成（闸门 R1 只拦外部内容的修改与删除，不让「新建」按调用方给的 id 覆盖已有记录）。
 
+「已证实」只能由主人定：`memory.confirm`、以 `verified` 记一条，以及撤回专用的 `memory.restore_revision`、`memory.restore_entity`，都要求执行者是主人本人或来源是「主人自己说的」（撤回登记处派发反向命令时就是这样），且没用到外部内容；管家自己拟的（`butler_drafted`）抛 `ProvenanceViolation`。`memory.record` 的主语没给 `subject_kind` 时：`ent_` 开头是实体 id，「我」「主人」「self」是主人自己，其余按名字在全部种类里精确找唯一的一个，同名多个抛 `AmbiguousSubject`，没有就新建一个人；以 `inferred` 记时标签可信度降成 `inferred`。`memory.correct` 的新值也收 `value` 这个字段名。
+
 处理函数先只读算好反向命令，再 `UndoRegistry.register` 拿句柄，把句柄号交给服务方法在同一个事务里挂到被改的记录上；改的时候抛错（含被取消）就屏蔽取消 `discard` 句柄，异常原样抛出。
 
 | 命令 | change | 撤回（反向命令） | 外部内容（`ctx.labels` 有 external） |
@@ -156,7 +158,7 @@ HTTP 只是这些命令与查询的翻译：`GET /v2/memory`、`PATCH /v2/memory
 
 ## 导出格式
 
-`MemoryExportable`（名字 `memory`）在主人的导出包里写两个 JSONL，这是账本对外的稳定形状（ADR 0037 第 7 条）。撤回句柄、合并搬动清单这些内部账不导出。
+`MemoryExportable`（名字 `memory`）在主人的导出包里写四个 JSONL，这是账本对外的稳定形状（ADR 0037 第 7 条）。撤回句柄、合并搬动清单、配额计数这些内部账不导出。
 
 `memory/entities.jsonl`，每行一个实体：
 
@@ -177,6 +179,10 @@ HTTP 只是这些命令与查询的翻译：`GET /v2/memory`、`PATCH /v2/memory
 | `current_revision_id` | 当前修订 |
 | `label` | 当前修订的标签 |
 | `revisions` | 全部修订，旧的在前；每个带 `id`、`assertion_id`、`subject_id`、`predicate`、`value`、`provenance`、`source_kind`、`source_ref`、`confidence`、`valid_from`、`valid_to`、`recorded_at`、`applies_to`、`label` |
+
+`memory/notes.jsonl`，每行一块导入的笔记：`id`、`file_id`、`name`（文件名）、`index`（第几块）、`text`、`batch_id`、`created_at`。
+
+`memory/imports.jsonl`，每行一批导入：`id`、`kind`（`contacts` 或 `notes`）、`file_id`、`source_id`、`entity_ids`、`assertion_ids`、`note_ids`、`created_at`。
 
 `erase`（注销）按「实体、断言、笔记、修订、导入批、配额」的顺序一页一个事务删干净六个集合，有索引的先删这页的检索条目；中途失败可以重跑。
 

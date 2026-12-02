@@ -455,11 +455,18 @@ async def test_act_as_with_a_bad_key_is_unauthenticated(ident: Any) -> None:
 
 
 async def test_issuing_act_as_keys(ident: Any) -> None:
-    """管理员（租户或平台）能签发带 ``act_as_users`` 的 key：响应与列表里有这一项，审计记下它。"""
-    by_admin = await ident.http.post(
+    """只有平台管理员能签发带 ``act_as_users`` 的 key：响应与列表里有这一项，审计记下它；
+    租户管理员签这项能力被拒（403），什么都没签出来。"""
+    refused = await ident.http.post(
         "/v1/keys",
         headers=bearer(ident.world.admin_key),
-        json={"name": "system", "act_as_users": True},
+        json={"name": "grab", "act_as_users": True},
+    )
+    assert refused.status_code == 403
+    by_admin = await ident.http.post(
+        "/v1/admin/tenants/acme/keys",
+        headers=bearer(ident.world.root_key),
+        json={"name": "system", "role": "tenant_admin", "act_as_users": True},
     )
     assert by_admin.status_code == 201
     assert by_admin.json()["act_as_users"] is True

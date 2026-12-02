@@ -24,6 +24,23 @@ class GateDecided(BaseModel):
     rule: str
     summary: str
     tainted: bool
+    # 以下两个是加法：旧事件没有它们，仍可读；origin 是 Origin 的取值，change 是 Change
+    origin: str | None = None
+    change: str | None = None
+
+
+@event_type("governance.GateDenied")
+class GateDenied(BaseModel):
+    """闸门拒绝了一件事；与 ``GateDecided`` 在同一事务里追加，供评测与告警订阅。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision_id: str
+    rule: str
+    reason: str
+    effect: str
+    action: str
+    origin: str
 
 
 @event_type("governance.EffectRecorded")

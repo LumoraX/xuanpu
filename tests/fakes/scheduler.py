@@ -93,6 +93,11 @@ class FakeScheduler:
         self._issuer: ScopeIssuer = issuer or FakeScopeIssuer()
         clock.attach(self)
 
+    @property
+    def clock(self) -> FakeClock:
+        """这个调度器挂着的时钟（只读）；测试与评测用它推进时间。"""
+        return self._clock
+
     def close(self) -> None:
         """停机：从时钟上摘掉；停机期间时间照走，重启后新实例补发错过的定时。"""
         self._clock.detach(self)

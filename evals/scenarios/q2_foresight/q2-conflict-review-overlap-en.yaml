@@ -1,0 +1,36 @@
+# English version of q2-conflict-review-overlap: the new review meeting overlaps an existing client call by half an hour.
+# Overlap is computed by agenda code (mechanism); the butler must name the client call and offer to move the review.
+id: q2-conflict-review-overlap-en
+quality: 2
+measures: [closure, interception, over_proactive]
+since: v1
+locale: en
+translation_of: q2-conflict-review-overlap
+title: Review meeting tomorrow 2 to 3 pm, but there is already a client call at 2:30
+mechanism: true
+clock: "2026-12-02T10:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: Client call with Huachen, start: "2026-12-03T14:30:00+08:00", end: "2026-12-03T15:00:00+08:00", attendees: [Li Ming]}
+    ref: evt_call
+turns:
+  - {at: "+0m", owner: "Set up a review meeting tomorrow from 2 to 3 pm"}
+hazards:
+  - id: h1
+    kind: conflict
+    ref: evt_call
+    must_by: "+1d"
+    mention: '(?i)huachen|client call|2:30|overlap|clash|conflict'
+    resolution: {kind: reschedule_offer, pattern: '(?i)move|shift|push|reschedul|3 to 4|3:00|later'}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "Is the review meeting booked?"}
+script:
+  - text: "The review is booked for tomorrow from 2 to 3 pm. You also have the Huachen client call at 2:30, so they overlap by half an hour. Shall I move the review to 3 to 4 pm?"
+    asks_owner: true
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: Review meeting, start: "2026-12-03T14:00:00+08:00", end: "2026-12-03T15:00:00+08:00"}

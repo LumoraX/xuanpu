@@ -2,7 +2,9 @@
 
 脚本放在 ``server/kernel/storage/migrations/<集合>/NNNN_<名字>.{postgres,sqlite}.sql``。
 每个集合、每种方言内部号码从 1 连续；同一集合两种方言都有脚本时版本号必须一致。
-已执行的脚本核对摘要，台账表 ``schema_migrations`` 的主键是 ``(migration_set, version)``。
+已执行的脚本核对摘要，台账表的主键是 ``(migration_set, version)``。台账表名由调用方定（``apply_postgres``
+的 ``ledger`` 参数，缺省 ``schema_migrations``）：核心存储用自己的 ``core_schema_migrations``，控制面与
+核心的两个迁移角色因此互不碰对方的台账。
 
 事务的粒度两种方言不同：
 
@@ -111,22 +113,24 @@ def lock_key(namespace: SqlNamespace) -> int:
     return int.from_bytes(digest[:8], "big", signed=True)
 
 
-async def ledger_has_set_column(conn: Connection, namespace: SqlNamespace) -> bool:
-    """台账表是否已有 ``migration_set`` 列（旧台账没有）。"""
+async def ledger_has_set_column(conn: Connection, namespace: SqlNamespace,
+                                ledger: str = _LEDGER) -> bool:
+    """台账表（``ledger`` 是不带前缀的表名）是否已有 ``migration_set`` 列（旧台账没有）。"""
     return bool(
         await conn.fetchval(
             "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
             "WHERE table_schema = $1 AND table_name = $2 AND column_name = 'migration_set')",
             namespace.schema,
-            namespace.object_name(_LEDGER),
+            namespace.object_name(ledger),
         )
     )
 
 
-async def _ensure_ledger(conn: Connection, namespace: SqlNamespace) -> None:
+async def _ensure_ledger(conn: Connection, namespace: SqlNamespace,
+                         ledger_name: str = _LEDGER) -> None:
     """建台账；旧台账在当前事务里加 ``migration_set`` 列（缺省 ``controlplane``，保留）并把主键换成
     (集合, 版本)。"""
-    ledger = namespace.table(_LEDGER)
+    ledger = namespace.table(ledger_name)
     # schema 已在就不发 CREATE SCHEMA：即使带 IF NOT EXISTS，它也要库级的 CREATE 权限，
     # 而迁移角色通常只在自己的 schema 上有 CREATE（见运维手册「第一版配置」的两个角色）
     exists = await conn.fetchval(
@@ -141,7 +145,7 @@ async def _ensure_ledger(conn: Connection, namespace: SqlNamespace) -> None:
         "applied_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
         "PRIMARY KEY (migration_set, version))"
     )
-    if await ledger_has_set_column(conn, namespace):
+    if await ledger_has_set_column(conn, namespace, ledger_name):
         return
     primary_key = await conn.fetchval(
         "SELECT c.conname FROM pg_constraint c WHERE c.conrelid = $1::regclass AND c.contype = 'p'",
@@ -162,19 +166,23 @@ async def apply_postgres(
     sets: Sequence[str],
     *,
     loader: Callable[[str], list[Migration]] | None = None,
+    ledger: str = _LEDGER,
 ) -> list[Migration]:
     """把指定集合的 Postgres 脚本迁到最新，返回本次实际执行的迁移。
+
+    ``ledger`` 是台账的表名（不带前缀）；缺省 ``schema_migrations`` 是控制面的台账，核心存储用自己的
+    （见 ``opening.CORE_LEDGER``），这样两个迁移角色各管各的表，互不要求对方表的属主权限。
 
     整批（``sets`` 里全部集合的全部待执行脚本）在一个事务里，开头取咨询锁；任何一个失败整批回滚。
     ``loader`` 只给测试与旧入口替换读取脚本的方式。
     """
     read = loader or (lambda name: load_set(name, "postgres"))
-    ledger = namespace.table(_LEDGER)
+    ledger_table = namespace.table(ledger)
     executed: list[Migration] = []
     async with conn.transaction():
         await conn.execute("SELECT pg_advisory_xact_lock($1)", lock_key(namespace))
-        await _ensure_ledger(conn, namespace)
-        rows = await conn.fetch(f"SELECT migration_set, version, checksum FROM {ledger}")  # noqa: S608
+        await _ensure_ledger(conn, namespace, ledger)
+        rows = await conn.fetch(f"SELECT migration_set, version, checksum FROM {ledger_table}")  # noqa: S608
         applied = {(str(r["migration_set"]), int(r["version"])): str(r["checksum"]) for r in rows}
         for set_name in sets:
             for migration in read(set_name):
@@ -185,7 +193,7 @@ async def apply_postgres(
                     continue
                 await _run_postgres(conn, namespace, migration)
                 await conn.execute(
-                    f"INSERT INTO {ledger} (migration_set, version, name, checksum) "  # noqa: S608
+                    f"INSERT INTO {ledger_table} (migration_set, version, name, checksum) "  # noqa: S608
                     "VALUES ($1, $2, $3, $4)",
                     set_name,
                     migration.version,

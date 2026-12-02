@@ -317,6 +317,16 @@ class MemoryDocuments:
 
     # ---- 配额 ----
 
+    async def all_batches(self, store: DocumentStore, scope: Scope) -> list[ImportBatch]:
+        """本主人的全部导入批，按建立时间正序（导出用）。"""
+        docs = await self._all(store, scope, BATCHES, where=None, order_by="created_at")
+        return [ImportBatch.from_body(d.id, d.body) for d in docs]
+
+    async def all_notes(self, store: DocumentStore, scope: Scope) -> list[Note]:
+        """本主人的全部笔记块，按建立时间正序（导出用）。"""
+        docs = await self._all(store, scope, NOTES, where=None, order_by="created_at")
+        return [Note.from_body(d.id, d.body) for d in docs]
+
     async def quota(self, store: DocumentStore, scope: Scope) -> Quota:
         """读本主人的实体数与断言数；还没有配额文档时都是 0、版本 None。"""
         doc = await store.get(scope, QUOTA, QUOTA_ID)

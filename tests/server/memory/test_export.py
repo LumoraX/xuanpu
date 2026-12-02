@@ -49,6 +49,11 @@ async def test_export_writes_entities_and_assertions_with_revisions() -> None:
     assert {"subject_id", "predicate", "provenance", "source_kind", "source_ref",
             "recorded_at", "label"} <= set(first)
     assert "undo_ids" not in row and "undo_ids" not in entities[0]
+    [note] = _jsonl(package["memory/notes.jsonl"])
+    assert note["text"] == "西溪园区的仓库" and note["name"] == "n.md"
+    [batch] = _jsonl(package["memory/imports.jsonl"])
+    assert batch["kind"] == "notes" and batch["note_ids"] == [note["id"]]
+    assert "undo_ids" not in batch
 
 
 async def test_erase_removes_everything_of_this_owner_only() -> None:

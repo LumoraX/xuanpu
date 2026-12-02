@@ -14,7 +14,7 @@ async def test_confirmed_definition_is_atomic_and_replay_has_one_grant(trigger_w
     w = trigger_world
     assert hasattr(w.platform,'task_definitions'), 'R2-B尚无执行安排服务'
     service = w.platform.task_definitions
-    service.config = service.config.model_copy(update={'enabled':True})
+    service.config = service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now = lambda:w.now
     request = await request_for(w)
     first = await service.create(w.who,request)
@@ -35,7 +35,7 @@ async def test_unconfirmed_and_stale_edit_cannot_change_authority(trigger_world)
     w = trigger_world
     assert hasattr(w.platform,'task_definitions'), 'R2-B尚无执行安排服务'
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     request=await request_for(w)
     from pydantic import ValidationError

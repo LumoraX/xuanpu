@@ -20,16 +20,15 @@ BUILD_CONTEXT="$(mktemp -d "${TMPDIR:-/tmp}/xuanpu-image.XXXXXX")"
 trap 'rm -rf "$BUILD_CONTEXT"' EXIT
 mkdir -p "$BUILD_CONTEXT/wheels"
 cd "$REPO_DIR"
-for package in xuanpu-spec xuanpu-server xuanpu-sdk-py xuanpu-cli xuanpu-console; do
-    uv build --wheel "packages/$package" --out-dir "$BUILD_CONTEXT/wheels"
-done
+# 仓库根只有一个 xuanpu 轮子（含 server、web、cli、spec、sdk、finance）
+uv build --wheel --out-dir "$BUILD_CONTEXT/wheels"
 # 内核与适配包取自 external/ 下的子模块；未初始化时直接失败，避免打出空包
 for package in taifeng taifeng-sandbox taifeng-stores; do
     [[ -f "$REPO_DIR/external/$package/pyproject.toml" ]] || {
         echo "缺少子模块 external/${package}，先执行 git submodule update --init" >&2; exit 2; }
     uv build --wheel "$REPO_DIR/external/$package" --out-dir "$BUILD_CONTEXT/wheels"
 done
-uv export --frozen --no-dev --all-packages --all-extras --no-emit-workspace \
+uv export --frozen --no-dev --all-extras --no-emit-project \
     --no-emit-package taifeng --no-emit-package taifeng-sandbox \
     --no-emit-package taifeng-stores --no-editable \
     --output-file "$BUILD_CONTEXT/requirements.txt"

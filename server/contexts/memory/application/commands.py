@@ -11,6 +11,10 @@
   ``ProvenanceViolation``），计划若要取代已有的断言就拒绝，计划是「已有同值」时原样交回、不改；
 - 两种导入一律拒绝：外面来的内容不能导入成主人说的；
 - 新记录的 id 一律在这里生成，入参里没有（见 ``forms.py``）。
+
+「已证实」只能由主人定：``memory.confirm``、以 ``verified`` 记一条，以及撤回专用的
+``memory.restore_revision``、``memory.restore_entity``，都要求执行者是主人本人或来源是「主人自己说的」
+（撤回登记处派发反向命令时就是这样），且这次用到的数据里没有外部内容；管家自己拟的一律拒绝。
 """
 
 from __future__ import annotations
@@ -28,8 +32,9 @@ from server.contexts.memory.api import (
 )
 from server.contexts.memory.application.entities import new_entity_id
 from server.contexts.memory.application.imports import new_batch_id
+from server.contexts.memory.domain.errors import AmbiguousSubject
 from server.contexts.memory.domain.model import SELF_ID, to_api_entity
-from server.contexts.memory.domain.predicates import is_preference
+from server.contexts.memory.domain.predicates import is_preference, normalize_predicate
 from server.contexts.memory.forms import (
     AssertionTarget,
     ConfirmInput,
@@ -51,7 +56,7 @@ from server.contexts.memory.forms import (
 )
 from server.kernel.commands import CommandResult
 from server.kernel.errors import InvalidRequestError, NotFoundError
-from server.kernel.gate.ports import EffectClass
+from server.kernel.gate.ports import EffectClass, Origin
 from server.kernel.scope import Label
 
 if TYPE_CHECKING:
@@ -62,7 +67,7 @@ if TYPE_CHECKING:
     from server.contexts.memory.application import Provider
     from server.contexts.memory.application._assertions import RecordPlan
     from server.contexts.memory.application.service import MemoryService
-    from server.contexts.memory.domain.model import AssertionRecord, EntityRecord
+    from server.contexts.memory.domain.model import AssertionRecord, EntityKind, EntityRecord
     from server.kernel.commands import CommandContext
     from server.kernel.gate.ports import UndoRegistry
     from server.kernel.scope import Scope
@@ -104,6 +109,32 @@ def record_label(scope: Scope, labels: Sequence[Label]) -> Label:
     sensitivity = max((label.sensitivity for label in labels),
                       key=_SENSITIVITY_RANK.__getitem__)
     return Label(scope.compartment, trust, sensitivity)
+
+
+_SELF_NAMES = frozenset({"self", "我", "主人", "me", "owner"})
+"""当作主人自己的主语写法（比较前去空白、转小写）。"""
+
+
+def owner_decides(scope: Scope, ctx: CommandContext) -> bool:
+    """这次是不是主人自己定的：执行者是主人本人或来源是「主人自己说的」，且没用到外部内容。"""
+    actor = scope.actor
+    owner = (actor.kind == "owner" and actor.id == scope.owner_id) \
+        or ctx.origin == Origin.OWNER_SAID
+    return owner and not has_external(ctx.labels)
+
+
+def _require_owner(scope: Scope, ctx: CommandContext) -> None:
+    """只有主人能定的改动：不是主人定的抛 ``ProvenanceViolation``。"""
+    if not owner_decides(scope, ctx):
+        raise ProvenanceViolation("只有主人能证实或还原记忆")
+
+
+def _draft_label(scope: Scope, labels: Sequence[Label], provenance: str) -> Label:
+    """记一条的标签：同 ``record_label``；声明是推演的，主人或已证实的可信度降成 ``inferred``（只降不升）。"""
+    label = record_label(scope, labels)
+    if provenance == "inferred" and label.trust in ("owner", "verified"):
+        return Label(label.compartment, "inferred", label.sensitivity)
+    return label
 
 
 def _form_ref(ctx: CommandContext) -> str:
@@ -192,6 +223,7 @@ class MemoryCommands:
                              ctx: CommandContext) -> CommandResult:
         """撤回用：还原名字与别名（不可再撤）。"""
         assert isinstance(payload, RestoreEntityInput)
+        _require_owner(scope, ctx)
         e = await self._service().entities_svc.update(
             scope, payload.entity_id, name=payload.name, aliases=split_aliases(payload.aliases))
         return CommandResult(ok=True, data=_entity_data(e))
@@ -231,17 +263,39 @@ class MemoryCommands:
                      ctx: CommandContext) -> CommandResult:
         """记一条断言；外部内容只能待核实、不能改已有的。"""
         assert isinstance(payload, RecordInput)
-        subject: str | SubjectRef = payload.subject if payload.subject_kind is None \
-            else SubjectRef(payload.subject_kind, payload.subject)
+        if payload.provenance == "verified":
+            _require_owner(scope, ctx)
+        subject = await self._subject(scope, payload.subject, payload.subject_kind)
         # 外部内容声称主人说的：草稿构造时就抛 ProvenanceViolation，什么都没登记、没写
         draft = AssertionDraft(
-            subject=subject, predicate=payload.predicate, value=payload.value,
+            subject=subject, predicate=normalize_predicate(payload.predicate),
+            value=payload.value,
             provenance=payload.provenance, source_kind=payload.source_kind or "form",
             source_ref=payload.source_ref or _form_ref(ctx),
-            label=record_label(scope, ctx.labels), confidence=payload.confidence,
+            label=_draft_label(scope, ctx.labels, payload.provenance),
+            confidence=payload.confidence,
             valid_from=payload.valid_from, valid_to=payload.valid_to)
         return await self._record_planned(scope, draft, external=has_external(ctx.labels),
                                           summary="记下一条关于某人的事")
+
+    async def _subject(self, scope: Scope, subject: str,
+                       kind: EntityKind | None) -> str | SubjectRef:
+        """入参里的主语：实体 id 原样；给了种类按名字引用；没给种类时按名字找唯一的，找不到新建一个人。
+
+        Raises:
+            AmbiguousSubject: 同名的不止一个。
+        """
+        name = subject.strip()
+        if kind is not None:
+            return SubjectRef(kind, name)
+        if name.startswith("ent_"):
+            return name
+        if name.lower() in _SELF_NAMES:
+            return SELF_ID
+        matches = await self._service().entities_svc.by_name(scope, name)
+        if len(matches) > 1:
+            raise AmbiguousSubject("同名的实体不止一个，请给实体 id")
+        return matches[0].id if matches else SubjectRef("person", name)
 
     async def _record_planned(self, scope: Scope, draft: AssertionDraft, *, external: bool,
                               summary: str) -> CommandResult:
@@ -286,6 +340,7 @@ class MemoryCommands:
                       ctx: CommandContext) -> CommandResult:
         """证实一条待核实或推演的；证据缺省是这次表单提交。"""
         assert isinstance(payload, ConfirmInput)
+        _require_owner(scope, ctx)
         ledger = self._service().ledger
         evidence = payload.evidence_ref or _form_ref(ctx)
         return await self._change(
@@ -307,6 +362,7 @@ class MemoryCommands:
                                ctx: CommandContext) -> CommandResult:
         """撤回用：把断言指回某次修订（不可再撤）。"""
         assert isinstance(payload, RestoreRevisionInput)
+        _require_owner(scope, ctx)
         a = await self._service().ledger.restore(scope, payload.assertion_id,
                                                  revision_id=payload.revision_id,
                                                  state=payload.state)
