@@ -34,20 +34,41 @@
     return text ? path + (path.includes("?") ? "&" : "?") + text : path;
   }
 
+  /** 读 JSON 体：解析不了时抛 ApiError{status, code: "bad_response"}，保留状态码与原文，不让 SyntaxError 冒出去。 */
+  async function readJson(res) {
+    const copy = res.clone();
+    try {
+      return await res.json();
+    } catch (err) {
+      // 只把解析失败换成 ApiError；读体本身失败（断网、中止）照常抛出
+      if (!err || err.name !== "SyntaxError") throw err;
+      const text = await copy.text();
+      const shown = text.length > 200 ? text.slice(0, 200) + "..." : text;
+      throw new ApiError(res.status, "bad_response", "malformed JSON response (HTTP " + res.status + "): " + shown, text);
+    }
+  }
+
   /** 读成功响应：无体给 null，JSON 解析，其余给文本。 */
   async function readOk(res) {
     if (res.status === 204 || res.status === 205) return null;
     const type = res.headers.get("content-type") || "";
-    if (type.includes("json")) return res.json();
+    if (type.includes("json")) return readJson(res);
     const text = await res.text();
     return text === "" ? null : text;
   }
 
-  /** 把失败响应变成 ApiError：有信封用信封，没有就用 http_<状态码> 与原文。 */
+  /** 把失败响应变成 ApiError：有信封用信封，没有就用 http_<状态码> 与原文；JSON 坏了给 bad_response。 */
   async function toError(res) {
     const type = res.headers.get("content-type") || "";
     if (type.includes("json")) {
-      const body = await res.json();
+      let body;
+      try {
+        body = await readJson(res);
+      } catch (err) {
+        // 坏 JSON 的 ApiError 当作这次的错误返回；读体本身失败（断网等）照常抛出
+        if (err instanceof ApiError) return err;
+        throw err;
+      }
       const err = body && body.error;
       if (err && typeof err.code === "string") return new ApiError(res.status, err.code, String(err.message || err.code), body);
       return new ApiError(res.status, "http_" + res.status, res.statusText || "HTTP " + res.status, body);

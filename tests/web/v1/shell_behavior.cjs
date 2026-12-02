@@ -1,4 +1,6 @@
-// 第一版主壳的真脚本行为：语言选择、请求头与错误信封、401 转登录、路由与按需加载、首页四个挂载点、拒绝被嵌入、自动启动。
+// 第一版主壳的真脚本行为：语言选择、请求头与错误信封、401 转登录、路由与按需加载、首页四个挂载点、拒绝被嵌入、自动启动；
+// 页面挂载出错的兜底、坏 JSON、登录后回原路径的地址校验，以及测试夹具自身（allStrings、事件可取消、未匹配请求）。
+// 每个用例结束时检查：没有发出没人接的请求（env.assertNoUnmatched），没有没人接的 Promise 拒绝。
 "use strict";
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -14,6 +16,7 @@ const ME = {
 /** 建环境、装 index.html 骨架、跑首屏脚本。 */
 function boot(opts = {}) {
   const env = h.createEnv({ routes: { "GET /v2/me": () => ME }, ...opts });
+  envs.push(env);
   env.loadPage("v1/index.html");
   env.run(h.coreScripts());
   return env;
@@ -21,6 +24,9 @@ function boot(opts = {}) {
 const $ = (env, sel) => env.document.querySelector(sel);
 const fingerprint = rel => crypto.createHash("sha256").update(fs.readFileSync(path.join(h.STATIC_DIR, "v1", rel))).digest("hex").slice(0, 16);
 
+const envs = [];
+const unhandled = [];
+process.on("unhandledRejection", reason => { unhandled.push(reason); });
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
 
@@ -230,9 +236,152 @@ test("autostart on DOMContentLoaded in a real page load", async () => {
   assert.equal($(env, "#xv1-topbar .xv1-brand").textContent, env.window.XV1.locales.zh.brand);
 });
 
+test("a page whose mount throws or rejects shows page_load_failed and logs; links and back keep working", async () => {
+  const env = boot({ url: "/more" });
+  const shell = await h.startShell(env);
+  const XV1 = env.window.XV1;
+  const failed = XV1.locales.zh.page_load_failed;
+  XV1.pages.more = { mount() { throw new Error("sync boom"); } };
+  const link = env.document.createElement("a");
+  link.setAttribute("href", "/more/files");
+  link.setAttribute("data-xv1-link", "");
+  $(env, "#xv1-topbar").append(link);
+  link.click();
+  await env.flush();
+  assert.equal(env.location.pathname, "/more/files");
+  assert.ok(h.allText($(env, "#xv1-page")).includes(failed), "sync throw is shown");
+  assert.match(String(env.logsAt("error")[0].args[0]), /more/);
+  XV1.pages.more = { mount: async () => { throw new Error("async boom"); } };
+  await shell.navigate("/more/todos");
+  assert.ok(h.allText($(env, "#xv1-page")).includes(failed), "async rejection is shown");
+  assert.equal(env.logsAt("error").length, 2);
+  // 卸载时抛错让 render 本身拒绝：点链接与浏览器后退都把它记进控制台，不留没人接的拒绝
+  XV1.pages.more = { mount: () => ({ unmount() { throw new Error("unmount boom"); } }) };
+  await shell.navigate("/more/x");
+  link.click();
+  await env.flush();
+  assert.equal(env.logsAt("error").length, 3);
+  assert.match(String(env.logsAt("error")[2].args[0]), /navigation failed/);
+  XV1.pages.more = { mount: () => ({ unmount() { throw new Error("unmount boom 2"); } }) };
+  await shell.navigate("/more/y");
+  env.history.back();
+  await env.flush();
+  assert.match(String(env.logsAt("error")[3].args[0]), /history navigation failed/);
+});
+
+test("a slow async mount that finishes after the route changed is unmounted at once", async () => {
+  const env = boot({ url: "/more" });
+  const shell = await h.startShell(env);
+  const XV1 = env.window.XV1;
+  let release;
+  const unmounted = [];
+  XV1.pages.more = { mount: () => new Promise(r => { release = () => r({ unmount() { unmounted.push("late"); } }); }) };
+  const first = shell.navigate("/more/slow");
+  await env.flush();
+  XV1.pages.more = { mount: () => ({ unmount() { unmounted.push("current"); } }) };
+  await shell.navigate("/more/fast");
+  release();
+  await first;
+  assert.deepEqual(unmounted, ["late"]);
+  assert.ok(shell.pageHandle, "the current page keeps its handle");
+});
+
+test("api: a JSON content type with a malformed body becomes ApiError bad_response with the status", async () => {
+  const env = boot({ routes: {
+    "GET /v2/ok-bad": h.text("{not json", { headers: { "content-type": "application/json" } }),
+    "GET /v2/err-bad": h.text("<html>oops</html>", { status: 502, headers: { "content-type": "application/json" } }),
+  } });
+  const XV1 = env.window.XV1;
+  const api = XV1.api.create({ fetch: env.window.fetch, locale: "en" });
+  await assert.rejects(api.get("/v2/ok-bad"), err => err instanceof XV1.ApiError && err.status === 200 && err.code === "bad_response" && err.body === "{not json");
+  await assert.rejects(api.get("/v2/err-bad"), err => err instanceof XV1.ApiError && err.status === 502 && err.code === "bad_response" && /oops/.test(err.message));
+});
+
+test("safeNext only accepts same-origin relative paths; loginPath carries next except for home", () => {
+  const { shell } = boot().window.XV1;
+  for (const ok of ["/more/todos", "/me/usage?month=2026-11#top", "/"]) assert.equal(shell.safeNext(ok), ok);
+  for (const bad of [undefined, null, "", "more", "//evil.example/x", "/\\evil.example", "/\t/evil.example", "https://evil.example/",
+    "javascript:alert(1)", "/login", "/login?next=/x", "/signup", "/signup/"]) {
+    assert.equal(shell.safeNext(bad), "/", String(bad));
+  }
+  assert.equal(shell.loginPath("/"), "/login");
+  assert.equal(shell.loginPath("//evil.example"), "/login");
+  assert.equal(shell.loginPath("/me/usage?month=2026-11"), "/login?next=%2Fme%2Fusage%3Fmonth%3D2026-11");
+});
+
+test("signed out at a deep link: goes to /login with next, keeping the original path", async () => {
+  const env = boot({ url: "/me/usage?month=2026-11", routes: { "GET /v2/me": h.apiError(401, "unauthenticated", "login") } });
+  await h.startShell(env);
+  assert.equal(env.location.pathname, "/login");
+  assert.equal(env.location.search, "?next=%2Fme%2Fusage%3Fmonth%3D2026-11");
+  assert.deepEqual(env.scripts, [], "the protected page's script is not loaded");
+});
+
+test("refresh to a different owner drops the previous owner's home modules and stream", async () => {
+  let me = ME;
+  const env = boot({ routes: { "GET /v2/me": () => me } });
+  const XV1 = env.window.XV1;
+  const events = [];
+  XV1.stream = { create: () => { const id = events.filter(e => e.startsWith("stream+")).length + 1; events.push("stream+" + id); return { close() { events.push("stream-" + id); } }; } };
+  XV1.home = { overview: { mount: (el, deps) => { events.push("mount " + deps.me.owner_id); el.append(env.document.createTextNode(deps.me.owner_id)); return { unmount() { events.push("unmount"); } }; } } };
+  const shell = await h.startShell(env);
+  await shell.refresh();
+  assert.deepEqual(events, ["stream+1", "mount owner-1"], "same owner: nothing is dropped");
+  me = { ...ME, owner_id: "owner-2" };
+  assert.equal((await shell.refresh()).owner_id, "owner-2");
+  assert.deepEqual(events, ["stream+1", "mount owner-1", "stream-1", "unmount", "stream+2", "mount owner-2"]);
+  assert.equal(h.allText($(env, "#xv1-overview")).trim(), "owner-2");
+});
+
+test("harness: allStrings sees attribute values, data-* and live input values; allText stays visible text", () => {
+  const env = boot();
+  const doc = env.document;
+  const root = doc.createElement("div");
+  const input = doc.createElement("input");
+  input.setAttribute("value", "attr-secret");
+  const typed = doc.createElement("input");
+  typed.value = "typed-secret";
+  const tagged = doc.createElement("span");
+  tagged.setAttribute("data-key", "data-secret");
+  const hidden = doc.createElement("p");
+  hidden.hidden = true;
+  hidden.textContent = "hidden-secret";
+  root.append(input, typed, tagged, hidden);
+  const all = h.allStrings(root);
+  for (const secret of ["attr-secret", "typed-secret", "data-secret", "hidden-secret"]) assert.ok(all.includes(secret), secret);
+  const visible = h.allText(root, { visibleOnly: true });
+  assert.ok(visible.includes("attr-secret") && visible.includes("typed-secret"));
+  assert.ok(!visible.includes("data-secret") && !visible.includes("hidden-secret"));
+});
+
+test("harness: events are not cancelable unless asked, clicks and submits are; unmatched requests are caught", async () => {
+  const plain = new h.FakeEvent("custom");
+  plain.preventDefault();
+  assert.equal(plain.defaultPrevented, false);
+  const env = boot();
+  const form = env.document.createElement("form");
+  const button = env.document.createElement("button");
+  button.type = "submit";
+  form.append(button);
+  env.document.body.append(form);
+  const seen = [];
+  form.addEventListener("submit", e => { e.preventDefault(); seen.push(["submit", e.cancelable, e.defaultPrevented]); });
+  env.document.addEventListener("click", e => { seen.push(["click", e.cancelable]); });
+  button.click();
+  assert.deepEqual(seen, [["click", true], ["submit", true, true]]);
+  const stray = h.createEnv({});
+  await stray.fetch("/v2/nobody-answers");
+  assert.throws(() => stray.assertNoUnmatched(), /GET \/v2\/nobody-answers/);
+});
+
 (async () => {
   for (const [name, fn] of cases) {
-    try { await fn(); } catch (err) { console.error("FAIL: " + name); throw err; }
+    try {
+      await fn();
+      await new Promise(r => setImmediate(r));
+      for (const env of envs.splice(0)) env.assertNoUnmatched();
+      assert.deepEqual(unhandled.splice(0).map(String), [], "no unhandled promise rejections");
+    } catch (err) { console.error("FAIL: " + name); throw err; }
   }
   console.log("shell behavior passed");
 })().catch(err => { console.error(err); process.exit(1); });

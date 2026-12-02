@@ -1,8 +1,11 @@
 // 注册与登录（首屏脚本）：/login（邮箱密码、Google、飞书、验证邮箱链接、找回与重设密码）与 /signup；文字全部经 t()。
 //
 // 地址约定：/login?verify=<令牌> 是验证邮件里的链接，/login?reset=<令牌> 是重设密码邮件里的链接。
-// 已登录时打开 /login、/signup（不带令牌）直接回首页；登录成功后经 deps.refresh("/") 重取 /v2/me 并进首页。
-// 第三方登录是普通链接（整页跳转到 /v2/auth/oauth/<提供方>/start），回调由服务端 302 回首页。
+// /login?next=<站内路径> 是会话失效时主壳记下的原路径：登录成功（含第三方登录的 return_to）后回到那里，
+// 只认本站相对路径（XV1.shell.safeNext），其余回首页。
+// 已登录时打开 /login、/signup（不带令牌）直接去 next（缺省首页）；登录成功后经 deps.refresh(next) 重取 /v2/me 再过去。
+// 登录接口成功但重取 /v2/me 仍是未登录（浏览器没存下会话）时留在登录页并说明，不悄悄退回空表单。
+// 第三方登录是普通链接（整页跳转到 /v2/auth/oauth/<提供方>/start），回调由服务端 302 回 return_to。
 (function (root) {
   "use strict";
   const XV1 = root.XV1 = root.XV1 || {};
@@ -10,14 +13,19 @@
   // 第三方登录：提供方与按钮文案的键
   const OAUTH = [["google", "oauth_google"], ["feishu", "oauth_feishu"]];
   // 各请求认得的错误码到文案键；不在表里的错误记进控制台并给通用说明
-  const LOGIN_ERRORS = { invalid_credentials: "login_failed" };
+  const LOGIN_ERRORS = { invalid_credentials: "login_failed", session_missing: "login_no_session" };
   const SIGNUP_ERRORS = { email_taken: "signup_email_taken", weak_password: "password_weak" };
   const RESET_ERRORS = { token_expired: "reset_expired", weak_password: "password_weak" };
   const VERIFY_ERRORS = { token_expired: "verify_expired" };
 
-  /** 第三方登录起点地址：登录意图，回来落在首页。 */
-  function oauthHref(provider) {
-    return "/v2/auth/oauth/" + provider + "/start?intent=login&return_to=/";
+  /** 第三方登录起点地址：登录意图，回来落在 next（缺省首页）。 */
+  function oauthHref(provider, next) {
+    return "/v2/auth/oauth/" + provider + "/start?intent=login&return_to=" + encodeURIComponent(next || "/");
+  }
+
+  /** 登录后要去的地址：取查询参数 next，只认本站相对路径。 */
+  function nextOf(deps) {
+    return XV1.shell.safeNext((deps.route.query || {}).next);
   }
 
   /** 建一个带类名与文字的元素。 */
@@ -145,7 +153,7 @@
     block.append(el(ctx.doc, "p", "xv1-muted xv1-auth-or", ctx.t("auth_or")));
     for (const [provider, key] of OAUTH) {
       const link = el(ctx.doc, "a", "xv1-button xv1-auth-oauth", ctx.t(key));
-      link.setAttribute("href", oauthHref(provider));
+      link.setAttribute("href", oauthHref(provider, nextOf(ctx.deps)));
       link.setAttribute("data-role", "oauth-" + provider);
       block.append(link);
     }
@@ -163,7 +171,10 @@
       required: ["email", "password"],
       errors: LOGIN_ERRORS,
       send: v => ctx.api.post("/v2/auth/login", { email: v.email, password: v.password }),
-      done: () => ctx.deps.refresh("/"),
+      done: async () => {
+        const me = await ctx.deps.refresh(nextOf(ctx.deps));
+        if (!me) throw new XV1.ApiError(401, "session_missing", "signed in but /v2/me still answers 401");
+      },
     });
     const forgot = switchButton(ctx, "to-forgot", "forgot_link", () => {
       showForgot(ctx, form.querySelector('input[name="email"]').value.trim());
@@ -255,10 +266,10 @@
     box.append(note);
   }
 
-  /** 已登录又打开登录、注册页（不带邮件令牌）时回首页；返回是否已转走。 */
+  /** 已登录又打开登录、注册页（不带邮件令牌）时去 next（缺省首页）；返回是否已转走。 */
   function leaveIfSignedIn(deps, query) {
     if (!deps.me || query.verify || query.reset) return false;
-    deps.navigate("/", { replace: true });
+    deps.navigate(nextOf(deps), { replace: true }).catch(err => { root.console.error("xv1: leaving the sign-in page failed", err); });
     return true;
   }
 
@@ -272,7 +283,7 @@
     const query = deps.route.query || {};
     if (leaveIfSignedIn(deps, query)) return null;
     const ctx = context(el_, deps);
-    if (query.verify) verifyEmail(ctx, query.verify);
+    if (query.verify) verifyEmail(ctx, query.verify).catch(err => { root.console.error("xv1: email verification view failed", err); });
     else if (query.reset) showReset(ctx, query.reset);
     else showLogin(ctx);
     return { unmount() { ctx.alive = false; } };

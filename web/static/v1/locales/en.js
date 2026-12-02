@@ -31,6 +31,7 @@
     login_title: "Sign in",
     login_submit: "Sign in",
     login_failed: "Email or password is incorrect.",
+    login_no_session: "You signed in, but the browser didn't keep the session. Allow cookies for this site and try again.",
     login_to_signup: "New here? Create an account",
     oauth_google: "Continue with Google",
     oauth_feishu: "Continue with Feishu",

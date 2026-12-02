@@ -62,11 +62,11 @@ async def test_email_login_on_mock(client: httpx.AsyncClient) -> None:
 
 @pytest.mark.parametrize("provider", ["google", "feishu"])
 async def test_oauth_link_on_mock(client: httpx.AsyncClient, provider: str) -> None:
-    """页面上的「用 Google / 飞书登录」链接：跟着跳转一路走完，落在首页且已登录。"""
-    href = f"/v2/auth/oauth/{provider}/start?intent=login&return_to=/"
+    """页面上的「用 Google / 飞书登录」链接（带着会话失效前的原路径）：跟着跳转一路走完，回到原路径且已登录。"""
+    href = f"/v2/auth/oauth/{provider}/start?intent=login&return_to=%2Fmore%2Ftodos"
     response = await client.get(href, follow_redirects=True)
     assert response.status_code == 200
-    assert response.url.path == "/"
+    assert response.url.path == "/more/todos"
     assert [r.status_code for r in response.history] == [302, 302]
     assert response.history[0].headers["location"].startswith(f"/v2/auth/oauth/{provider}/callback?")
     assert (await client.get("/v2/me", headers=HEADERS)).status_code == 200

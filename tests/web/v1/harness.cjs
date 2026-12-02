@@ -14,13 +14,18 @@
 //   h.apiError(status, code, message, {delay})、h.text(body, {status, headers, delay})、原生 Response，或 env.sse() 给的流。
 //   req = {method, url, path, query, params, headers(小写键), body(JSON 已解析 / FormData / 原文), signal}。
 //   每次调用记进 env.calls（同上形状）；没有匹配的路由回 404 信封并记进 env.unmatched。env.route(key, handler) 运行中增改路由。
+//   env.assertNoUnmatched() 在 env.unmatched 非空时抛错（列出那些请求）；测试收尾时调用，页面发了没人接的请求就失败。
 //   env.callsTo("GET /v2/me") 按同样的写法筛调用记录。delay 用假时钟计时：要 env.tick 才会回。
 // 事件流：const s = env.sse(); 路由里返回 s；s.send({id, event, data}) 推一帧、s.comment("keepalive")、s.close()、s.fail()；
 //   s.connections 是每次连接的记录（含请求），断开（abort）后 s.open 为 false。
 // 其他：env.window（vm 全局）、env.document、env.location、env.history（back/forward 异步派发 popstate）、
 //   env.logs（console 每条 {level, args}）、env.logsAt("warn")、env.scripts（按需插入的 <script src> 地址）、
 //   env.pageLoads（整页跳转：location.assign/replace、未拦截的链接点击）、env.now()（假时钟毫秒）、env.media（matchMedia 查询结果表）、
-//   env.storage（localStorage 的 Map）。h.allText(root, {visibleOnly}) 取子树全部可读文字（文本、placeholder/title/aria-label/alt、输入框的值）。
+//   env.storage（localStorage 的 Map）。
+//   h.allText(root, {visibleOnly}) 取子树里主人读得到的文字（文本、placeholder/title/aria-label/alt、输入框与文本框当前的值），
+//     用来查「页面上写了什么」。
+//   h.allStrings(root) 取子树里一切字符串：文本节点（含 script/style、含 hidden 子树）、每个元素的全部属性值（value、data-*、
+//     href……）、input/textarea/select 当前的值；用来查「DOM 里还留没留着某段原文」（例如密钥提交后不留明文），不要用 allText 查这个。
 //   h.loadFixture(name) 读 tests/web/v1/fixtures/<name>.json（每次给新副本）。h.fileList(files)、h.dataTransfer(files) 造文件列表与拖放数据。
 //   注意：vm 里造出来的数组与对象原型属于另一个 realm，assert.deepStrictEqual 会判不等；先 h.plain(value) 转成本 realm 的普通值再比。
 "use strict";
@@ -78,7 +83,22 @@ function allText(root, opts = {}) {
       if (opts.visibleOnly && node.hidden) return;
       if (node.localName === "script" || node.localName === "style") return;
       for (const attr of ["placeholder", "title", "aria-label", "alt"]) if (node.hasAttribute(attr)) parts.push(node.getAttribute(attr));
-      if ((node.localName === "input" || node.localName === "textarea") && node._value) parts.push(node._value);
+      if ((node.localName === "input" || node.localName === "textarea") && node.value) parts.push(node.value);
+    }
+    for (const child of node.childNodes) visit(child);
+  };
+  visit(root.documentElement || root);
+  return parts.join("\n");
+}
+
+/** 子树里的一切字符串：文本节点、全部属性值、表单控件当前的值；不跳过 hidden、script、style。 */
+function allStrings(root) {
+  const parts = [];
+  const visit = node => {
+    if (node.nodeType === 3) { parts.push(node.data); return; }
+    if (node.nodeType === 1) {
+      for (const name of node.getAttributeNames()) parts.push(node.getAttribute(name));
+      if (["input", "textarea", "select"].includes(node.localName)) parts.push(node.value);
     }
     for (const child of node.childNodes) visit(child);
   };
@@ -373,6 +393,9 @@ function createEnv(opts = {}) {
   for (const [key, handler] of Object.entries(opts.routes || {})) env.route(key, handler);
   env.callsTo = key => { const match = compileRoute(key); return env.calls.filter(c => match(c.method, c.path)); };
   env.logsAt = level => env.logs.filter(l => l.level === level);
+  env.assertNoUnmatched = () => {
+    if (env.unmatched.length) throw new Error("harness: requests with no matching route: " + env.unmatched.join(", "));
+  };
   env.sse = createSse;
   env.windowTarget = new FakeEventTarget();
   env.location = createLocation(env, opts.url || "/");
@@ -398,6 +421,6 @@ function createEnv(opts = {}) {
 }
 
 module.exports = {
-  STATIC_DIR, FIXTURES_DIR, ORIGIN, createEnv, runScripts, coreScripts, startShell, loadFixture, allText,
+  STATIC_DIR, FIXTURES_DIR, ORIGIN, createEnv, runScripts, coreScripts, startShell, loadFixture, allText, allStrings,
   json, apiError, text, plain, fileList, dataTransfer, walk, FakeEvent,
 };

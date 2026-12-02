@@ -1,9 +1,14 @@
-// 注册与登录的真脚本行为：邮箱登录、Google 与飞书链接、注册后去邮箱、验证邮箱、找回与重设密码、已登录跳首页、页面不出现组织后台式称呼。
+// 注册与登录的真脚本行为：邮箱登录、Google 与飞书链接、注册后去邮箱、验证邮箱、找回与重设密码、已登录跳首页、页面不出现组织后台式称呼；
+// 会话中途失效时回登录页并在登录后回到原路径（next），换了会话不留上一位的首页模块与事件流。
+// 每个用例结束时检查：没有发出没人接的请求（env.assertNoUnmatched），没有没人接的 Promise 拒绝。
 "use strict";
 const assert = require("node:assert/strict");
 const h = require("./harness.cjs");
 
 const ME = h.loadFixture("me");
+const envs = [];
+const unhandled = [];
+process.on("unhandledRejection", reason => { unhandled.push(reason); });
 const FORBIDDEN = /企业|租户|员工|enterprise|tenant|employee/i;
 
 /**
@@ -21,8 +26,10 @@ async function boot(url, opts = {}) {
     ...(opts.routes || {}),
   };
   const env = h.createEnv({ url, language: opts.language || "zh-CN", routes });
+  envs.push(env);
   env.loadPage("v1/index.html");
   env.run(h.coreScripts());
+  if (opts.before) opts.before(env);
   const shell = await h.startShell(env);
   return { env, shell, state, L: env.window.XV1.locales[opts.language && opts.language.startsWith("en") ? "en" : "zh"] };
 }
@@ -99,12 +106,12 @@ test("Google and Feishu are plain links to the OAuth start, followed by a full p
       const link = $(env, '[data-role="oauth-' + provider + '"]');
       assert.ok(link, url + " " + provider);
       assert.equal(link.localName, "a");
-      assert.equal(link.getAttribute("href"), "/v2/auth/oauth/" + provider + "/start?intent=login&return_to=/");
+      assert.equal(link.getAttribute("href"), "/v2/auth/oauth/" + provider + "/start?intent=login&return_to=%2F");
       assert.equal(link.hasAttribute("data-xv1-link"), false, "the shell must not intercept it");
       assert.equal(link.textContent, L["oauth_" + provider]);
       link.click();
       await env.flush();
-      assert.deepEqual(h.plain(env.pageLoads), [{ kind: "assign", url: "http://xuanpu.test/v2/auth/oauth/" + provider + "/start?intent=login&return_to=/" }]);
+      assert.deepEqual(h.plain(env.pageLoads), [{ kind: "assign", url: "http://xuanpu.test/v2/auth/oauth/" + provider + "/start?intent=login&return_to=%2F" }]);
       assert.equal(env.callsTo("POST /v2/auth/login").length, 0);
     }
   }
@@ -247,9 +254,81 @@ test("no organization words in any auth view, in either language", async () => {
   }
 });
 
+test("mid-session 401: me cleared, nav hidden, stream and home dropped; login returns to the original page", async () => {
+  const events = [];
+  let streams = 0;
+  const { env, shell, state } = await boot("/", {
+    signedIn: true,
+    routes: { "GET /v2/overview": () => (state.session ? { ok: true } : h.apiError(401, "unauthenticated", "expired")) },
+    before: e => {
+      e.window.XV1.stream = { create: () => { const id = ++streams; events.push("stream+" + id); return { close() { events.push("stream-" + id); } }; } };
+      e.window.XV1.home = { overview: { mount: (el, deps) => { events.push("mount"); el.append(e.document.createTextNode("private " + deps.me.owner_id)); return { unmount() { events.push("unmount"); } }; } } };
+    },
+  });
+  assert.deepEqual(events, ["stream+1", "mount"]);
+  await shell.navigate("/me/usage?month=2026-11");
+  await env.flush();
+  state.session = false; // 会话在服务端过期
+  await assert.rejects(shell.api.get("/v2/overview"), err => err.status === 401);
+  await env.flush();
+  assert.equal(env.location.pathname, "/login");
+  assert.equal(env.location.search, "?next=%2Fme%2Fusage%3Fmonth%3D2026-11");
+  assert.equal(shell.me, null);
+  assert.equal($(env, "#xv1-topbar .xv1-nav").hidden, true, "top bar entries are hidden once signed out");
+  assert.deepEqual(events, ["stream+1", "mount", "stream-1", "unmount"]);
+  assert.equal($(env, "#xv1-overview").childNodes.length, 0, "nothing of the previous session stays in the DOM");
+  assert.doesNotMatch(h.allStrings(env.document), /private owner/);
+  assert.ok($(env, '[data-role="login-form"]'), "the login form is shown, not bounced home by the stale me");
+  assert.equal($(env, '[data-role="oauth-google"]').getAttribute("href"), "/v2/auth/oauth/google/start?intent=login&return_to=%2Fme%2Fusage%3Fmonth%3D2026-11");
+  await fill(env, '[data-role="login-form"]', { email: ME.email, password: "right-password" });
+  assert.equal(env.location.pathname + env.location.search, "/me/usage?month=2026-11");
+  assert.equal(shell.me.owner_id, ME.owner_id);
+  assert.equal($(env, "#xv1-topbar .xv1-nav").hidden, false);
+  assert.deepEqual(events, ["stream+1", "mount", "stream-1", "unmount", "stream+2"], "a new stream after signing in again");
+  await shell.navigate("/");
+  assert.deepEqual(events.slice(-1), ["mount"], "home modules are mounted afresh for the new session");
+});
+
+test("deep link while signed out: login lands on the original page; a hostile next goes home", async () => {
+  const first = await boot("/more/todos");
+  assert.equal(first.env.location.pathname + first.env.location.search, "/login?next=%2Fmore%2Ftodos");
+  await fill(first.env, '[data-role="login-form"]', { email: ME.email, password: "right-password" });
+  assert.equal(first.env.location.pathname, "/more/todos");
+  assert.equal(first.env.history.length, 1, "no history entry for the login form");
+  for (const next of ["//evil.example/x", "https://evil.example/", "/signup"]) {
+    const { env } = await boot("/login?next=" + encodeURIComponent(next));
+    assert.equal($(env, '[data-role="oauth-feishu"]').getAttribute("href"), "/v2/auth/oauth/feishu/start?intent=login&return_to=%2F", next);
+    await fill(env, '[data-role="login-form"]', { email: ME.email, password: "right-password" });
+    assert.equal(env.location.href, "http://xuanpu.test/", next);
+    assert.deepEqual(env.pageLoads, []);
+  }
+});
+
+test("already signed in at /login?next=…: goes straight to next", async () => {
+  const { env } = await boot("/login?next=%2Fmore%2Ffiles", { signedIn: true });
+  assert.equal(env.location.pathname, "/more/files");
+  assert.equal(env.history.length, 1);
+});
+
+test("login accepted but /v2/me still 401 (session not kept): explained on the form, no silent loop", async () => {
+  const { env, shell, L } = await boot("/login", { routes: { "POST /v2/auth/login": { owner_id: ME.owner_id } } });
+  await fill(env, '[data-role="login-form"]', { email: ME.email, password: "right-password" });
+  assert.equal(env.location.pathname, "/login");
+  assert.equal(shell.me, null);
+  const error = $(env, '[data-role="login-form"] [data-role="error"]');
+  assert.equal(error.hidden, false);
+  assert.equal(error.textContent, L.login_no_session);
+  assert.equal($(env, '[data-role="login-form"] button[type="submit"]').disabled, false);
+});
+
 (async () => {
   for (const [name, fn] of cases) {
-    try { await fn(); } catch (err) { console.error("FAIL: " + name); throw err; }
+    try {
+      await fn();
+      await new Promise(r => setImmediate(r));
+      for (const env of envs.splice(0)) env.assertNoUnmatched();
+      assert.deepEqual(unhandled.splice(0).map(String), [], "no unhandled promise rejections");
+    } catch (err) { console.error("FAIL: " + name); throw err; }
   }
   console.log("auth behavior passed");
 })().catch(err => { console.error(err); process.exit(1); });

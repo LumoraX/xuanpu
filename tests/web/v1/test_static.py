@@ -122,6 +122,29 @@ def test_static_checker_strips_only_comments(tmp_path: Path) -> None:
     assert [h["line"] for h in hits] == [6, 7]
 
 
+def test_static_checker_is_not_fooled_by_regex_after_parens_or_escapes(tmp_path: Path) -> None:
+    """检查工具对刻意绕过的写法：条件括号与语句块之后的正则不当除号（否则后半行被当注释吞掉），字面量里的 \\u 转义也算中文。"""
+    sample = tmp_path / "evasive.js"
+    lines = [
+        'if (ok) /[//]/.test(s); const z = "中";',  # 1：if 条件之后是正则，「//」不是注释
+        'while (x) /a/.test(y), w = "中";',  # 2
+        "for (;;) /x/g.exec(s); const t = '中';",  # 3
+        'if (a) { b(); } /[//]/.test(s); const u = "中";',  # 4：语句块之后也是正则
+        "const q = (a) / 2; // 中文注释",  # 5：普通括号之后是除号，注释照常去掉，不算
+        'const e1 = "\\u4e2d";',  # 6：\u 转义写出的中文
+        "const e2 = '\\u{4E2D}';",  # 7：\u{} 转义
+        "const e3 = `${x}\\u4e2d`;",  # 8：模板文字段里的转义
+        'const e4 = "\\\\u4e2d";',  # 9：转义的反斜杠加字母 u，不是中文，不算
+        "const e5 = /[\\u4e00-\\u9fff]/.test(s);",  # 10：正则里的转义范围不是界面文字，不算
+        'const e6 = "\\ud840\\udc00";',  # 11：代理对写出的扩展 B 汉字
+        'const e7 = "\\u00e9";',  # 12：非中日韩的转义，不算
+    ]
+    sample.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    hits = _run_check("cjk", str(sample))
+    assert isinstance(hits, list)
+    assert [h["line"] for h in hits] == [1, 2, 3, 4, 6, 7, 8, 11]
+
+
 def test_no_cjk_literals_in_v1_scripts() -> None:
     """v1/ 下除 locales/ 外的脚本，去掉注释后没有中日韩字符。"""
     hits = _run_check("cjk", *(str(p) for p in _v1_files(".js")))

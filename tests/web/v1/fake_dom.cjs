@@ -15,14 +15,16 @@ const BOOLEAN = [["hidden", "hidden"], ["disabled", "disabled"], ["required", "r
 const VOID = new Set(["meta", "link", "br", "img", "input", "hr", "source", "area", "base", "col", "wbr"]);
 const RAW = new Set(["script", "style", "title", "textarea"]);
 
-/** 事件：支持冒泡、取消、停止传播；init 里的其他字段（key、detail、dataTransfer……）原样挂上。 */
+/** 事件：支持冒泡、取消、停止传播；init 里的其他字段（key、detail、dataTransfer……）原样挂上。
+ *  与真浏览器一致：bubbles、cancelable 缺省都是 false（new Event("x") 上的 preventDefault 不生效）；
+ *  click、submit 这类真浏览器里可取消的事件由 click()/requestSubmit() 显式带上 cancelable: true。 */
 class FakeEvent {
   constructor(type, init = {}) {
     const { bubbles, cancelable, ...rest } = init;
     Object.assign(this, rest);
     this.type = type;
     this.bubbles = Boolean(bubbles);
-    this.cancelable = cancelable !== false;
+    this.cancelable = Boolean(cancelable);
     this.defaultPrevented = false;
     this.target = null;
     this.currentTarget = null;
@@ -257,7 +259,7 @@ class FakeElement extends FakeNode {
     const isCheck = this.localName === "input" && (this.type === "checkbox" || this.type === "radio");
     if (isCheck && this.type === "radio") this._checkRadio();
     else if (isCheck) this.checked = !this.checked;
-    const event = new FakeEvent("click", { bubbles: true, button: 0 });
+    const event = new FakeEvent("click", { bubbles: true, cancelable: true, button: 0 });
     const ok = this.dispatchEvent(event);
     if (!ok) { if (isCheck && this.type === "checkbox") this.checked = !this.checked; return; }
     if (isCheck) { this.dispatchEvent(new FakeEvent("input", { bubbles: true })); this.dispatchEvent(new FakeEvent("change", { bubbles: true })); return; }
@@ -267,7 +269,7 @@ class FakeElement extends FakeNode {
     if (link) this.ownerDocument._navigate(link.getAttribute("href"), link);
   }
   /** 表单提交：派发 submit（可取消），不做整页提交。 */
-  requestSubmit(submitter) { if (this.localName === "form") this.dispatchEvent(new FakeEvent("submit", { bubbles: true, submitter: submitter || null })); }
+  requestSubmit(submitter) { if (this.localName === "form") this.dispatchEvent(new FakeEvent("submit", { bubbles: true, cancelable: true, submitter: submitter || null })); }
   /** canvas 的绘图上下文由环境提供（默认没有，模拟设备画不了）。 */
   getContext(kind) { return this.localName === "canvas" ? this.ownerDocument._canvasContext(kind, this) : null; }
 }

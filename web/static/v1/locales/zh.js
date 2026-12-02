@@ -31,6 +31,7 @@
     login_title: "登录",
     login_submit: "登录",
     login_failed: "邮箱或密码不对。",
+    login_no_session: "登录成功了，但浏览器没有记住登录状态。请确认允许本站使用 Cookie 后再试。",
     login_to_signup: "还没有账号？注册一个",
     oauth_google: "用 Google 登录",
     oauth_feishu: "用飞书登录",

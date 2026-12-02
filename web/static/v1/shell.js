@@ -9,7 +9,12 @@
 //         route = { name, path, rest: [路径余下的段], query: {参数} }；stream 是 XV1.stream.create({api, fetch, root}) 的实例
 //         （XV1.stream 不在时为 null，接口由事件流模块定义）；badge.set(count) 设顶栏通知计数（0 隐藏）；
 //         formatDateTime 按主人时区与当前语言格式化；refresh(path) 重取 /v2/me 并重画（给了 path 时先换到该地址，
-//         不留历史，登录成功后用 refresh("/") 进首页）。
+//         不留历史，登录成功后用 refresh(next) 回到原来想去的页），resolve 为新的 me；给了 path 却仍未登录时
+//         不换地址、不重画，resolve 为 null，由调用方说明。
+//         mount 可以是 async（返回 Promise）；mount 抛错或 Promise 拒绝时页面上显示 page_load_failed 并记控制台。
+//   事件流：stream 实例若有 close()，会话失效或换了主人时调用它并丢弃，下次登录后重建。
+//   会话失效：任何请求回 401（登录、注册页除外）时清掉 me、事件流、首页模块（有 unmount 的调用它）与当前页，
+//         顶栏收起入口，转到 /login?next=<原路径>；登录成功后回到 next（只认本站相对路径，见 safeNext）。
 //   站内链接：<a href="/..." data-xv1-link> 点击时不整页跳转，改走 navigate。
 //   启动：页面里由 DOMContentLoaded 自动调用 XV1.shell.start({ root: window })；测试里直接调 start 并注入 root。
 (function (root) {
@@ -108,6 +113,34 @@
     };
   }
 
+  /** 当前地址的站内路径（含查询与锚点）。 */
+  function currentPath(location) {
+    return String(location.pathname) + String(location.search || "") + String(location.hash || "");
+  }
+
+  /**
+   * 登录后要回去的地址：只认本站相对路径（单个 "/" 开头、不含反斜杠、解析后仍在本站）；
+   * 登录、注册页本身与其余一切都回首页。
+   */
+  function safeNext(raw) {
+    if (typeof raw !== "string" || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return "/";
+    const base = "http://xv1.invalid";
+    const url = new URL(raw, base);
+    if (url.origin !== base || XV1.api.isAuthPath(url.pathname)) return "/";
+    return url.pathname + url.search + url.hash;
+  }
+
+  /** 去登录页的地址：带上登录后要回去的站内路径（回首页时不带）。 */
+  function loginPath(next) {
+    const target = safeNext(next);
+    return target === "/" ? "/login" : "/login?next=" + encodeURIComponent(target);
+  }
+
+  /** 异步动作（点链接、前进后退、会话失效跳转）出错时记控制台，不让 Promise 拒绝没人接。 */
+  function report(promise, what) {
+    return Promise.resolve(promise).catch(err => { root.console.error("xv1: " + what + " failed", err); });
+  }
+
   /** 取 /v2/me：401 视为未登录（api 已负责转 /login），其他错误照常抛出。 */
   async function loadMe(api) {
     try {
@@ -125,17 +158,59 @@
     doc.getElementById("xv1-home").hidden = false;
     if (shell.homeMounted) return;
     shell.homeMounted = true;
+    shell.homeHandles = [];
     for (const part of HOME_PARTS) {
       const mod = XV1.home && XV1.home[part];
       if (!mod || typeof mod.mount !== "function") continue;
       const mount = doc.getElementById("xv1-" + part);
       try {
-        mod.mount(mount, shell.deps(route));
+        const handle = mod.mount(mount, shell.deps(route));
+        if (handle && typeof handle.unmount === "function") shell.homeHandles.push(handle);
       } catch (err) {
         root.console.error("xv1: home module failed to mount: " + part, err);
         mount.replaceChildren(el(doc, "p", "xv1-error", XV1.i18n.t("page_load_failed")));
       }
     }
+  }
+
+  /** 卸下首页模块（会话失效、换了主人时）：有 unmount 的调用它，清空挂载点，下次显示首页时重挂。 */
+  function unmountHome(shell) {
+    const doc = shell.env.document;
+    for (const handle of shell.homeHandles) {
+      try { handle.unmount(); } catch (err) { root.console.error("xv1: home module failed to unmount", err); }
+    }
+    shell.homeHandles = [];
+    shell.homeMounted = false;
+    for (const part of HOME_PARTS) doc.getElementById("xv1-" + part).replaceChildren();
+    doc.getElementById("xv1-home").hidden = true;
+  }
+
+  /** 丢掉与上一位主人有关的一切：事件流、首页模块、当前页。 */
+  function dropSession(shell) {
+    const stream = shell.stream;
+    shell.stream = null;
+    if (stream && typeof stream.close === "function") stream.close();
+    unmountHome(shell);
+    shell.unmountPage();
+  }
+
+  /** 挂单页模块：同步或异步的 mount 都接住错误；挂好时路由已经变了就立即卸下。 */
+  async function mountPage(shell, route, seq, page) {
+    const mod = XV1.pages[route.name];
+    let handle = null;
+    try {
+      handle = mod.mount(page, shell.deps(route));
+      if (handle && typeof handle.then === "function") handle = await handle;
+    } catch (err) {
+      root.console.error("xv1: page failed to mount: " + route.name, err);
+      if (seq === shell.renderSeq) page.replaceChildren(el(shell.env.document, "p", "xv1-error", XV1.i18n.t("page_load_failed")));
+      return;
+    }
+    if (seq !== shell.renderSeq) {
+      if (handle && typeof handle.unmount === "function") handle.unmount();
+      return;
+    }
+    shell.pageHandle = handle || null;
   }
 
   /** 单页：先按需加载脚本，再交给 XV1.pages.<name> 挂载；加载期间路由变了就放弃这次。 */
@@ -171,7 +246,7 @@
       return;
     }
     page.replaceChildren();
-    shell.pageHandle = mod.mount(page, shell.deps(route)) || null;
+    await mountPage(shell, route, seq, page);
   }
 
   /** 拦截站内链接的点击：不整页跳转，改走 navigate（带修饰键的点击留给浏览器）。 */
@@ -181,7 +256,7 @@
       const link = event.target && event.target.closest ? event.target.closest("a[data-xv1-link]") : null;
       if (!link) return;
       event.preventDefault();
-      shell.navigate(link.getAttribute("href"));
+      report(shell.navigate(link.getAttribute("href")), "navigation");
     };
   }
 
@@ -189,7 +264,7 @@
   function createShell(env) {
     const shell = {
       env, me: null, locale: XV1.i18n.locale(), api: null, loader: null, stream: null,
-      booted: false, homeMounted: false, pageHandle: null, renderSeq: 0, badgeNode: null,
+      booted: false, homeMounted: false, homeHandles: [], pageHandle: null, renderSeq: 0, badgeNode: null,
       route: () => parseRoute(env.location),
       /** 站内跳转：改地址（replace 时不留历史），启动完成后立即重画。 */
       navigate(path, options) {
@@ -204,7 +279,7 @@
         const route = parseRoute(env.location);
         const seq = ++shell.renderSeq;
         markNav(env, route);
-        if (!shell.me && !(route.spec && route.spec.auth)) return shell.navigate("/login", { replace: true });
+        if (!shell.me && !(route.spec && route.spec.auth)) return shell.navigate(loginPath(currentPath(env.location)), { replace: true });
         if (route.name === "home") { shell.unmountPage(); showHome(shell, route); return Promise.resolve(); }
         return showPage(shell, route, seq);
       },
@@ -223,17 +298,33 @@
           formatDateTime: iso => XV1.i18n.formatDateTime(iso, shell.me && shell.me.timezone, shell.locale),
         };
       },
-      /** 重新取 /v2/me、定语言、重画顶栏与当前页（登录成功、改语言后调用）；给了 path 时先换到该地址且不留历史。 */
+      /**
+       * 重新取 /v2/me、定语言、重画顶栏与当前页（登录成功、改语言后调用），resolve 为新的 me。
+       * 给了 path 时先换到该地址且不留历史；给了 path 却仍未登录时原地不动、resolve 为 null。换了主人时先丢掉旧会话。
+       */
       async refresh(path) {
+        const before = shell.me;
         shell.me = await loadMe(shell.api);
+        if (before && (!shell.me || shell.me.owner_id !== before.owner_id)) dropSession(shell);
         shell.locale = applyLocale(env, shell.me);
         shell.badgeNode = drawTopbar(env, shell.me);
         ensureStream(shell);
+        if (path && !shell.me) return null;
         if (path) {
           const url = new URL(path, env.location.href);
           env.history.replaceState(null, "", url.pathname + url.search + url.hash);
         }
-        return shell.render();
+        await shell.render();
+        return shell.me;
+      },
+      /** 会话失效（请求回 401）：丢掉旧会话、收起顶栏入口，转登录页并记下原路径。 */
+      lostSession() {
+        const target = loginPath(currentPath(env.location));
+        if (!shell.booted) return shell.navigate(target, { replace: true });
+        shell.me = null;
+        dropSession(shell);
+        shell.badgeNode = drawTopbar(env, null);
+        return shell.navigate(target, { replace: true });
       },
     };
     shell.badge = makeBadge(shell);
@@ -251,7 +342,7 @@
     const env = shell.env;
     shell.api = XV1.api.create({
       fetch: env.fetch, locale: () => XV1.i18n.locale(), location: env.location,
-      onUnauthorized: () => { shell.navigate("/login", { replace: true }); },
+      onUnauthorized: () => { report(shell.lostSession(), "sign-in redirect"); },
     });
     shell.loader = XV1.loader.create({ document: env.document });
     XV1.load = shell.loader.load;
@@ -267,7 +358,7 @@
     shell.locale = applyLocale(env, shell.me);
     shell.badgeNode = drawTopbar(env, shell.me);
     ensureStream(shell);
-    env.win.addEventListener("popstate", () => { shell.render(); });
+    env.win.addEventListener("popstate", () => { report(shell.render(), "history navigation"); });
     env.document.addEventListener("click", linkHandler(shell));
     shell.booted = true;
     await shell.render();
@@ -296,7 +387,7 @@
     return boot(shell);
   }
 
-  XV1.shell = { start, parseRoute, routes: ROUTES, current: null };
+  XV1.shell = { start, parseRoute, safeNext, loginPath, routes: ROUTES, current: null };
 
   // 真页面里：脚本在解析期间执行，等 DOM 就绪、其余脚本都登记好后再启动
   const doc = root.document;
