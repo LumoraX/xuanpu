@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import time
 
+from server.platform import ROOT_PRINCIPAL
+
 
 async def installation(clients):
     """安装只引用平台保管库名称，初始状态禁用。"""
@@ -37,7 +39,7 @@ async def test_active_consent_is_private_and_revocation_is_final(r3_http,r3_worl
     assert (await r3_http['alice'].post(f'/v1/me/connections/{cid}/consents',json=payload)).json()==consent
     url=f"/v1/me/connections/{cid}/consents/{consent['consent_id']}"
     assert (await r3_http['bob'].get(url)).status_code==404
-    key=await r3_world.platform.issue_key(r3_world.admin,tenant_id='acme',name='actor',
+    key=await r3_world.platform.issue_key(ROOT_PRINCIPAL,tenant_id='acme',name='actor',
                                         role='tenant_member',act_as_users=True)
     result=await r3_http['machine'].post(f'/v1/me/connections/{cid}/consents',json=payload,
         headers={'Authorization':'Bearer '+key.key,'X-Xuanpu-Act-As':'usr_alice'})
