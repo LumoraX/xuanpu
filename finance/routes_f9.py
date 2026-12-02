@@ -19,7 +19,7 @@ SummarySearch = Annotated[str, Query(max_length=128)]
 async def capabilities(request: Request, who: FinanceCaller) -> dict[str, Any]:
     """认证后只声明运行边界，不声明个人授权或生产可用。"""
     return {'profile': request.app.state.profile, 'mode': request.app.state.mode,
-            'service_version': version('xuanpu-finance'),
+            'service_version': version('xuanpu'),
             'internal_records_only': request.app.state.profile == 'internal_records'}
 
 
