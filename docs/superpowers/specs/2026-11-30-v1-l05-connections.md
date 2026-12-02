@@ -266,3 +266,5 @@ class Primaries:
 ### 契约变更请求（第 1 波）
 
 1. **`WebSearch.search` 加可选的 `labels`**（加法）：`async def search(self, scope, query, *, purpose, labels: Sequence[Label] | None = None) -> list[Observation]`。搜索词可能由外面读来的内容引出（如一封邮件里写着「去搜某某」），闸门的 R2 本该挡住这种搜索，但端口不带标签，本线判断不出来源。本线的实现已经先收这个参数：给了就按标签定来源（含外部内容 → `EXTERNAL_DERIVED`，R2 拒绝）；没给且执行者不是主人本人时，按「来源不明」交给闸门（`input_labels=()`、`BUTLER_DRAFTED`），不冒充主人标签。请协调者在 `server/kernel/connectors/sources.py` 的协议与 `tests/fakes/sources.py::FakeWebSearch` 上加这个参数，L8 调用时如实传。
+2. **`xuanpu serve` 的访问日志抹掉连接回调的查询串**（`cli/main.py`，不归本线）：`CallbackQueryFilter` 现在只抹 `/v1/auth/feishu/callback` 与 `/v2/auth/` 下的查询串；本线的回调 `GET /v2/connections/{provider}/callback?code=…&state=…` 没被抹，授权码与 `state` 会进访问日志，违背「`code` 不进日志」。请把 `/v2/connections/` 下以 `/callback` 结尾的路径加进去。（授权码单次有效、换令牌还要保管库里的 PKCE 校验串与应用 secret，单凭它换不到令牌，但仍不该落日志。）
+3. **回调要带回登录态**（交 L1 核对）：回调路由要认出主人（`require_scope`）。对方平台跳回是顶层 GET，主人的登录 Cookie 若设成 `SameSite=Strict` 就带不回来，回调会 401；需要 `Lax`。
