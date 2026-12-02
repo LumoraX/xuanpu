@@ -47,6 +47,12 @@
        {"kind": "decision", "decision_id": "dec-201", "summary": "以你的名义回复王老师：接受下周四下午的讲座邀请"},
        {"kind": "concern", "summary": "周四下午的讲座和杭州客户会面只隔一小时", "options": ["请王老师改到周五", "照常接受", "先别回"]}
      ]},
+    {"id": "m-recent-045", "role": "butler", "text": "这几次你都让我说短一点，也说过想叫我「小圃」。要不要照下面这样改？你点了才改。", "at": "2026-12-01T08:42:00+08:00",
+     "attachments": [], "commission_ids": [],
+     "cards": [
+       {"kind": "soul_proposal", "summary": "回话先说结论，能一句说完不说两句", "text": "回话先说结论，能一句说完不说两句；拿不准的事说明是推演。"},
+       {"kind": "profile_proposal", "summary": "名字改成「小圃」", "name": "小圃", "outward_mode": null}
+     ]},
     {"id": "m-recent-05", "role": "butler", "text": "早上好。今天有 3 件事：下午两点和陈总复盘，晚上七点半给妈妈打电话，物业费今天到期。", "at": "2026-12-01T08:45:00+08:00",
      "attachments": [], "commission_ids": [], "cards": []}
   ]

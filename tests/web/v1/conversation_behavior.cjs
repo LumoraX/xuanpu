@@ -1,5 +1,5 @@
 // 一场对话的真脚本行为：2000 条历史逐页向上取完、无重复；搜索结果点开后定位（没加载的一页页往上取）；
-// 四种卡片各发对的请求；成果先取 /v2/artifacts/{id}、没有查看器时给 /v2/files/{file_id} 链接；
+// 四种卡片各发对的请求；改魂、改名字两种提议卡点了才改（不点不发请求）；成果先取 /v2/artifacts/{id}、没有查看器时给 /v2/files/{file_id} 链接；
 // 消息正文只当文字；页面上没有「新对话」「清空对话」。
 "use strict";
 const assert = require("node:assert/strict");
@@ -205,6 +205,81 @@ test("(e) a failed decision keeps the buttons and says why", async () => {
   assert.deepEqual(h.plain(env.callsTo("POST /v2/decisions/d1")[0].body), { approved: false });
   assert.ok(h.allText(card).includes(t("decision_not_done", { reason: "already decided" })));
   assert.equal(card.querySelector('[data-action="approve"]').disabled, false);
+});
+
+/** 一条带两张提议卡的管家消息：改魂、改名字（对外名义没提议，是 null）。 */
+function proposalMessage(profile) {
+  return message("m-proposals", "butler", "two suggestions", Date.parse("2026-11-30T13:00:00Z"), { cards: [
+    { kind: "soul_proposal", summary: "Keep replies short", text: 'Be brief. <img src=x onerror="globalThis.pwned=1">' },
+    { kind: "profile_proposal", summary: "A shorter name", name: "Pu", outward_mode: null, ...(profile || {}) },
+  ] });
+}
+const PROFILE = { name: "Pu", outward_mode: "always_as_owner", outward_asked: true, onboarding: null, undo: [] };
+
+test("(e) proposal cards show the summary and the proposed change as text only", async () => {
+  const home = await boot({ seed: [proposalMessage()] });
+  const { env, t } = home;
+  const soul = home.$('#xv1-conversation [data-card="soul_proposal"]');
+  const profile = home.$('#xv1-conversation [data-card="profile_proposal"]');
+  assert.ok(h.allText(soul).includes(t("card_soul_proposal_label")));
+  assert.ok(h.allText(soul).includes("Keep replies short"));
+  assert.ok(h.allText(soul).includes('Be brief. <img src=x onerror="globalThis.pwned=1">'), "proposed soul shown literally");
+  assert.equal(env.document.querySelectorAll("#xv1-conversation img").length, 0);
+  assert.equal(env.window.pwned, undefined);
+  assert.ok(h.allText(profile).includes("A shorter name"));
+  assert.ok(h.allText(profile).includes(t("card_profile_name", { name: "Pu" })));
+  assert.ok(!h.allText(profile).includes(t("card_profile_outward", { mode: "" }).trim()), "no outward line when not proposed");
+  for (const card of [soul, profile]) {
+    assert.ok(card.querySelector('[data-action="apply"]'));
+    assert.ok(card.querySelector('[data-action="dismiss"]'));
+  }
+});
+
+test("(e) applying a soul proposal is PUT /v2/soul {text}; dismissing sends nothing", async () => {
+  const home = await boot({ seed: [proposalMessage()], routes: { "PUT /v2/soul": () => ({ version: 4, undo: null }) } });
+  const { env, t } = home;
+  const profile = home.$('#xv1-conversation [data-card="profile_proposal"]');
+  profile.querySelector('[data-action="dismiss"]').click();
+  await env.flush();
+  assert.equal(env.calls.filter(c => c.method !== "GET").length, 0, "dismiss changes nothing");
+  assert.equal(profile.getAttribute("data-dismissed"), "true");
+  assert.equal(profile.querySelector('[data-action="apply"]'), null);
+  assert.ok(h.allText(profile).includes(t("proposal_dismissed")));
+  const soul = home.$('#xv1-conversation [data-card="soul_proposal"]');
+  soul.querySelector('[data-action="apply"]').click();
+  await env.flush();
+  const puts = env.callsTo("PUT /v2/soul");
+  assert.equal(puts.length, 1);
+  assert.deepEqual(h.plain(puts[0].body), { text: 'Be brief. <img src=x onerror="globalThis.pwned=1">' });
+  assert.equal(soul.getAttribute("data-applied"), "true");
+  assert.ok(h.allText(soul).includes(t("proposal_applied")));
+  assert.equal(soul.querySelector('[data-action="apply"]'), null);
+});
+
+test("(e) applying a profile proposal sends only the proposed fields to PUT /v2/butler/profile", async () => {
+  const home = await boot({ seed: [proposalMessage({ name: null, outward_mode: "always_as_owner" })], routes: { "PUT /v2/butler/profile": () => PROFILE } });
+  const { env, t } = home;
+  const profile = home.$('#xv1-conversation [data-card="profile_proposal"]');
+  assert.ok(h.allText(profile).includes(t("card_profile_outward", { mode: t("outward_always_as_owner") })));
+  profile.querySelector('[data-action="apply"]').click();
+  await env.flush();
+  const puts = env.callsTo("PUT /v2/butler/profile");
+  assert.equal(puts.length, 1);
+  assert.deepEqual(h.plain(puts[0].body), { outward_mode: "always_as_owner" });
+  assert.equal(profile.getAttribute("data-applied"), "true");
+  assert.ok(h.allText(profile).includes(t("proposal_applied")));
+});
+
+test("(e) a refused proposal keeps the buttons and says why", async () => {
+  const home = await boot({ seed: [proposalMessage()], routes: { "PUT /v2/butler/profile": () => h.apiError(409, "conflict", "name taken") } });
+  const { env, t } = home;
+  const profile = home.$('#xv1-conversation [data-card="profile_proposal"]');
+  profile.querySelector('[data-action="apply"]').click();
+  await env.flush();
+  assert.deepEqual(h.plain(env.callsTo("PUT /v2/butler/profile")[0].body), { name: "Pu" });
+  assert.ok(h.allText(profile).includes(t("decision_not_done", { reason: "name taken" })));
+  assert.equal(profile.querySelector('[data-action="apply"]').disabled, false);
+  assert.equal(profile.getAttribute("data-applied"), null);
 });
 
 test("(g) no 'new conversation' or 'clear conversation' anywhere, in either language", async () => {

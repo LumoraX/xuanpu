@@ -1,4 +1,7 @@
-// 对话里的四种卡片：result（成果，点开走 artifact-viewer 槽位，槽位不在时给下载链接）、decision（同意 / 不同意）、concern（选项交给输入框发出）、undo（期限内可撤回）。
+// 对话里的卡片：result（成果，点开走 artifact-viewer 槽位，槽位不在时给下载链接）、decision（同意 / 不同意）、concern（选项交给输入框发出）、undo（期限内可撤回），
+// 以及管家的两种提议卡（L8）：soul_proposal（改魂，「照这样改」→ PUT /v2/soul {text}，即命令 steward.update_soul）、
+// profile_proposal（改名字与 / 或对外名义，「照这样改」→ PUT /v2/butler/profile，只带提议了的那几项，即 steward.set_butler_name / set_outward_name）。
+// 提议卡点「不用了」只在本页收起按钮，不发任何请求，魂与名字都不变。
 //
 // XV1.cards.render(card, ctx) -> 元素（不认识的 kind 记一条错误并给 null）。
 //   ctx = { api, t, document, formatDateTime(iso), now() -> 毫秒, sendText(text), viewer? }
@@ -214,7 +217,86 @@
     return box;
   }
 
-  const RENDERERS = { result: resultCard, decision: decisionCard, concern: concernCard, undo: undoCard };
+  /** 提议没办成时的说明：接口错误带的理由，其余一律「没办成」。 */
+  function proposalError(ctx, err) {
+    if (err instanceof XV1.ApiError && err.message) return ctx.t("decision_not_done", { reason: err.message });
+    return ctx.t("card_failed");
+  }
+
+  /**
+   * 提议卡的两个按钮：「照这样改」调 apply()（发请求），办成后收起按钮；「不用了」只收起按钮、不发请求。
+   * 没办成时说明理由，按钮恢复可点。
+   */
+  function proposalActions(ctx, box, apply) {
+    const actions = el(ctx.document, "div", "xv1-msg-card-actions");
+    const yes = button(ctx.document, ctx.t("proposal_apply"), "xv1-button--primary");
+    const no = button(ctx.document, ctx.t("proposal_dismiss"));
+    yes.setAttribute("data-action", "apply");
+    no.setAttribute("data-action", "dismiss");
+    actions.append(yes, no);
+    box.append(actions);
+    const status = statusLine(ctx, box);
+    yes.addEventListener("click", async () => {
+      yes.disabled = true;
+      no.disabled = true;
+      try {
+        await apply();
+      } catch (err) {
+        root.console.error("xv1: proposal could not be applied", err);
+        status.textContent = proposalError(ctx, err);
+        yes.disabled = false;
+        no.disabled = false;
+        return;
+      }
+      actions.remove();
+      box.setAttribute("data-applied", "true");
+      status.textContent = ctx.t("proposal_applied");
+    });
+    no.addEventListener("click", () => {
+      actions.remove();
+      box.setAttribute("data-dismissed", "true");
+      status.textContent = ctx.t("proposal_dismissed");
+    });
+  }
+
+  /** soul_proposal：摘要与提议的魂全文（只当文字）；「照这样改」→ PUT /v2/soul {text}。 */
+  function soulProposalCard(card, ctx) {
+    const box = frame(ctx, "soul_proposal", "card_soul_proposal_label");
+    box.append(el(ctx.document, "p", "xv1-msg-card-title", card.summary));
+    box.append(el(ctx.document, "pre", "xv1-msg-card-quote", card.text));
+    proposalActions(ctx, box, () => ctx.api.put("/v2/soul", { text: card.text }));
+    return box;
+  }
+
+  /** profile_proposal：摘要，提议了的名字、对外名义各一行（null 的不显示）；「照这样改」只发提议了的那几项。 */
+  function profileProposalCard(card, ctx) {
+    const box = frame(ctx, "profile_proposal", "card_profile_proposal_label");
+    box.append(el(ctx.document, "p", "xv1-msg-card-title", card.summary));
+    const body = {};
+    if (card.name !== null && card.name !== undefined) {
+      body.name = card.name;
+      box.append(el(ctx.document, "p", "xv1-msg-card-meta", ctx.t("card_profile_name", { name: card.name })));
+    }
+    if (card.outward_mode !== null && card.outward_mode !== undefined) {
+      body.outward_mode = card.outward_mode;
+      const mode = ctx.t(OUTWARD_KEYS[card.outward_mode] || "outward_unknown");
+      box.append(el(ctx.document, "p", "xv1-msg-card-meta", ctx.t("card_profile_outward", { mode })));
+    }
+    proposalActions(ctx, box, () => ctx.api.put("/v2/butler/profile", body));
+    return box;
+  }
+
+  // 对外名义三种取值的文案键（与 server/contexts/steward/domain/soul.py 的 OUTWARD_MODES 一致）
+  const OUTWARD_KEYS = {
+    "owner_confirmed_as_owner;grant_as_butler": "outward_confirmed_or_granted",
+    always_as_owner: "outward_always_as_owner",
+    always_as_butler: "outward_always_as_butler",
+  };
+
+  const RENDERERS = {
+    result: resultCard, decision: decisionCard, concern: concernCard, undo: undoCard,
+    soul_proposal: soulProposalCard, profile_proposal: profileProposalCard,
+  };
 
   /** 按 kind 画一张卡片；不认识的 kind 记一条错误、不画。 */
   function render(card, ctx) {

@@ -87,6 +87,25 @@ def app(tmp_path: Path) -> Starlette:
                       keepalive=0.1, stream_idle_exit=0.3)
 
 
+@pytest.mark.anyio
+async def test_proposal_cards_apply_through_the_real_contracts(client: httpx.AsyncClient) -> None:
+    """对话里有改魂、改名字两张提议卡；照卡上的提议调 PUT /v2/soul、PUT /v2/butler/profile 真改了。"""
+    await _login(client)
+    page = (await client.get("/v2/conversation/messages", params={"limit": 50})).json()
+    cards = {c["kind"]: c for m in page["messages"] for c in m["cards"]}
+    soul_card, profile_card = cards["soul_proposal"], cards["profile_proposal"]
+    await client.put("/v2/soul", json={"text": soul_card["text"]})
+    assert (await client.get("/v2/soul")).json()["text"] == soul_card["text"]
+    body = {k: profile_card[k] for k in ("name", "outward_mode") if profile_card[k] is not None}
+    changed = await client.put("/v2/butler/profile", json=body)
+    assert changed.status_code == 200 and isinstance(changed.json()["undo"], list)
+    profile = (await client.get("/v2/butler/profile")).json()
+    assert all(profile[k] == v for k, v in body.items())
+    outward = await client.put("/v2/butler/profile", json={"outward_mode": "always_as_owner"})
+    assert outward.json()["outward_mode"] == "always_as_owner"
+    for bad in ({}, {"outward_mode": "nope"}, {"name": ""}, {"name": "x", "extra": 1}):
+        assert (await client.put("/v2/butler/profile", json=bad)).status_code == 400, bad
+
 @pytest.fixture
 async def client(app: Starlette) -> AsyncIterator[httpx.AsyncClient]:
     """没登录的客户端。"""
