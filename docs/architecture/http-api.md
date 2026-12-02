@@ -1346,7 +1346,7 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 
 | 方法与路径 | 说明 |
 | --- | --- |
-| `POST /v2/conversation/messages` | 说一句：`multipart/form-data`，字段 `request_id`（必填）、`text`、`files`（至多 8 个，单个至多 25 MB；超了 400 / 413）。先存下主人的话，`v1.steward.ack_window_seconds`（默认 3 秒，上限 5 秒）内办完就交回真回复（`state: "done"`），否则交回一条「在办」回执（`state: "working"`，不调模型），办完的回复写进同一场对话并发 `steward.ReplySent`，由事件流推给界面。响应 `{"owner_message": ConversationMessage, "reply": ConversationMessage, "state"}`；同一 `request_id` 重发交回同一条主人消息与同一条回执，只办一次 |
+| `POST /v2/conversation/messages` | 说一句：`multipart/form-data`，字段 `request_id`（必填）、`text`、`files[]`（照 W0b；也认 `files`；合计至多 8 个，单个至多 25 MB；超了 400 / 413）。先存下主人的话，`v1.steward.ack_window_seconds`（默认 3 秒，上限 5 秒）内办完就交回真回复（`state: "done"`），否则交回一条「在办」回执（`state: "working"`，不调模型），办完的回复写进同一场对话并发 `steward.ReplySent`，由事件流推给界面。响应 `{"owner_message": ConversationMessage, "reply": ConversationMessage, "state"}`；同一 `request_id` 重发交回同一条主人消息与同一条回执，只办一次 |
 | `GET /v2/conversation/messages?before=&limit=` | 往前翻：`{"items": [...], "next_before": "<消息 id>" \| null}`，每页按时间正序；`limit` 默认 50、1 到 `v1.steward.history_page_max`，超出 400；不认识的 `before` 404 |
 | `GET /v2/conversation/search?q=` | 全文检索以前的对话（查询 `steward.conversation_search`，`q` 1–200 字）：`{"items": [...]}`；外来内容的消息只出摘要 |
 | `GET /v2/soul` | 当前的魂（查询 `steward.soul`）：`{"text", "version", "is_default"}`；没改过时是默认的 `SOUL.md` |

@@ -103,11 +103,11 @@ def _one(form: FormData, name: str, *, required: bool) -> str:
 
 
 async def _files(form: FormData) -> list[UploadedFile]:
-    """表单里的文件：每个至多 ``MAX_UPLOAD_BYTES``，超了 413。"""
+    """表单里的文件：字段名照 W0b 是 ``files[]``，也认 ``files``；每个至多 ``MAX_UPLOAD_BYTES``，超了 413。"""
     out: list[UploadedFile] = []
-    for value in form.getlist("files"):
+    for value in [*form.getlist("files[]"), *form.getlist("files")]:
         if not isinstance(value, UploadFile):
-            raise InvalidRequestError("字段 files 只收文件")
+            raise InvalidRequestError("字段 files[] 只收文件")
         data = await value.read(MAX_UPLOAD_BYTES + 1)
         if len(data) > MAX_UPLOAD_BYTES:
             raise PayloadTooLarge(f"文件 {value.filename} 超过 {MAX_UPLOAD_BYTES} 字节")
@@ -124,7 +124,7 @@ async def _read_message(request: Request) -> tuple[str, str, list[UploadedFile]]
     try:
         # 上传的临时文件在离开上下文时关掉
         async with limited.form(max_files=MAX_UPLOAD_FILES) as form:
-            unknown = set(form.keys()) - {"request_id", "text", "files"}
+            unknown = set(form.keys()) - {"request_id", "text", "files[]", "files"}
             if unknown:
                 raise InvalidRequestError(f"不认识的字段：{'、'.join(sorted(unknown))}")
             return (_one(form, "request_id", required=True), _one(form, "text", required=False),

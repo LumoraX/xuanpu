@@ -60,11 +60,12 @@ async def running(world: Any) -> AsyncIterator[tuple[httpx.AsyncClient, World]]:
         yield http, w
 
 
-def _parts(request_id: str, text: str, files: int = 0) -> list[tuple[str, Any]]:
-    """multipart 的部件：``request_id``、``text`` 与若干文本文件。"""
+def _parts(request_id: str, text: str, files: int = 0, *,
+           field: str = "files[]") -> list[tuple[str, Any]]:
+    """multipart 的部件：``request_id``、``text`` 与若干文本文件（字段名缺省照 W0b 写 ``files[]``）。"""
     parts: list[tuple[str, Any]] = [("request_id", (None, request_id.encode())),
                                     ("text", (None, text.encode()))]
-    parts += [("files", (f"f{i}.txt", b"x", "text/plain")) for i in range(files)]
+    parts += [(field, (f"f{i}.txt", b"x", "text/plain")) for i in range(files)]
     return parts
 
 
@@ -215,6 +216,17 @@ async def test_v2_off_404(world: Any) -> None:
                              ("PUT", "/v2/butler/profile")):
             got = await http.request(method, path, headers=OWNER_A)
             assert got.status_code == 404, (method, path)
+
+
+async def test_files_field_names_accepted(world: Any) -> None:
+    """文件字段照 W0b 叫 ``files[]``（L12 这么发），也认 ``files``；附件都收下。"""
+    async with running(world) as (http, w):
+        for i, field in enumerate(("files[]", "files")):
+            w.model.script = [model_reply(understand()), answer("收到。")]
+            got = await http.post("/v2/conversation/messages", headers=OWNER_A,
+                                  files=_parts(f"rf{i}", "收一下", files=2, field=field))
+            assert got.status_code == 200, got.text
+            assert len(got.json()["owner_message"]["attachments"]) == 2, field
 
 
 async def test_too_many_files_400(world: Any) -> None:
