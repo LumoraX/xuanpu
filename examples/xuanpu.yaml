@@ -334,7 +334,15 @@ approvals:
 #     max_entities: 10000    # 每位主人最多记多少个实体，到上限明确报错
 #     max_assertions: 100000 # 每位主人最多记多少条断言，到上限明确报错
 #   steward: {}            # 管家
-#   workshop: {}           # 匠人
+#   workshop:              # 匠人与资料库
+#     max_parallel_jobs: 3           # 同一主人同时在跑的派工上限
+#     max_job_seconds: 900           # 一次尝试最长多少秒，超时判失败
+#     purge_after_days: 30           # 删掉的文件保留多少天（可撤回），到期真删
+#     sandbox_python: python3        # 沙盒里跑技能脚本的解释器
+#     extra_readable_roots: []       # 本机后端：解释器与依赖所在目录（虚拟环境写 sys.prefix 与 sys.base_prefix）
+#     workspace_dir: /var/lib/xuanpu/workshop   # 工作区根目录；不写取 <data_dir>/workshop
+#     artisans_dir: /opt/xuanpu/plugins/artisans  # 匠人包目录；不写取仓库里的 plugins/artisans
+#     max_output_bytes: 20971520     # 一次交付的字节上限
 #   usage:                 # 模型与用量
 #     allow_private_base_url: false        # 自托管写 true：模型接口可落在回环与私有地址（接本机模型）
 #     provider_retry_delay_seconds: 1.0    # 429 / 5xx 重试前等多久

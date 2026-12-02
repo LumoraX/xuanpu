@@ -1,0 +1,28 @@
+apiVersion: xuanpu/v1
+metadata:
+  name: artisan-report
+  displayName: 报告匠人
+  version: 1.0.0
+  description: 在断网沙盒里汇总文字要求与上游成果，交付可嵌图的 docx 或 html 报告。
+spec:
+  model:
+    tier: balanced
+  policy:
+    approval: standard
+    sandbox:
+      network: false
+      shell: true
+    budget:
+      maxSessionTokens: 300000
+      maxIterations: 24
+  skills:
+    dir: skills
+    entries:
+      - report-artisan
+  evals:
+    - name: report-delivers-manifest
+      entry: report-artisan
+      input: 请根据输入材料写一份 html 报告，并写好交付清单。
+      expect:
+        contains:
+          - manifest.json

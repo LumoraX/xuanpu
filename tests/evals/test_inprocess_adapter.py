@@ -200,19 +200,40 @@ async def test_world_step_does_not_satisfy_landing() -> None:
 
 @pytest.mark.parametrize(("extra", "reason"), [
     ({"expect": {"landing": [{"commission": "accepted"}]}}, "不开委托"),
-    ({"expect": {"landing": [{"done": "workshop.dispatch"}]}}, "派不出工"),
     ({"expect": {"landing": [{"done": "agenda.shred_everything"}]}},
      "缺命令：agenda.shred_everything"),
     ({"script": [{"text": "好", "tool_calls": [{"name": "memory.shred_everything", "arguments": {}}]}]},
      "缺命令：memory.shred_everything"),
 ])
 async def test_standin_gaps_are_skipped(extra: dict[str, object], reason: str) -> None:
-    """替身做不到的（委托、派工、缺命令）：setup 时说清，记为跳过，不算成管家没办好。"""
+    """替身做不到的（委托、缺命令）：setup 时说清，记为跳过，不算成管家没办好。"""
     s = scenario(**extra)
     adapter = InProcessV2(s, model="scripted")
     with pytest.raises(NotSupported, match=reason):
         await adapter.setup(s.world, s.clock)
     await adapter.teardown()
+
+
+async def test_dispatch_reaches_real_workshop() -> None:
+    """L9 并入后派工不再跳过：替身派给真名册里的匠人，执行器被钉住，不开沙盒、不调模型。"""
+    from evals.adapters._pinned import HeldExecutor
+    from server.contexts.workshop.api import WorkshopApi
+    from server.contexts.workshop.application.ports import JobExecutor
+
+    s = scenario(expect={"landing": [{"done": "workshop.dispatch"}]}, script=[{
+        "text": "好", "tool_calls": [{"name": "workshop.dispatch",
+                                      "arguments": {"artisan_id": "document", "brief": "写纪要"}}]}])
+    adapter = await _ready(s)
+    try:
+        await adapter.say("帮我写个纪要")
+        assert adapter.failed_calls == []
+        composer = adapter._composer
+        assert isinstance(composer.port(JobExecutor), HeldExecutor)
+        (dispatch,) = adapter._dispatches
+        status = await composer.port(WorkshopApi).status(adapter._owner, dispatch.job_id)
+        assert status.state in {"queued", "running"}
+    finally:
+        await adapter.teardown()
 
 
 def test_standin_named_in_header() -> None:

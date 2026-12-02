@@ -19,6 +19,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from server.kernel.connectors.package_secrets import package_secret
 from server.kernel.errors import (
     InvalidRequestError,
     PackageInvalidError,
@@ -68,7 +69,7 @@ async def auth_header(auth: HttpAuth, *, tenant_id: str, vault: SecretVault) -> 
     """
     if auth.type == "query":
         raise ValueError("query 方式的凭据放在查询参数里，不是请求头")
-    secret = await vault.get(tenant_id, auth.secret)
+    secret = await package_secret(vault, tenant_id, auth.secret)
     if any(char in secret for char in _HEADER_BREAKERS):
         raise InvalidRequestError(
             f"密钥 {auth.secret!r} 的取值里有换行或空字符，不能放进请求头；请重新写入这条密钥"
@@ -192,7 +193,7 @@ class HttpApiClient:
             return {}, []
         if self._auth.type == "query":
             assert self._auth.name is not None
-            secret = await self._vault.get(self._tenant_id, self._auth.secret)
+            secret = await package_secret(self._vault, self._tenant_id, self._auth.secret)
             return {}, [(self._auth.name, secret)]
         name, value = await auth_header(self._auth, tenant_id=self._tenant_id, vault=self._vault)
         return {name: value}, []

@@ -27,7 +27,7 @@ async def test_startup_finds_and_repairs_old_terminal_dispatch(task_env,old_stat
             """若修索引误变执行则立即失败。"""
             raise AssertionError('终态不能重新执行')
     registry=TaskRegistry(tasks,Forbidden(),process_owner='new',now=lambda:1001.,
-        durable=DurableExecutionConfig(enabled=True,verified_text_bounds=True))
+        durable=DurableExecutionConfig(enabled=True, tenant_ids=('acme',),verified_text_bounds=True))
     await registry.reconcile(restart=True)
     dispatch=await execution.get(h.who,task.task_id)
     assert dispatch.state=='settled' and dispatch.expires_at==0 and dispatch.attempt_no==0

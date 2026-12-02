@@ -24,7 +24,7 @@ async def test_shutdown_keeps_business_nonterminal_and_recovery_responsibility(t
         finally:
             await tasks.resources_closed(current, at=1001.)
     registry = TaskRegistry(tasks, SimpleNamespace(run=run), process_owner='p1', now=lambda:1001.,
-                            durable=DurableExecutionConfig(enabled=True, verified_text_bounds=True))
+                            durable=DurableExecutionConfig(enabled=True, tenant_ids=('acme',), verified_text_bounds=True))
     await registry.open(scan=False)
     registry.start(env.who, task)
     await asyncio.wait_for(entered.wait(), 5)
@@ -38,7 +38,7 @@ async def test_shutdown_keeps_business_nonterminal_and_recovery_responsibility(t
         await tasks.resources_closed(current, at=1002.)
         return {'status':'waiting_user'}
     new = TaskRegistry(tasks, SimpleNamespace(run=next_run), process_owner='p2', now=lambda:1002.,
-                       durable=DurableExecutionConfig(enabled=True, verified_text_bounds=True))
+                       durable=DurableExecutionConfig(enabled=True, tenant_ids=('acme',), verified_text_bounds=True))
     try:
         await new.open(scan=False)
         await new.reconcile()
@@ -54,7 +54,7 @@ async def test_unknown_resource_creation_remains_blocked(task_env):
     async def run(*args):
         raise OSError('创建结果未知')
     registry = TaskRegistry(tasks, SimpleNamespace(run=run), process_owner='p1', now=lambda:1001.,
-                            durable=DurableExecutionConfig(enabled=True))
+                            durable=DurableExecutionConfig(enabled=True, tenant_ids=('acme',)))
     try:
         await registry.open(scan=False)
         registry.start(task_env.who, task)
@@ -92,7 +92,7 @@ async def test_old_callback_never_settles_new_epoch(task_env, callback):
     current = await tasks.get(task_env.who,task.task_id)
     await tasks.resources_closed(current,at=1061.)
     registry = TaskRegistry(tasks,SimpleNamespace(),process_owner='old',now=lambda:1061.,
-                            durable=DurableExecutionConfig(enabled=True,max_attempts=1))
+                            durable=DurableExecutionConfig(enabled=True, tenant_ids=('acme',),max_attempts=1))
     with pytest.raises(ConflictError):
         if callback == 'cancelled':
             await registry.durable._cancelled(original,old,None)
@@ -114,7 +114,7 @@ async def test_restart_settles_committed_cancel_intent(task_env):
     async def cleanup(record):
         await tasks.resources_closed(record,at=1002.)
     registry = TaskRegistry(tasks,SimpleNamespace(run=forbidden),process_owner='new',now=lambda:1002.,
-        recover=cleanup,durable=DurableExecutionConfig(enabled=True))
+        recover=cleanup,durable=DurableExecutionConfig(enabled=True, tenant_ids=('acme',)))
     try:
         await registry.open(scan=False)
         assert (await tasks.get(task_env.who,task.task_id)).status == 'cancelled'

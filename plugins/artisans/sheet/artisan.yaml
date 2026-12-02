@@ -1,0 +1,12 @@
+# 匠人名片：由工坊名册（server/contexts/workshop/adapters/roster.py）读取，不进规范清单。
+id: sheet
+name: 表格与图表匠人
+specialty: 整理与分析表格数据：读 csv、xlsx，交带公式的 xlsx 工作簿与 png 图表
+entry: sheet-artisan
+accepts:
+  - text
+  - csv
+  - xlsx
+produces:
+  - xlsx
+  - png

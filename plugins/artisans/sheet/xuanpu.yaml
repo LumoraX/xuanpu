@@ -1,0 +1,28 @@
+apiVersion: xuanpu/v1
+metadata:
+  name: artisan-sheet
+  displayName: 表格与图表匠人
+  version: 1.0.0
+  description: 在断网沙盒里分析 csv、xlsx 数据，交付带公式的 xlsx 工作簿与 png 图表。
+spec:
+  model:
+    tier: balanced
+  policy:
+    approval: standard
+    sandbox:
+      network: false
+      shell: true
+    budget:
+      maxSessionTokens: 300000
+      maxIterations: 24
+  skills:
+    dir: skills
+    entries:
+      - sheet-artisan
+  evals:
+    - name: sheet-delivers-manifest
+      entry: sheet-artisan
+      input: 请把输入的 CSV 汇总成一份 xlsx 工作簿，并写好交付清单。
+      expect:
+        contains:
+          - manifest.json

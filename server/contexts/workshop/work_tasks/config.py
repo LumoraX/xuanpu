@@ -28,5 +28,5 @@ class DurableExecutionConfig(BaseModel):
         return tuple(value) if isinstance(value,list) else value
 
     def allows(self, tenant: str | None) -> bool:
-        """只准入显式灰度租户，空名单表示管理员全量开关。"""
-        return self.enabled and (not self.tenant_ids or tenant in self.tenant_ids)
+        """严格名单：空名单表示谁都不放，只准入显式列出的租户。"""
+        return self.enabled and tenant in self.tenant_ids
