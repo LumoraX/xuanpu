@@ -433,7 +433,11 @@ SQLite 模式的几个边界：
 | `v1.workshop.artisans_dir` | 空（仓库里的 `plugins/artisans`） | 匠人包目录，每个子目录一位匠人；有一个包不合规，名册整体报错 |
 | `v1.workshop.max_output_bytes` | `20971520`（20 MiB） | 一次交付的字节上限：每个成果文件不超过它（验收），清单加全部成果的导出总量也不超过它；至少 1 |
 
-**沙盒后端。** 匠人用 `server.sandbox` 选的后端，断网、只读包目录与 `extra_readable_roots`、只写自己的工作区。生产用 `docker`：输入只读挂载。`local`（seatbelt / bubblewrap）没有只读挂载，输入复制进工作区并改成只读权限，但沙盒里的进程能把权限改回去（只影响这次工作区的副本，不碰资料库），也不限内存与 CPU，**隔离弱于 rootless 容器**，只适合开发与单人自托管。沙盒后端不可用时派工 `failed(sandbox_unavailable)`，不会退回无隔离执行。
+**只能单实例（硬性要求）。** 第一版的匠人调度只支持一个服务实例：两个实例会把对方正在跑的派工当成「干到一半」重新排队，同一件活跑两遍。不要对同一份数据起第二个实例；强制手段在第 2 波。
+
+**沙盒后端。** 匠人用 `server.sandbox` 选的后端，断网、只读包目录与 `extra_readable_roots`、只写自己的工作区。正式部署用 `docker`：输入只读挂载，销毁容器时全部进程一起没。`local`（seatbelt / bubblewrap）**只供开发**，启动时记一条 WARNING：没有只读挂载，输入复制进工作区并改成只读权限，但沙盒里的进程能把权限改回去（只影响这次工作区的副本，不碰资料库）；不限内存与 CPU；`fork` + `setsid` 脱离进程组的子进程在派工收尾后还活着；`/usr`、`/opt`、`/etc`（macOS 还有 `/Library`、`/System` 等）总是可读。
+
+**数据不能放在沙盒可读的目录下。** `data_dir`、`v1.workshop.workspace_dir`、SQLite 库文件与它旁边的对象字节目录、本机对象存储目录，只要（解析后）落在 `extra_readable_roots`、匠人包目录或本机后端的系统可读目录（`/usr`、`/opt`、`/etc`、`/Library` 等）之下，启动就报错拒绝，报错里写明是哪个路径在哪个可读目录下。沙盒后端不可用时派工 `failed(sandbox_unavailable)`，不会退回无隔离执行。
 
 **沙盒镜像要带的东西**（`docker` 后端的 `server.sandbox.image`；本机后端则是 `extra_readable_roots` 里那套 Python）：Python 3.12、`python-docx`、`openpyxl`、`matplotlib`（版本与 `pyproject.toml` 一致），以及一套开源中文字体（如 Noto Sans CJK），否则图表里的中文是方框。默认的 `python:3.12-slim` 不带这些；镜像归 L2（设计稿第 8 节请求 5）。Docker 下的匠人执行还没有在真 Docker 上跑过。
 

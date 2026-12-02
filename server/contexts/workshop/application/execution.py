@@ -20,7 +20,7 @@ from server.contexts.workshop.application.inputs import read, sources
 from server.contexts.workshop.application.ports import RunRequest
 from server.contexts.workshop.domain.job import TERMINAL, redo_after_rejection, transition
 from server.contexts.workshop.domain.kinds import KIND_CONTENT_TYPES
-from server.contexts.workshop.domain.labels import strictest
+from server.contexts.workshop.domain.labels import artifact_label
 from server.contexts.workshop.events import (
     JobAccepted,
     JobBlocked,
@@ -234,8 +234,10 @@ class Execution:
             logger.warning("派工 %s 的输入已不在资料库里", self._job.id)
             await self._fail(self._system, "input_missing")
             return
-        # 成果标签：输入里最严的，再并上派工自己的标签（派工时按输入算的，带着派工的隔间）
-        out_label = strictest((*labels, self._doc.label), compartment=self._doc.label.compartment)
+        # 成果标签：输入里最严的，再并上派工自己的标签（派工时按输入算的，带着派工的隔间）；
+        # 成果是模型写的，trust 至多 inferred（主人的输入也不让成果升成 owner）
+        out_label = artifact_label((*labels, self._doc.label),
+                                   compartment=self._doc.label.compartment)
         running = transition(self._job, "running", at=self._d.clock())
         await self._save(self._artisan, running, _started(running))
         while True:

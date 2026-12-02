@@ -7,10 +7,13 @@
 
 执行器：``JobExecutor`` 已被 ``overrides`` 交出（测试、评测）就用它；否则按 ``server.sandbox`` 造本机或
 Docker 沙盒（参数同 ``server/bootstrap.py::_sandboxes``，不引 ``bootstrap``），接上真匠人执行器。
+没被覆盖时，组合当下就做两件启动检查：本机后端记一条 WARNING（只供开发：脱离进程组的子进程
+活得过收尾）；数据目录、工作区、库文件与对象字节目录落在沙盒可读的目录下就拒绝启动。
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -43,6 +46,7 @@ if TYPE_CHECKING:
     from server.contexts.vault.api import ArtifactInfo, FileContent, FileRef, VaultFileInfo
     from server.contexts.workshop.api import ArtisanInfo, JobId, JobSpec, JobStatus
     from server.kernel.config import ServerConfig
+    from server.kernel.config_sections.core import CoreSection
     from server.kernel.config_sections.workshop import WorkshopSection
     from server.kernel.events.envelope import EventEnvelope
     from server.kernel.export import ExportSink
@@ -54,6 +58,63 @@ ARTISANS_DIR = Path(__file__).resolve().parents[2] / "plugins" / "artisans"
 
 PURGE_HANDLER = "vault.purge"
 RUNNER_WORKER = "workshop.runner"
+
+logger = logging.getLogger(__name__)
+
+LOCAL_SYSTEM_READABLE_ROOTS: tuple[Path, ...] = tuple(Path(p) for p in (
+    "/bin", "/sbin", "/usr", "/System", "/Library", "/opt", "/private/etc", "/private/var/db",
+    "/dev", "/Applications/Xcode.app", "/lib", "/lib32", "/lib64", "/etc"))
+"""本机沙盒（受限读策略）里总是可读的系统目录：macOS seatbelt 与 Linux bubblewrap 两份的并集。
+
+抄自 ``taifeng_sandbox/local/seatbelt.py`` 与 ``local/bwrap.py`` 的 ``_SYSTEM_READABLE_ROOTS``
+（私有名，不在 ``__all__`` 里，不能 import）；那两处变了这里要跟着改。"""
+
+
+def sandbox_readable_roots(config: ServerConfig, section: WorkshopSection) -> tuple[Path, ...]:
+    """匠人沙盒里可读的宿主目录：配置放开的、匠人包所在的，本机后端再加系统目录。"""
+    roots = (*section.extra_readable_roots, section.artisans_dir or ARTISANS_DIR)
+    if config.sandbox.backend == "local":
+        roots = (*roots, *LOCAL_SYSTEM_READABLE_ROOTS)
+    return roots
+
+
+def private_paths(config: ServerConfig, section: WorkshopSection,
+                  core: CoreSection) -> tuple[Path, ...]:
+    """装着各主人数据的宿主路径：数据目录、工作区根、库文件、对象字节目录。"""
+    data = config.data_dir
+    paths = [data, section.workspace_dir or data / "workshop"]
+    if core.backend == "sqlite":
+        paths += [core.sqlite_file(data), core.blob_dir(data)]
+    if config.object_store.backend == "local" and config.object_store.local.root is not None:
+        paths.append(config.object_store.local.root)
+    return tuple(paths)
+
+
+def check_sandbox_reach(config: ServerConfig, section: WorkshopSection,
+                        core: CoreSection) -> None:
+    """数据落在沙盒可读的目录下就拒绝启动：那样每位匠人都读得到每位主人的数据（红线 2）。
+
+    Raises:
+        ValueError: 某个数据路径（解析后）在某个可读目录之下。
+    """
+    roots = [root.resolve() for root in sandbox_readable_roots(config, section)]
+    for path in private_paths(config, section, core):
+        real = path.resolve()
+        hit = next((root for root in roots if real == root or real.is_relative_to(root)), None)
+        if hit is not None:
+            raise ValueError(f"{path} 在匠人沙盒可读的目录 {hit} 之下，各主人的数据会被匠人读到；"
+                             "把数据目录、工作区与库文件放到沙盒可读目录之外")
+
+
+def startup_checks(composer: Composer, section: WorkshopSection) -> None:
+    """要开真沙盒时（执行器没被覆盖）的启动检查：本机后端告警，数据可被沙盒读到就拒绝。"""
+    if composer.ports().get(JobExecutor) is not None:
+        return
+    server = composer.server
+    check_sandbox_reach(server, section, cast("CoreSection", composer.config_section("core")))
+    if server.sandbox.backend == "local":
+        logger.warning("匠人用的是本机沙盒后端（seatbelt / bubblewrap），只供开发：脱离进程组的"
+                       "子进程活得过派工收尾，不能托管别人的数据；正式部署请用 docker 后端")
 
 
 def _now() -> datetime:
@@ -234,6 +295,7 @@ class _VaultExport:
 def compose(composer: Composer) -> None:
     """接上本线：三个端口外壳、命令、查询、导出、真删订阅与调度工作者。"""
     section = cast("WorkshopSection", composer.config_section("workshop"))
+    startup_checks(composer, section)
     built = _Built(composer, section)
     composer.provide(WorkshopApi, _WorkshopFacade(built))
     facade = _VaultFacade(built)

@@ -4,7 +4,8 @@
 
 - 工作区 ``<workspace_root>/<owner_id>/<job_id>-<attempt>/ws``，同名旧目录先删；引擎的会话记录放在
   同级 ``threads/``（工作区外，沙盒里看不到）。
-- 输入：本机后端没有只读挂载，把输入写进 ``ws/inputs/``（上游成果在 ``inputs/relay/<上游 id>/``），
+- 输入：本机后端没有只读挂载，把输入写进 ``ws/inputs/``（上游成果在 ``inputs/relay/<上游 id>/``，
+  ``relay`` 这个名字留给上游文件夹，主人的同名文件改名），
   文件 ``0o444``、目录 ``0o555``；Docker 后端写进同级 ``in/``，作为 ``input_root`` 只读挂载。
 - 智能体回路是进程内的 taifeng 引擎（一方代码）；技能脚本与命令只经沙盒的执行器在沙盒进程里跑，
   匠人包里的任何代码都不 import 进服务进程。引擎没有进程内的文件工具，读写工作区只经沙盒进程
@@ -13,6 +14,8 @@
   所以导出时没有任何写入者。导出用 ``taifeng_sandbox.export_files``，不跟随符号链接，总量受
   ``max_output_bytes`` 限制。
 - 无论成败、被取消，引擎池、沙盒、工作区都会收拾掉；收拾本身不被再次取消打断。
+- 删工作区全程不跟随符号链接（``_remove_tree``）：本机后端收不掉脱离进程组的子进程，它们可能在
+  收拾时把目录换成指向宿主的链接。
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ import os
 import re
 import shutil
 import stat
+import unicodedata
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any
 
@@ -54,6 +58,8 @@ logger = logging.getLogger(__name__)
 
 MANIFEST_PATH = "outputs/manifest.json"
 BLOCKED_PATH = "outputs/blocked.json"
+RELAY_DIR = "relay"
+"""``inputs/`` 下留给上游成果的文件夹名；主人的文件不会占用它。"""
 _MANIFEST_MAX_BYTES = 65536
 _BLOCKED_MAX_BYTES = 8192
 _NEEDS_MAX_CHARS = 500
@@ -278,18 +284,20 @@ def _tools(handle: SandboxHandle, policy: taifeng.PermissionPolicy, *,
 def _stage_inputs(root: Path, inputs: tuple[JobInput, ...]) -> list[tuple[str, str]]:
     """把输入写进 ``root``（主人的文件在根下，上游成果在 ``relay/<id>/``），之后全部改成只读。
 
-    返回给匠人看的清单：``inputs/`` 开头的相对路径与种类。阻塞调用，放在线程里跑。
+    根下的 ``relay`` 这个名字永远留给上游成果的文件夹：主人的文件叫 ``relay``（不分大小写）时
+    改名为 ``relay-2``，两边不会撞。同名按「Unicode 规范化 + 不分大小写」判，大小写不敏感的
+    文件系统上也不会撞。返回给匠人看的清单：``inputs/`` 开头的相对路径与种类。阻塞调用，放在线程里跑。
     """
     root.mkdir(parents=True, exist_ok=True)
     listing: list[tuple[str, str]] = []
-    taken: set[Path] = set()
+    taken: set[str] = {_fold(root / RELAY_DIR)}
     for item in inputs:
         if item.relay_from is not None and not _SEGMENT.fullmatch(item.relay_from):
             raise ValueError(f"上游派工 id 不能当目录名：{item.relay_from!r}")
-        folder = root if item.relay_from is None else root / "relay" / item.relay_from
+        folder = root if item.relay_from is None else root / RELAY_DIR / item.relay_from
         folder.mkdir(parents=True, exist_ok=True)
         target = _unique(folder / _safe_name(item.name), taken)
-        taken.add(target)
+        taken.add(_fold(target))
         # O_EXCL + O_NOFOLLOW：只新建，不覆盖、不跟随任何已有的链接
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
         with os.fdopen(fd, "wb") as handle:
@@ -308,10 +316,15 @@ def _safe_name(name: str) -> str:
     return base[:200]
 
 
-def _unique(path: Path, taken: set[Path]) -> Path:
-    """同一目录下重名时在扩展名前加序号。"""
+def _fold(path: Path) -> str:
+    """判同名用的键：Unicode 规范化后不分大小写（macOS 默认文件系统就是这样比的）。"""
+    return unicodedata.normalize("NFC", str(path)).casefold()
+
+
+def _unique(path: Path, taken: set[str]) -> Path:
+    """同一目录下重名（含保留的 ``relay``）时在扩展名前加序号。"""
     candidate, n = path, 2
-    while candidate in taken:
+    while _fold(candidate) in taken:
         candidate = path.with_name(f"{path.stem}-{n}{path.suffix}")
         n += 1
     return candidate
@@ -328,19 +341,97 @@ def _make_readonly(root: Path) -> None:
 
 
 def _remove_tree(path: Path) -> None:
-    """删整个目录：先把真目录（不是链接）改回可写，再删；不跟随符号链接。"""
+    """删整个目录，全程不跟随符号链接（防没被杀掉的沙盒进程把目录换成链接，让服务改到宿主）。
+
+    ``path`` 自身是服务建的、沙盒写不到它的上级，可信；它下面的一切都不可信。删用
+    ``shutil.rmtree`` 的基于文件描述符的实现（``avoids_symlink_attacks``）；遇到只读目录删不动时，
+    ``_Fixer`` 从根逐段用 ``O_NOFOLLOW`` 打开到上级目录、``fchmod`` 改回可写，再以 ``dir_fd`` 重试。
+    平台不支持防链接攻击的删除就拒绝删，不退回按路径删。
+    """
     if not os.path.lexists(path):
         return
     if path.is_symlink() or not path.is_dir():
         path.unlink()
         return
-    for current, dirs, _files in os.walk(path):
-        for name in dirs:
-            full = os.path.join(current, name)
-            if not os.path.islink(full):
-                os.chmod(full, stat.S_IRWXU)
+    if not shutil.rmtree.avoids_symlink_attacks:
+        raise RuntimeError("本平台的 shutil.rmtree 不防符号链接攻击，拒绝删工作区")
     os.chmod(path, stat.S_IRWXU)
-    shutil.rmtree(path)
+    root_fd = os.open(path, _DIR_FLAGS)
+    try:
+        shutil.rmtree(path, onexc=_Fixer(root_fd, str(path)))
+    finally:
+        os.close(root_fd)
+
+
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+class _Fixer:
+    """``shutil.rmtree`` 的 ``onexc``：只读目录改回可写、被换成的链接只删链接本身。
+
+    ``base_fd`` 是 ``base`` 这个目录的描述符；``rmtree`` 报上来的路径都以 ``base`` 开头。
+    """
+
+    def __init__(self, base_fd: int, base: str) -> None:
+        """记下基准目录的描述符与它在报错路径里的写法。"""
+        self._fd = base_fd
+        self._base = base
+
+    def __call__(self, func: Callable[..., object], path: str, exc: BaseException) -> None:
+        """修一次再重试；重试还失败就把错误抛出去（不吞）。"""
+        if isinstance(exc, FileNotFoundError):
+            return  # 已经没了：正是要的结果
+        if not isinstance(exc, OSError):
+            raise exc
+        parts = os.path.relpath(path, self._base).split(os.sep)
+        if parts == ["."] or ".." in parts:
+            raise exc  # 基准目录自身或越界的路径：不在这里修
+        parent = _open_chain(self._fd, parts[:-1])
+        try:
+            os.fchmod(parent, stat.S_IRWXU)
+            self._retry(func, parent, parts[-1], path)
+        finally:
+            os.close(parent)
+
+    @staticmethod
+    def _retry(func: Callable[..., object], parent: int, name: str, path: str) -> None:
+        """在已可写的上级目录里重做：目录就改可写后递归删，其余（含链接）直接 unlink。"""
+        if func is os.rmdir:
+            os.rmdir(name, dir_fd=parent)
+            return
+        if not stat.S_ISDIR(os.lstat(name, dir_fd=parent).st_mode):
+            os.unlink(name, dir_fd=parent)  # 文件或被换成的符号链接：unlink 不跟随链接
+            return
+        _chmod_dir(parent, name)
+        sub = os.open(name, _DIR_FLAGS, dir_fd=parent)
+        try:
+            shutil.rmtree(name, dir_fd=parent, onexc=_Fixer(sub, name))
+        finally:
+            os.close(sub)
+
+
+def _open_chain(base_fd: int, parts: list[str]) -> int:
+    """从 ``base_fd`` 逐段以 ``O_NOFOLLOW`` 打开目录；任何一段是链接都抛 ``OSError``。"""
+    fd = os.dup(base_fd)
+    for part in parts:
+        try:
+            child = os.open(part, _DIR_FLAGS, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = child
+    return fd
+
+
+def _chmod_dir(parent: int, name: str) -> None:
+    """把 ``parent`` 下的真目录 ``name`` 改成可写，不跟随链接。"""
+    if os.chmod in os.supports_follow_symlinks:
+        os.chmod(name, stat.S_IRWXU, dir_fd=parent, follow_symlinks=False)
+        return
+    fd = os.open(name, _DIR_FLAGS, dir_fd=parent)  # Linux 没有 lchmod：打开（不跟随）再 fchmod
+    try:
+        os.fchmod(fd, stat.S_IRWXU)
+    finally:
+        os.close(fd)
 
 
 def _exists(path: Path) -> bool:

@@ -32,3 +32,13 @@ def strictest(labels: Iterable[Label], *, compartment: Compartment) -> Label:
     trust = max((item.trust for item in items), key=_TRUST_ORDER.index)
     sensitivity = max((item.sensitivity for item in items), key=_SENSITIVITY_ORDER.index)
     return Label(compartment, trust, sensitivity)
+
+
+def artifact_label(labels: Iterable[Label], *, compartment: Compartment) -> Label:
+    """成果的标签：输入里最严的，且 trust 不高于 ``inferred``。
+
+    成果是模型写的，哪怕输入全是主人的，内容也只是推断；派工要求本身可能抄自外来邮件
+    （要求的标签现在不随派工走，见设计稿第 8 节的契约变更请求）。所以成果至多是 ``inferred``，
+    不能以 ``owner`` 去过闸门 R1。
+    """
+    return strictest((*labels, Label(compartment, "inferred")), compartment=compartment)

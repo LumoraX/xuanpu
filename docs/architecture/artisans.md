@@ -89,7 +89,7 @@ queued ──> running ──> accepting ──> accepted
 3. 限时调执行器（见下节）。`ModelError` → `failed(model_unavailable)`；`RuntimeUnavailableError` → `failed(sandbox_unavailable)`；其他异常 → `failed(executor_error)`。
 4. 执行器交回 `needs` → `blocked`（`blocker=needs`、`reason_code=needs_input`），匠人作用域发 `JobBlocked`。
 5. 否则写 `accepting` 并验收。不过 → 第一次把问题用「；」连成意见、`attempt + 1` 回到 `running` 并再发一次 `JobStarted`，意见随下一次的要求交给匠人；第二次 → `failed(acceptance_failed)`，资料库里什么都不写。
-6. 通过 → 提交段（见上节）：成果以匠人作用域逐个 `store_artifact`，标签取输入与派工标签里最严的，带 `job_id`、`artisan_id`、`commission_id`、`matter_id`；最后写 `accepted`、发 `JobAccepted(checks_passed=["manifest","format","content"])`。
+6. 通过 → 提交段（见上节）：成果以匠人作用域逐个 `store_artifact`，标签取输入与派工标签里最严的，且 trust 至多 `inferred`（`domain/labels.artifact_label`：成果是模型写的，输入全是主人的也只算推断，不能以 `owner` 过闸门 R1；派工要求本身的标签还不随 `JobSpec` 走，见设计稿第 8 节请求 W0b-a），带 `job_id`、`artisan_id`、`commission_id`、`matter_id`；最后写 `accepted`、发 `JobAccepted(checks_passed=["manifest","format","content"])`。
 
 ### 接力
 
@@ -127,12 +127,12 @@ queued ──> running ──> accepting ──> accepted
 
 1. 再拒一次 `secret` 输入（`SecretInputRefused`，不开沙盒、不调模型）。
 2. 工作区 `<workspace_dir>/<owner_id>/<job_id>-<attempt>/ws`（`workspace_dir` 缺省 `<data_dir>/workshop`；主人与派工 id 必须是安全的路径段），同名旧目录先关掉再删。引擎的会话记录放在同级 `threads/`，在工作区外，沙盒里看不到。
-3. **放输入**：文件名只取最后一段（空、`.`、`..`、含控制字符的换成 `input`，同目录重名加 `-2`），用 `O_CREAT|O_EXCL|O_NOFOLLOW` 只新建不跟随链接，写完把文件改成 `0o444`、目录 `0o555`。
+3. **放输入**：主人的文件在 `inputs/` 下，上游成果在 `inputs/relay/<上游派工 id>/`；`inputs/relay` 这个名字永远留给上游文件夹，主人的文件叫 `relay`（不分大小写）时改名 `relay-2`。文件名只取最后一段（空、`.`、`..`、含控制字符的换成 `input`，同目录重名加 `-2`，重名按 Unicode 规范化后不分大小写判，大小写不敏感的文件系统上也不撞），用 `O_CREAT|O_EXCL|O_NOFOLLOW` 只新建不跟随链接，写完把文件改成 `0o444`、目录 `0o555`。
 4. **开沙盒**：`network` 取包清单（三位匠人都是 `false`，断网）；可读的只有包目录与 `extra_readable_roots`，可写的只有工作区。启动失败但留有资源时先回收再抛。
 5. **跑引擎**：智能体回路是进程内的 taifeng 引擎（一方代码）。`EnginePool` 的技能脚本执行器（python、shell）都经沙盒的执行器在沙盒进程里跑，解释器是 `sandbox_python`；另外只给一个工具 `shell_exec`（清单 `sandbox.shell` 为真时才给，在沙盒里跑，单次 120 秒）。**引擎没有进程内的文件工具**：`file_read`、`file_write` 会在服务进程里以服务的权限读写宿主上的工作区，沙盒里的进程（比如 `shell_exec` 起的后台循环）可以在路径检查与打开之间把目录换成符号链接，读写到工作区外（本机与 Docker 后端的工作区都在宿主上）。所以匠人读写文件一律经沙盒里的进程：`shell_exec` 与技能脚本 `run_script`；交付清单与 `blocked.json` 也用 shell 命令写，入口技能的说明里写明了。引擎内核恒备的 `read_skill` 只读包目录里的技能说明，包目录在沙盒里只读（本机后端是可读根，Docker 只读挂载），沙盒写不进去。权限策略全放行，边界由沙盒保证。`auto_retry` 关掉（重试归网关），迭代数与会话 token 上限取包清单的 `budget`。交给匠人的消息写明要求、沙盒里的工作区绝对路径、输入清单、期望成果、必有章节与上次验收的意见。只认本次提交根轮的 `turn_completed`/`turn_failed`（另把挂起与引擎关停当终结）：`call_skill` 的子轮结束不算。根轮成功才往下走；失败时网关报过错就交回网关的原错误，否则抛 `ArtisanTurnError`。
 6. **冻结 = 关沙盒**：先关引擎池，再关沙盒（强杀全部进程 / 销毁容器），之后才从宿主读成果，导出时没有任何写入者。
 7. **导出**：有 `outputs/blocked.json` 就只交 `needs`（截 500 字，格式不对算执行器出错）；没有清单交空（验收判不过）；清单不合 `DeliveryManifest` 只交清单原文（让验收带着问题退回）；合格就用 `taifeng_sandbox.export_files` 导出清单列的路径，不跟随符号链接，总量（清单加全部成果）不超过 `max_output_bytes`，超了或遇到链接抛 `SandboxPolicyError`。
-8. **收拾**：无论成败、被取消，引擎池、沙盒、整个尝试目录都会收拾掉；收拾在单独任务里做，再被取消也等它做完。
+8. **收拾**：无论成败、被取消，引擎池、沙盒、整个尝试目录都会收拾掉；收拾在单独任务里做，再被取消也等它做完。删目录全程不跟随符号链接：用 `shutil.rmtree` 基于文件描述符的实现（平台不支持 `avoids_symlink_attacks` 就拒绝删），只读目录删不动时从尝试目录逐段 `O_NOFOLLOW` 打开到上级、`fchmod` 改回可写再以 `dir_fd` 重试；被换成符号链接的目录只删链接本身。这样即便本机后端有没被杀掉的进程在收拾时把目录换成指向宿主的链接，也改不到、删不到宿主上的东西。
 
 | | 本机后端（`server.sandbox.backend: local`） | Docker 后端（`docker`） |
 | --- | --- | --- |
@@ -140,6 +140,11 @@ queued ──> running ──> accepting ──> accepted
 | 只读有多牢 | 输入归运行用户所有，沙盒里的进程能 `chmod` 回可写再改；只影响这次工作区的副本，不碰资料库 | 只读挂载 |
 | 解释器与依赖 | 宿主上的解释器；它与依赖所在的目录要放进 `extra_readable_roots`，否则读不到 | 镜像里的解释器；`extra_readable_roots` 按原路径只读挂载 |
 | 隔离强度 | seatbelt / bubblewrap，弱于 rootless 容器，不限内存与 CPU | 去掉 capability、只读根、断网、限内存 / CPU / 进程数 |
+| 进程收得干净吗 | **收不干净**：沙盒只记得自己起的进程，`fork` + `setsid` 脱离进程组的子孙在关沙盒、删工作区之后还活着（macOS seatbelt 上实测） | 销毁容器，全部进程一起没 |
+| 系统可读目录 | 受限读策略下 `/usr`、`/opt`、`/etc` 等系统目录总是可读（macOS 另有 `/Library`、`/System` 等） | 只有镜像与挂载 |
+| 定位 | **只供开发**：组合时记一条 WARNING | 正式部署 |
+
+**启动检查**（执行器没被覆盖时，组合当下做）：本机后端记 WARNING「只供开发」；数据目录、工作区根、SQLite 库文件与对象字节目录、本机对象存储目录（都按解析后的真路径）落在沙盒可读的目录之下（`extra_readable_roots`、匠人包目录，本机后端再加系统可读目录，列表抄自 `taifeng_sandbox` 的 seatbelt 与 bwrap 两份并集）就抛 `ValueError` 拒绝启动——否则每位匠人都读得到每位主人的数据。沙盒供给方还不收 `unreadable_roots`（设计稿第 8 节请求 L2-b）。
 
 Docker 路径照 `DockerSandboxProvider` 的现有代码写，还没有在真 Docker 上跑过（本机无 Docker），等 L2 的沙盒镜像就绪后补集成测试。沙盒镜像要带的东西见[运维手册 `v1.workshop`](../guides/operations.md#v1workshop)。
 
@@ -214,7 +219,8 @@ Docker 路径照 `DockerSandboxProvider` 的现有代码写，还没有在真 Do
 ## 已知限制
 
 - **跨进程取消停不了执行器**：调度器与提交锁都在进程内。另一个进程写下 `cancelled` 后，本进程的执行器会一直跑到交付或超时，再在提交段撞上终态丢掉成果；如果成果已经存下，它的 `FileVersioned` 已上过舞台，后面跟一条系统作用域的 `FileChanged(purged)`。第一版只支持单实例。
-- **本机后端的只读输入不牢**：见上表；生产用 Docker 只读挂载。
+- **第一版只能单实例运行（硬性要求）**：两个实例会把对方正在跑的派工当成「干到一半」重新排队，同一件活跑两遍。强制（实例租约）归第 2 波 I1，这里不做。
+- **本机后端只供开发**：只读输入不牢、脱离进程组的子进程收不掉、系统目录可读，见上表；生产用 Docker。已请 L2 让本机后端收整棵进程树（设计稿第 8 节请求 L2-a）。
 - **Docker 路径没跑过**：等 L2 的镜像。
 - **时限按尝试算**：一件派工最长约 2 × `max_job_seconds`。
 - **作用域的隔间**：调度器的系统作用域与匠人作用域用私人隔间；成果标签取派工文档标签的隔间。第一版只有私人隔间，暂不影响。

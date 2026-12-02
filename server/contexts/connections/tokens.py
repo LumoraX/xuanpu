@@ -10,6 +10,7 @@ from server.contexts.connections.credential_vault import cipher, scope
 from server.contexts.connections.rules import get
 from server.kernel.errors import ConflictError, PermissionDeniedError
 from server.kernel.ids import new_id
+from server.kernel.plugins.builtin_registry import refuse_reserved_secret
 
 if TYPE_CHECKING:
     from server.contexts.connections.providers.wecom import WeComClient
@@ -24,13 +25,15 @@ class TokenBroker:
         self.service,self.vault,self.provider=service,vault,provider
 
     async def installation(self,tenant: str,cid: str) -> dict[str,Any]:
-        """每次使用前核对租户、灰度及安装，不能仅依赖旧token。"""
+        """每次使用前核对租户、灰度及安装（含不引用保留密钥），不能仅依赖旧token。"""
         company=await self.service.control.get_tenant(tenant)
         if company is None or company.status!='active' or not self.service.config.allows(tenant):
             raise PermissionDeniedError('企业连接已停用')
         async with self.service.store.transaction(tenant) as state:
             record=dict(get(state,cid,'installation'))
             self.service.active(record)
+            # 旧数据里可能存着保留名：用前再拒一次，保留密钥绝不发给第三方
+            refuse_reserved_secret(record['secret_ref'])
             return record
 
     async def get(self,tenant: str,cid: str,*,invalidate: str | None=None) -> str:
