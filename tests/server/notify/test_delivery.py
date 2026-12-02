@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -20,7 +20,7 @@ from tests.fakes.gate import TableGate
 from tests.fakes.scheduler import FakeScheduler
 from tests.fakes.scope import FakeScopeIssuer
 from tests.fakes.sources import FakeSelfMessenger
-from tests.server.notify.conftest import HOUR, A, build_world
+from tests.server.notify.conftest import HOUR, A, B, build_world
 from tests.server.notify.test_notifier import note
 
 if TYPE_CHECKING:
@@ -364,3 +364,26 @@ async def test_channel_not_ready_fails(nw: World) -> None:
     assert gate.decisions == {}
     finished = await nw.events(A, "notify.DeliveryFinished")
     assert [(f["outcome"], f["error_code"]) for f in finished] == [("failed", "no_address")]
+
+
+async def test_reconcile_survives_one_bad_owner(
+        setup: tuple[World, Pump, TableGate, FakeTransport],
+        caplog: pytest.LogCaptureFixture) -> None:
+    """一位主人的资料取不到：记 ERROR 跳过他，别的主人照常补排，启动不失败。"""
+    nw, pump, _gate, transport = setup
+    await pump.advance(13 * HOUR)
+    await nw.notifier.notify(A, note("decision", proactive=False, ref="d1"))
+    await nw.notifier.notify(B, note("concern"))
+    await nw.scheduler.cancel(A, key="notify.deliver:quiet-20261202:email")
+    original = nw.profiles.profile
+
+    async def broken(scope: Scope) -> Any:
+        """A 的资料坏了。"""
+        if scope.owner_id == "own_a":
+            raise RuntimeError("资料坏了")
+        return await original(scope)
+
+    nw.profiles.profile = broken  # type: ignore[method-assign]
+    with caplog.at_level("ERROR"):
+        assert await pump.handler.reconcile() == 1  # 只有 B 那条
+    assert "投递对账失败" in caplog.text

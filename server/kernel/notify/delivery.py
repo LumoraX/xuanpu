@@ -246,7 +246,11 @@ class DeliveryHandler:
                 scope = await self._issuer.system(owner, actor_id=DELIVERY_HANDLER)
             except OwnerInactive:
                 continue
-            count += await self._reconcile_owner(scope)
+            try:
+                count += await self._reconcile_owner(scope)
+            except Exception:
+                # 一位主人的数据有问题不能拖垮启动：记 ERROR，别的主人照常补排
+                logger.exception("主人 %s 的投递对账失败，跳过", owner)
         return count
 
     async def _reconcile_owner(self, scope: Scope) -> int:
