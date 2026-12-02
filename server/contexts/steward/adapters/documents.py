@@ -235,6 +235,14 @@ class StewardDocuments:
             _append_events(uow, events, label)
         return doc
 
+    async def record_events(self, scope: Scope, events: Sequence[PendingEvent], *,
+                            label: Label = OWNER_LABEL) -> None:
+        """单开一个事务只写事件（归位等动作已在别的上下文落库，这里补管家的留痕）；空的不写。"""
+        if not events:
+            return
+        async with self._storage().unit_of_work(scope) as uow:
+            _append_events(uow, events, label)
+
     # ---- 消息 ----
 
     async def _write_numbered(self, scope: Scope,
