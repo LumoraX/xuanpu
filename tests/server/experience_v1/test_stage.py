@@ -34,6 +34,9 @@ class _Loose(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     job_id: str = "j1"
+    artisan_id: str = "a"
+    relay_from: list[str] = []
+    attempt: int = 1
     reason_code: str = "x"
     needs: str = ""
     decision_id: str = "d1"
@@ -75,6 +78,16 @@ def _blocked(needs_owner: bool) -> dict[str, Any]:
             "needs_from_owner": "x", "needs_owner": needs_owner, "at": T0}
 
 
+def _started() -> dict[str, Any]:
+    """JobStarted 的 payload（字段与工坊的真模型一致，真模型先登记时也能过校验）。"""
+    return {"job_id": "j", "artisan_id": "document", "relay_from": [], "attempt": 1}
+
+
+def _job_blocked(needs: str) -> dict[str, Any]:
+    """JobBlocked 的 payload（字段与工坊的真模型一致）。"""
+    return {"job_id": "j", "reason_code": "needs_input", "needs": needs}
+
+
 async def test_stage_never_fabricates(monkeypatch: pytest.MonkeyPatch) -> None:
     """随机混合事件：映射出的都是真实事件、表内类型、管家或匠人，且过 schema。"""
     rng = random.Random(3)
@@ -87,7 +100,7 @@ async def test_stage_never_fabricates(monkeypatch: pytest.MonkeyPatch) -> None:
         payload: dict[str, Any] = (
             _opened() if type == "steward.CommissionOpened"
             else _blocked(rng.random() < 0.5) if type == "steward.CommissionBlocked"
-            else {"job_id": "j"} if type == "workshop.JobStarted" else {})
+            else _started() if type == "workshop.JobStarted" else {})
         if type.startswith("test."):
             monkeypatch.setitem(registry._REGISTRY, type, _Loose)  # 用例结束自动撤掉
         await _append(storage, rng.choice(scopes), type, payload)
@@ -114,8 +127,8 @@ async def test_waiting_for_owner_flags() -> None:
         storage, BUTLER, "governance.DecisionRequested",
         {"decision_id": "d1", "kind": "confirm", "summary": "s"},
     )
-    await _append(storage, ARTISAN, "workshop.JobBlocked", {"needs": "n"})
-    await _append(storage, ARTISAN, "workshop.JobBlocked", {"needs": ""})
+    await _append(storage, ARTISAN, "workshop.JobBlocked", _job_blocked("n"))
+    await _append(storage, ARTISAN, "workshop.JobBlocked", _job_blocked(""))
     events = (await _service(storage).stage(A, after_seq=None))["events"]
     assert [e["waiting_for_owner"] for e in events] == [True, False, True, True, False]
 
