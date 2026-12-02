@@ -1035,7 +1035,7 @@ grant_revoked须重新明确确认；misfire_window_expired是错过记录；sam
 
 验收工具为scripts/acceptance/r2_durable.py（显式credentials/evidence/mode）及r2_effect_server.py（明确私网/回环监听、SQLite持久合成计数）。每次运行使用新证据目录；production模式仍只允许独立r2-acceptance-租户。凭据私有保存，原始模型产物与业务评估分开；关闭测试定义、提醒、用户、key和登录，遵守末位管理员保护，保留证据。
 
-R2配置中的`task_activity.enabled`控制工作动态通知，默认false；`task_activity.tenant_ids`、`task_triggers.tenant_ids`与`durable_execution.tenant_ids`分别限制灰度租户。非空名单须同时满足相关开关的范围，员工请求不能修改名单；**`enabled=true`而名单为空时平台拒绝启动**，错误里写出是哪一个字段（如`durable_execution.tenant_ids`）；第一版不再把空名单当作全部租户。
+R2配置中的`task_activity.enabled`控制工作动态通知，默认false；`task_activity.tenant_ids`、`task_triggers.tenant_ids`与`durable_execution.tenant_ids`分别限制灰度租户。非空名单须同时满足相关开关的范围，员工请求不能修改名单；三个名单都是严格名单：**名单为空时谁都不放**（`enabled=true`也一样，平台照常启动），第一版不再把空名单当作全部租户。
 
 `durable_execution.max_task_tokens`为管理员配置的单项任务累计上限，默认150000，允许1–300000；即使调大也仍同时受员工已确认的grant总额与租户额度限制。请求须在发送前覆盖完整保守上界，不能只按历史平均用量放行。额度不足保存blocked/block_budget，原生查询与取消可用；确认卡展示单项和累计两个限制。
 

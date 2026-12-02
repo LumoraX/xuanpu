@@ -1,10 +1,9 @@
-"""L14 本线配置段：内置插件按开关登记、启动时拦住「空名单即全开」的三个开关。"""
+"""L14 本线配置段：内置插件按开关登记；三个名单开关是严格名单，启动不再拦空名单。"""
 
 from __future__ import annotations
 
 import subprocess
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +16,6 @@ from server.contexts.workshop.work_tasks.config import DurableExecutionConfig
 from server.kernel.config_sections.baseline import (
     BUILTIN_PLUGIN_DEFAULTS,
     BaselineSection,
-    reject_open_allowlists,
 )
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -28,14 +26,6 @@ DEFAULT_ON = {
     "people-graph",
     "doc-taxonomy",
 }
-
-
-@dataclass(frozen=True)
-class _Allowlist:
-    """测试用的名单开关：只有 ``enabled`` 与 ``tenant_ids``。"""
-
-    enabled: bool
-    tenant_ids: tuple[str, ...]
 
 
 def test_default_section_is_v1_safe_state() -> None:
@@ -67,26 +57,6 @@ def test_unknown_builtin_plugin_name_rejected() -> None:
         BaselineSection(builtin_plugins={"no-such": True})
 
 
-@pytest.mark.parametrize("name", ["durable_execution", "task_triggers", "task_activity"])
-def test_reject_open_allowlists_names_field(name: str) -> None:
-    """打开而名单为空就拒绝，错误里写出是哪个字段；有名单或关着都不拦。"""
-    with pytest.raises(ValueError, match=f"{name}.tenant_ids"):
-        reject_open_allowlists({name: _Allowlist(enabled=True, tenant_ids=())})
-    reject_open_allowlists({name: _Allowlist(enabled=True, tenant_ids=("acme",))})
-    reject_open_allowlists({name: _Allowlist(enabled=False, tenant_ids=())})
-
-
-def test_reject_open_allowlists_accepts_real_configs() -> None:
-    """三个真实配置类都满足名单协议，默认值不拦。"""
-    reject_open_allowlists(
-        {
-            "durable_execution": DurableExecutionConfig(),
-            "task_triggers": TriggerConfig(),
-            "task_activity": ActivityConfig(),
-        }
-    )
-
-
 @pytest.mark.parametrize(
     ("kwarg", "config"),
     [
@@ -95,14 +65,13 @@ def test_reject_open_allowlists_accepts_real_configs() -> None:
         ("task_activity", ActivityConfig(enabled=True)),
     ],
 )
-async def test_platform_refuses_open_allowlist(
+async def test_platform_accepts_open_empty_allowlist_and_admits_nobody(
     world: Any, tmp_path: Path, kwarg: str, config: Any
 ) -> None:
-    """平台构造时拦住空名单，错误里写出字段名。"""
-    with pytest.raises(ValueError, match=f"{kwarg}.tenant_ids"):
-        world.sibling("inst-open", data_dir=tmp_path / "open", **{kwarg: config})
-    # 拒绝发生在任何文件系统副作用之前（实例锁、数据目录都还没碰）
-    assert not (tmp_path / "open").exists()
+    """三个开关都是严格名单：打开而名单为空时平台照常构造，但谁都不放。"""
+    assert config.allows("acme") is False
+    sibling = world.sibling("inst-open", data_dir=tmp_path / "open", **{kwarg: config})
+    await sibling.close()
 
 
 async def test_default_platform_registers_five_plugins(world: Any) -> None:

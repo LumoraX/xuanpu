@@ -1,4 +1,4 @@
-"""第一版配置段 ``v1.baseline``：底线修复（L14）的开关与启动时的严格名单检查。
+"""第一版配置段 ``v1.baseline``：底线修复（L14）的开关。
 
 W0b 只建空段落；字段由这条线自己加，每个字段都要带默认值，并写进运维手册「第一版配置」一节。
 默认值就是第一版的安全状态：造匠、市场关着；内置插件里浏览器与 IM 外推关着，其余五个开着。
@@ -6,14 +6,11 @@ W0b 只建空段落；字段由这条线自己加，每个字段都要带默认�
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import Any
 
 from pydantic import Field, field_validator
 
 from server.kernel.config_sections._base import LaneSection
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
 
 BUILTIN_PLUGIN_DEFAULTS: dict[str, bool] = {
     "custom-records": True,
@@ -55,40 +52,7 @@ class BaselineSection(LaneSection):
         return {**BUILTIN_PLUGIN_DEFAULTS, **value}
 
 
-class AllowlistLike(Protocol):
-    """按租户名单放开的开关：打开与否、放给哪些租户。"""
-
-    @property
-    def enabled(self) -> bool:
-        """开关是否打开。"""
-        ...
-
-    @property
-    def tenant_ids(self) -> tuple[str, ...]:
-        """放开的租户名单。"""
-        ...
-
-
-def reject_open_allowlists(sections: Mapping[str, AllowlistLike]) -> None:
-    """打开而名单为空的开关一律拒绝启动：空名单不再表示对全部租户开放。
-
-    Args:
-        sections: 配置段名到开关的映射，键名会出现在错误里（如 ``durable_execution``）。
-
-    Raises:
-        ValueError: 任一开关打开而名单为空，消息写出 ``<名字>.tenant_ids``。
-    """
-    for name, section in sections.items():
-        if section.enabled and not section.tenant_ids:
-            raise ValueError(
-                f"{name}.enabled 打开了但 {name}.tenant_ids 为空：空名单不再表示全部租户，"
-                f"请在 {name}.tenant_ids 里写明要放开的租户"
-            )
-
-
 __all__ = [
     "BUILTIN_PLUGIN_DEFAULTS",
-    "AllowlistLike",
     "BaselineSection",
-    "reject_open_allowlists",
 ]
