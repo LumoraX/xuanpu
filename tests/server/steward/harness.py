@@ -45,7 +45,7 @@ from tests.fakes.composition import fake_ports
 if TYPE_CHECKING:
     from server.kernel.commands import CommandContext, InMemoryCommandBus
     from server.kernel.events.memory import InMemoryEventBus
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
     from tests.fakes.agenda import FakeAgenda
     from tests.fakes.commission import FakeCommission
     from tests.fakes.governance import FakeGovernance
@@ -203,6 +203,14 @@ def _split(attendees: str | None) -> tuple[str, ...]:
     return tuple(a.strip() for a in (attendees or "").split(",") if a.strip())
 
 
+def _label_of(ctx: CommandContext) -> Label:
+    """R3：用到外部内容的新建标 ``trust="external"``，否则是主人标签（契约第 6 节）。"""
+    for label in ctx.labels:
+        if label.trust == "external":
+            return label
+    return OWNER_LABEL
+
+
 def _changes(model: BaseModel, *names: str) -> dict[str, Any]:
     """入参里调用方显式给了的字段（没给的用 ``UNSET``）。"""
     given = model.model_fields_set
@@ -225,7 +233,7 @@ def register_agenda_commands(world: World) -> None:
         """新建待办。"""
         assert isinstance(m, CreateTodo)
         todo = await agenda.create_todo(scope, m.title, due=m.due, matter_id=m.matter_id,
-                                        source="butler")
+                                        source="butler", label=_label_of(ctx))
         return await done(scope, "agenda.create_todo", todo.id, f"新建待办：{m.title}")
 
     async def update_todo(scope: Scope, m: BaseModel, ctx: CommandContext) -> CommandResult:
@@ -245,7 +253,8 @@ def register_agenda_commands(world: World) -> None:
         """新建日程；结果带上与新日程有关的冲突。"""
         assert isinstance(m, CreateEvent)
         event = await agenda.create_event(scope, m.title, m.start, m.end,
-                                          attendees=_split(m.attendees), source="butler")
+                                          attendees=_split(m.attendees), source="butler",
+                                          label=_label_of(ctx))
         found = await agenda.conflicts(scope, m.start, m.end)
         mine = [{"kind": c.kind, "first_ref": c.first_ref, "second_ref": c.second_ref,
                  "gap_minutes": c.gap_minutes}
@@ -265,7 +274,8 @@ def register_agenda_commands(world: World) -> None:
     async def set_reminder(scope: Scope, m: BaseModel, ctx: CommandContext) -> CommandResult:
         """设提醒。"""
         assert isinstance(m, SetReminder)
-        rem = await agenda.set_reminder(scope, m.at, m.text, matter_id=m.matter_id)
+        rem = await agenda.set_reminder(scope, m.at, m.text, matter_id=m.matter_id,
+                                        label=_label_of(ctx))
         return await done(scope, "agenda.set_reminder", rem.id, f"设了提醒：{m.text}")
 
     async def create_matter(scope: Scope, m: BaseModel, ctx: CommandContext) -> CommandResult:
