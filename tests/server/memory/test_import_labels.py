@@ -85,3 +85,20 @@ async def test_butler_refused_when_vault_gives_no_label(name: str) -> None:
         await env.run(name, payload, BUTLER, **DRAFTED)
     assert env.undo.entries == {}
     await env.ok(name, payload)
+
+
+EXTERNAL = Label(A.compartment, "external", "private")
+"""从外面存进资料库的文件（如邮件附件）的标签。"""
+
+
+async def test_owner_import_of_external_file_stays_external() -> None:
+    """主人本人导入外来文件：标签取主人标签与文件标签里最严的一个（不抬可信度），出处记待核实，
+    不记成「主人说的」。"""
+    env = Env()
+    fid = await env.file(VCARD, name="c.vcf", content_type="text/vcard", label=EXTERNAL)
+    await env.ok("memory.import_contacts", {"source": "file", "file_id": fid})
+    person = next(e for e in await env.mem.entities(A) if e.name == "张三")
+    assert person.label == EXTERNAL
+    facts = await env.mem.find(A, subject=person.id)
+    assert facts and all(f.label == EXTERNAL and f.provenance == "pending" for f in facts)
+

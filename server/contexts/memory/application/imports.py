@@ -10,8 +10,8 @@
 - **vCard / CSV**：每位联系人新建一个人物实体——同名人物已存在也另建一个，导入不合并，
   合并由主人做；公司按名字精确找组织实体（同名不止一个时取最早建的），找不到就建，
   ``works_at`` 的值是它的 id；其余资料各记成一条断言（``source_kind="import"``、
-  ``source_ref`` 是文件 id）。谁导入定出处与标签（``_file_origin``）：主人本人导入记 ``owner_said``、
-  主人标签；别人（管家）导入只在资料库交回了文件标签（``FileContent.label``）时照办，按文件标签记、
+  ``source_ref`` 是文件 id）。谁导入定出处与标签（``_file_origin``）：主人本人导入取主人标签与文件
+  标签里最严的一个（不抬可信度），仍是主人可信度才记 ``owner_said``，外来的记 ``pending``；别人（管家）导入只在资料库交回了文件标签（``FileContent.label``）时照办，按文件标签记、
   不抬可信度，标签是 ``inferred`` 的记 ``inferred``、其余记 ``pending``（待主人核实）；没交回标签的
   分不清文件来路，抛 ``ProvenanceViolation``。值过不了 ``check_draft`` 的那一项跳过并计入
   ``ImportResult.skipped``（只记数，不记值），解析器丢掉的行也计入。
@@ -37,6 +37,7 @@ from server.contexts.memory.adapters.documents import BATCHES, ImportBatch, Memo
 from server.contexts.memory.adapters.index import NS_NOTE, MemoryIndex
 from server.contexts.memory.api import AssertionDraft, ProvenanceViolation
 from server.contexts.memory.application._assertions import payload
+from server.contexts.memory.application._owner_gate import record_label
 from server.contexts.memory.domain.contact_facts import profile_facts
 from server.contexts.memory.domain.contacts_parse import (
     MAX_IMPORT_BYTES,
@@ -150,10 +151,16 @@ def _owner(scope: Scope) -> Label:
     return Label(scope.compartment, "owner")
 
 
+_FILE_PROVENANCE: dict[str, Provenance] = {"owner": "owner_said", "inferred": "inferred"}
+"""主人本人导入时按合起来的可信度定出处；不在表里的（外来、已核实）记 ``pending``。"""
+
+
 def _file_origin(scope: Scope, content: FileContent) -> tuple[Label, Provenance]:
     """从资料库文件导入时记下的标签与出处。
 
-    主人本人导入：主人说的、主人标签（主人亲手选了这份文件）。别人（管家）导入：资料库交回了
+    主人本人导入：标签取主人标签与文件标签（资料库交回了的话）里最严的一个——主人亲手选了这份文件，
+    但不抬文件的可信度；合起来还是主人可信度才记「主人说的」，推演的记 ``inferred``，其余（外来、
+    已核实的文件）记 ``pending``，待主人核实。别人（管家）导入：资料库交回了
     文件标签就按它记、不抬可信度；出处不是主人说的——标签是 ``inferred`` 的记 ``inferred``
     （出处规则要求二者一致），其余（外来、主人、已核实的文件）记 ``pending``，待主人核实；
     没交回标签（``label is None``）分不清文件是不是从邮件附件存来的，拒绝。
@@ -163,7 +170,10 @@ def _file_origin(scope: Scope, content: FileContent) -> tuple[Label, Provenance]
     """
     actor = scope.actor
     if actor.kind == "owner" and actor.id == scope.owner_id:
-        return _owner(scope), "owner_said"
+        if content.label is None:
+            return _owner(scope), "owner_said"
+        label = record_label(scope, [_owner(scope), content.label])
+        return label, _FILE_PROVENANCE.get(label.trust, "pending")
     if content.label is None:
         raise ProvenanceViolation("资料库没交回文件的标签：从文件导入只能由主人本人发起")
     return content.label, "inferred" if content.label.trust == "inferred" else "pending"
