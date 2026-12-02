@@ -19,6 +19,22 @@ if TYPE_CHECKING:
     import asyncpg
 
 
+LOCK_KEEPALIVES: dict[str, str] = {
+    "tcp_keepalives_idle": "30", "tcp_keepalives_interval": "10", "tcp_keepalives_count": "3"}
+"""锁连接的服务端 TCP 保活（秒、秒、次）：持锁的宿主机断电或断网时，服务端约一分钟内探测到对端
+已死、结束那个会话，会话级咨询锁随之释放，别的实例才拿得到。不用 ``idle_session_timeout``：
+持锁连接平时就是空闲的，设了反而会把活着的持有者踢掉。走 Unix 套接字时这几项不起作用（同机不会
+出现「对端死了连接还在」）。"""
+
+_HOLDER_SQL = """
+SELECT a.pid FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+  AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+  AND ((l.classid::bigint << 32) | l.objid::bigint) = $1
+"""
+"""找出拿着这把咨询锁（bigint 键拆成 classid 高 32 位、objid 低 32 位）的会话 pid。"""
+
+
 class InstanceLockHeld(ConflictError):
     """同一数据目录或同一控制面库上已有一个实例拿着单实例锁：本实例拒绝启动。"""
 
@@ -126,19 +142,30 @@ class PostgresInstanceGuard:
             return
         connection = await self._connect()
         try:
+            # 先设保活再拿锁：拿到锁的那一刻起，宿主机死掉就能被服务端探测到
+            for name, value in LOCK_KEEPALIVES.items():
+                await connection.execute("SELECT set_config($1, $2, false)", name, value)
             database = await connection.fetchval("SELECT current_database()")
             digest = hashlib.sha256(f"xuanpu:instance:{database}:{self._scope}".encode()).digest()
             key = int.from_bytes(digest[:8], "big", signed=True)
             if not await connection.fetchval("SELECT pg_try_advisory_lock($1)", key):
-                # 只报库名与命名空间，不带连接串里的凭据
-                raise InstanceLockHeld(
-                    f"控制面数据库 {database}（命名空间 {self._scope}）已有一个玄圃实例在运行；"
-                    "第一版只支持单实例，先停掉那个实例再启动")
+                raise await self._held(connection, database, key)
             self._connection = connection
             connection.add_termination_listener(self._terminated)
         except BaseException:
             await connection.close()
             raise
+
+    async def _held(self, connection: asyncpg.Connection, database: str,
+                    key: int) -> InstanceLockHeld:
+        """拼「已有实例在跑」的错误：点出持锁会话的 pid，只报库名与命名空间，不带连接串里的凭据。"""
+        pids = [row["pid"] for row in await connection.fetch(_HOLDER_SQL, key)]
+        # 查不到（持有者恰好刚退出）就照实说没查到，不编一个 pid
+        holder = f"持锁会话 pid {'、'.join(map(str, pids))}" if pids else "持锁会话已查不到"
+        return InstanceLockHeld(
+            f"控制面数据库 {database}（命名空间 {self._scope}）已有一个玄圃实例在运行"
+            f"（{holder}）；第一版只支持单实例，先停掉那个实例再启动；确认那台主机已经死了的，"
+            "可以在库里 pg_terminate_backend 那个 pid")
 
     async def close(self) -> None:
         """正常关闭不触发异常丢锁；关闭专用连接释放会话锁。"""

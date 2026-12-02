@@ -19,6 +19,7 @@ import pytest
 
 from server.kernel.errors import ConflictError
 from server.kernel.runtime.instance_guard import (
+    LOCK_KEEPALIVES,
     FileInstanceGuard,
     InstanceLockHeld,
     PostgresInstanceGuard,
@@ -85,6 +86,35 @@ async def test_postgres_second_instance_names_database(postgres_dsn: str) -> Non
         with pytest.raises(InstanceLockHeld) as caught:
             await second.acquire()
         assert database in caught.value.message and scope in caught.value.message
+    finally:
+        await first.close()
+        await second.close()
+
+
+async def test_postgres_holder_pid_and_keepalives(postgres_dsn: str) -> None:
+    """拿不到锁时消息里点出持锁会话在 ``pg_stat_activity`` 里的 pid（不带凭据）；锁连接设了 TCP
+    保活（宿主机死掉时服务端探测到断连、回收会话、锁随之释放），值是守卫自己设的。
+
+    测试库走 Unix 套接字，``SHOW`` 在套接字连接上恒读 0，所以看 ``pg_settings`` 的来源与守卫常量。
+    """
+    async def connect() -> asyncpg.Connection:
+        return await asyncpg.connect(postgres_dsn)
+    scope = "lock_" + secrets.token_hex(6)
+    first, second = PostgresInstanceGuard(connect, scope), PostgresInstanceGuard(connect, scope)
+    await first.acquire()
+    try:
+        held = first._connection
+        assert held is not None
+        holder = await held.fetchval("SELECT pg_backend_pid()")
+        rows = await held.fetch("SELECT name, source FROM pg_settings WHERE name = ANY($1::text[])",
+                                list(LOCK_KEEPALIVES))
+        assert {r["name"]: r["source"] for r in rows} == dict.fromkeys(LOCK_KEEPALIVES, "session")
+        assert all(int(v) > 0 for v in LOCK_KEEPALIVES.values())
+        with pytest.raises(InstanceLockHeld) as caught:
+            await second.acquire()
+        message = caught.value.message
+        assert f"pid {holder}" in message, message
+        assert "postgres@" not in message and "password" not in message
     finally:
         await first.close()
         await second.close()
