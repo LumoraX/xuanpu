@@ -96,7 +96,7 @@ Authorization: Bearer xp_7a1c03d2e9f4_…
 X-Xuanpu-Act-As: usr_5f0c1b2e7d9a4c3b8e6f1a20
 ```
 
-- 只有签发时带 `"act_as_users": true` 的 API key 能这么用（见 [API key](#api-key)）。代调用今天只有审计（`act_as_used`、`act_as_refused`），`Principal.delegated` 没有任何拦截逻辑读它；防冒充靠契约变更请求 1（只有平台管理员能授予、租户管理员授予的 key 吊销），由协调者在合并时落到平台一侧，落地前租户管理员仍能给自己签代调用 key。
+- 只有签发时带 `"act_as_users": true` 的 API key 能这么用（见 [API key](#api-key)）。这项能力只有平台管理员（运营方）能授予：租户管理员签带 `act_as_users` 的 key 回 403（`issue_key`，契约变更请求 1）。每次代调用都留痕（`act_as_used`、`act_as_refused`）；`Principal.delegated` 只是标记，没有拦截逻辑读它。主人的影子租户（租户标识是主人 id）不能签 key，见[租户管理](../guides/operations.md#租户管理)。
 - **生效角色取 key 的角色与员工角色中较低的那个**：管理员的 key 代普通成员调用，只有成员的权限；成员的 key 代管理员调用，也只有成员的权限。
 - 审计里 `actor` 同时写出 key 和员工；与会话无关的操作 `user_id` 是这名员工，会话里的记录 `user_id` 是会话的主人（见[审计](#审计)）。
 

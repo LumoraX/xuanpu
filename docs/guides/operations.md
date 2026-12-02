@@ -559,6 +559,10 @@ curl -X PUT localhost:8420/v1/admin/tenants/acme/quota \
 
 目前没有删除租户的接口。
 
+**代员工调用的 key 只能由根凭据签发**：`POST /v1/admin/tenants/{id}/keys` 或 `POST /v1/keys` 里带 `"act_as_users": true` 时，调用者不是平台管理员就回 403「代员工调用只能由平台运营方授予」。这道限制之前租户管理员自己签出的代调用 key 不会自动失效，升级上线前查出来吊销：在控制面审计里找 `action = 'api_key_issued'`、`data` 里 `act_as_users` 为真、执行者不是根凭据的记录，对其中的 `key_id` 调 `DELETE /v1/keys/{key_id}`。
+
+**主人的影子租户不归运营方管**：租户标识是主人 id（`own_` 加 26 位）的租户由主人开户时建，放着主人的保险箱与运行时状态。上面四个接口都当它不存在（404），`GET /v1/admin/tenants` 不列它，也不能新建这种形状的租户（409）。
+
 ### 员工停用与离职
 
 员工有三种途径被停用：租户管理员调 `PUT /v1/users/{id}/status`（原因 `admin`）、飞书推来的离职事件（原因 `feishu_resigned`、`feishu_frozen` 或 `feishu_exited`，见[接口文档的飞书事件回调一节](../architecture/http-api.md#飞书事件回调)），以及按飞书通讯录的每日对账。三种都走同一条停用流水线：

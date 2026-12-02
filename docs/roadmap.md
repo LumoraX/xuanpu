@@ -12,7 +12,7 @@
 
 | # | 问题 | 证据 | 违背 |
 | --- | --- | --- | --- |
-| 5 | **租户管理员仍能冒充成员读私人内容**：L14 已让执行现场的三个入口与 `diagnose_trace` 只读本人的，但租户管理员可以给自己签一把 `act_as_users` 的 key，带 `X-Xuanpu-Act-As: <成员>` 调用，就以成员身份读到其执行现场与其他私人内容（已用探针复现） | `server/api/app.py`（`POST /v1/keys`）；`server/platform.py`；`server/kernel/owner/identity/service.py`（`act_as`） | [0030](decisions/0030-owner-compartments-and-accounts.md) 第 3 条；交 L1 |
+| 5 | **上线前吊销旧的代调用 key；运营方仍能代旧租户的员工调用**：签发一侧已收紧（只有平台管理员能授予 `act_as_users`，主人的影子租户经 `/v1` 管理入口当作不存在），但收紧前租户管理员签出的代调用 key 仍有效，要按运维手册查出吊销；平台管理员仍能给旧租户签代调用 key，到 `/v1` 下线为止。另：注册时用别人邮箱抢注、受害人点了没申请过的验证链接后攻击者知道口令（预劫持）；注销迁移来的主人时旧飞书绑定与本地用户名的行删不掉（缺 `IdentityStore.erase_user_identities`、`CredentialStore.erase_credential`，L1 契约变更请求 3） | [运维手册 · 租户管理](guides/operations.md#租户管理)；`server/kernel/owner/accounts.py`；`server/kernel/owner/identity/` | [0030](decisions/0030-owner-compartments-and-accounts.md) 第 3 条；发版前置 |
 | 6 | **留痕的旁路写者**（主路径已由 L6 修掉：经 `AuditLog` 写入的外部内容在落库前换成摘要）：直接调 `store.append_audit` 的写者没有覆盖，仍可能存外部原文 | 各线里绕过 `AuditLog._append` 的写者（见[架构审计一节](architecture/README.md#审计)） | [0035](decisions/0035-gates-labels-and-records.md) 第 5 条；各线处理 |
 | 8 | **还有两处不能逐个开放**（其余已由 L14 修掉）：人物的旧接口没有开关（L7 加 `people_enabled`）；持久执行等三个开关的 `allows` 仍把空名单当作全部租户——L14 已在启动时拒绝「开着而名单为空」，L9、L4 改成严格名单后删掉这道检查（L4 的 `task_triggers` 已改成严格名单） | `server/api/people.py`；`server/contexts/workshop/work_tasks/config.py`、`activity.py` | [0034](decisions/0034-unified-plugins.md) 第 4 条 |
 | 10 | **发不了版**：工程扁平化后 `docker/deploy.sh`、财务镜像与验收工具仍指向已删除的 `packages/`；财务测试默认不选后，`scripts/acceptance/finance_runner.py` 调 pytest 时还要加 `-m finance`，否则一项都选不中 | `docker/deploy.sh`；`docker/finance/`；`scripts/acceptance/finance_*.py` | 完成定义 |
