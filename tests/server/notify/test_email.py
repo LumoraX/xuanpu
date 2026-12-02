@@ -177,7 +177,7 @@ async def test_transactional_send_failure_is_platform_error() -> None:
 def test_section_defaults_and_forbid_extra() -> None:
     """默认不配发信；拼错的键报错；发件人要像邮箱。"""
     assert NotifySection().smtp is None
-    assert NotifySection().public_base_url == "http://localhost:8000"
+    assert NotifySection().public_base_url is None
     assert (SECTION.port, SECTION.starttls, SECTION.password_tenant, SECTION.timeout_seconds) == (
         587, True, "operator", 10.0)
     with pytest.raises(ValidationError):

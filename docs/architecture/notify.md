@@ -68,20 +68,20 @@
 3. 停在 `sending`：上一次发到一半进程没了（或处理被取消），结果不明——标 `unknown`、`Gate.record(unknown)`、发 `DeliveryFinished(unknown)`，**不重发**。
 4. 主人在线、或这批通知都已读：标 `skipped`，不发、不发 `DeliveryFinished`。
 5. 渠道不可用（没配发信 `not_configured`、主人没邮箱 `no_address`、没连飞书 `not_connected`）：`failed`。
-6. 过闸：`OUTWARD`、`target="self"`、`origin=BUTLER_DRAFTED`、动作 `notify.send_email` / `notify.send_self_message`、`change="create"`（发一封信，不改任何已有记录）、标签只有通知标签、幂等键是投递号。不放行：`failed`（`gate_denied`）。
+6. 过闸：`OUTWARD`、`target="self"`、`origin=BUTLER_DRAFTED`、动作 `notify.send_email` / `notify.send_self_message`、`change="create"`（发一封信，不改任何已有记录）、标签只有通知标签、幂等键是「投递号#第几次」（每次尝试单独判定）。不放行：`failed`（`gate_denied`）。
 7. 标 `sending`（`attempts + 1`，记下判定号）→ 发送 → `Gate.record` 留痕 → 收口（投递记录与各条通知的渠道状态同一事务改，发 `DeliveryFinished`，合并投递的 `notification_id` 是投递号）。
 
 可重试的错误按 1 分钟、5 分钟、30 分钟、2 小时重排（状态 `retry_wait`），最多发 5 次；每次重试重新过闸。不可重试的错误 `failed` 带错误码。别的异常记 ERROR，按结果不明收口、不重发。
 
-邮件是纯文本：一条时主题「玄圃：<标题>」，多条时「玄圃：静默时段里有 N 件事」，英文主人用英文；正文每条截到 2,000 字，末尾附回到玄圃的链接（`v1.notify.public_base_url`）；`Message-ID` 是 `<投递号@发件域>`，重试时不变，重复可辨认。发到主人自己的飞书用同样的文字，经 L5 的 `SelfMessenger.send_to_self`。
+邮件是纯文本：一条时主题「玄圃：<标题>」，多条时「玄圃：静默时段里有 N 件事」，英文主人用英文；正文每条截到 2,000 字，末尾附回到玄圃的链接（`v1.notify.public_base_url`，不配用 `server.public_url`，那也没配用 `http://localhost:8000`）；`Message-ID` 是 `<投递号@发件域>`，重试时不变，重复可辨认。发到主人自己的飞书用同样的文字，经 L5 的 `SelfMessenger.send_to_self`。
 
 SMTP 错误归成短码，不存供应商原文：`auth`、`rejected`（5xx 与拒收）、`temporary`（4xx，可重试）、`unavailable`（连不上、超时、断开，可重试）、`unsupported`、`secret_missing`、`smtp_error`。口令只以 `SecretVault` 里的名字出现在配置里，发送那一刻才解出。
 
-**启动对账**（`on_ready`）：各主人停在 `scheduled` / `retry_wait` 的投递记录按原时间补排，渠道状态还是 `quiet` 的通知按批补排（同 key 改期是幂等的）。补上「提交了通知、还没排上定时器」时进程没了的空隙；电脑合上期间到点的定时器，L3 的定时器在重启后补发一次。
+**启动对账**（`on_ready`）：各主人停在 `sending` 的投递记录（启动时没有投递在跑，只能是上次发到一半停机留下的）按第 3 步标 `unknown`、不重发；停在 `scheduled` / `retry_wait` 的投递记录按原时间补排，渠道状态还是 `quiet` 的通知按批补排（同 key 改期是幂等的）。补上「提交了通知、还没排上定时器」时进程没了的空隙；电脑合上期间到点的定时器，L3 的定时器在重启后补发一次。
 
 ## 事务邮件
 
-`SmtpTransactionalMail`（`TransactionalMail` 的真实现，L1 发注册验证、找回口令用）走同一套 SMTP。它没有作用域（收信人可能还不是主人），所以不经主人的闸门、不计数、不留主人名下的痕；没配发信时抛 `EmailNotConfiguredError`（503），不悄悄丢；收件人不像邮箱抛 `ValueError`。
+`SmtpTransactionalMail`（`TransactionalMail` 的真实现，L1 发注册验证、找回口令用）走同一套 SMTP。它没有作用域（收信人可能还不是主人），所以不经主人的闸门、不计数、不留主人名下的痕；没配发信时抛 `EmailNotConfiguredError`（503），发送失败抛 `EmailSendFailedError`（503，保留投递错误链），不悄悄丢；L1 的找回口令接到这类平台错误只记 WARNING、照常回 202，免得「认识的邮箱 503、不认识的 202」成为探测账号的口子；收件人不像邮箱抛 `ValueError`。
 
 ## 命令、查询与接口
 

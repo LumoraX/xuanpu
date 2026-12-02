@@ -420,7 +420,7 @@ SQLite 模式的几个边界：
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `v1.notify.public_base_url` | `http://localhost:8000` | 邮件里「回到玄圃」的链接 |
+| `v1.notify.public_base_url` | 空（用 `server.public_url`，也没配用 `http://localhost:8000`） | 邮件里「回到玄圃」的链接 |
 | `v1.notify.smtp.host` | （必填） | SMTP 主机；托管服务（如 Amazon SES）填它的 SMTP 端点 |
 | `v1.notify.smtp.port` | `587` | 端口；465 端口配 `use_tls: true` |
 | `v1.notify.smtp.starttls` | `true` | 连上后升级 TLS（`use_tls` 为真时不用） |

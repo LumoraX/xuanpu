@@ -45,11 +45,12 @@ class NotifySection(LaneSection):
     Attributes:
         smtp: 发信通道；不配表示不发邮件（``email_available=false``，
             事务邮件抛 ``EmailNotConfiguredError``）。
-        public_base_url: 邮件里「回到玄圃」的链接。
+        public_base_url: 邮件里「回到玄圃」的链接；不配用 ``server.public_url``，那也没配才用
+            ``http://localhost:8000``。
     """
 
     smtp: SmtpSection | None = None
-    public_base_url: str = "http://localhost:8000"
+    public_base_url: str | None = None
 
 
 __all__ = ["NotifySection", "SmtpSection"]

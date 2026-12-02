@@ -215,6 +215,22 @@ async def test_redelivery_after_sending_marks_unknown(nw: World) -> None:
     assert finished[0]["outcome"] == "unknown"
 
 
+async def test_reconcile_marks_stuck_sending_unknown(nw: World) -> None:
+    """发到一半停机、到点事件不再来：启动对账把停在 sending 的标 unknown 并留痕，不重发。"""
+    errors: list[BaseException] = [asyncio.CancelledError()]
+    handler, gate, transport = make_handler(nw, transport=FakeTransport(errors))
+    pump = Pump(nw, handler)
+    outcome = await nw.notifier.notify(A, note("concern"))
+    with pytest.raises(asyncio.CancelledError):
+        await pump.advance(0)
+    restarted, _, _ = make_handler(nw, gate=gate, transport=transport)
+    await restarted.reconcile()
+    assert transport.calls == 1 and transport.sent == []
+    delivery = await nw.doc(A, DELIVERY, f"{outcome.notification_id}:email")
+    assert (delivery["state"], delivery["error_code"]) == ("unknown", "interrupted")
+    assert [r.outcome for r in gate.decisions.values()] == ["unknown"]
+
+
 async def test_unexpected_error_is_unknown_not_resent(nw: World) -> None:
     """不认识的异常：按结果不明收口，不重发。"""
     errors: list[BaseException] = [RuntimeError("boom")]

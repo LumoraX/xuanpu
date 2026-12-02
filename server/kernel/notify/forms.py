@@ -11,10 +11,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime  # noqa: TC003 —— pydantic 运行时解析
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from server.kernel.commands import CommandContext, CommandResult, CommandSpec, QuerySpec
 from server.kernel.forms import form_from_model
@@ -76,7 +75,7 @@ class ListParams(BaseModel):
     """``notify.list`` 的参数。"""
 
     state: Literal["delivered", "deferred"] | None = None
-    since: datetime | None = None
+    since: AwareDatetime | None = None  # 不带时区的时刻拒收，免得比较时出错
     unread: bool | None = None
     after: str | None = None
     limit: int = Field(default=50, ge=1, le=200)

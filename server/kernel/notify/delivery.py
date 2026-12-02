@@ -144,7 +144,9 @@ class DeliveryHandler:
         decision = await self._gate.decide(GateRequest(
             scope=scope, effect=EffectClass.OUTWARD, action=ACTIONS[channel], target="self",
             input_labels=(NOTIFY_LABEL,), origin=Origin.BUTLER_DRAFTED,
-            summary=SUMMARIES[channel], change="create", idempotency_key=doc.id))
+            summary=SUMMARIES[channel], change="create",
+            # 每次尝试是一次单独的发送：键带上第几次，重试不会认成上一次已收口的判定
+            idempotency_key=f"{doc.id}#{int(doc.body['attempts']) + 1}"))
         if decision.verdict != "allow":
             await self._close(scope, doc, "failed", "gate_denied")
             return
@@ -254,8 +256,13 @@ class DeliveryHandler:
         return count
 
     async def _reconcile_owner(self, scope: Scope) -> int:
-        """一位主人：未收口的投递记录按原时间补排，等静默结束的通知按批补排。"""
+        """一位主人：停在 ``sending`` 的标结果不明，未收口的投递记录按原时间补排，等静默结束的
+        通知按批补排。"""
         count = 0
+        for doc in await self._all(scope, DELIVERY, {"state": "sending"}, order_by="at"):
+            # 启动时还没有投递在跑：停在 sending 的是上次发到一半停机留下的，发没发出去不清楚，不重发
+            await self._record(scope, doc.body.get("decision_id"), "unknown", None)
+            await self._close(scope, doc, "unknown", "interrupted")
         for doc in await self._all(scope, DELIVERY, {
                 "state": {"$in": ["scheduled", "retry_wait"]}}, order_by="at"):
             await self._scheduler.schedule(scope, key=timer_key(doc.id),

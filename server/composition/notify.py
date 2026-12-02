@@ -56,6 +56,7 @@ class _Built:
         self._issuer = composer.require(ScopeIssuer)
         self._vault: Lazy[SecretVault] | None = (
             composer.require(SecretVault) if section.smtp is not None else None)
+        self._link = section.public_base_url or _server_url(composer)
         self._parts: _Parts | None = None
 
     def get(self) -> _Parts:
@@ -78,7 +79,7 @@ class _Built:
         channels = Channels(profiles=self._profiles.get(), transport=transport,
                             from_address=None if smtp is None else smtp.from_address,
                             sources=self._sources.get(),
-                            public_base_url=self.section.public_base_url)
+                            public_base_url=self._link)
         handler = DeliveryHandler(
             storage=storage, issuer=self._issuer.get(), gate=self._gate.get(),
             presence=self._presence.get(), profiles=self._profiles.get(),
@@ -87,6 +88,19 @@ class _Built:
             transport, from_address="" if smtp is None else smtp.from_address)
         services = NotifyServices(notifier=notifier, inbox=Inbox(storage), undo=self._undo.get())
         return _Parts(services, handler, mail)
+
+
+LOCAL_URL = "http://localhost:8000"
+
+
+def _server_url(composer: Composer) -> str:
+    """邮件链接的缺省：平台对外地址 ``server.public_url``，没配用本机地址。"""
+    try:
+        server = composer.server
+    except RuntimeError:
+        # 只有测试里的组合根没有完整配置：此时没有对外地址可言
+        return LOCAL_URL
+    return server.public_url or LOCAL_URL
 
 
 class _Parts:

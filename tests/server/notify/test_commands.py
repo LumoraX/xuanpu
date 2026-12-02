@@ -11,6 +11,7 @@ from server.composition import Composer, compose_all
 from server.kernel.commands import CommandBus
 from server.kernel.config import ServerConfig
 from server.kernel.connectors.sources import SourceDirectory
+from server.kernel.errors import InvalidRequestError
 from server.kernel.events.registry import registered
 from server.kernel.gate.ports import EffectClass, UndoRegistry
 from server.kernel.notify.email import EmailNotConfiguredError
@@ -158,3 +159,20 @@ async def test_transactional_mail_without_smtp_raises(composer: Composer) -> Non
     with pytest.raises(EmailNotConfiguredError):
         await mail.send("a@example.com", "s", "b", purpose="verify_email")
 
+
+
+async def test_list_rejects_naive_since(composer: Composer) -> None:
+    """``since`` 不带时区：按入参不合法拒收，不在比较时出错。"""
+    with pytest.raises(InvalidRequestError, match="since"):
+        await _bus(composer).query(A, "notify.list", {"since": "2026-12-01T08:00:00"})
+
+
+def test_mail_link_defaults_to_server_public_url() -> None:
+    """邮件链接没单独配时用 ``server.public_url``，那也没配用本机地址；单独配了用配的。"""
+    from server.composition.notify import LOCAL_URL, _server_url
+
+    plain = config()
+    assert _server_url(Composer(plain.v1, server=plain)) == LOCAL_URL
+    assert _server_url(Composer(plain.v1)) == LOCAL_URL
+    public = plain.model_copy(update={"public_url": "https://xp.example"})
+    assert _server_url(Composer(public.v1, server=public)) == "https://xp.example"
