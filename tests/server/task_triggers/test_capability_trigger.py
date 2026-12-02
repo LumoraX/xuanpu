@@ -15,7 +15,7 @@ async def test_todo_completion_runs_one_readonly_capability(capability_world,ste
     """原生待办完成事务触发，真实工具回执证明成功，重复扫描不调用第二次。"""
     world=capability_world
     service=world.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     todo=await world.platform.workspace.create(world.employee,'todo',{'title':'核实客户'},'trigger-todo')
     deadline=datetime.fromtimestamp(int(time.time())+3600,UTC).isoformat()
     record=await service.create(world.employee,{'request_id':'capability-trigger','confirmed':True,'title':'查询客户',

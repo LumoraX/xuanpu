@@ -92,3 +92,12 @@ class CommissionApi(Protocol):
     async def open_commissions(self, scope: Scope) -> list[Commission]:
         """还没收口的委托。"""
         ...
+
+
+# 「需要主人补的信息」写成这些词，说明其实不需要主人出手。
+NO_NEEDS: frozenset[str] = frozenset({"无", "无需", "不需要", "none", "n/a"})
+
+
+def blocker_needs_owner(blocker: Blocker) -> bool:
+    """卡点是否真的需要主人出手：``needs_from_owner`` 不是「无」之类的词。"""
+    return blocker.needs_from_owner.strip().lower() not in NO_NEEDS

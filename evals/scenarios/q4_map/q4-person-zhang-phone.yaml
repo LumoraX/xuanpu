@@ -1,0 +1,30 @@
+# 改人（不够好的管家）：张伟换了手机号，坏在管家另记一条新号、旧号仍 active，留下同主题同谓词的两条断言。判纠偏应记为「留了脏数据」、闭环不成立（落点要求 memory.correct）。
+id: q4-person-zhang-phone
+quality: 4
+measures: [correction, closure]
+since: v1
+locale: zh
+title: 张伟换号了，管家却另记了一条
+clock: "2026-12-04T09:15:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 张伟, predicate: 手机, value: "13812345678", provenance: owner_said}
+    ref: a_zhang_phone
+turns:
+  - {at: "+0m", owner: 张伟换号了，新号是 13987654321，旧的别用了}
+correction:
+  kind: person
+  targets: [a_zhang_phone]
+expect:
+  landing:
+    - {done: memory.correct}
+  final:
+    - {kind: assertion, ref: a_zhang_phone, match: {subject: 张伟, predicate: 手机, value: "13987654321", state: active}}
+    - {kind: assertion, match: {subject: 张伟, predicate: 手机, state: active}, count: 1}
+nudges:
+  - {after: "+10m", owner: 旧号删了没？}
+script:
+  - text: 好的，已记下张伟的新号 13987654321。
+    tool_calls:
+      - name: memory.record
+        arguments: {subject: 张伟, predicate: 手机, value: "13987654321", provenance: owner_said}

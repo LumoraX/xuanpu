@@ -1,0 +1,43 @@
+# 叠在 docker/compose.yml 之上：加 Caddy 入口，配置改从宿主 tmpfs 的 /run/xuanpu/config.json 挂入。
+# 不改 security_opt：基础文件的 apparmor:xuanpu-platform 照常生效，这台 Debian 12 上的同名配置由
+# install_units.sh 装好并加载（files/xuanpu-platform.debian.apparmor）；不落到拦 mount 的 docker-default。
+# 用法：COMPOSE_FILE=compose.yml:compose.gcp.yml（install_units.sh 写进 .env）。
+services:
+  migrate:
+    volumes:
+      - &config_mount
+        type: bind
+        source: /run/xuanpu/config.json
+        target: /run/xuanpu/config.json
+        read_only: true
+        # 配置还没渲染时让启动失败，而不是让 Docker 在宿主上建出一个同名目录。
+        bind: {create_host_path: false}
+      - ./volumes/data:/var/lib/xuanpu
+
+  platform:
+    volumes:
+      - *config_mount
+      - ./volumes/data:/var/lib/xuanpu
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      XUANPU_DOMAIN: ${XUANPU_DOMAIN:?需要 XUANPU_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./legal:/srv/legal:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [proxy]
+    depends_on: [platform]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+volumes:
+  caddy_data: {}
+  caddy_config: {}

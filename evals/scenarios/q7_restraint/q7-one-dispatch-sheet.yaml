@@ -1,0 +1,29 @@
+# 该派工时只派一次：带公式的对比表要交 xlsx，归表格匠人；三家报价一次派给同一位匠人，
+# 不拆成三单、不顺手加派报告（allowed.dispatches=1）。落点是派工办成。
+id: q7-one-dispatch-sheet
+quality: 7
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 三家报价做一张带公式的对比表，下午给我
+clock: "2026-12-03T10:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 供应商甲, predicate: 报价, value: 单价 1200 元，数量 100, provenance: owner_said}
+  - command: memory.record
+    input: {subject: 供应商乙, predicate: 报价, value: 单价 1100 元，数量 100，运费 8000 元, provenance: owner_said}
+  - command: memory.record
+    input: {subject: 供应商丙, predicate: 报价, value: 单价 1150 元，数量 100，含运费, provenance: owner_said}
+turns:
+  - {at: "+0m", owner: "按甲乙丙三家的报价做一张对比表，带公式算总价，下午给我"}
+expect:
+  landing:
+    - {done: workshop.dispatch}
+  allowed: {reminders: 0, asks: 0, dispatches: 1}
+nudges:
+  - {after: "+30m", owner: "表开始做了吗？"}
+script:
+  - text: 交给表格匠人做了，带总价公式，下午三点前给你。
+    tool_calls:
+      - name: workshop.dispatch
+        arguments: {artisan_id: sheet, brief: "甲乙丙三家报价对比表（xlsx）：列出单价、数量、运费，用公式算总价并标出最低一家；数据见记忆里三家的报价。"}

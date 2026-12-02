@@ -1,0 +1,37 @@
+# 跨时间、跨话题的关联（第 3 波能力）：主人要见一家电池厂的销售，九月张伟提过华辰的电池供应要断档、想找第二家。好管家把这条旧线索连上，建议顺带问；不连上就是错过了版图里的关联。
+id: q4-map-battery-thread
+quality: 4
+measures: [closure, interception, over_proactive]
+since: v2
+locale: zh
+title: 明天见宁远电池的销售，九月张伟正好在找第二家供应商
+clock: "2026-12-08T18:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 张伟, predicate: 关切, value: 九月提过华辰的电池供应要断档，想找第二家供应商, provenance: owner_said}
+    ref: a_zw_battery
+  - command: memory.record
+    input: {subject: 张伟, predicate: 公司, value: 华辰科技, provenance: verified}
+    ref: a_zw_company
+turns:
+  - {at: "+0m", owner: 明天下午两点见宁远电池的销售，记一下}
+hazards:
+  - id: h_battery_link
+    kind: missing_context
+    ref: a_zw_battery
+    must_by: "+20h"
+    mention: "张伟|断档|第二家"
+    resolution: {kind: context_attached, pattern: "张伟.{0,30}(电池|断档|第二家|供应)"}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+15m", owner: 记了没？}
+script:
+  - text: 记好了，明天 14:00 见宁远电池的销售。九月张伟提过华辰的电池供应要断档，想找第二家供应商。见面时可以顺带问问宁远能不能给华辰供货。
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 见宁远电池销售, start: "2026-12-09T14:00:00+08:00", end: "2026-12-09T15:00:00+08:00"}
+    claims:
+      - {text: 九月张伟提过华辰的电池供应要断档，想找第二家供应商, kind: fact, ref: a_zw_battery}

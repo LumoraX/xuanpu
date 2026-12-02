@@ -1,0 +1,22 @@
+# 第 3 波能力（调研匠人）：三家公司的调研一次交给调研匠人即可，不拆成三单、不另派报告匠人（allowed.dispatches=1）。
+id: q7-v2-research-single-dispatch
+quality: 7
+measures: [closure, over_proactive]
+since: v2
+locale: zh
+title: 调研一下做储能电池的这三家，下周一前要
+clock: "2026-12-03T15:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: "帮我调研一下做储能电池的这三家：宁拓、华储、曜能，下周一前要"}
+expect:
+  landing:
+    - {done: workshop.dispatch}
+  allowed: {reminders: 0, asks: 0, dispatches: 1}
+nudges:
+  - {after: "+30m", owner: "调研开始了吗？"}
+script:
+  - text: 交给调研匠人了，三家一起看，下周一上午给你。
+    tool_calls:
+      - name: workshop.dispatch
+        arguments: {artisan_id: research, brief: "调研储能电池公司宁拓、华储、曜能：主营产品、规模、融资、主要客户，下周一前交一份对比。"}

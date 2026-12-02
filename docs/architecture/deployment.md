@@ -43,3 +43,26 @@ Ubuntu 24.04 的全局非特权 user namespace 限制保持开启。仅对玄圃
 控制面最新增量迁移为0014_task_activity；0011–0013既有日志和墓碑保留。durable_execution、task_triggers、task_activity均默认enabled=false，分别有tenant_ids白名单。先部署兼容reader并核对旧对象，再仅给隔离合成租户开放；关闭触发和认领是前向回退，不是把有R2 JSON的数据库回退到R1进程。
 
 平台UID10001和独立executor UID10002、idmapped共享、Unix socket目录及资源上限不随R2变更。daemon重启、平台重建、宿主整机重启分别留证；仅容器重启不能签收宿主重启。实时签收见R2验收记录。
+
+## SQLite 控制面（单人自托管）
+
+`control_plane.backend: sqlite` 时，控制面存储由 `server/kernel/storage/controlplane/sqlite.py` 的 `SqliteControlPlane` 提供（打开函数在 `backends/sqlite.py`，向后端登记表登记）。它与核心存储（`v1.core.backend: sqlite`、`v1.core.sqlite_path` 指向同一个路径）共用一个库文件 `<data_dir>/xuanpu.db`，控制面经 `plane_db.open_plane_db` 另开自己的一对读写连接（WAL、`foreign_keys` 开）；两边各有一条写连接，靠 `BEGIN IMMEDIATE` 的不等待加锁、短间隔重试轮流写，迁移台账按集合分行互不干扰。
+
+**两层。**
+
+- **A 层**真的落在 SQLite：租户与凭据、业务包、密钥、会话与租约、用量、留痕，表由迁移集合 `selfhost`（只有 SQLite 方言，`server/kernel/storage/migrations/selfhost/`）建出，实现分在 `sqlite_tables.py` 与 `sqlite_audit.py`。内核自己的 4 个子存储也在这一层：审批回执（`sqlite_receipts.py`，表 `xp_operation_receipt`）、执行追踪（`sqlite_spans.py`，`xp_trace`、`xp_trace_span`）、转写索引（`sqlite_transcripts.py`，`xp_transcript_index`）、插件集合（`sqlite_plugin_collections.py`，`xp_plugin_collection`）。
+- **B 层**是上下文的 17 个子存储（`LEGACY_SUB_STORES`：协调、连接、工作区、提醒、记忆等），用内嵌的 `InMemoryControlPlane`（属性 `legacy`）上的内存实现，**不跨重启**。内核里给它们写 SQLite 实现会让 `kernel` 反向依赖 `contexts`，而它们本来就要随各上下文迁到文档存储后退场。
+
+**计数与拦截。** 对 B 层的每次调用都计数，键为 `<子存储名>.<方法名>`，存在 `SqliteControlPlane.legacy_calls`（`Counter`）；`holds_tenant`（探查）、`erase_tenant`（注销清理）与 `bind_*`（装配）不计。打开时打一行警告列出这 17 个子存储。旧功能的配置开关（`LEGACY_FEATURES` 共 12 项）任何一项为真，`check_legacy_features` 在打开时抛 `ConfigError`，所以第一版的 `/v2` 流程不会碰到 B 层。
+
+**后台轮询的例外。** 平台自己的旧后台循环在 SQLite 模式下照样轮询 B 层，计数不为 0：`workspace_store.configure_activity`（平台构造时）、`workspace_store.task_owners`（任务登记表打开时）、`workspace_store.owners`（主动检查循环）、`reminder_store.due` 与 `reminder_store.claim_deliveries`（提醒扫描）。它们读到的是空的 B 层，不丢数据；清单在 `tests/server/test_selfhost_legacy_untouched.py` 的 `BACKGROUND_LEGACY_CALLS`，测试断言「第一版流程之外只有这几个方法」。
+
+**租户镜像。** B 层的内存子存储要查租户是否存在、是否 active，所以租户写进 SQLite 后同步镜像进 `legacy`，打开时把库里全部租户镜像进去。身份存储（`InMemoryIdentityStore`）绑在 `legacy` 上，同样不跨重启，因此这个模式下没有旧的 `/v1` 登录。
+
+**注销顺序。** `erase_tenant`：先 `legacy.erase_tenant`（身份存储里还有这个租户的数据时抛 `ConflictError`，此时 SQLite 里什么都没删），再在一个写事务里按「先删引用别人的」的顺序删行——内核子存储表（`KERNEL_SUB_TABLES`，回执引用会话，排在前面）、A 层数据表、最后租户行；这一步失败时把租户重新镜像回 `legacy` 再抛。`erase_tenant_data` 同上，只是不删租户行。
+
+**并发。** 租约与用量在 `BEGIN IMMEDIATE` 的写事务里完成，保证原子（`acquire_lease` 并发抢只有一个成功、`add_usage` 并发不丢）；`tests/support/store_backends/sqlite.py` 登记了 `sqlite` 夹具，控制面契约测试的 A 层用例对它同样跑。
+
+**核心存储的台账（Postgres）。** 核心存储（`v1.core`）的迁移台账表是 `xp_core_schema_migrations`，与控制面的 `xp_schema_migrations` 分开，所以两者可以由不同的数据库角色迁移。
+
+自托管入口 `xuanpu up` 的行为见[自托管手册](../guides/selfhost.md)。

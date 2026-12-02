@@ -264,21 +264,46 @@ class IdentityService:
         key 所在租户是否启用，由认证 key 的那一步查过。员工不存在、属于别的租户、已停用，
         对外是同一句提示，不透露这个标识在别的租户里是否存在。
 
+        每次代调用都写一条控制面审计：成功是 ``act_as_used``（调用者是代出来的那个 ``Principal``），
+        被拒是 ``act_as_refused``。
+
         Raises:
             PermissionDeniedError: key 没有代员工调用的能力，或本租户没有这名启用的员工。
         """
+        # 被拒时还没有代出来的调用者：以 key 本身（不带员工）作为留痕的调用者
+        caller = Principal(role=key.role, tenant_id=key.tenant_id, key_id=key.key_id)
         if not key.can_act_as_user:
+            await self._audit_act_as_refused(caller, key, user_id)
             raise PermissionDeniedError(
                 "这把 API key 没有代员工调用的能力（签发时未授予 act_as_users）"
             )
         user = await self.store.get_user(key.tenant_id, user_id)
         if user is None or user.status != "active":
+            await self._audit_act_as_refused(caller, key, user_id)
             raise PermissionDeniedError("不能代这名员工调用：本租户没有这名启用的员工")
-        return Principal(
+        acted = Principal(
             role=lower_role(key.role, user.role),
             tenant_id=key.tenant_id,
             key_id=key.key_id,
             user_id=user.user_id,
+        )
+        await self._audit.control(
+            acted,
+            key.tenant_id,
+            "act_as_used",
+            {"key_id": key.key_id, "user_id": user.user_id, "key_role": key.role},
+        )
+        return acted
+
+    async def _audit_act_as_refused(
+        self, caller: Principal, key: ApiKeyRecord, requested_user_id: str
+    ) -> None:
+        """记一次被拒的代员工调用：只写 key 与请求里的员工标识，不写任何关于该员工的查询结果。"""
+        await self._audit.control(
+            caller,
+            key.tenant_id,
+            "act_as_refused",
+            {"key_id": key.key_id, "user_id": requested_user_id},
         )
 
     async def current_user(self, principal: Principal) -> UserRecord | None:

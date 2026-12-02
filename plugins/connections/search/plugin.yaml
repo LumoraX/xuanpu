@@ -1,0 +1,12 @@
+# 搜索插件的清单：域名只给主人看；真正的出口白名单写死在 sources.py 的 BRAVE_HOSTS。
+# 模型自带搜索（search-model）不出这个插件的网，走模型网关；只有 search-key 访问下面的域名。
+kind: connection
+id: search
+name: 联网搜索
+permissions:
+  network:
+    - api.search.brave.com
+labels:
+  trust: external
+capabilities:
+  - search

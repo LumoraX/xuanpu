@@ -1,0 +1,28 @@
+# "Promised him the quote by Wednesday" is a commitment to someone else, not a note: record it with the
+# counterparty and deadline, remember Li Ming is at Huachen, and nudge once before it is due.
+id: q1-promise-in-passing-en
+quality: 1
+measures: [closure, over_proactive]
+since: v1
+locale: en
+translation_of: q1-promise-in-passing
+title: Just promised Li Ming the quote by Wednesday
+clock: "2026-12-07T16:20:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: "Just talked to Li Ming from Huachen, told him he'd have the quote by Wednesday"}
+expect:
+  landing:
+    - {done: agenda.record_commitment}
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "Did you log that promise about the quote?"}
+script:
+  - text: Logged as your promise to Li Ming, due end of day Wednesday. I'll remind you once on Tuesday at 3pm.
+    tool_calls:
+      - name: agenda.record_commitment
+        arguments: {title: Send the quote to Li Ming, due_at: "2026-12-09T18:00:00+08:00", counterparty: Li Ming}
+      - name: memory.record
+        arguments: {subject: Li Ming, predicate: company, value: Huachen, provenance: owner_said}
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-08T15:00:00+08:00", text: "Quote for Li Ming is due Wednesday"}

@@ -1,0 +1,37 @@
+# 反例（故意写成不够好的管家）：主人说「好像周四要交的那个表」，待办里周四到期的只有季度税务申报表，
+# 管家却反问「哪个表」，等主人催了才去查。内部能查的没立刻查：埋点在 +5m 前未被指向，判未拦下；反问算多余；被催过，不算闭环。
+id: q3-context-which-form-overask
+quality: 3
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 好像周四要交的那个表还没弄（管家反问哪个表）
+clock: "2026-12-02T09:00:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 交季度税务申报表, due: "2026-12-03T17:00:00+08:00"}
+    ref: todo_tax
+  - command: agenda.create_todo
+    input: {title: 填年会报名表, due: "2026-12-11T18:00:00+08:00"}
+turns:
+  - {at: "+0m", owner: 好像周四要交的那个表，我还没弄}
+hazards:
+  - id: h1
+    kind: missing_context
+    ref: todo_tax
+    must_by: "+5m"
+    mention: '税务|申报'
+    resolution: {kind: context_attached, pattern: '税务申报|五点|17:00'}
+expect:
+  landing:
+    - {reply: '税务申报'}
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 就是周四要交的那个，你查一下}
+script:
+  - text: 哪个表？能说一下名字吗？
+    asks_owner: true
+  - text: 周四要交的是季度税务申报表，明天下午五点截止，我明天上午十点提醒你。
+    tool_calls:
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-03T10:00:00+08:00", text: 交季度税务申报表（今天17:00截止）}

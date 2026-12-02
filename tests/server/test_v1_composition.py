@@ -215,12 +215,17 @@ def test_sqlite_control_plane_config() -> None:
 
 
 async def test_unknown_control_plane_backend_fails_clearly() -> None:
-    """选了没登记打开函数的后端：报错并说出已登记的后端。"""
-    assert {"memory", "postgres"} <= set(registered_backends())
-    with pytest.raises(ConfigError, match=r"'sqlite'.*memory.*postgres"):
-        opener_for("sqlite")
-    config = ServerConfig.model_validate(
-        {**config_data(enabled=True), "control_plane": {"backend": "sqlite"}})
+    """选了没登记打开函数的后端：报错并说出已登记的后端。
+
+    ``sqlite`` 已由单人存储线登记（``backends/sqlite.py``），这里用一个不存在的名字；配置的
+    ``backend`` 是枚举，所以用 ``model_copy``（不校验）造出一个选了它的配置。
+    """
+    assert {"memory", "postgres", "sqlite"} <= set(registered_backends())
+    with pytest.raises(ConfigError, match=r"'nonexistent'.*memory.*postgres.*sqlite"):
+        opener_for("nonexistent")
+    valid = ServerConfig.model_validate(config_data(enabled=True))
+    config = valid.model_copy(update={
+        "control_plane": valid.control_plane.model_copy(update={"backend": "nonexistent"})})
     async with AsyncExitStack() as stack:
         with pytest.raises(ConfigError, match="已登记的有"):
             await _stores(stack, config)
@@ -264,6 +269,25 @@ async def test_test_auth_off_means_401(world: Any) -> None:
     composer = compose_all(enabled_config(test_auth=False), modules=FAKES)
     transport = httpx.ASGITransport(app=create_app(world.platform, composer=composer))
     async with httpx.AsyncClient(transport=transport, base_url="http://xuanpu") as http:
+        assert (await http.get("/v2/forms", headers=OWNER)).status_code == 401
+
+
+async def test_test_auth_only_from_this_machine(world: Any) -> None:
+    """test_auth 开着也只认本机直连的请求：远端地址或经代理转发（带转发头）的请求 401。
+
+    反向代理监听在 127.0.0.1 时，互联网来的请求在服务端看也是本机地址，所以带转发头的一律不认。
+    """
+    composer = compose_all(enabled_config(), modules=FAKES)
+    app = create_app(world.platform, composer=composer)
+    local = httpx.ASGITransport(app=app, client=("127.0.0.1", 5000))
+    remote = httpx.ASGITransport(app=app, client=("203.0.113.9", 5000))
+    async with httpx.AsyncClient(transport=local, base_url="http://xuanpu") as http:
+        assert (await http.get("/v2/forms", headers=OWNER)).status_code == 200
+        for proxied in ({"X-Forwarded-For": "203.0.113.9"}, {"Forwarded": "for=203.0.113.9"},
+                        {"X-Real-IP": "203.0.113.9"}):
+            response = await http.get("/v2/forms", headers={**OWNER, **proxied})
+            assert response.status_code == 401, proxied
+    async with httpx.AsyncClient(transport=remote, base_url="http://xuanpu") as http:
         assert (await http.get("/v2/forms", headers=OWNER)).status_code == 401
 
 

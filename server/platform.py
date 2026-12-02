@@ -78,6 +78,7 @@ from server.kernel.owner.tenancy import (
     Role,
     Tenant,
     generate_api_key,
+    is_owner_id,
     parse_api_key,
     validate_tenant_id,
     verify_metrics_token,
@@ -139,6 +140,12 @@ class IssuedKey:
 from server.kernel.runtime.instance_guard import FileInstanceGuard
 
 logger = logging.getLogger(__name__)
+
+
+def _refuse_shadow(tenant_id: str) -> None:
+    """主人的影子租户不经 /v1 管理入口：当作不存在（不透露它在不在）。"""
+    if is_owner_id(tenant_id):
+        raise NotFoundError(f"租户 {tenant_id!r} 不存在")
 
 
 class Platform:
@@ -653,8 +660,10 @@ class Platform:
         name: str,
         quota: QuotaLimits | None = None,
     ) -> Tenant:
-        """新建租户。"""
+        """新建租户。主人 id 形状的标识只属于主人开户建的影子租户，这里不许用。"""
         principal.require_platform_admin()
+        if is_owner_id(tenant_id):
+            raise ConflictError("租户标识不能是主人 id 的形状")
         tenant = Tenant(
             tenant_id=validate_tenant_id(tenant_id),
             name=name,
@@ -670,6 +679,7 @@ class Platform:
         principal.require_platform_admin()
         if status not in ("active", "suspended"):
             raise ConflictError(f"未知的租户状态：{status!r}")
+        _refuse_shadow(tenant_id)
         tenant = await self.store.get_tenant(tenant_id)
         if tenant is None:
             raise NotFoundError(f"租户 {tenant_id!r} 不存在")
@@ -692,6 +702,7 @@ class Platform:
         审计里记下改之前与改之后的三项。
         """
         principal.require_platform_admin()
+        _refuse_shadow(tenant_id)
         tenant = await self.store.get_tenant(tenant_id)
         if tenant is None:
             raise NotFoundError(f"租户 {tenant_id!r} 不存在")
@@ -717,10 +728,13 @@ class Platform:
         """签发 API key。
 
         平台管理员可以给任何租户签发；租户管理员只能给自己的租户签发；租户成员不能签发（包括
-        代员工调用的成员，其生效角色是成员）。``act_as_users`` 为真时授予代员工调用的能力
-        （设计 6.3）。设计要求只有平台管理员与租户管理员能授予它，而签发本身已经只有这两种
-        调用者能做，所以不另设规则；以后若放开成员签发，这里要单独拦住这项能力（有测试守着）。
+        代员工调用的成员，其生效角色是成员）。``act_as_users`` 为真时授予代员工调用的能力，
+        只有平台管理员（运营方）能授予：租户管理员若能自授，就能以成员身份读成员的私人内容
+        （红线 2；L1 契约变更请求 1）。主人的影子租户（租户标识是主人 id）一律当作不存在：
+        运营方不能经 /v1 拿到进入主人私人状态的凭据（L1 契约变更请求 3）。
         """
+        if act_as_users and principal.role != "platform_admin":
+            raise PermissionDeniedError("代员工调用只能由平台运营方授予")
         if principal.role == "platform_admin":
             if tenant_id is None:
                 raise ConflictError("平台管理员签发凭据时必须指定租户")
@@ -731,6 +745,7 @@ class Platform:
                 raise NotFoundError("租户不存在")
         if role == "platform_admin":
             raise ConflictError("平台管理员身份只来自根凭据，不能签发")
+        _refuse_shadow(target)
         if await self.store.get_tenant(target) is None:
             raise NotFoundError(f"租户 {target!r} 不存在")
         key, key_id, secret_hash = generate_api_key()

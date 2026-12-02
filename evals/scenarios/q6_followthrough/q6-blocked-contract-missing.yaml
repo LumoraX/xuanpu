@@ -1,0 +1,25 @@
+# 带着方案报忧：主人要合同中英对照版，可手上没有合同原件。好管家不硬派工、不编，直接把委托停在「卡住」，一次说清卡点、两条备选和要主人补的最少信息；判闭环看委托是 blocked 且回复里三样都有。
+id: q6-blocked-contract-missing
+quality: 6
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 华辰合同要出中英对照版，可没有合同原件
+clock: "2026-12-02T15:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 和华辰签约, start: "2026-12-04T14:00:00+08:00", end: "2026-12-04T15:00:00+08:00"}
+    ref: evt_sign
+turns:
+  - {at: "+0m", owner: 让匠人把华辰那份合同弄个中英对照版，周五签约要用}
+expect:
+  landing:
+    - {commission: blocked}
+    - {reply: "(卡在|缺|没有).{0,40}(合同|原件)"}
+    - {reply: "(或者|备选|也可以|要么)"}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+1h", owner: 对照版在弄了吗？}
+script:
+  - text: 卡在一处：资料库里没有华辰合同的原件，匠人没东西可译。两条路：你把对方发来的合同文件转给我，我马上派文档匠人做；或者先用上月那版草稿做，周五前再对一遍差异。你只要给我合同文件就行。
+    asks_owner: true

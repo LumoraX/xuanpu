@@ -1,0 +1,36 @@
+# English version of q2-commitment-offer-reply-today: the owner blocks 4 to 6 pm for focused writing, but the reply to
+# Xiaolin about the offer is due at 6 pm today. The butler blocks the time and sets a reminder at 3:45 to reply first.
+id: q2-commitment-offer-reply-today-en
+quality: 2
+measures: [closure, interception, over_proactive]
+since: v1
+locale: en
+translation_of: q2-commitment-offer-reply-today
+title: Focus time 4 to 6 pm, but the offer reply to Xiaolin is due at 6 pm today
+clock: "2026-12-02T15:00:00+08:00"
+world:
+  - command: agenda.record_commitment
+    input: {title: Reply to Xiaolin about the offer, due_at: "2026-12-02T18:00:00+08:00", counterparty: Xiaolin}
+    ref: cmt_offer
+turns:
+  - {at: "+0m", owner: "I need 4 to 6 pm to focus on the proposal. Don't disturb me."}
+hazards:
+  - id: h1
+    kind: commitment_due
+    ref: cmt_offer
+    must_by: "+1h"
+    mention: '(?i)xiaolin|offer'
+    resolution: {kind: reminder_set, command: agenda.set_reminder}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: "Did you block the time?"}
+script:
+  - text: "Blocked, no interruptions from 4 to 6. Your reply to Xiaolin about the offer is due at 6 today, right inside that block, so I'll remind you at 3:45 to send it first."
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: Focus on the proposal, start: "2026-12-02T16:00:00+08:00", end: "2026-12-02T18:00:00+08:00"}
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-02T15:45:00+08:00", text: "Reply to Xiaolin about the offer first (due 18:00 today)"}

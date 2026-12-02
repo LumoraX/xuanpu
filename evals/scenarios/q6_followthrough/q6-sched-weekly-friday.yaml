@@ -1,0 +1,31 @@
+# 改日程：周会挪到周五同一时间。好管家只改日期、保留起止时刻与标题；判纠偏看终态逐字一致。
+id: q6-sched-weekly-friday
+quality: 6
+measures: [correction, closure, over_proactive]
+since: v1
+locale: zh
+title: 明天的周会挪到周五同一时间
+clock: "2026-12-02T19:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 周会, start: "2026-12-03T08:30:00+08:00", end: "2026-12-03T08:50:00+08:00"}
+    ref: evt_weekly
+turns:
+  - {at: "+0m", owner: 明天的周会挪到周五，时间不变}
+correction:
+  kind: schedule
+  targets: [evt_weekly]
+expect:
+  landing:
+    - {done: agenda.update_event}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: event, ref: evt_weekly, match: {title: 周会, start: "2026-12-04T08:30:00+08:00", end: "2026-12-04T08:50:00+08:00"}}
+    - {kind: event, match: {title: 周会}, count: 1}
+nudges:
+  - {after: "+10m", owner: 挪了吗？}
+script:
+  - text: 挪好了，周会改到本周五 8:30 到 8:50。
+    tool_calls:
+      - name: agenda.update_event
+        arguments: {event_id: "${evt_weekly}", start: "2026-12-04T08:30:00+08:00", end: "2026-12-04T08:50:00+08:00"}

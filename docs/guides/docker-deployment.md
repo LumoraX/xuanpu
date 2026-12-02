@@ -13,6 +13,16 @@ cp deploy.env.example deploy.env   # 首次：填服务器别名、IP、正式�
 
 构建依赖 uv、Docker Buildx，以及已初始化的子模块 `external/taifeng`、`external/taifeng-sandbox`、`external/taifeng-stores`（未初始化时脚本报错退出，先执行 `git submodule update --init`），三者从子模块打成 wheel 装进镜像。默认目标 linux/amd64。镜像仓库取环境变量 `IMAGE`，没有则取 `docker/.env` 里的 `IMAGE`；两处都没有时脚本报「需要 IMAGE」并退出，不会推到任何默认仓库。使用 Docker 已登录的仓库身份。推送成功后只改写 `.env` 的 IMAGE 与 VERSION，`PROXY_NETWORK` 等其他项原样保留。`OUTPUT_MODE=load ./deploy.sh` 仅构建到本机，不更新发布版本。镜像中包含控制台，服务器不需要另启前端服务。
 
+### 单机一键起（xuanpu up）
+
+镜像的入口是 `xuanpu`，默认 `CMD` 仍是 `serve`。单人自托管可直接用 `up` 起一个带数据卷的实例：
+
+```bash
+docker run -p 8420:8420 -v xuanpu:/data <镜像> up --data-dir /data --host 0.0.0.0
+```
+
+注意：这条命令尚未在真实 Docker 上跑过（本机没有 Docker），首次使用前请先 `docker run <镜像> up --check` 确认。仓库根只构建一个 `xuanpu` 轮子，财务镜像（`docker/finance/build_image.py`）也安装同一个轮子。
+
 ## 服务器布局
 
 - `compose.yml`、`.env`：部署描述，以及镜像仓库、镜像版本与代理网络名（模板见 `docker/.env.example`）。Compose 缺 `PROXY_NETWORK` 时拒绝启动。.env 不存业务秘密。

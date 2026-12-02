@@ -1,5 +1,7 @@
 # 纯个人空间「个人知识图谱与关系（People & Graph）」
 
+> **开关**：`/v1/people/**`（连同 `/v1/people/google/callback` 与 `/v1/workspace/items/{id}/people`）由 `v1.memory.people_enabled` 控制，默认关；关着时一律 404，与没挂一样（路由级依赖 `server/api/people.py::_people_switch`，先于登录校验）。第一版的人物走 L7 的记忆账本，这组旧接口只为过渡期留着。见[运维手册的 `v1.memory`](../guides/operations.md#v1memory)。
+
 玄圃原生个人空间领域（`server/contexts/memory/people/`，迁移 `0033_personal_people` + `0034_personal_knowledge_graph`）。以「原始记录（随手记、会议纪要、名片、通话）」为事实源头，沉淀员工本人的公司/组织、人物名片、项目事项、待办/日程/提醒及跨实体关系网络。
 
 ## 隔离与权限边界
