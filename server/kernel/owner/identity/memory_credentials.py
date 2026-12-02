@@ -115,6 +115,14 @@ class InMemoryCredentialStore:
         async with self._lock:
             return self._set_password(tenant_id, user_id, password_hash, at)
 
+    async def erase_credential(self, tenant_id: str, user_id: str) -> bool:
+        """删掉这名员工的凭据与设置链接，返回是否删到了凭据。"""
+        async with self._lock:
+            for token_hash, token in list(self._tokens.items()):
+                if (token.tenant_id, token.user_id) == (tenant_id, user_id):
+                    del self._tokens[token_hash]
+            return self._credentials.pop((tenant_id, user_id), None) is not None
+
     async def put_account_token(self, token: AccountToken) -> None:
         """签发设置链接，替换这名员工已有的。"""
         await self._require_user(token.tenant_id, token.user_id)

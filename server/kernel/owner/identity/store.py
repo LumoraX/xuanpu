@@ -195,6 +195,13 @@ class IdentityStore(Protocol):
         """
         ...
 
+    async def erase_user_identities(self, tenant_id: str, user_id: str) -> int:
+        """删掉一名员工在全部身份源里的外部身份，返回删掉的条数（迁来的主人注销时用）。
+
+        员工行不动（停用与洗名由调用方做）；没有外部身份或员工不存在都返回 0。
+        """
+        ...
+
     async def list_external_identities(
         self,
         tenant_id: str,

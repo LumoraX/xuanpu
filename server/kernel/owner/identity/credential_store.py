@@ -68,6 +68,13 @@ class CredentialStore(Protocol):
         没有这条凭据返回 False。"""
         ...
 
+    async def erase_credential(self, tenant_id: str, user_id: str) -> bool:
+        """删掉一名员工的口令凭据与他未兑现的设置链接（迁来的主人注销时抹掉旧员工身份用）。
+
+        返回是否删到了凭据；只有链接没有凭据时链接照样删、返回 False。员工行不动。
+        """
+        ...
+
     async def put_account_token(self, token: AccountToken) -> None:
         """签发设置链接；这名员工已有的链接被替换（旧链接立即失效）。
 

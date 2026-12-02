@@ -331,6 +331,15 @@ class InMemoryIdentityStore:
             self._require_user(identity.tenant_id, identity.user_id)
             self._store_identity(identity)
 
+    async def erase_user_identities(self, tenant_id: str, user_id: str) -> int:
+        """删掉一名员工的全部外部身份。"""
+        async with self._lock:
+            doomed = [key for key, identity in self._identities.items()
+                      if key[0] == tenant_id and identity.user_id == user_id]
+            for key in doomed:
+                del self._identities[key]
+            return len(doomed)
+
     async def list_external_identities(
         self,
         tenant_id: str,

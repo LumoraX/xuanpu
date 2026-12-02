@@ -161,7 +161,7 @@ def compose(composer: Composer) -> None:
         composer.register_query(query)
     composer.register_exportable(OwnerExportable(directory, profiles))
     composer.register_legacy_importable(
-        LegacyIdentityEraser(identity=identity, hashing=PasswordHashing(), clock=_now))
+        LegacyIdentityEraser(identity=identity, clock=_now))
     composer.add_worker("owner.export", runner.run_forever)
     _add_backfill(composer, section, LegacyBackfill(
         identity=identity, control=control, directory=directory, accounts=accounts,
