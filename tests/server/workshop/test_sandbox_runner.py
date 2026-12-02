@@ -10,6 +10,7 @@ import asyncio
 import io
 import json
 import os
+import shlex
 import stat
 import subprocess
 import sys
@@ -47,9 +48,11 @@ def call(name: str, **arguments: Any) -> ModelResponse:
 
 
 def write(path: str, content: Any) -> ModelResponse:
-    """模型用 file_write 写工作区里的文件（字典写成 JSON）。"""
+    """模型用沙盒里的 shell 命令写工作区里的文件（字典写成 JSON）；引擎没有进程内文件工具。"""
     text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
-    return call("file_write", path=path, content=text)
+    quoted = shlex.quote(path)
+    return call("shell_exec", command=f"mkdir -p \"$(dirname {quoted})\" && "
+                                      f"printf %s {shlex.quote(text)} > {quoted}")
 
 
 def skill_script(skill: str, script: str, *args: str) -> list[ModelResponse]:
@@ -280,6 +283,22 @@ async def test_secret_input_refused_before_sandbox(tmp_path: Path) -> None:
     with pytest.raises(SecretInputRefused):
         await rig.run(req)
     assert rig.model.calls == [] and rig.sandboxes.opened == []
+
+
+@pytest.mark.parametrize("artisan", ["document", "sheet", "report"])
+async def test_engine_has_no_in_process_file_tools(tmp_path: Path, artisan: str) -> None:
+    """引擎给模型的工具里没有进程内的文件工具：读写文件只经沙盒里的进程（红线 1、2）。"""
+    rig = Rig(tmp_path, [reply("没什么可做")])
+    await rig.run(request(artisan))
+    names = {_tool_name(tool) for tool in rig.model.calls[0].request.tools}
+    assert "shell_exec" in names
+    assert not names & {"file_read", "file_write", "file_edit", "list_dir", "glob", "grep"}
+
+
+def _tool_name(tool: Any) -> str:
+    """工具描述里的名字（兼容平铺与 function 包一层两种形状）。"""
+    inner = tool.get("function", tool)
+    return str(inner["name"])
 
 
 def test_production_never_references_passthrough() -> None:

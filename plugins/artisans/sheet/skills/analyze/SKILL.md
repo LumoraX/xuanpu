@@ -5,7 +5,6 @@ description: 在完全断网的隔离沙盒内一站式完成多格式文档解�
 version: 1.0.0
 type: composite
 child_skills: [excel-analysis, chart-render]
-tool_names: [file_read, file_write]
 scripts:
   - name: analyze_csv
     language: python

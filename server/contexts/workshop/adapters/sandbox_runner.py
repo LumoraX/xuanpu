@@ -7,7 +7,8 @@
 - 输入：本机后端没有只读挂载，把输入写进 ``ws/inputs/``（上游成果在 ``inputs/relay/<上游 id>/``），
   文件 ``0o444``、目录 ``0o555``；Docker 后端写进同级 ``in/``，作为 ``input_root`` 只读挂载。
 - 智能体回路是进程内的 taifeng 引擎（一方代码）；技能脚本与命令只经沙盒的执行器在沙盒进程里跑，
-  匠人包里的任何代码都不 import 进服务进程。模型调用经 ``GatewayModelClient`` 转给网关。
+  匠人包里的任何代码都不 import 进服务进程。引擎没有进程内的文件工具，读写工作区只经沙盒进程
+  （防沙盒进程用符号链接竞态让服务进程读写工作区外）；``read_skill`` 只读包目录，沙盒对它只读。模型调用经 ``GatewayModelClient`` 转给网关。
 - 「冻结」用最强的办法：先关引擎池，再关沙盒（强杀全部进程 / 销毁容器），之后才从宿主读成果，
   所以导出时没有任何写入者。导出用 ``taifeng_sandbox.export_files``，不跟随符号链接，总量受
   ``max_output_bytes`` 限制。
@@ -154,7 +155,7 @@ class SandboxJobExecutor:
 
     async def _pool(self, package: ResolvedPackage, handle: SandboxHandle,
                     client: GatewayModelClient, threads: Path) -> taifeng.EnginePool:
-        """按包清单建引擎池：脚本与命令都经沙盒的执行器跑，文件工具只碰工作区。"""
+        """按包清单建引擎池：脚本与命令都经沙盒的执行器跑，没有进程内的文件工具。"""
         spec = package.manifest.spec
         env = handle.process_env()
         policy = taifeng.PermissionPolicy(default_mode="allow")
@@ -261,18 +262,17 @@ def brief_text(request: RunRequest, listing: list[tuple[str, str]], workspace: s
 
 def _tools(handle: SandboxHandle, policy: taifeng.PermissionPolicy, *,
            shell: bool) -> list[taifeng.ToolSpec]:
-    """入口技能声明的文件与命令工具：文件只在工作区里读写，命令只在沙盒里跑。"""
-    if handle.filesystem is not None:
-        tools = [taifeng.make_file_read_tool(workspace=handle.filesystem, policy=policy),
-                 taifeng.make_file_write_tool(workspace=handle.filesystem, policy=policy)]
-    else:
-        tools = [taifeng.make_file_read_tool(root_dir=handle.workspace, policy=policy),
-                 taifeng.make_file_write_tool(root_dir=handle.workspace, policy=policy)]
-    if shell:
-        tools.append(taifeng.make_shell_exec_tool(
-            policy=policy, cwd=handle.workspace_inside, env=handle.process_env(),
-            executor=handle.executor, timeout_seconds=120.0))
-    return tools
+    """引擎的额外工具：只有在沙盒进程里跑的命令（红线 1、2）。
+
+    刻意不给进程内的文件工具（``file_read`` / ``file_write``）：它们在服务进程里以服务的权限
+    读写宿主上的工作区，沙盒里的进程可以在路径检查与打开之间把目录换成符号链接（TOCTOU），
+    读写到工作区外。匠人读写文件一律经沙盒里的进程：``shell_exec`` 与技能脚本 ``run_script``。
+    """
+    if not shell:
+        return []
+    return [taifeng.make_shell_exec_tool(
+        policy=policy, cwd=handle.workspace_inside, env=handle.process_env(),
+        executor=handle.executor, timeout_seconds=120.0)]
 
 
 def _stage_inputs(root: Path, inputs: tuple[JobInput, ...]) -> list[tuple[str, str]]:

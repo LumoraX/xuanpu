@@ -6,7 +6,7 @@ version: 1.0.0
 type: composite
 entry: true
 child_skills: [excel-analysis, analyze, chart-render]
-tool_names: [file_read, file_write, shell_exec]
+tool_names: [shell_exec]
 ---
 
 # 表格与图表匠人
@@ -14,6 +14,11 @@ tool_names: [file_read, file_write, shell_exec]
 ## 工作区约定（必须遵守）
 
 你在断网的隔离沙盒里干活，当前目录就是你的工作区；没有任何凭据与连接，不要尝试出网。
+
+- **读写文件只用 `shell_exec` 与技能脚本。** 没有单独的读文件、写文件工具：看文件用 `ls`、`cat`、
+  `head`；写文本文件（含 `outputs/manifest.json` 与 `outputs/blocked.json`）用 shell 命令，例如
+  `mkdir -p outputs && cat > outputs/manifest.json <<'EOF'` 换行写 JSON 再换行写 `EOF`；
+  二进制成果用对应技能的脚本生成。
 
 - **输入在 `inputs/`，只读。** 主人给的材料直接放在 `inputs/` 下；上游匠人交来的成果放在
   `inputs/relay/<上游派工 id>/` 下。不要改、不要删、不要往 `inputs/` 里写任何东西。
