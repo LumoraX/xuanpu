@@ -242,7 +242,7 @@ L7 规则 5.3 第 5 条照旧：新的「主人说的」只顶掉非主人出处
 
 ### 6.1 测试（`tests/server/memory/relation_map/`、`tests/server/steward/mapping/`、`tests/kernel/storage/test_vector_*.py`）
 
-1. **契约**：`MemoryV2Contract` 的全部用例、`EmbedderContract` 四个、`VectorIndexContract` 七个（SQLite、Postgres 各一遍）、`StewardExtensionContract` 五个全过。
+1. **契约**：`MemoryV2Contract` 的全部用例、`EmbedderContract` 四个、`VectorIndexContract` 八个（SQLite、Postgres 各一遍）、`StewardExtensionContract` 九个全过。
 2. **两跳关联**：记「王总 公司 启明资本（主人说的）」「陈姐 履历 2019到2023年在启明资本投资部」，`related(text="启明资本的王总", hops=2)` 交回一条 `hops=2`、`provenance="inferred"`、`assertion_ids` 恰为这两条的关联。
 3. **利害**：q2 晚饭场景的三条记忆下，`on_intent`（`people=["周总","赵总"]`）产出恰好 1 条 `kind="interest"` 候选，证据是官司那条；只提周总时 0 条。
 4. **矛盾**：九月「老张 任职 华辰」（主人说的）、今天「老张 任职 宁远」（主人说的）→ 恰好 1 条 `open`、发 1 次 `ContradictionFound`；「华辰」与「华辰科技」不算；有效期 2019–2021 与 2022 至今的两条不算；`note.*` 谓词不检测；裁决留「宁远」后另一条撤回、发 `ContradictionResolved`；第 29 天撤回裁决，矛盾重开；选「都对」后同样两值不重开，第三个值出现时重开。
