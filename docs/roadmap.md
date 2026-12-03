@@ -94,11 +94,27 @@
 | I2 | 飞书写日程、待办按 `client_id` 去重的幂等，在真飞书上核实 | [L5 设计稿](superpowers/specs/2026-11-30-v1-l05-connections.md) |
 | L8 / L13 | 评测里给真管家一轮塞外来内容的进程内入口（现 18 个注入场景只在替身上跑）；能建「认识期已过」的主人（现每条回复都带一句认识的问题，过度主动度偏高）；管家自己把委托标成卡住；评测的工作者能把派工做完（3 个场景） | [评测](architecture/evals.md) |
 | L8 | 旧管家 `butler/service.py`、`reply_window_seconds` 与旧代码在第 4 波下线（旧管家只经 `/v1/assistant/*` 的 HTTP 入口接消息，没有飞书、企业微信的入站消息路径：飞书事件回调只处理员工离职，企业微信、飞书回调只是登录；这些入口第一版开着时已对主人关闭） | [管家下线清单](architecture/butler.md) |
-| W0b / L6 | 命令总线限定哪些执行者能声称 `Origin.OWNER_SAID`：现在只有日程待办拒非主人的 `owner_said`，总线还不能拒，因为管家的逐字规则（`steward/application/acting.py`）与治理撤回（`governance/application/undo_service.py`）有意发它；要先给可信路径定一份显式允许清单 | [W0b 契约](superpowers/specs/2026-11-30-w0-contracts.md) |
+| W0b / L6 | 命令总线限定哪些执行者能声称 `Origin.OWNER_SAID`：现在只有日程待办拒非主人的 `owner_said`，总线还不能拒，因为管家的逐字规则（`steward/application/acting.py`）与治理撤回（`governance/application/undo_service.py`）有意发它；要先给可信路径定一份显式允许清单 | [W0b 契约](superpowers/specs/2026-11-30-w0-contracts.md)；第 3 波由 W3-0 收口（[W3-0 契约稿第 3.4 节](superpowers/specs/2026-12-02-w3-0-contracts.md)） |
 | L2 | `v1.core.sqlite_path` 指到数据目录外的同一文件时，两个数据目录各拿各的锁，挡不住 | [运维手册](guides/operations.md) |
 | L1 / L9 | 注销后对象存储里留一个以主人 id 命名的空目录 | [账号](architecture/accounts.md) |
 
 界面一侧贯穿各阶段，以 Web 为先：四样画面对所有人打开前，先把普通视图里的「宽屏 DAG 编排看板」移进天眼（[0039](decisions/0039-four-surfaces-and-stage.md)）。
+
+### 第二版的设计稿与计划
+
+2026-12-02 写成，2026-12-03 开工前裁定了各线的契约变更请求。第二版即第 3 波，范围逐字取自[产品目标第 6 节](product.md#6-形态)「放到下一个版本」：发给别人、接受邀请、长期授权、久不回时自己判断、主动到外面查证、调研匠人、跨话题的关系版图、浏览器推送。做法照第一版：第 3 波第 0 步 W3-0 冻结契约、开关与门后执行；之后 N1–N8 八条线并行；最后 J1–J3 集成上线（J1 起要等第一版验收通过）。第 4 波（组织玄圃、官方市场、自己长本事）只在总设计稿第 9 节留了骨架。
+
+- 总设计稿：[第二个版本总设计稿](superpowers/specs/2026-12-02-v2-program.md)；执行计划：开工时写，写好后链接在这里
+- 第 3 波第 0 步：[W3-0 第 3 波契约、开关与门后执行](superpowers/specs/2026-12-02-w3-0-contracts.md)（第 17 节是开工前裁定记录）
+- 第 3 波各线（实施计划在各线开工时写，写好后链接在这里）：
+  - [N1 对外发送与邀请](superpowers/specs/2026-12-02-v2-n1-outbound.md)
+  - [N2 长期授权](superpowers/specs/2026-12-02-v2-n2-grants.md)
+  - [N3 久不回时自己判断](superpowers/specs/2026-12-02-v2-n3-silence.md)
+  - [N4 主动查证](superpowers/specs/2026-12-02-v2-n4-inquiry.md)
+  - [N5 关系版图](superpowers/specs/2026-12-02-v2-n5-relation-map.md)
+  - [N6 浏览器推送](superpowers/specs/2026-12-02-v2-n6-web-push.md)
+  - [N7 调研匠人与会诊](superpowers/specs/2026-12-02-v2-n7-research.md)
+  - [N8 第二版界面](superpowers/specs/2026-12-02-v2-n8-web.md)
 
 ### 内容工作台计划
 

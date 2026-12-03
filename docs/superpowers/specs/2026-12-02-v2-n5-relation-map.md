@@ -71,7 +71,7 @@ ADR 0037 第 2 条：「标成已删的断言不进任何投影（图谱、向�
 
 **`Exportable`**：在 `memory` 里加两个文件（5.7）；注销删掉本线四个集合与向量。
 
-**给别的线用**：N2 用 `related(scope, entity_id="ent_self", hops=1)` 认「团队成员」（`rel.colleague` 等）；N4 用 `semantic` 查内部已知；N8 读两条 HTTP 与 `semantic`（第 8 节第 5 条的状态接口）。
+**给别的线用**：N2 用 `related(scope, entity_id=对方, hops=1)` 看对方与 `ent_self` 之间有没有 `rel.colleague` 这类关系（契约稿第 5 节，以 N2 稿第 5.3 节为准）；`RelationView.relation_id`、`ContradictionView.subject_name`（裁定 N8-2、N8-3，`Relation`、`Contradiction` 末尾各加同名字段）；N4 用 `semantic` 查内部已知；N8 读两条 HTTP 与 `semantic`（第 8 节第 5 条的状态接口）。
 
 ## 5. 设计
 
@@ -279,14 +279,14 @@ A6：q2、q4 场景上的拦截率提升主要来自本线；A6 的过度主动�
 
 | # | 问题 | 建议的默认 |
 | --- | --- | --- |
-| 1 | taifeng 没有向量接口；红线 5 只许用 taifeng 稳定层 | 本线在 `embedding.py` 用 `httpx` 直接调服务商的 `/embeddings`（不 monkeypatch、不 fork），复用 `check_base_url` 与密钥；同时回 taifeng 立项，有了接口就换，`Embedder` 端口不变 |
+| 1 | taifeng 没有向量接口；红线 5 只许用 taifeng 稳定层 | 本线在 `embedding.py` 用 `httpx` 直接调服务商的 `/embeddings`（不 monkeypatch、不 fork），复用 `check_base_url` 与密钥；同时回 taifeng 立项，有了接口就换，`Embedder` 端口不变。已写进契约稿第 8.2 节，并登记进产品差距第 2 节 |
 | 2 | `openai_compatible`（含本机模型）不知道向量模型叫什么 | 第 3 波只给 `openai` 开；兼容接口退回文字检索，页面写「当前模型不提供语义检索」。主人可在模型设置里填向量模型名作为加法，留给 J1 决定要不要做 |
 | 3 | 关于别人的敏感事与联系方式发给向量服务算不算「办这件事用不到」 | 默认不进索引（5.5），它们仍能按文字检索 |
 | 4 | 2 万条满了 | 拒、不淘汰，退回文字并标明（5.5）；J2 前看早期用户的合格断言数，过 5,000 的超过一成再议调高 |
 | 5 | 余弦阈值 0.30 是估的 | J2 用 q4 场景与真实模型调；调整只改配置 |
 | 6 | 利害词表会漏会误 | 固定 16 个词加 4 个关系谓词，候选只在提到两人时出；J2 量过度主动，升幅超过 1 个百分点就收窄 |
 | 7 | 提及边对短名字（「小王」）误连 | 至少 2 个汉字、常用称谓表、每条至多 10 条；推演边一律标推演；主人在「更多」里断开后不再推出 |
-| 8 | 代码的「忘掉」是真删、ADR 0037 是标成已删 | 本线两种写法下都删干净投影；差距请协调者登记进产品差距，不在本线改 |
+| 8 | 代码的「忘掉」是真删、ADR 0037 是标成已删 | 本线两种写法下都删干净投影；已登记进[产品差距](../../product-gap.md)第 2 节「记忆」，不在本线改 |
 | 9 | 矛盾该不该进晨报 | 不进：晨报是 L8 文件，而且没人提起的矛盾主动说出来就是抢戏 |
 | 10 | 笔记要不要进语义索引 | 第 3 波不进；ADR 允许（「主人自己的……文件」），要做时加命名空间 `memory.note`，走契约加法 |
 | 11 | 第一次开段时所有主人同时回填，抢服务商限流 | 回填按主人错开：第 n 位延后 `n × 7` 秒起排，每轮至多 10 批；限流即停本轮 |
@@ -302,3 +302,15 @@ A6：q2、q4 场景上的拦截率提升主要来自本线；A6 的过度主动�
 5. **查询 `memory.semantic_status` 与 `GET /v2/memory/semantic`** → `{mode: "vector"|"text", reason: "ready"|"building"|"unavailable"|"budget"|"full"|"near_full"|"off", model, eligible, indexed, max_rows}`：N8 在人与关系页标明「语义检索未开启」时要说清是哪一种（总设计稿第 8 节第 13、14 问）。
 6. **`RelationMapSection` 加字段**（`v2_relation_map.py`，归本线）：`vector_dims=512`、`semantic_min_score=0.30`、`index_batches_per_run=10`、`cache_max_mb=256`、`context_timeout_seconds=2.5`、`embed_timeout_seconds=2.5`；`vector_max_rows` 加范围 1,000–100,000。
 7. **说明，不改签名**：契约稿 10.2 把 `ContradictionFound` 的订阅者写成「N5 管家侧」；本线管家侧在每轮按主语现取矛盾，不订阅（订阅了也没有不抢戏的出口）。契约稿 8.2 没写查询向量化的用途：本线定为 `INDEXING`，请写进 8.2。
+
+**裁定结论**（2026-12-03，契约稿第 17 节）：
+
+1. 改了再批：W3-0 代改 `attention.py`，同时把 `steward.ConcernRaised.kind` 的取值加上这两个（否则事件载荷校验不过）；两个文件进 W3-0b 清单（第 6.2、14.1 节）。
+2. 批（第 6.1 节；`summary` 1–200 字，只进回报不进规划上下文）。
+3. 批（第 12.5 节）。
+4. 批（第 12.4 节）。
+5. 批（第 13.1、13.2 节）。
+6. 批（第 12.1 节同步初始值；文件归本线）。
+7. 批（`ContradictionFound` 的订阅者改为「—」；查询向量化用 `INDEXING` 写进第 8.2 节）。
+
+另：N8 的两条请求落在本线——`RelationView.relation_id`（一跳且是 `memory.relation` 里的边时给，多跳为 `null`）与 `ContradictionView.subject_name`，`Relation`、`Contradiction` 末尾各加同名字段（契约稿第 9.1、13.1 节）；查询 `memory.related` 的结果同样带 `relation_id`。
