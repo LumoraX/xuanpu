@@ -87,12 +87,12 @@ uv run pytest -m "sandbox and not finance" tests/server/butler
 
 在 git 工作树里跑、又共用主仓库的虚拟环境时：可编辑安装登记的是主仓库的路径，用例起的 Python 子进程（重启与 SIGKILL 故障注入的工作进程等）本会去导入主仓库的代码。`tests/conftest.py` 启动时把当前代码树的根目录放到 `PYTHONPATH` 最前面，子进程于是和 pytest 本身导入同一棵树（`tests/meta/test_markers.py` 核对这一点）；在仓库根目录跑时两者本来相同。
 
-### 第一版开关打开时跑全量
+### 第一版开关关着时跑全量
 
-环境变量 `XUANPU_TEST_V1=on` 把第一版开关 `V1Config.enabled`（以及 `ServerConfig.v1`）的默认值改成开着，整场测试生效；只改默认值，用例里显式写了 `enabled=False` 的照旧关着。专验「开关关着」的用例打 `v1_off` 标记，开关强制打开时跳过并写明原因。取值只认 `on`、`off`（或不设），别的取值是用法错误。
+第一版开关 `V1Config.enabled` 默认开着（2026-12-02 起）。环境变量 `XUANPU_TEST_V1=off` 把它（以及 `ServerConfig.v1`）的默认值改成关着，整场测试生效，验旧形态；只改默认值，用例里显式写了 `enabled` 的照旧。依赖「默认开着」的用例打 `v1_on` 标记，默认被改成关时跳过并写明原因。取值只认 `on`、`off`（或不设，等于 `on`），别的取值是用法错误。
 
 ```bash
-XUANPU_TEST_V1=on uv run pytest
+XUANPU_TEST_V1=off uv run pytest
 ```
 
 第一版的端到端场景在 `tests/e2e/v1/`，默认选择就会跑（不要外部服务）；只跑它们用 `uv run pytest tests/e2e/v1`。

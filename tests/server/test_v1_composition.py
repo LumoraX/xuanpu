@@ -93,10 +93,10 @@ async def test_unknown_method_and_path_404_when_enabled(
                                              headers=OWNER)).status_code == 404
 
 
-@pytest.mark.v1_off
 async def test_disabled_compose_all_wires_nothing() -> None:
     """开关关着时不调任何组合模块、不接端口、不启动工作者。"""
-    composer = compose_all(ServerConfig.model_validate({**config_data(), **_models()}))
+    composer = compose_all(ServerConfig.model_validate(
+        {**config_data(), **_models(), "v1": {"enabled": False}}))
     assert composer.ports() == {}
     started: list[str] = []
 
@@ -184,14 +184,20 @@ def _models() -> dict[str, Any]:
                        "tiers": {t: {"model": t} for t in ("fast", "balanced", "deep")}}}
 
 
-@pytest.mark.v1_off
 def test_models_optional_only_when_v1_enabled() -> None:
-    """v1 开着时 models 可以省略；关着时必填。旧配置不写 v1 照常加载，开关默认关。"""
+    """v1 开着时 models 可以省略；关着时必填。显式关掉开关的旧配置照常加载。"""
     assert enabled_config().models is None
     with pytest.raises(ValueError, match="models"):
-        ServerConfig.model_validate(config_data())
-    legacy = ServerConfig.model_validate({**config_data(), **_models()} | {"v1": {}})
+        ServerConfig.model_validate({**config_data(), "v1": {"enabled": False}})
+    legacy = ServerConfig.model_validate({**config_data(), **_models(), "v1": {"enabled": False}})
     assert legacy.v1.enabled is False and legacy.v1.test_auth is False
+
+
+@pytest.mark.v1_on
+def test_v1_on_by_default() -> None:
+    """不写 v1 段时第一版开着，models 可以省略、测试认证关着（2026-12-02 主人定）。"""
+    default = ServerConfig.model_validate(config_data())
+    assert default.v1.enabled is True and default.v1.test_auth is False and default.models is None
 
 
 def test_v1_section_rejects_typos() -> None:

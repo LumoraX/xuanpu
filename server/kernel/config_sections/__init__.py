@@ -32,13 +32,14 @@ class V1Config(LaneSection):
     """第一版的开关与各线配置段。
 
     Attributes:
-        enabled: 总开关。关着时 ``/v2/`` 下一律 404，组合根不接任何实现、不启动工作者；
+        enabled: 总开关，默认开（2026-12-02 主人定，第一版未发布）。关着时 ``/v2/`` 下一律 404，
+            组合根不接任何实现、不启动工作者，旧部署要回到旧形态就写 ``v1: {enabled: false}``；
             开着时 ``models`` 段可以省略（模型由主人自己填密钥）。
         test_auth: 只给测试用：``/v2/`` 认请求头 ``X-Test-Owner`` 里的主人 id，不验任何凭据。
             正式部署必须关着；L1 换上真的登录后删除。
     """
 
-    enabled: bool = False
+    enabled: bool = True
     test_auth: bool = False
     core: CoreSection = CoreSection()
     owner: OwnerSection = OwnerSection()

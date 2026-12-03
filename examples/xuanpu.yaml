@@ -284,10 +284,10 @@ approvals:
 #   people_api_base: https://people.googleapis.com
 #   scopes: [openid, email, profile, "https://www.googleapis.com/auth/contacts.readonly"]
 
-# 第一版（product_v1）：/v2/ 下的新接口。默认关：/v2/ 一律 404，行为与以前一样。
+# 第一版（product_v1）：/v2/ 下的新接口。默认开；要保持旧形态写 enabled: false（/v2/ 一律 404，行为与以前一样）。
 # 开着时可以不配 models（模型由主人自己填密钥）。除 core、gate、memory 外各线的段落现在都是空的，见运维手册「第一版配置」。
 # v1:
-#   enabled: false
+#   enabled: true
 #   test_auth: false       # 只给测试用：认请求头 X-Test-Owner，不验凭据；正式部署必须关着
 #   core:                  # 核心存储：文档、事件、全文索引与对象
 #     backend: memory      # memory | sqlite | postgres

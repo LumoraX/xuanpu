@@ -123,7 +123,7 @@ markers = [
     "external_repo: 依赖仓外目录（如 ../lumorax-catalog）；目录不存在时跳过",
     "finance: 财务测试，默认不跑，CI 里单独跑",
     "real_model: 调真实模型（要私有密钥与配置）；没给配置时由用例自己跳过并写明原因",
-    "v1_off: 专验第一版开关关着的行为；XUANPU_TEST_V1=on 时跳过",
+    "v1_on: 依赖第一版开关默认开着；XUANPU_TEST_V1=off 时跳过",
 ]
 
 [tool.mypy]

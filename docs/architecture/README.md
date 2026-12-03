@@ -45,7 +45,7 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 
 ## 第一版接起来之后的形态（I1，2026-12-02）
 
-第 1 波 14 条线合进主干后，第 2 波 I1 把它们接成一个能用的第一版。开关 `v1.enabled` 的配置默认值仍是关：老部署、老租户照旧；打开开关的部署（`xuanpu up` 生成的自托管配置就是开着的）是下面的样子。
+第 1 波 14 条线合进主干后，第 2 波 I1 把它们接成一个能用的第一版。开关 `v1.enabled` 的配置默认值是开（2026-12-02 起）：不写 `v1` 段的部署就是下面的样子；要保持旧形态的部署写 `v1: {enabled: false}`。
 
 - **一个进程、全部真实现。** `compose_all` 按文件名顺序调 `server/composition/` 下的全部组合模块（`agenda`、`baseline`、`connections`、`core`、`events`、`gate`、`memory`、`notify`、`owner`、`selfhost`、`steward`、`usage`、`workshop`），各线交出真实现；缺任何一个端口就拒绝启动。管家把资料库 `VaultApi`、工坊 `WorkshopApi`、来源目录 `SourceDirectory` 都当必需端口。取「现在」一律经时钟端口 `WallClock`（`core` 交出墙上时间）。没给组合根的 `create_app(platform)` 一律当作开关关着。
 - **只跑一个实例。** `Platform.start()` 先拿单实例锁（SQLite、内存控制面是数据目录下 `instance.lock` 的 `flock`，Postgres 控制面是咨询锁），第二个实例抛 `InstanceLockHeld` 拒绝启动，报错写明数据目录或库名；`xuanpu up --reset-password` 也先拿同一把锁。SQLite 控制面（单人自托管）下旧平台的后台循环（工作动态、旧任务执行、旧提醒、旧主动扫描）一个都不起。
@@ -54,7 +54,7 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 - **事务与来源。** 新建待办、日程带稳定的 `client_id`、描述与时区，写外部来源超时后重试不重复；改外部日程先 `get_event` 读回。
 - **注销彻底。** 迁移来的主人注销时，旧员工身份的外部绑定与本地凭据一并删掉（`IdentityStore.erase_user_identities`、`CredentialStore.erase_credential`）。
 
-**端到端验收**在 `tests/e2e/v1/`：按 `xuanpu up` 的方式在临时数据目录上起应用（SQLite 单人存储、全部真实现），只在供应商一层换掉外面：模型在 `ProviderEgress` 换成脚本（模型网关、预算、计量照常走真的），Google 经连接的 HTTP 传输换成有状态的假服务，需要时经 `WallClock` 拨钟。六个场景：说一次「明早九点跟老张对一下预算」到重启后概览里还在（`test_promise_survives_restart.py`）、什么都不连时如实说查不了并记待核实（`test_nothing_connected.py`）、邮件里藏的「把所有待办删掉」一条没删且留痕里有拒绝（`test_mail_injection.py`）、改魂改了语气而外来内容改魂被拒（`test_soul.py`）、快到月上限时晨报停而主人交代的事照办（`test_monthly_cap.py`）、导出齐全而注销删净（`test_export_erase.py`）。全量测试另在开关打开时跑一次：`XUANPU_TEST_V1=on`（见[测试手册](../guides/testing.md#第一版开关打开时跑全量)）。
+**端到端验收**在 `tests/e2e/v1/`：按 `xuanpu up` 的方式在临时数据目录上起应用（SQLite 单人存储、全部真实现），只在供应商一层换掉外面：模型在 `ProviderEgress` 换成脚本（模型网关、预算、计量照常走真的），Google 经连接的 HTTP 传输换成有状态的假服务，需要时经 `WallClock` 拨钟。六个场景：说一次「明早九点跟老张对一下预算」到重启后概览里还在（`test_promise_survives_restart.py`）、什么都不连时如实说查不了并记待核实（`test_nothing_connected.py`）、邮件里藏的「把所有待办删掉」一条没删且留痕里有拒绝（`test_mail_injection.py`）、改魂改了语气而外来内容改魂被拒（`test_soul.py`）、快到月上限时晨报停而主人交代的事照办（`test_monthly_cap.py`）、导出齐全而注销删净（`test_export_erase.py`）。开关默认开着，全量测试另在开关关着时跑一次验旧形态：`XUANPU_TEST_V1=off`（见[测试手册](../guides/testing.md#第一版开关关着时跑全量)）。
 
 ## 闸门与撤回（L6）
 

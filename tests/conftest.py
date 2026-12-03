@@ -80,26 +80,26 @@ def child_pythonpath(current: str, root: Path) -> str:
     return os.pathsep.join([str(root), *parts])
 
 
-def v1_forced_on(raw: str) -> bool:
-    """解析 ``XUANPU_TEST_V1``：``on`` 打开，空或 ``off`` 不动；别的取值是用法错误。"""
+def v1_forced_off(raw: str) -> bool:
+    """解析 ``XUANPU_TEST_V1``：``off`` 把默认值改成关，空或 ``on`` 不动（默认本来就开）；别的取值是用法错误。"""
     value = raw.strip().lower()
-    if value in ("", "off"):
+    if value in ("", "on"):
         return False
-    if value == "on":
+    if value == "off":
         return True
     raise pytest.UsageError(f"{V1_ENV} 只认 on 或 off，收到 {raw!r}")
 
 
-def force_v1_default_on() -> None:
-    """把 ``V1Config.enabled`` 与 ``ServerConfig.v1`` 的默认值改成开着（整场测试生效）。
+def force_v1_default_off() -> None:
+    """把 ``V1Config.enabled`` 与 ``ServerConfig.v1`` 的默认值改成关着（整场测试生效），验旧形态。
 
-    只改默认值：显式写了 ``enabled=False`` 的用例照旧关着。专门验「开关关着」的用例打
-    ``v1_off`` 标记，开关强制打开时跳过（见 ``pytest_collection_modifyitems``）。
+    只改默认值：显式写了 ``enabled`` 的用例照旧。依赖「默认开着」的用例打 ``v1_on`` 标记，
+    默认被改成关时跳过（见 ``pytest_collection_modifyitems``）。
     """
     from server.kernel.config import ServerConfig
     from server.kernel.config_sections import V1Config
 
-    V1Config.model_fields["enabled"].default = True
+    V1Config.model_fields["enabled"].default = False
     V1Config.model_rebuild(force=True)
     ServerConfig.model_fields["v1"].default = V1Config()
     ServerConfig.model_rebuild(force=True)
@@ -114,8 +114,8 @@ def pytest_configure(config: pytest.Config) -> None:
     把本树根目录放到 ``PYTHONPATH`` 最前面，子进程就和父进程一致；在仓库根目录跑（含 CI）时两者本来就相同，不受影响。
     """
     config.stash[_REQUIRED_MARKERS] = required_markers(os.environ.get(REQUIRE_ENV, ""))
-    if v1_forced_on(os.environ.get(V1_ENV, "")):
-        force_v1_default_on()
+    if v1_forced_off(os.environ.get(V1_ENV, "")):
+        force_v1_default_off()
     os.environ["PYTHONPATH"] = child_pythonpath(os.environ.get("PYTHONPATH", ""), REPO_ROOT)
 
 
@@ -149,10 +149,10 @@ def _auto_mark_finance(item: pytest.Item) -> None:
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """给带外部服务标记的用例加跳过标记，原因写明缺哪个服务；必需的服务不可用时改为记下失败原因。"""
     required = config.stash[_REQUIRED_MARKERS]
-    v1_on = v1_forced_on(os.environ.get(V1_ENV, ""))
+    v1_off = v1_forced_off(os.environ.get(V1_ENV, ""))
     for item in items:
-        if v1_on and item.get_closest_marker("v1_off") is not None:
-            item.add_marker(pytest.mark.skip(reason=f"[v1_off] {V1_ENV}=on：本用例专验开关关着"))
+        if v1_off and item.get_closest_marker("v1_on") is not None:
+            item.add_marker(pytest.mark.skip(reason=f"[v1_on] {V1_ENV}=off：本用例依赖默认开着"))
         _auto_mark_postgres(item)
         _auto_mark_finance(item)
         for marker in _PROBES:

@@ -94,7 +94,6 @@ async def test_v1_real_shell_assets_are_served(world: World) -> None:
             assert (await http.get(asset)).status_code == 200, asset
 
 
-@pytest.mark.v1_off
 async def test_v1_off_root_unchanged(world: World, tmp_path: Path) -> None:
     """开关关着：根路径仍是旧的小院入口，主壳的路由一个都不注册。"""
     app = create_app(world.platform, console_dir=_console(tmp_path),
