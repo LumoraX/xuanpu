@@ -61,7 +61,7 @@ ADR 0037 第 2 条：「标成已删的断言不进任何投影（图谱、向�
 
 ## 4. 产出
 
-**实现的端口**：`MemoryApi` 的四个加法（`MemoryService`，`server/contexts/memory/application/service.py`）；`Embedder`（`OwnerEmbedder`，`server/kernel/models/embedding.py`，新建）；`VectorIndex`（`SqliteVectorIndex`、`PostgresVectorIndex`，`server/kernel/storage/vector_{sqlite,postgres}.py`，新建，同时实现 `OwnerInventory` 的列出与删除）；`StewardExtension`（`RelationMapExtension`，`server/contexts/steward/mapping/extension.py`，新建）。过 `MemoryContract` 新用例、`EmbedderContract`、`VectorIndexContract`、`StewardExtensionContract`（契约稿 11.1）。
+**实现的端口**：`MemoryApi` 的四个加法（`MemoryService`，`server/contexts/memory/application/service.py`）；`Embedder`（`OwnerEmbedder`，`server/kernel/models/embedding.py`，新建）；`VectorIndex`（`SqliteVectorIndex`、`PostgresVectorIndex`，`server/kernel/storage/vector_{sqlite,postgres}.py`，新建，另交 `index_entries(scope)` 与 `erase(scope)`，经本线登记的 `Exportable` 接 L1 的注销，契约稿第 8.3 节）；`StewardExtension`（`RelationMapExtension`，`server/contexts/steward/mapping/extension.py`，新建）。过 `MemoryV2Contract`（混入类，混进 `MemoryService` 的 `Test*` 类）、`EmbedderContract`、`VectorIndexContract`、`StewardExtensionContract`（契约稿 11.1）。
 
 **事件**（类型与载荷 W3-0 已登记在 `server/contexts/memory/events.py`，本线发出）：`memory.RelationLinked`（`by` 为 `owner`、`butler`、`derived`）、`memory.RelationUnlinked`、`memory.ContradictionFound`、`memory.ContradictionResolved`。载荷只有 id 与谓词名，不带名字与值（与 L7 一致：忘掉之后事件里不留内容）。
 
@@ -197,7 +197,7 @@ L7 规则 5.3 第 5 条照旧：新的「主人说的」只顶掉非主人出处
 
 - **撤回、忘掉一条断言**：同一事务里删它的向量与标记，从所有边上拿掉它（空边删掉），从所在矛盾里拿掉它（剩一种值则了结）。**忘掉实体**：它的全部断言照上处理，再删以它为主语或客体的全部边；被并进它的实体同样处理（`lifecycle.py` 的同一递归）。以后「忘掉」改成「标成已删」时，钩子挂在标记已删的那一步，投影照样删——ADR 0037 第 2 条「不进任何投影」。
 - **兜底**：`related`、`semantic`、`contradictions` 交回前都逐条对账本复核在用；每日对账删掉残留。所以哪怕一次删向量失败，忘掉的内容也不会被检索出来。
-- **注销**：`MemoryExportable.erase` 加四个集合；向量经 `VectorIndex` 的 `OwnerInventory` 列出并删掉（先删向量再删文档，可重跑）。
+- **注销**：`MemoryExportable.erase` 加四个集合；向量经本线登记的 `Exportable`（`name="memory_vector"`，`export` 不写东西——向量从断言算出、可重建）调索引的 `erase(scope)` 删掉（先删向量再删文档，可重跑；契约稿第 8.3 节）。
 - **导出**：加 `memory/relations.jsonl`（`by` 为 `owner`、`butler` 的边与 `suppressed` 的推演边——主人做过的决定）与 `memory/contradictions.jsonl`（id、主语、谓词、断言 id、状态、留了哪条、发现与了结时间、标签）。推演边、向量、标记、状态不导出：都能由账本重建，向量离开所用的模型也没有用处；`docs/architecture/` 写明。
 - **隔离**：所有文档经 `DocumentStore` 按作用域读写；`xp_vectors` 在 Postgres 上按 `owner_id` 开行级安全并 `FORCE`（与 core 0001 同一写法 `current_setting('xp.owner_id', true)`）；向量命中再按账本复核隔间。
 
@@ -242,7 +242,7 @@ L7 规则 5.3 第 5 条照旧：新的「主人说的」只顶掉非主人出处
 
 ### 6.1 测试（`tests/server/memory/relation_map/`、`tests/server/steward/mapping/`、`tests/kernel/storage/test_vector_*.py`）
 
-1. **契约**：`MemoryContract` 六个新用例、`EmbedderContract` 四个、`VectorIndexContract` 七个（SQLite、Postgres 各一遍）、`StewardExtensionContract` 五个全过。
+1. **契约**：`MemoryV2Contract` 的全部用例、`EmbedderContract` 四个、`VectorIndexContract` 七个（SQLite、Postgres 各一遍）、`StewardExtensionContract` 五个全过。
 2. **两跳关联**：记「王总 公司 启明资本（主人说的）」「陈姐 履历 2019到2023年在启明资本投资部」，`related(text="启明资本的王总", hops=2)` 交回一条 `hops=2`、`provenance="inferred"`、`assertion_ids` 恰为这两条的关联。
 3. **利害**：q2 晚饭场景的三条记忆下，`on_intent`（`people=["周总","赵总"]`）产出恰好 1 条 `kind="interest"` 候选，证据是官司那条；只提周总时 0 条。
 4. **矛盾**：九月「老张 任职 华辰」（主人说的）、今天「老张 任职 宁远」（主人说的）→ 恰好 1 条 `open`、发 1 次 `ContradictionFound`；「华辰」与「华辰科技」不算；有效期 2019–2021 与 2022 至今的两条不算；`note.*` 谓词不检测；裁决留「宁远」后另一条撤回、发 `ContradictionResolved`；第 29 天撤回裁决，矛盾重开；选「都对」后同样两值不重开，第三个值出现时重开。
@@ -314,3 +314,9 @@ A6：q2、q4 场景上的拦截率提升主要来自本线；A6 的过度主动�
 7. 批（`ContradictionFound` 的订阅者改为「—」；查询向量化用 `INDEXING` 写进第 8.2 节）。
 
 另：N8 的两条请求落在本线——`RelationView.relation_id`（一跳且是 `memory.relation` 里的边时给，多跳为 `null`）与 `ContradictionView.subject_name`，`Relation`、`Contradiction` 末尾各加同名字段（契约稿第 9.1、13.1 节）；查询 `memory.related` 的结果同样带 `relation_id`。
+
+**开工前收口**（2026-12-03，契约稿第 17 节末，W3-0 冻结之前）：
+
+- C6：`OwnerInventory` 是存储专用的四个方法，对不上向量索引；两份 SQL 版另交 `index_entries(scope)`、`erase(scope)`，经一个 `Exportable`（`name="memory_vector"`，导出为空）接注销（第 4、5.7 节已改）。
+- C7：单值谓词由本线在 `PredicateInfo` 加 `single_valued`（第 4 节表已有）；W3-0 的假实现先用常量 `FAKE_SINGLE_VALUED`（本稿六个加 `occupation`），本线合入后以谓词表为准，`occupation` 要不要标单值由本线定。**边**：`rel.*` 与值以 `ent_` 开头的 `works_at` 才是边；`works_at` 的值是名字时不成边，认实体把它解析成实体后才成边。
+- C19：`MemoryApi` 的新用例在 `MemoryV2Contract` 混入类里（`MemoryContract` 已被 L7 继承，不加用例）；本线把它混进 `tests/contracts/test_memory_ledger.py` 的真实现测试，并去掉 W3-0 在那里留的 `cast("MemoryApi", …)` 过渡。
