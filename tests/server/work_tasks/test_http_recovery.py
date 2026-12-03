@@ -35,7 +35,7 @@ async def http_world(identity_stores, world_opener, office_image):
     server = await asyncio.start_server(receive, '127.0.0.1', 0)
     url = 'http://127.0.0.1:' + str(server.sockets[0].getsockname()[1])
     control, identity = identity_stores
-    config = DurableExecutionConfig(enabled=True, verified_text_bounds=True,
+    config = DurableExecutionConfig(enabled=True, tenant_ids=('acme',), verified_text_bounds=True,
                                    stateless_http_tools=('api__counter__read',))
     provider = DockerSandboxProvider(user=docker_test_user(), image=office_image, memory_mb=512,
         docker_env=docker_host_env(),
@@ -75,6 +75,7 @@ async def reopen(world):
 
 
 @pytest.mark.parametrize('scratch', [False, True])
+@pytest.mark.docker
 async def test_original_http_approval_preserved_and_scratch_blocks(http_world, step, scratch):
     """无状态HTTP沿用原session/thread/call和批准ID；文件依赖保持零外部调用。"""
     world = http_world
@@ -112,6 +113,7 @@ async def test_original_http_approval_preserved_and_scratch_blocks(http_world, s
         assert len(world.counts) == 1
 
 
+@pytest.mark.docker
 async def test_approval_handoff_survives_commit_before_launch(http_world, step, monkeypatch):
     """批准事务已提交但尚未启动执行时中断，原载荷可由持久派发补交。"""
     world = http_world
@@ -144,6 +146,7 @@ async def test_approval_handoff_survives_commit_before_launch(http_world, step, 
     assert len(world.counts) == 1
 
 
+@pytest.mark.docker
 async def test_kernel_caught_budget_failure_stays_blocked_and_native_cancel_works(http_world):
     """实际租户额度拒绝采样，即使内核转成turn_failed仍保存预算阻塞。"""
     from dataclasses import replace

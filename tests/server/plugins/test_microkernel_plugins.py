@@ -11,11 +11,11 @@ import pytest
 
 from server.api.app import create_app
 from server.api.auth import caller
-from server.kernel.errors import ConflictError, NotFoundError
+from server.kernel.errors import ConflictError, NotFoundError, PermissionDeniedError
 from server.kernel.owner.identity.models import UserRecord
 from server.kernel.owner.tenancy import Principal
 from server.kernel.plugins.models import BackendPluginManifest, PluginHealth
-from spec import scan_ui_asset_security
+from spec import archive_digest, pack_package, scan_ui_asset_security
 
 if TYPE_CHECKING:
     from server.kernel.plugins.host import PluginContext
@@ -186,7 +186,7 @@ def test_ui_asset_static_security_scanner_blocks_dangerous_patterns() -> None:
 async def test_full_stack_artisan_ui_forge_publish_asset_serving_and_bridge_rpc(
     world: Any,
 ) -> None:
-    """全栈匠人造匠（Python + ui/ 同包版本化）→ L1/L2/L3 门禁发版 → /v1/plugins/ui 发现与严格 CSP 托管 → Bridge RPC 权限裁决。"""
+    """全栈匠人造匠（Python + ui/ 同包版本化）→ L1/L2/L3 门禁（L2 不过、造匠发布被拒）→ 直接发布同包 → /v1/plugins/ui 发现与严格 CSP 托管 → Bridge RPC 权限裁决。"""
     platform = world.platform
     admin = world.admin
     http, _ = await _employee_client(world)
@@ -225,7 +225,7 @@ async def test_full_stack_artisan_ui_forge_publish_asset_serving_and_bridge_rpc(
         l1_bad = await platform.forge.run_l1_validate(admin, rec.draft_id)
         assert not l1_bad.passed
 
-        # 删除违规文件后，全套 L1 + L2 + L3 通过并审核发版
+        # 删除违规文件后 L1、L3 通过；L2 第一版一律不过（草稿不在主机上跑），造匠发布一律拒绝
         await platform.forge.apply_content_patches(
             admin,
             rec.draft_id,
@@ -234,11 +234,19 @@ async def test_full_stack_artisan_ui_forge_publish_asset_serving_and_bridge_rpc(
         l1 = await platform.forge.run_l1_validate(admin, rec.draft_id)
         l2 = await platform.forge.run_l2_unit_tests(admin, rec.draft_id)
         l3 = await platform.forge.run_l3_eval_check(admin, rec.draft_id)
-        assert l1.passed and l2.passed and l3.passed, (l1.errors, l2.errors, l3.errors)
+        assert l1.passed and l3.passed, (l1.errors, l3.errors)
+        assert not l2.passed
+        with pytest.raises(PermissionDeniedError, match="造匠发布要经进化流水线"):
+            await platform.forge.publish_draft(admin, rec.draft_id)
 
-        await platform.forge.review_draft(admin, rec.draft_id, summary="全栈审核通过", approved=True)
-        draft, node = await platform.forge.publish_draft(admin, rec.draft_id)
-        assert draft.status == "published" and node.generation == 1
+        # 同包 ui/ 的发布与托管不依赖造匠：把草稿目录直接打包发布，并在账本里登记 L1 节点
+        archive = pack_package(platform.forge._draft_dir("acme", rec.draft_id))
+        await platform.packages.publish(admin, archive, activate=True)
+        node = await platform.releases.promote(
+            "acme", layer="artisan", target_name="invoice-bot", version="0.1.0",
+            artifact_digest=archive_digest(archive), actor="test",
+        )
+        assert node.generation == 1
 
         # 3. 前端发现接口 /v1/plugins/ui 自动返回 L2 内置插件 + L1 invoice-bot 同包插件
         ui_list = await http.get("/v1/plugins/ui")

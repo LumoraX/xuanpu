@@ -105,10 +105,10 @@ spec:
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `tier` | `balanced` | `fast`、`balanced`、`deep`。对应哪个模型由平台的部署配置决定 |
-| `webSearch` | `false` | Responses 协议的服务端联网搜索开关。写 `true` 采用内核默认设置，写对象可配置下列选项。共享只读会话禁用搜索 |
-| `webSearch.enabled` | `true` | 对象形态下可省略，设为 `false` 关闭搜索 |
+| `webSearch` | `false` | 是否让模型用 Responses 协议自带的服务端联网搜索。写 `true` 用内核默认设置；写对象可细调，见下。共享只读（受保护）会话里一律不开 |
+| `webSearch.enabled` | `true` | 写对象形态时可省略；`false` 等同于不开 |
 | `webSearch.searchContextSize` | 内核默认 | 搜索上下文档位：`low`、`medium`、`high` |
-| `webSearch.allowedDomains` | 空（不限） | 搜索域名白名单。使用无协议前缀的域名，拒绝空串、空白或重复项 |
+| `webSearch.allowedDomains` | 空（不限） | 只在这些域名里检索。只写域名，不带 `http://` 等协议前缀；不能有空白、空串或重复项 |
 
 ### `spec.policy`
 
@@ -175,7 +175,7 @@ spec:
 
 ### 密钥名
 
-`env` 里的 `secret` 与 `auth.secret` 写的是密钥名，命名规则同包名。取值由租户管理员经 `PUT /v1/secrets/<名字>` 存进平台。
+`env` 里的 `secret` 与 `auth.secret` 写的是密钥名，命名规则同包名。取值由租户管理员经 `PUT /v1/secrets/<名字>` 存进平台。平台自管的保留名（`im-outreach-hmac`）不能引用：发布时整包 `package_invalid`；服务端按清单取密钥统一经 `server/kernel/connectors/package_secrets.py` 的 `package_secret`，遇到保留名抛 `PermissionDeniedError`、不读保管库。
 
 ## 规则
 

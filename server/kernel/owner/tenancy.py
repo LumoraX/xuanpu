@@ -26,6 +26,7 @@ ROOT_KEY_PREFIX = "xproot"
 METRICS_TOKEN_PREFIX = "xpmetrics"
 
 _TENANT_ID = re.compile(r"^[a-z][a-z0-9-]{1,38}[a-z0-9]$")
+_OWNER_ID = re.compile(r"^own_[0-9A-HJKMNP-TV-Z]{26}$")
 _KEY_ID = re.compile(r"^[0-9a-f]{12}$")
 _SYSTEM_NAME = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 
@@ -155,6 +156,17 @@ class Principal:
             return f"key:{self.key_id}"
         return f"key:{self.key_id}/user:{self.user_id}"
 
+    @property
+    def delegated(self) -> bool:
+        """是否是系统带 ``X-Xuanpu-Act-As`` 代员工出来的调用者：``key_id`` 与 ``user_id`` 都有。
+
+        浏览器登录没有 key，普通 API key 与根凭据没有员工，系统调用者两者都没有，所以都不是。
+        这只是审计标记，没有地方读它做拦截：代出来的调用者拿到的是员工的 ``user_id``，
+        「只看自己」的检查会把 key 的持有者当成那名员工。防冒充在签发一侧：``Platform.issue_key``
+        只许平台管理员授予代调用能力（契约变更请求 1）。
+        """
+        return self.system is None and self.key_id is not None and self.user_id is not None
+
     def require_tenant(self) -> str:
         """取调用者的租户；平台管理员没有租户上下文，不能做租户内的操作。"""
         if self.tenant_id is None:
@@ -183,9 +195,17 @@ def system_principal(tenant_id: str, name: str) -> Principal:
     return Principal(role="tenant_admin", tenant_id=tenant_id, key_id=None, system=name)
 
 
+def is_owner_id(tenant_id: str) -> bool:
+    """租户标识是否是主人 id 的形状（``own_`` 加 26 位 ULID），即影子租户。"""
+    return _OWNER_ID.match(tenant_id) is not None
+
+
 def validate_tenant_id(tenant_id: str) -> str:
-    """租户标识会出现在目录名、表名前缀里，字符集必须受限。"""
-    if not _TENANT_ID.match(tenant_id):
+    """租户标识会出现在目录名、表名前缀里，字符集必须受限。
+
+    旧形状不中时再试主人 id（``own_`` 加 26 位 ULID）：每位主人在平台层有一个影子租户。
+    """
+    if not _TENANT_ID.match(tenant_id) and not _OWNER_ID.match(tenant_id):
         raise ValueError(
             f"租户标识非法：{tenant_id!r}（3–40 个字符，小写字母开头，只含小写字母、数字、连字符）"
         )
@@ -283,6 +303,7 @@ __all__ = [
     "generate_metrics_token",
     "generate_root_key",
     "hash_secret",
+    "is_owner_id",
     "lower_role",
     "parse_api_key",
     "system_principal",

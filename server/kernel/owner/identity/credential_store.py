@@ -23,6 +23,10 @@ if TYPE_CHECKING:
 class CredentialStore(Protocol):
     """用户名口令凭据与一次性设置链接的存储。"""
 
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户的全部凭据与设置链接（注销影子租户用；由身份存储的 ``erase_tenant`` 先调）。"""
+        ...
+
     async def create_credential(self, credential: LocalCredential) -> None:
         """开通凭据（口令可以为空，表示待设）。
 
@@ -62,6 +66,13 @@ class CredentialStore(Protocol):
     ) -> bool:
         """设口令：写摘要与设口令时间，清零失败计数、解除锁定，并删掉这名员工未兑现的设置链接。
         没有这条凭据返回 False。"""
+        ...
+
+    async def erase_credential(self, tenant_id: str, user_id: str) -> bool:
+        """删掉一名员工的口令凭据与他未兑现的设置链接（迁来的主人注销时抹掉旧员工身份用）。
+
+        返回是否删到了凭据；只有链接没有凭据时链接照样删、返回 False。员工行不动。
+        """
         ...
 
     async def put_account_token(self, token: AccountToken) -> None:

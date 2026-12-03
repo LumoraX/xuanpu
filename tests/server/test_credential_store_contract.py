@@ -171,3 +171,32 @@ async def test_set_password_drops_tokens_and_purge(credentials: CredentialStore)
     assert await credentials.purge_expired_account_tokens(100.0) == 2
     with pytest.raises(NotFoundError):
         await credentials.put_account_token(_token("h6", user="usr_missing"))
+
+
+async def test_erase_credential_removes_credential_and_tokens(credentials: CredentialStore) -> None:
+    """删掉一名员工的凭据与未兑现的设置链接：返回是否删到凭据；同租户别人、别的租户同名员工不受牵连；
+    重做返回 False；只有链接没有凭据时链接照样删。"""
+    await credentials.create_credential(_credential())
+    await credentials.create_credential(_credential(user="usr_2", name="li"))
+    await credentials.create_credential(_credential("other"))
+    await credentials.put_account_token(_token("h1"))
+    await credentials.put_account_token(_token("h2", user="usr_2"))
+    await credentials.put_account_token(_token("h3", tenant="other"))
+
+    assert await credentials.erase_credential("acme", "usr_1") is True
+    assert await credentials.get_credential("acme", "usr_1") is None
+    assert await credentials.find_credential("acme", "zhang") is None
+    assert await credentials.get_account_token("h1", now=50.0) is None
+    assert await credentials.get_credential("acme", "usr_2") is not None
+    assert await credentials.get_account_token("h2", now=50.0) is not None
+    assert await credentials.get_credential("other", "usr_1") is not None
+    assert await credentials.get_account_token("h3", now=50.0) is not None
+    assert await credentials.erase_credential("acme", "usr_1") is False
+
+    # 用户名腾出来了，可以重新开通
+    await credentials.create_credential(_credential(user="usr_1", name="zhang"))
+    assert await credentials.erase_credential("acme", "usr_1") is True
+
+    await credentials.put_account_token(_token("h4", tenant="other", user="usr_2"))
+    assert await credentials.erase_credential("other", "usr_2") is False
+    assert await credentials.get_account_token("h4", now=50.0) is None

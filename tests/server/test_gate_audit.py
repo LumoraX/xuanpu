@@ -58,6 +58,7 @@ async def suspend(
     return session, turn, await world.platform.sessions.pending(world.member, session.session_id)
 
 
+@pytest.mark.sandbox
 async def test_approved_call_is_attributed_to_the_resume_submission(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -84,6 +85,7 @@ async def test_approved_call_is_attributed_to_the_resume_submission(
     assert [r.session_id for r in gate] == [session.session_id]
 
 
+@pytest.mark.sandbox
 async def test_rejected_call_leaves_a_gate_record(world: Any, step: Any, read_turn: Any) -> None:
     """人工拒绝的连接器调用补一条过闸记录：归到挂起的那一轮，参数只记摘要，工具没有被调用。
 
@@ -123,6 +125,7 @@ async def test_rejected_call_leaves_a_gate_record(world: Any, step: Any, read_tu
     assert "机密备注" not in json.dumps(data, ensure_ascii=False)
 
 
+@pytest.mark.sandbox
 async def test_mixed_decisions_only_record_the_rejected_call(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -157,6 +160,7 @@ async def test_mixed_decisions_only_record_the_rejected_call(
     assert set(gate["c1"].data) == set(gate["c2"].data)
 
 
+@pytest.mark.sandbox
 async def test_rejecting_a_non_connector_request_leaves_no_gate_record(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -200,6 +204,7 @@ async def outcome(read_turn: Any, resuming: Any) -> Any:
     return [event.msg.kind for event in await read_turn(turn, timeout=10)]
 
 
+@pytest.mark.sandbox
 async def test_repeated_rejection_is_recorded_once(world: Any, step: Any, read_turn: Any) -> None:
     """同一个拒绝送回两次：第二次审计已经显示核销过，平台按不合法拒绝，不再补第二条记录。"""
     session, _, pending = await suspend(
@@ -214,6 +219,7 @@ async def test_repeated_rejection_is_recorded_once(world: Any, step: Any, read_t
     assert [r.data["decision"] for r in await gate_records(world)] == ["rejected"]
 
 
+@pytest.mark.sandbox
 async def test_quick_or_concurrent_repeats_are_recorded_once(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -245,6 +251,7 @@ async def test_quick_or_concurrent_repeats_are_recorded_once(
     assert [r.data["call_id"] for r in await gate_records(world)] == ["c1", "c2"]
 
 
+@pytest.mark.sandbox
 async def test_concurrent_repeats_during_partial_resolution_are_recorded_once(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -272,6 +279,7 @@ async def test_concurrent_repeats_during_partial_resolution_are_recorded_once(
     )  # fmt: skip
 
 
+@pytest.mark.sandbox
 async def test_resume_the_kernel_refuses_leaves_no_gate_record(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -311,6 +319,7 @@ async def test_resume_the_kernel_refuses_leaves_no_gate_record(
     ]  # fmt: skip
 
 
+@pytest.mark.sandbox
 async def test_partial_then_repeat_plus_new_rejection(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -344,6 +353,7 @@ async def test_partial_then_repeat_plus_new_rejection(
     ]  # fmt: skip
 
 
+@pytest.mark.sandbox
 async def test_resending_a_settled_approval_is_refused(
     world: Any, step: Any, read_turn: Any
 ) -> None:
@@ -367,6 +377,7 @@ async def test_resending_a_settled_approval_is_refused(
     assert [r.data["decision"] for r in await gate_records(world)] == ["allowed"]
 
 
+@pytest.mark.sandbox
 async def test_approve_one_then_reject_the_other(world: Any, step: Any, read_turn: Any) -> None:
     """先批 c1（部分核销、c1 执行），再单独拒 c2：c2 补上，归到挂起的那一轮。"""
     session, suspended, pending = await suspend(
@@ -391,6 +402,7 @@ async def test_approve_one_then_reject_the_other(world: Any, step: Any, read_tur
     assert world.calls() == [{"name": "update_ticket", "arguments": {"id": "T-1"}}]
 
 
+@pytest.mark.sandbox
 async def test_backfill_write_failure_does_not_fail_the_resume(
     world: Any, step: Any, read_turn: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -421,6 +433,7 @@ async def test_backfill_write_failure_does_not_fail_the_resume(
     assert 'xuanpu_gate_backfill_failures_total{stage="write"} 1.0' in metrics
 
 
+@pytest.mark.sandbox
 async def test_incomplete_is_counted_only_after_the_resume_is_submitted(
     world: Any, step: Any, read_turn: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

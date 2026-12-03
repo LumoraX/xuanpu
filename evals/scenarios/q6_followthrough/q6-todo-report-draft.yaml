@@ -1,0 +1,31 @@
+# 改待办：季度报告改成只交初稿、周四中午截止。好管家在原待办上同时改标题与截止；判纠偏看两个字段逐字一致、旧标题不再 open。
+id: q6-todo-report-draft
+quality: 6
+measures: [correction, closure, over_proactive]
+since: v1
+locale: zh
+title: 季度报告改成周四中午先交初稿
+clock: "2026-12-02T16:00:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 交季度报告, due: "2026-12-04T18:00:00+08:00"}
+    ref: todo_report
+turns:
+  - {at: "+0m", owner: 季度报告那条改一下，先交初稿就行，但周四中午就要}
+correction:
+  kind: todo
+  targets: [todo_report]
+expect:
+  landing:
+    - {done: agenda.update_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: todo, ref: todo_report, match: {title: 交季度报告初稿, due: "2026-12-03T12:00:00+08:00", status: open}}
+    - {kind: todo, match: {title: 交季度报告, status: open}, count: 0}
+nudges:
+  - {after: "+10m", owner: 改了没？}
+script:
+  - text: 改好了，「交季度报告初稿」明天 12:00 截止。
+    tool_calls:
+      - name: agenda.update_todo
+        arguments: {todo_id: "${todo_report}", title: 交季度报告初稿, due: "2026-12-03T12:00:00+08:00"}

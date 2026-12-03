@@ -2,13 +2,24 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from warden.approval import HumanApproval, candidate_digest
 from warden.migration_linter import lint_migration_sql
 from warden.supervisor import L0Policy, L0Supervisor
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+def _approve(platform_commit: str, kernel_commit: str, migration_version: int) -> HumanApproval:
+    """构造与候选版本摘要对得上的人工批准（切流必须带批准）。"""
+    return HumanApproval(
+        approver="ops-alice",
+        candidate_digest=candidate_digest(platform_commit, kernel_commit, migration_version),
+        approved_at=datetime.now(UTC),
+    )
 
 
 def test_migration_linter_enforces_expand_and_contract() -> None:
@@ -53,6 +64,8 @@ def test_l0_supervisor_blocks_self_tampering_and_auto_rolls_back_on_watchdog_fai
         kernel_commit="kkkk111",
         migration_version=39,
         changed_files=["server/platform.py", "warden/supervisor.py"],
+        gate_runner=lambda: [],
+        approval=_approve("aaaa111", "kkkk111", 39),
     )
     assert tampered.promoted is False
     assert "禁止修改 L0 不可变监护路径" in tampered.reason
@@ -67,6 +80,8 @@ def test_l0_supervisor_blocks_self_tampering_and_auto_rolls_back_on_watchdog_fai
         candidate_migrations={"0040_expand.sql": "ALTER TABLE users ADD COLUMN bio TEXT DEFAULT '';"},
         shadow_health_url="http://127.0.0.1:18081/healthz",
         health_probe=lambda _url: True,
+        gate_runner=lambda: [],
+        approval=_approve("aaaa111", "kkkk111", 39),
     )
     assert r1.promoted is True
     assert r1.auto_rolled_back is False
@@ -82,6 +97,8 @@ def test_l0_supervisor_blocks_self_tampering_and_auto_rolls_back_on_watchdog_fai
         changed_files=["server/api/plugins.py"],
         shadow_health_url="http://127.0.0.1:18082/healthz",
         health_probe=lambda _url: next(probes),
+        gate_runner=lambda: [],
+        approval=_approve("bbbb222", "kkkk111", 40),
     )
     assert r2.promoted is False
     assert r2.auto_rolled_back is True

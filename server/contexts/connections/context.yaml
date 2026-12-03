@@ -1,0 +1,28 @@
+# 连接上下文的登记描述（目标架构第 3 节）：目前没有程序在运行时读它，
+# 它是给插件式登记准备的清单，与代码里的登记保持一致。
+name: connections
+owner: L5
+commands:
+  - connections.connect
+  - connections.complete
+  - connections.disconnect
+  - connections.set_capability
+  - connections.set_primary
+  - connections.set_search
+queries:
+  - connections.list
+events:
+  - connections.ConnectionAdded
+  - connections.ConnectionRemoved
+  - connections.ConnectionNeedsReauth
+  - connections.CapabilityToggled
+  - connections.PrimaryChanged
+  - connections.SearchChanged
+subscribes: []
+collections:
+  - connections.connection
+  - connections.primary
+  - connections.search
+  - connections.oauth_attempt
+  - connections.slot
+migration_set: connections

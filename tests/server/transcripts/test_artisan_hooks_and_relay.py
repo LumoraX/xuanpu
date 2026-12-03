@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 import taifeng
 
 from server.kernel.gate.security_hooks import build_runtime_hooks
 
 
+@pytest.mark.sandbox
 async def test_artisan_session_records_dual_layer_transcript_automatically(
     world: Any, step: Any,
 ) -> None:

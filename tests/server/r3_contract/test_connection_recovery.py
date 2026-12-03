@@ -44,7 +44,7 @@ async def test_real_r2_task_blocks_and_explicit_resume_preserves_budget(r3_world
         'connector_name':'wecom','operation_id':'self_profile','operation':'self_profile.read',
         'endpoint':'/cgi-bin/user/get','server_bound_parameters':['userid','access_token']})
     assert result.status_code==201,result.text
-    config=DurableExecutionConfig(enabled=True,verified_text_bounds=True)
+    config=DurableExecutionConfig(enabled=True, tenant_ids=('acme',),verified_text_bounds=True)
     tasks=platform.work_tasks
     tasks.durable=config;tasks.store.durable_config=config;platform.task_registry.durable.config=config
     platform.task_registry.durable.execution.verified_text_bounds=True
@@ -87,6 +87,7 @@ async def test_real_r2_task_blocks_and_explicit_resume_preserves_budget(r3_world
         tasks.executor=executor
 
 
+@pytest.mark.docker
 async def test_inflight_task_revoke_blocks_before_terminal_result(r3_world,r3_http,r3_connected,r3_package,step):
     """真正内核工具在途撤权，任务保留可显式续接状态和已耗预算。"""
     import asyncio
@@ -118,7 +119,7 @@ async def test_inflight_task_revoke_blocks_before_terminal_result(r3_world,r3_ht
     provider=WeComClient(transport=httpx.MockTransport(handler))
     platform.connection_tokens.provider=provider;platform.connection_broker.provider=provider
     tasks=platform.work_tasks
-    config=DurableExecutionConfig(enabled=True,verified_text_bounds=True)
+    config=DurableExecutionConfig(enabled=True, tenant_ids=('acme',),verified_text_bounds=True)
     tasks.durable=config;tasks.store.durable_config=config;platform.task_registry.durable.config=config
     platform.task_registry.durable.execution.verified_text_bounds=True
     executor=tasks.executor;tasks.executor=None

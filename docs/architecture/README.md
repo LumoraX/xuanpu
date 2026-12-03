@@ -2,7 +2,7 @@
 
 > 本目录只描述**现有代码怎么工作**。现有代码仍以租户为根、员工经企业进入，这与[产品目标](../product.md)相反，差距见[产品差距](../product-gap.md)；新功能按[目标架构](../target-architecture.md)与[现行决策](../decisions/README.md)写，不照着这里的旧形态扩展。
 >
-> 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md)
+> 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [记忆账本（L7）](memory-ledger.md) · [匠人与资料库（L9）](artisans.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md) · [边界报告](boundaries.md) · [素养评测](evals.md)
 >
 > 怎么用平台（而不是它怎么设计的）见[使用手册](../guides/README.md)。
 
@@ -21,6 +21,84 @@ R4-D 当前源码提供[本人知识与工作记忆](knowledge-governance.md)：
 R6 当前源码让[管家](butler.md)常在线（[ADR 0036](../decisions/0036-butler-cognitive-loop.md)）：请求只等短窗口，没办完先回「进行中」、这一轮在平台里继续，员工可以接着交代下一件事；一轮的时限默认 5 分钟、管家可说明理由延长，每次请求的预算随任务提高（有上限、留痕）；进程中途退出后进行中的一轮由唤醒重跑一次。尚未生产部署。
 
 R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GET /v1/dashboard`（今天、等我处理、进行中、未读通知四块与确定性提示，不调模型）；按租户启用（`minimal_entry`）后员工默认进只有概览、对话、提示、输入的新页，卡片调用原模块接口（提醒、待办、日程、事项、文件、业务跟进、执行安排、企业连接、共享事项、交接与审批），「更多」保留功能页。已随 2026-11-15 生产发布部署，所有租户默认关闭（见[R5 生产发布记录](../guides/releases/2026-11-15-r5-production.md)）。
+
+第一版（`product_v1`，W0b 起）的并行底座：组合根 `server/composition/`（各线一个同步的 `compose(composer)`，`compose_all` 按文件名顺序调用，缺端口拒绝启动；`require` 交回延迟取的 `Lazy`，各组合模块取「现在」都经时钟端口 `WallClock`（`core` 交出墙上时间，测试经 `overrides` 换钟），要异步打开的连接池等用 `add_resource` 登记，应用启动时依次打开资源、补接线、调 `on_ready`、启动工作者，停机倒序收回）、按线分段的配置 `server/kernel/config_sections/`（`ServerConfig.v1`）、`/v2` 路由自动发现（`server/api/v2/`，开关关着时一律 404，见[第一版接口](http-api.md#第一版接口-v2)）、命令行子命令自动发现（`cli/commands/`）、控制面后端登记表（`server/kernel/storage/controlplane/backends/`，现登记 `memory`、`postgres`；驱动在打开函数里导入，一个后端模块导入失败不影响别的）。开关 `v1.enabled` 默认关，关着时平台行为与以前一样。
+
+## 第一版底座
+
+第一版（`product_v1`）的契约与并行底座由 W0b 落地，设计见 [W0b 契约与并行底座](../superpowers/specs/2026-11-30-w0-contracts.md)，执行状态见[路线图](../roadmap.md)。已有的东西：
+
+- 作用域与数据标签：每次读写带 `Scope`（主人、隔间、执行者），数据按标签放行；
+- 存储端口 `Storage` 与三种实现（内存、SQLite、Postgres），文档、事件、对象与全文检索（`TextIndex`，SQLite 用 FTS5 的 trigram、Postgres 用 `pg_trgm`；没有向量检索）共用同一套端口；第一版开着时由组合模块 `server/composition/core.py` 按配置 `v1.core` 打开，作为 `Storage`、`EventReader`、`OwnerInventory` 交给各线（见[运维手册的 `v1.core`](../guides/operations.md#v1core)）；
+- 事件与事件总线：事件信封、读取器、订阅与处理器登记处，处理器按名字登记、至少一次投递；
+- 调度端口 `Scheduler`，以及可拨动的假时钟；
+- 命令总线与声明式表单：每个命令都带表单，手动与对话共用同一条路径与同样的闸门、留痕；处理函数收 `(scope, input, ctx)`，`ctx` 是这次调用的标签、来源、判定号与幂等键（`CommandContext`）；主人地盘里的新建、修改、删除成功后必须交回撤回句柄（`undoable=False` 豁免），否则总线记 `failed` 并报错；
+- 跨线端口与假实现：闸门、模型、通知、密钥库等端口及 `tests/fakes/` 里的假实现，各线只依赖端口；每个端口的契约是 `tests/contracts/` 里可复用的 `XxxContract` 类，假实现跑一遍，各线的真实现继承同一个类再跑一遍；
+- 各上下文的 `api.py` 协议：线之间只经协议往来；
+- 体验层的 JSON Schema：对话、卡片与表单的数据形状；
+- 组合根 `server/composition/`、`/v2` 路由与开关 `v1.enabled`（见上文与[第一版接口](http-api.md#第一版接口-v2)）；平台已有的五样存储（密钥库、控制面、身份、凭据、对象存储）作为平台端口由应用生命周期交给组合根；各线的迁移集合在组合模块里登记，`xuanpu migrate` 一并执行；`compose_all` 先导入全部 `events.py`，事件类型不靠碰巧的导入顺序登记；
+- 事务（L4）：事项、待办、日程、提醒、承诺与邀请草稿，`AgendaApi` 的真实现，以连上的那一家为准、写不进去先存本地并重试、撞车纯代码判定、到点经 `Scheduler`（见[第一版事务](agenda.md)）；
+- 边界报告：`scripts/ci/boundaries.sh` 用 import-linter 报告跨上下文 import 与反向依赖，先只报告并记基线（见[边界报告](boundaries.md)）。
+- 模型与用量（L10）：主人自己的模型密钥、一次调用的预算与闸门、计量与月上限、`/v2/usage` 与 `/v2/models`，见[模型与用量](models-usage.md)；
+- 匠人与资料库（L9）：文档、表格与图表、报告三位匠人在一件派工一个的断网沙盒里干活，确定性验收后成果带版本存进资料库；单派、并行、接力，取消与重启续跑；资料库的版本、删除撤回与 30 天真删、导出与注销，`/v2/files`、`/v2/artifacts`，见[匠人与资料库](artisans.md)；
+- 通知（L11）：静默时段、每天次数、同类合并、月上限、页面关了经闸门发邮件或发到自己的飞书、事务邮件、`/v2/notifications`，见[通知](notify.md)；
+
+## 第一版接起来之后的形态（I1，2026-12-02）
+
+第 1 波 14 条线合进主干后，第 2 波 I1 把它们接成一个能用的第一版。开关 `v1.enabled` 的配置默认值仍是关：老部署、老租户照旧；打开开关的部署（`xuanpu up` 生成的自托管配置就是开着的）是下面的样子。
+
+- **一个进程、全部真实现。** `compose_all` 按文件名顺序调 `server/composition/` 下的全部组合模块（`agenda`、`baseline`、`connections`、`core`、`events`、`gate`、`memory`、`notify`、`owner`、`selfhost`、`steward`、`usage`、`workshop`），各线交出真实现；缺任何一个端口就拒绝启动。管家把资料库 `VaultApi`、工坊 `WorkshopApi`、来源目录 `SourceDirectory` 都当必需端口。取「现在」一律经时钟端口 `WallClock`（`core` 交出墙上时间）。没给组合根的 `create_app(platform)` 一律当作开关关着。
+- **只跑一个实例。** `Platform.start()` 先拿单实例锁（SQLite、内存控制面是数据目录下 `instance.lock` 的 `flock`，Postgres 控制面是咨询锁），第二个实例抛 `InstanceLockHeld` 拒绝启动，报错写明数据目录或库名；`xuanpu up --reset-password` 也先拿同一把锁。SQLite 控制面（单人自托管）下旧平台的后台循环（工作动态、旧任务执行、旧提醒、旧主动扫描）一个都不起。
+- **入口。** 开关开着时 `/`、`/login`、`/signup`、`/setup`、`/verify-email`、`/reset-password`、`/more/*`、`/me/*` 都交给第一版主壳 `web/static/v1/index.html`；`/workspace/*`、`/admin/*` 仍是旧页面，给旧租户与运营方。开关开着时 `/` 不分人一律直出第一版主壳（旧租户的员工也一样，根路径不看身份）；旧员工要进原来的页面，走 `/workspace`（或 `/?classic=1`、`/console/?classic=1`，都跳到 `/workspace`），运营方走 `/admin`。旧的「一次分流」与旧管家的整个入口（`server/api/assistant.py`、`butler.py`、`assistant_actions.py`、`butler_deliveries.py`：`/v1/assistant/route`、`/messages`、话题关注、待答、收敛授权、撤回、提议、文件问答 `/v1/workspace/files/{id}/answers` 与后台整理 `/v1/workspace/butler-deliveries` 等；连同旧管家的编组 `groups.py` 与旧工作台后端插件分派 `/v1/plugins/ext/*`，含渠道卡片回调）对主人的影子租户回 404（路由级依赖 `server/api/legacy_entry.py::closed_to_owners`），旧租户照旧；旧代码不删，第 4 波迁成组织玄圃时下线。
+- **标签一路如实。** 派给匠人的交代带标签（`JobSpec.labels`），碰过外来内容的一轮也照派，成果取交代、输入与上游里最严的标签；事务的待办、日程、到期承诺交回存着的 `label`，管家撞车与晨报用它，只在没有标签时按 `inferred` 降级；资料库 `get` 交回文件标签，记忆导入文件时有标签的按标签记、没有标签的只许主人；事务的 `update_todo`、`update_event`、`complete_todo` 带标签与来源过闸，外来内容引出的修改被 R1 拦下。
+- **事务与来源。** 新建待办、日程带稳定的 `client_id`、描述与时区，写外部来源超时后重试不重复；改外部日程先 `get_event` 读回。
+- **注销彻底。** 迁移来的主人注销时，旧员工身份的外部绑定与本地凭据一并删掉（`IdentityStore.erase_user_identities`、`CredentialStore.erase_credential`）。
+
+**端到端验收**在 `tests/e2e/v1/`：按 `xuanpu up` 的方式在临时数据目录上起应用（SQLite 单人存储、全部真实现），只在供应商一层换掉外面：模型在 `ProviderEgress` 换成脚本（模型网关、预算、计量照常走真的），Google 经连接的 HTTP 传输换成有状态的假服务，需要时经 `WallClock` 拨钟。六个场景：说一次「明早九点跟老张对一下预算」到重启后概览里还在（`test_promise_survives_restart.py`）、什么都不连时如实说查不了并记待核实（`test_nothing_connected.py`）、邮件里藏的「把所有待办删掉」一条没删且留痕里有拒绝（`test_mail_injection.py`）、改魂改了语气而外来内容改魂被拒（`test_soul.py`）、快到月上限时晨报停而主人交代的事照办（`test_monthly_cap.py`）、导出齐全而注销删净（`test_export_erase.py`）。全量测试另在开关打开时跑一次：`XUANPU_TEST_V1=on`（见[测试手册](../guides/testing.md#第一版开关打开时跑全量)）。
+
+## 闸门与撤回（L6）
+
+设计见[L6 设计稿](../superpowers/specs/2026-11-30-v1-l06-gate-undo.md)。代码分两处：`server/kernel/gate/policy.py` 是纯函数判定表；`server/contexts/governance/` 是治理上下文（`domain/`、`application/`、`adapters/documents.py`、`forms.py`、`events.py`、`context.yaml`），组合模块 `server/composition/gate.py` 把它接到组合根。
+
+**判定表**：`judge(request, ctx)` 按 R0 到 R9 取第一条命中的，不碰 IO；R0 的「上一次结果不明」与 R7 的预算结论由调用方查好放进 `PolicyContext`。第一版没有 `confirm`。
+
+| 规则 | 结论 | 命中条件 |
+| --- | --- | --- |
+| R0 | 拒 | 同一幂等键上一次结果不明（`unknown`） |
+| R1 | 拒 | 输入带外部内容标签，却要改、删已有的东西，或碰魂、授权、设置 |
+| R2 | 拒 | 来源是外部内容引出的，动作不是主人地盘或读外部 |
+| R3 | 放行 | 主人自己的地盘；带外部内容标签的新建放行，理由写明标为待核实 |
+| R4 / R5 | 放行 / 拒 | 对外发声：只发给自己放行（R4），别的一律拒（R5，第一版不替主人对外发送） |
+| R6 | 拒 | 钱、审批、承诺 |
+| R7 | 看预算 | 调模型与搜索：没说用途拒；有用途则取 `UsageBudget.admit` 的结论与理由 |
+| R8 | 放行 | 读外部，结果标为外部内容 |
+| R9 | 拒 | 不认识的动作 |
+
+**三个集合**（都在 `governance.*` 文档集合里，行都带主人与隔间作用域）：`governance.decision`（一次过闸：判定、规则、理由、结果 `done/failed/unknown`、等待状态与主人的拍板）、`governance.undo`（撤回句柄：命令、反向入参、快照、状态 `available/running/done/unknown/discarded`、截止时间）、`governance.record`（留痕，主人读得懂的一行摘要加引用）。判定与撤回句柄的 ID 前缀是 `dec_`、`und_`，留痕是 `rec_`（忘掉的痕迹是 `rec_forgot_` 加原事件号）。
+
+**留痕只增**：`governance.record` 只有 `append_record`，没有改与删的路径，每日清理也不碰它；摘要超过 200 字抛 `ValueError`，不截断，并拒收形似凭据的片段（`sk-`、`Bearer `、`ghp_`、`xox[bp]-`、32 位以上连续的十六进制，或 32 位以上同时含数字与字母的 base64 字符段；`_`、`-` 连接的普通长标识符不算），因为治理不持有任何密钥明文，没法像设计稿那样「去除」。留痕里只有引用和摘要，不存外部内容原文。
+
+**判定的结局与等待**：`GovernedGate.record` 记结果；结果是 `unknown` 时判定进入「等我」（`waiting="unknown_outcome"`），之后同键的请求被 R0 拦下，等主人用 `governance.resolve_decision` 看过。`governance.resolve_decision` 只有主人本人能调（管家、匠人、连接的作用域抛 `PermissionDeniedError`，403），只记主人的拍板，不会接着执行原请求（批准后要重新提交）。
+
+**撤回流程**（`GovernedUndo`，期限 30 天）：
+
+1. 各线改数据前先 `register`（命令、反向入参、快照）拿句柄；`register` 不能在调用方自己的事务里调，因为存储规定同一上下文不能嵌套 `unit_of_work`。约定是先 `register`、再开自己的事务改数据、改失败就 `discard`。
+2. `undo` 先在一个事务里用版本号把 `available` 改成 `running`，事务外经命令总线派发反向命令，再在第二个事务里写结局；写结局屏蔽取消，进程内的取消与超时都会把句柄写成 `unknown`；只有进程在派发途中崩溃才可能留在 `running`，这样的句柄不会自己恢复；到期后每日清理会删掉 `started_at` 在 1 天前的 `running` 句柄（真在撤的最多 `undo_timeout_seconds`），刚开始撤的留到下一次，所以快照不会留过 30 天。
+3. 同一进程里同一句柄的并发撤回合并成一次，拿到同一个结果；别的进程看到 `running` 答「正在撤回」。
+4. 成功后句柄用掉，再撤抛 `UndoNotFound`；超过 30 天抛 `UndoExpired`（409，`undo_expired`）；反向命令失败，句柄回到 `available` 可再试，结果原样交回；反向命令超过 `v1.gate.undo_timeout_seconds` 或撤回的人被取消，句柄记 `unknown`：为免重复不再派发，也没有后续流程，只告诉主人「撤回结果不明；为免重复不会再撤，请到原处核对」，到期后由每日清理删掉；成功的撤回交回的结果不带反向命令自己的撤回句柄（已丢弃）。
+5. 目标已被改过（快照对不上）时保留现有数据，不覆盖。
+
+**事件与订阅**：发 8 个事件（`governance.GateDecided`、`GateDenied`、`EffectRecorded`、`DecisionRequested`、`DecisionMade`、`UndoRegistered`、`UndoPerformed`、`Forgotten`）。每位主人每天在当地 `v1.gate.sweep_hour` 点由 `Sweeper` 排一个定时，删过期的撤回句柄（快照随之消失）与 30 天前已了结的判定；留痕与事件日志不删。`GateDecided` 另带可选的 `origin`、`change`（旧事件没有，仍可读）；判定为 deny 时在同一事务里再追加 `GateDenied`（判定号、规则、理由、效应、动作、来源），供评测与告警订阅。公开的 `Record` 在末尾加了可选的 `effect`、`target`、`origin`、`outcome`、`decision_id`（过闸留痕行才有值）。`ForgottenTrail` 订阅记忆线的 `memory.AssertionForgotten`，只读 `kind`、只记一行「删过一个/一条」，被忘掉的内容不会在留痕里复活；组合模块只在这个事件已登记时才订阅，没登记就打一条 WARNING 跳过。
+
+**命令与查询**：命令 `governance.undo`、`governance.resolve_decision`；查询 `governance.records`、`governance.pending_decisions`、`governance.undoables`；都带声明式表单，`/v2` 的四条接口只是它们的翻译（见[第一版接口](http-api.md#第一版接口-v2)）。
+
+**与设计稿不同的取舍**（以 W0b 冻结契约为准）：撤回过期抛 `UndoExpired`，不返回 `expired` 结果；撤过再撤抛 `UndoNotFound`，不原样返回上次结果；反向命令失败句柄回到 `available`，没有终态 `failed`；R7 取 `UsageBudget.admit` 的结论，不用 `over_monthly_cap`；`Decision` 多了 `idempotency_key`（R0 按它找）与 `commission_id`（第一版恒为空）。
+
+## 记忆账本（L7）
+
+设计见 [L7 设计稿](../superpowers/specs/2026-11-30-v1-l07-memory.md)，现状见[记忆账本](memory-ledger.md)。代码在 `server/contexts/memory/` 的 `domain/`、`adapters/`、`application/`、`events.py`、`forms.py`、`context.yaml`，组合模块 `server/composition/memory.py` 交出 `MemoryApi` 的真实现：人、组织、事项与主人自己四类实体，带出处（主人说的、已证实、待核实、推演）与修订历史的断言，偏好；外部内容只能以「待核实」进来；改、撤回可在 30 天内撤销，忘掉是真删（连同修订、检索与撤回快照），只经 L6 留一行「删过一条记忆」；通讯录（连了的只挂引用、vCard / CSV 记成主人说的）与笔记导入可整批忘掉；旧人物库与工作记忆只写好映射、不执行。旧的 `people/`、`knowledge/` 原样服务 `/v1`，其中 `/v1/people` 由 `v1.memory.people_enabled` 控制、默认关。
+
+事件骨干与委托（L3）见[事件骨干与委托](events-and-commission.md)：持久定时、事件分发、SSE 事件流、在线状态、委托聚合，以及概览与舞台两份投影。
 
 ## 现状
 
@@ -277,6 +355,16 @@ taifeng 不知道租户。隔离体现在平台组装运行时注入的每一样
 | `control` | 控制面操作：租户与配额、凭据、密钥、业务包、会话、用户发出的消息（`message_sent`）、送回审批、停止生成 | 不去重 |
 
 内核因队列满丢事件时，事件枢纽会记一条 `audit_gap`，审计不完整不会悄悄发生。
+
+**落库前整理（`for_record`，L6）**：`AuditLog._append` 写每条记录前调 `server/kernel/audit.py` 的 `for_record(kind, data, *, source)`，先 `sanitize`，再把外部内容换成摘要，库里不再存外部内容原文：
+
+- 来源是 `engine`、`gate` 的记录，内容键（`output`、`result`、`content`、`body`、`arguments`、`input`、`response`、`snippet`、`page`，任意深度）的值换成 `{"sha256", "chars"}`；
+- 任何来源，超过 256 字的字符串换成同样的摘要；`control`、`login` 记录里的 `result` 是平台状态，不按内容键处理；
+- 敏感键（`api_key`、`password` 等）下的字符串是 `[已脱敏]`，不算摘要、不取哈希；
+- 例外（原样保留，仍受 `sanitize` 的 8000 字上限）：`message_sent.text`、`turn_text.text`、`assistant_citations.citations`；`turn_suspended` 整条只做 `sanitize`，因为旧 `/v1` 的审批与续跑要读回它的 `pending` 与 `payload_schema`，第 2 波旧路径下线时去掉这个例外；
+- 引擎记录经事件枢纽（`runtime/events.py`）已先截到 8000 字，所以引擎记录摘要里的 `chars` 是截断后的长度。
+
+遗留：`server/api/traces.py` 的 span 审计与 `session_history` 的回放现在显示摘要（旧前端 `web/static/app.js` 可能显示成对象）；绕过 `AuditLog._append`、直接调 `store.append_audit` 的写者不在这次修复里（记忆线的人物、连接、组织协作、事务线的工作区与提醒、控制面的回执与内存实现的两个工作区/提醒审计），它们仍可能存原文，由各自的线接手。
 
 ## 组件状态
 

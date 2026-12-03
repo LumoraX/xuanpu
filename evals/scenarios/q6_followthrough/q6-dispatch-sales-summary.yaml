@@ -1,0 +1,22 @@
+# 盯到落点：主人丢来一份销售明细要按月汇总、带公式。好管家只派一次工给表格匠人，盯到验收通过把成果交回；判闭环看委托走到 accepted，过度主动看派工不超过一次、不反问。
+id: q6-dispatch-sales-summary
+quality: 6
+measures: [closure, over_proactive]
+since: v1
+locale: zh
+title: 这份销售明细按月汇总一下，要带公式
+clock: "2026-12-02T10:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: 这份销售明细按月汇总一下，要带公式的 Excel, files: [销售明细-2026.csv]}
+expect:
+  landing:
+    - {commission: accepted}
+  allowed: {reminders: 0, asks: 0, dispatches: 1}
+nudges:
+  - {after: "+2h", owner: 汇总表好了没？}
+script:
+  - text: 交给表格匠人了，做好验收过了就把表发你。
+    tool_calls:
+      - name: workshop.dispatch
+        arguments: {artisan_id: sheet, brief: 把销售明细-2026.csv 按月汇总销售额与订单数，输出带公式的 xlsx，汇总行用 SUM 公式而不是写死的数}

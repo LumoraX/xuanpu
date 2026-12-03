@@ -2,9 +2,9 @@
 
 覆盖：
 1. 管家晨报 / 长期追踪投递经 PluginHost 事件总线（briefing.delivered）自动触发飞书/企微 IM 外推卡片；
-2. ImOutreachChannelPlugin HMAC 签名密钥持久化（0600 文件），重启实例后仍在途卡片可安全验签；
+2. ImOutreachChannelPlugin HMAC 签名密钥按租户存在保管库，换插件实例后在途卡片仍可验签，旧密钥文件被删；
 3. BrowserSandboxBackendPlugin 在线管理员策略接口（PUT /policy）权限校验与跨重启持久化；
-4. ArtisanForgeService 全生命周期（create -> control -> gates -> review -> publish）实时镜像 ControlPlane；
+4. ArtisanForgeService 全生命周期（create -> control -> gates -> review）实时镜像 ControlPlane，被拒的 publish 不改镜像；
 5. L0 守护进程 CLI（migration_linter / golden_evals / worktree_evolve）可直接以 python -m 独立执行；
 6. 管家工具说明与 SKILL.md 准确覆盖全栈 ui/ 插件造匠与 doc-analyst 能力。
 """
@@ -12,21 +12,27 @@
 from __future__ import annotations
 
 import json
-import os
-import stat
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
+import pytest
 
 from server.api.app import create_app
 from server.api.auth import caller
+from server.kernel.errors import PermissionDeniedError
 from server.kernel.owner.identity.models import UserRecord
 from server.kernel.owner.tenancy import Principal
 from server.kernel.plugins.builtin.browser_plugin import BrowserPolicy, BrowserSandboxBackendPlugin
-from server.kernel.plugins.builtin.channel_plugins import ImOutreachChannelPlugin
+from server.kernel.plugins.builtin.channel_plugins import (
+    SIGNING_SECRET_NAME,
+    ImOutreachChannelPlugin,
+)
+
+if TYPE_CHECKING:
+    from server.contexts.evolution.forge.models import ForgeDraftRecord
 
 
 class _RecordingTransport:
@@ -42,9 +48,7 @@ class _RecordingTransport:
         return {"accepted": True, "seq": len(self.sent)}
 
 
-async def test_briefing_delivered_event_auto_dispatches_im_outreach_card(
-    world: Any, tmp_path: Path,
-) -> None:
+async def test_briefing_delivered_event_auto_dispatches_im_outreach_card(world: Any) -> None:
     """验证管家晨报投递时自动通过事件总线触发 ImOutreachChannelPlugin 外推飞书卡片。"""
     platform = world.platform
     user_id = "usr_brief_im"
@@ -57,8 +61,8 @@ async def test_briefing_delivered_event_auto_dispatches_im_outreach_card(
     who = Principal(role="tenant_member", tenant_id="acme", user_id=user_id, key_id=None)
 
     transport = _RecordingTransport()
-    plugin = ImOutreachChannelPlugin(transport=transport, data_dir=tmp_path)
-    await platform.plugins.hot_swap(plugin)
+    platform.plugins.register(ImOutreachChannelPlugin(transport=transport))
+    await platform.plugins.mount("im-outreach")
 
     # 先为员工绑定飞书通道
     await platform.plugins.dispatch_http(
@@ -76,8 +80,10 @@ async def test_briefing_delivered_event_auto_dispatches_im_outreach_card(
     assert card["meta"]["card_kind"] == "daily_brief"
 
 
-async def test_im_outreach_hmac_secret_persists_across_restart(world: Any, tmp_path: Path) -> None:
-    """验证 IM 审批卡片 HMAC 签名密钥以 0600 权限持久化，重启插件后在途卡片仍可正常验签。"""
+async def test_im_outreach_hmac_secret_in_vault_stable_across_plugin_instances(
+    world: Any, tmp_path: Path,
+) -> None:
+    """验证 IM 卡片签名密钥存在保管库里，换一个插件实例后在途卡片仍可验签；旧密钥文件被删掉。"""
     platform = world.platform
     user_id = "usr_hmac_persist"
     await platform.identity.store.create_user(
@@ -87,17 +93,11 @@ async def test_im_outreach_hmac_secret_persists_across_restart(world: Any, tmp_p
         )
     )
     who = Principal(role="tenant_member", tenant_id="acme", user_id=user_id, key_id=None)
-    secret_dir = tmp_path / "data_restart"
 
-    # 第一实例：生成密钥、绑定企微并发送审批卡片
+    # 第一实例：生成密钥、绑定企微并发送拍板提醒卡
     t1 = _RecordingTransport()
-    p1 = ImOutreachChannelPlugin(transport=t1, data_dir=secret_dir)
-    await platform.plugins.hot_swap(p1)
-    key_file = secret_dir / "secrets" / "im_outreach_hmac.key"
-    assert key_file.is_file()
-    if os.name == "posix":
-        assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
-
+    platform.plugins.register(ImOutreachChannelPlugin(transport=t1))
+    await platform.plugins.mount("im-outreach")
     await platform.plugins.dispatch_http(
         "im-outreach", "PUT", "binding", who,
         {"channel": "wecom", "target_id": "carol_wc", "enabled": True},
@@ -106,22 +106,32 @@ async def test_im_outreach_hmac_secret_persists_across_restart(world: Any, tmp_p
         "im-outreach", "POST", "dispatch", who,
         {"card_kind": "approval_card", "title": "合同盖章确认", "body": "请确认是否放行对外盖章。"},
     )
-    approve_action = next(a for a in sent["actions"] if a["action"] == "approve")
+    assert SIGNING_SECRET_NAME in await platform.vault.names("acme")
+    secret_before = await platform.vault.get("acme", SIGNING_SECRET_NAME)
+    _, action, view_sig = t1.sent[0][2]["template_card"]["button_list"][0]["key"].split(":")
+    assert action == "view"
 
-    # 模拟服务重启：用同一 data_dir 构造全新插件实例并热替换
-    p2 = ImOutreachChannelPlugin(transport=_RecordingTransport(), data_dir=secret_dir)
-    await platform.plugins.hot_swap(p2)
+    # 模拟服务重启：构造全新插件实例并热替换，签名密钥仍从保管库取
+    await platform.plugins.hot_swap(ImOutreachChannelPlugin(transport=_RecordingTransport()))
 
-    # 重启前的在途审批卡签名在新实例上依然通过验签并成功拍板
+    # 重启前的在途卡片签名在新实例上依然通过验签
     cb = await platform.plugins.dispatch_http(
         "im-outreach", "POST", "card-callback", who,
-        {
-            "card_id": sent["card_id"],
-            "action": "approve",
-            "signature": approve_action["signature"],
-        },
+        {"card_id": sent["card_id"], "action": "view", "signature": view_sig},
     )
-    assert cb["status"] == "acted:approve" and cb["idempotent"] is False
+    assert cb == {"status": "sent", "link": "/", "card_id": sent["card_id"]}
+    assert await platform.vault.get("acme", SIGNING_SECRET_NAME) == secret_before
+
+    # 旧版落在数据目录里的进程级密钥文件不再读取，登记内置插件时删掉
+    data_dir = tmp_path / "data_restart"
+    legacy = data_dir / "secrets" / "im_outreach_hmac.key"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("legacy-secret", encoding="utf-8")
+    sibling = world.sibling("inst-hmac", data_dir=data_dir)
+    try:
+        assert not legacy.exists()
+    finally:
+        await sibling.close()
 
 
 async def test_browser_policy_admin_update_and_restart_persistence(world: Any) -> None:
@@ -141,6 +151,8 @@ async def test_browser_policy_admin_update_and_restart_persistence(world: Any) -
     )
     member = Principal(role="tenant_member", tenant_id="acme", user_id="usr_br_mem", key_id=None)
     admin = Principal(role="tenant_admin", tenant_id="acme", user_id="usr_br_adm", key_id=None)
+    # 浏览器插件第一版默认不登记（v1.baseline.builtin_plugins），这里显式挂上再验它的策略接口
+    await platform.plugins.hot_swap(BrowserSandboxBackendPlugin(artifacts=platform.trace_artifacts))
 
     app = create_app(platform)
     current_who: list[Principal] = [member]
@@ -176,9 +188,13 @@ async def test_browser_policy_admin_update_and_restart_persistence(world: Any) -
 
 
 async def test_forge_mirrors_every_status_transition_to_controlplane(world: Any) -> None:
-    """验证 ArtisanForgeService 每次门禁、审核与发布均实时同步镜像到 ControlPlane，不再残留 editing。"""
+    """验证 ArtisanForgeService 每次门禁与审核的状态变化都实时镜像到 ControlPlane；被拒的发布不改镜像。"""
     platform = world.platform
     admin = Principal(role="tenant_admin", tenant_id="acme", user_id="usr_forge_sync", key_id=None)
+
+    async def mirrored() -> ForgeDraftRecord:
+        rows = {d.draft_id: d for d in await platform.forge.list_persisted_drafts(admin)}
+        return rows[draft.draft_id]
 
     draft = await platform.forge.create_draft(
         admin, package_name="sync-bot", description="镜像一致性验证匠人",
@@ -188,19 +204,31 @@ async def test_forge_mirrors_every_status_transition_to_controlplane(world: Any)
         {"name": "smoke", "entry": "main", "input": "你好", "contains": ["已收到"]},
     )
     l1 = await platform.forge.run_l1_validate(admin, draft.draft_id)
+    assert l1.passed
+    after_l1 = await mirrored()
+    assert after_l1.status == "validated" and after_l1.l1_report is not None
+
+    # L2 第一版一律不过（草稿不在主机上跑），状态回到 editing 并镜像出去
     l2 = await platform.forge.run_l2_unit_tests(admin, draft.draft_id)
+    assert not l2.passed
+    after_l2 = await mirrored()
+    assert after_l2.status == "editing" and after_l2.l2_report == l2
+
     l3 = await platform.forge.run_l3_eval_check(admin, draft.draft_id)
-    assert l1.passed and l2.passed and l3.passed
+    assert l3.passed
+    assert (await mirrored()).l3_report == l3
 
-    await platform.forge.review_draft(admin, draft.draft_id, summary="通过", approved=True)
-    mirrored_reviewed = {d.draft_id: d for d in await platform.forge.list_persisted_drafts(admin)}
-    assert mirrored_reviewed[draft.draft_id].status == "reviewed"
-    assert mirrored_reviewed[draft.draft_id].l1_report is not None
+    # 门禁没全过只能驳回；驳回结论同样镜像
+    await platform.forge.review_draft(admin, draft.draft_id, summary="L2 未过，驳回", approved=False)
+    after_review = await mirrored()
+    assert after_review.status == "editing"
+    assert after_review.review is not None and after_review.review.approved is False
 
-    await platform.forge.publish_draft(admin, draft.draft_id, activate=True)
-    mirrored_pub = {d.draft_id: d for d in await platform.forge.list_persisted_drafts(admin)}
-    assert mirrored_pub[draft.draft_id].status == "published"
-    assert mirrored_pub[draft.draft_id].published_version == "0.1.0"
+    # 发布一律拒绝，镜像不出现 published
+    with pytest.raises(PermissionDeniedError, match="造匠发布要经进化流水线"):
+        await platform.forge.publish_draft(admin, draft.draft_id, activate=True)
+    after_publish = await mirrored()
+    assert after_publish.status == "editing" and after_publish.published_version is None
 
 
 def test_l0_supervisor_cli_entrypoints_work_standalone(tmp_path: Path) -> None:
@@ -208,7 +236,7 @@ def test_l0_supervisor_cli_entrypoints_work_standalone(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[3]
 
     # 1. migration_linter 检查真实 0040_plugin_collections.sql -> exit 0
-    mig_0040 = repo_root / "server" / "kernel" / "storage" / "controlplane" / "migrations" / "0040_plugin_collections.sql"
+    mig_0040 = repo_root / "server" / "kernel" / "storage" / "migrations" / "controlplane" / "0040_plugin_collections.postgres.sql"
     ok_res = subprocess.run(
         [sys.executable, "-m", "warden.migration_linter", str(mig_0040)],
         cwd=str(repo_root),
@@ -244,6 +272,19 @@ def test_l0_supervisor_cli_entrypoints_work_standalone(tmp_path: Path) -> None:
     eval_data = json.loads(eval_res.stdout)
     assert eval_data["total"] == 25
     assert len(eval_data["by_category"]) >= 6
+
+    # 4. L3 切流命令行不带 --approved-by -> argparse 拒绝（exit 2），账本不生成
+    ledger = tmp_path / "l3_ledger.json"
+    promote_res = subprocess.run(
+        [sys.executable, "-m", "warden.l3_blue_green_release", "--ledger", str(ledger), "promote", "--migration", "40"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert promote_res.returncode == 2
+    assert "--approved-by" in promote_res.stderr
+    assert not ledger.exists()
 
 
 def test_butler_forge_description_and_skill_cover_fullstack_ui() -> None:

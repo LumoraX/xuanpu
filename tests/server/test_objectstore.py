@@ -79,13 +79,15 @@ def s3_server(moto_endpoint: str) -> S3Settings:
     return _settings(moto_endpoint, bucket)
 
 
-@pytest.fixture(params=["local", "s3"])
-async def objects(
-    request: pytest.FixtureRequest, tmp_path: Path, moto_endpoint: str
-) -> ObjectStore:
-    """本机目录实现，与 moto 的 S3 服务上的 S3 实现。"""
+@pytest.fixture(params=["local", pytest.param("s3", marks=pytest.mark.local_port)])
+async def objects(request: pytest.FixtureRequest, tmp_path: Path) -> ObjectStore:
+    """本机目录实现，与 moto 的 S3 服务上的 S3 实现。
+
+    moto 只在 S3 这一支才按需启动（它要监听本机端口），本机目录那一支不依赖端口。
+    """
     if request.param == "local":
         return LocalObjectStore(tmp_path / "objects")
+    moto_endpoint: str = request.getfixturevalue("moto_endpoint")
     bucket = f"xuanpu-{uuid.uuid4().hex[:12]}"
     _raw_client(moto_endpoint).create_bucket(Bucket=bucket)
     return S3ObjectStore(_settings(moto_endpoint, bucket))
@@ -151,6 +153,7 @@ async def test_implementations_satisfy_protocol(objects: ObjectStore) -> None:
     assert isinstance(objects, ObjectStore)
 
 
+@pytest.mark.local_port
 async def test_s3_keys_carry_prefix(s3_server: S3Settings) -> None:
     """S3 实现写进桶里的键带上了 prefix。"""
     await S3ObjectStore(s3_server).put("tenants/acme/a.bin", b"x", content_type="text/plain")
@@ -161,6 +164,7 @@ async def test_s3_keys_carry_prefix(s3_server: S3Settings) -> None:
     assert head["ContentType"] == "text/plain"
 
 
+@pytest.mark.local_port
 async def test_s3_missing_bucket_is_not_object_not_found(moto_endpoint: str) -> None:
     """桶不存在时 get 抛 ClientError（NoSuchBucket），不被当成对象不存在。"""
     from botocore.exceptions import ClientError

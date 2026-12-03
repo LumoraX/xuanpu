@@ -20,7 +20,7 @@ from server.kernel.owner.identity.models import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
 
     from server.contexts.organization.directory.user_profiles import ProfileUpdate
     from server.kernel.owner.identity.models import (
@@ -45,8 +45,12 @@ class InMemoryIdentityStore:
     所有写操作在一把锁里完成；锁内没有让出点，所以读操作不需要加锁，判断与写入也天然原子
     （取出即删、租约认领、条件更新、保住最后一名管理员）。
 
-    租户是否存在以控制面为准（与 Postgres 实现的外键一致）：建记录前先向控制面查一次。租户只会
-    停用、不会删除，所以查完再进锁不会误判。
+    租户是否存在以控制面为准（与 Postgres 实现的外键一致）：建记录前先向控制面查一次。租户平时只会
+    停用；注销影子租户时才删除，顺序是控制面先删租户数据（``erase_tenant_data``）、再删本存储
+    （``erase_tenant``）、最后控制面删租户行，删除期间不会再给这个租户建记录。
+
+    与 Postgres 外键对应：本存储登记到内存控制面，控制面删租户行时若本存储里还有这个租户的数据，
+    同样抛 ``ConflictError``。
     """
 
     def __init__(self, control_plane: ControlPlaneStore) -> None:
@@ -69,11 +73,46 @@ class InMemoryIdentityStore:
         if not isinstance(reminders, InMemoryReminderStore):
             raise TypeError("内存身份存储要求内存提醒后端")
         self._reminders = reminders
+        from server.kernel.storage.controlplane.memory import InMemoryControlPlane
+
+        self._control_holds_users: Callable[[str], bool] = lambda tenant_id: False
+        if isinstance(control_plane, InMemoryControlPlane):
+            control_plane.bind_tenant_holder(self._holds_tenant)
+            self._control_holds_users = control_plane.holds_user_data
         reminders.bind_identity(
             lambda tenant, user: (
                 (tenant, user) in self._users and self._users[(tenant, user)].status == "active"
             )
         )
+
+    def _holds_tenant(self, tenant_id: str) -> bool:
+        """本存储（含凭据）里还有没有这个租户的数据（相当于 Postgres 里指向租户行的外键）。"""
+        keyed = (self._users, self._identities, self._configs, self._usage)
+        by_value = (self._logins, self._attempts, self._handoffs)
+        return (any(key[0] == tenant_id for table in keyed for key in table)
+                or any(v.tenant_id == tenant_id for table in by_value for v in table.values())
+                or tenant_id in self._reconcile or self.credentials.holds_tenant(tenant_id))
+
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """先删凭据，再删本存储里这个租户的全部数据。
+
+        控制面的子存储里还有这个租户的数据（引用着员工）时抛 ``ConflictError``，什么都不删，
+        与 Postgres 的外键一致：先调控制面的 ``erase_tenant_data``。
+        """
+        if self._control_holds_users(tenant_id):
+            raise ConflictError(f"控制面里还有租户 {tenant_id!r} 引用员工的数据：先删控制面的租户数据")
+        await self.credentials.erase_tenant(tenant_id)
+        async with self._lock:
+            keyed: tuple[dict[Any, Any], ...] = (self._users, self._identities, self._configs,
+                                                 self._usage)
+            for table in keyed:
+                for key in [k for k in table if k[0] == tenant_id]:
+                    del table[key]
+            by_value: tuple[dict[str, Any], ...] = (self._logins, self._attempts, self._handoffs)
+            for table in by_value:
+                for key in [k for k, v in table.items() if v.tenant_id == tenant_id]:
+                    del table[key]
+            self._reconcile.pop(tenant_id, None)
 
     async def _user_exists(self, tenant_id: str, user_id: str) -> bool:
         """员工是否存在（供自有账号存储判断，相当于 Postgres 的外键）。"""
@@ -291,6 +330,15 @@ class InMemoryIdentityStore:
                 raise ConflictError("外部身份已登记")
             self._require_user(identity.tenant_id, identity.user_id)
             self._store_identity(identity)
+
+    async def erase_user_identities(self, tenant_id: str, user_id: str) -> int:
+        """删掉一名员工的全部外部身份。"""
+        async with self._lock:
+            doomed = [key for key, identity in self._identities.items()
+                      if key[0] == tenant_id and identity.user_id == user_id]
+            for key in doomed:
+                del self._identities[key]
+            return len(doomed)
 
     async def list_external_identities(
         self,

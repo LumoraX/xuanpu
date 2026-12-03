@@ -16,6 +16,7 @@ from server.kernel.errors import (
     PlatformError,
     RuntimeCleanupRequiredError,
 )
+from server.kernel.plugins.builtin_registry import refuse_reserved_secret
 from spec import archive_digest
 
 if TYPE_CHECKING:
@@ -43,6 +44,8 @@ def validate_config(delivery: Delivery, body: PreviewInput) -> None:
             body.secret_refs.keys() - set(delivery.requirements.secret_refs) or
             body.connection_refs.keys() - {c.connector for c in delivery.permissions.connections}):
         raise DeliveryInputError('配置包含未声明字段')
+    for secret_name in body.secret_refs.values():
+        refuse_reserved_secret(secret_name)  # 保留名只归平台，不许模板引用
     for key, definition in definitions.items():
         if key not in body.public_config:
             continue

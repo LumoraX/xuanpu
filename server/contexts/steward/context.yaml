@@ -1,0 +1,45 @@
+# 管家上下文的登记描述（目标架构第 3 节）：目前没有程序在运行时读它，
+# 它是给插件式登记准备的清单，与代码里的登记保持一致。
+name: steward
+owner: L8
+commands:
+  - steward.update_soul
+  - steward.reset_soul
+  - steward.set_butler_name
+  - steward.set_outward_name
+  - steward.snooze_followup
+  - steward.cancel_followup
+  - steward.dismiss_concern
+queries:
+  - steward.conversation_search
+  - steward.followups
+  - steward.concerns
+events:
+  - steward.MessageReceived
+  - steward.AckSent
+  - steward.ReplySent
+  - steward.ItemFiled
+  - steward.ConcernRaised
+  - steward.BriefComposed
+  - steward.ConcernDismissed
+  - steward.FollowUpNudged
+  - steward.SoulChanged
+  - steward.ProfileChanged
+subscribes:
+  - workshop.JobAccepted
+  - workshop.JobBlocked
+  - workshop.JobFailed
+  - workflow.TimerFired
+  - steward.CommissionOverdue
+  - agenda.CommitmentDue
+  - agenda.EventScheduled
+  - notify.SettingsChanged
+collections:
+  - steward.message
+  - steward.soul
+  - steward.profile
+  - steward.concern
+  - steward.followup
+namespaces:
+  - steward.conversation
+migration_set: null

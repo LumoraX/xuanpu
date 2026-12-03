@@ -9,11 +9,12 @@ from .conftest import request_for
 
 
 @pytest.mark.parametrize('gate',['trigger','durable','tenant_scope'])
+@pytest.mark.docker
 async def test_forward_rollback_keeps_reader_pause_cancel_and_no_new_occurrence(trigger_world,gate):
     """先真实确认再关闭受理，不删除账本，不把旧R1 reader当作回退。"""
     w=trigger_world
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     record=await service.create(w.who,await request_for(w))
     if gate=='trigger':service.config=service.config.model_copy(update={'enabled':False})

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from ..conftest import enable
 from .helpers import WAKE, group, member, plan, submit, summaries, until
 
 
+@pytest.mark.sandbox
 async def test_minority_conclusion_is_kept(butler: dict[str, Any], step: Any) -> None:
     """三位成员两同一异：综合依据成员1、2，成员3 的原结论与不一致之处都在汇总里。"""
     world = butler["world"]

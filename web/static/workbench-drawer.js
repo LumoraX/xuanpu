@@ -1,6 +1,7 @@
 // 纯 Web 辅助工作台抽屉（Aux Pane）与顶部 Live Focus 实时焦点胶囊：
 // 覆盖 4 大标签：跨轮任务板（Task Boards）、过程产物预览与转存（Artifacts）、
-// 跨节点脱敏 Transcript 诊断（Diagnostics）及三层发布节点回退（Releases，管理员可见）。
+// 跨节点脱敏 Transcript 诊断（Diagnostics，只给有员工身份的调用者）及三层发布节点回退
+// （Releases，只给租户管理员，且造匠接口开着；第一版安全基线默认关，见 entryFeature）。
 "use strict";
 
 const workbenchState = {
@@ -16,7 +17,20 @@ const workbenchState = {
   transcriptPage: null,
   releasePackage: "",
   releases: [],
+  releasesOpen: false,
 };
+
+// 诊断接口只给本人看：不代表员工的调用者（user_id 为空）调用得 403，不出现页签
+function canDiagnose() { return Boolean(entry.me && entry.me.user_id); }
+
+// 发布与回退：只有租户管理员才探测造匠接口；404（没开造匠）或 403 时不出现页签
+async function syncReleaseGate(epoch) {
+  const admin = Boolean(entry.me && entry.me.role === "tenant_admin");
+  const open = admin && await entryFeature("releases");
+  if (isStale(epoch) || open === workbenchState.releasesOpen) return;
+  workbenchState.releasesOpen = open;
+  if (workbenchState.open) renderWorkbenchDrawer();
+}
 
 function updateLiveFocusPill(snapshot) {
   if (snapshot !== undefined) workbenchState.liveFocus = snapshot;
@@ -74,6 +88,7 @@ async function syncLiveFocusPill(epoch) {
 
 function closeWorkbenchDrawer() {
   workbenchState.open = false;
+  workbenchState.releasesOpen = false;
   const overlay = $("workbench-overlay");
   if (overlay) {
     overlay.classList.add("hidden");
@@ -172,7 +187,7 @@ async function openWorkbenchDrawer(options = {}) {
   const btn = $("entry-workbench");
   if (btn) btn.setAttribute("aria-pressed", "true");
   renderWorkbenchDrawer();
-  await refreshWorkbenchTab();
+  await Promise.all([refreshWorkbenchTab(), syncReleaseGate(entry.epoch)]);
 }
 
 async function refreshWorkbenchTab() {
@@ -193,11 +208,11 @@ async function refreshWorkbenchTab() {
       } else {
         workbenchState.artifacts = [];
       }
-    } else if (workbenchState.tab === "diagnostics") {
+    } else if (workbenchState.tab === "diagnostics" && canDiagnose()) {
       const res = await entryApi("GET", "/v1/diagnostics/failed-transcripts?limit=20");
       if (isStale(epoch)) return;
       workbenchState.failedTranscripts = Array.isArray(res.items) ? res.items : [];
-    } else if (workbenchState.tab === "releases" && workbenchState.releasePackage) {
+    } else if (workbenchState.tab === "releases" && workbenchState.releasesOpen && workbenchState.releasePackage) {
       const pkg = workbenchState.releasePackage.trim();
       const res = await entryApi("GET", "/v1/releases/artisan/" + encodeURIComponent(pkg));
       if (isStale(epoch)) return;
@@ -251,14 +266,12 @@ function renderWorkbenchDrawer() {
   const tabDefs = [
     ["tasks", "任务板"],
     ["artifacts", "过程产物"],
-    ["diagnostics", "跨节点诊断"],
   ];
+  if (canDiagnose()) tabDefs.push(["diagnostics", "跨节点诊断"]);
   if (workbenchState.docPreview) {
     tabDefs.unshift(["doc", "文件预览"]);
   }
-  if (entry.me && (entry.me.role === "tenant_admin" || entry.me.role === "platform_admin")) {
-    tabDefs.push(["releases", "发布与回退"]);
-  }
+  if (workbenchState.releasesOpen) tabDefs.push(["releases", "发布与回退"]);
   if (globalThis.XuanpuPluginHost) {
     for (const plugin of XuanpuPluginHost.list("aux-tab")) {
       tabDefs.push(["plugin:" + plugin.plugin_id, plugin.title]);
@@ -278,8 +291,8 @@ function renderWorkbenchDrawer() {
   if (workbenchState.tab === "doc") renderDocPreviewTab(body);
   else if (workbenchState.tab === "tasks") renderTaskBoardsTab(body);
   else if (workbenchState.tab === "artifacts") renderArtifactsTab(body);
-  else if (workbenchState.tab === "diagnostics") renderDiagnosticsTab(body);
-  else if (workbenchState.tab === "releases") renderReleasesTab(body);
+  else if (workbenchState.tab === "diagnostics" && canDiagnose()) renderDiagnosticsTab(body);
+  else if (workbenchState.tab === "releases" && workbenchState.releasesOpen) renderReleasesTab(body);
   else if (workbenchState.tab.startsWith("plugin:") && globalThis.XuanpuPluginHost) {
     const pid = workbenchState.tab.slice("plugin:".length);
     const plugin = XuanpuPluginHost.get(pid);

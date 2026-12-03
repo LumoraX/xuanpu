@@ -26,7 +26,7 @@ async def test_revoked_origin_key_blocks_before_new_attempt(task_env):
         calls.append('called')
         raise AssertionError('吊销授权不能再执行')
     registry = TaskRegistry(tasks, SimpleNamespace(run=forbidden), process_owner='new', now=lambda:1002.,
-                            durable=DurableExecutionConfig(enabled=True))
+                            durable=DurableExecutionConfig(enabled=True, tenant_ids=('acme',)))
     try:
         await registry.open(scan=False)
         await registry.reconcile()

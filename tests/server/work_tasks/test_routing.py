@@ -5,9 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
 from server.contexts.steward.assistant.service import RouteBody
 
 
+@pytest.mark.docker
 async def test_main_conversation_returns_persistent_task_not_unmanaged_session(office_world, step):
     """同一主对话请求及输入版本绑定同一个真实任务。"""
     world, platform, who = office_world, office_world.platform, office_world.office_user

@@ -115,6 +115,21 @@ class MemoryGoogleContactsStore:
         self._accounts: dict[tuple[str, str], GoogleAccountRecord] = {}
         self._links: dict[tuple[str, str], dict[str, GoogleContactLink]] = {}
 
+    def holds_tenant(self, tenant_id: str) -> bool:
+        """本存储里还有没有这个租户的数据（身份存储删员工前据此拒绝，对应 Postgres 的外键）。"""
+        return (any(value.tenant_id == tenant_id for value in self._attempts.values())
+                or any(k[0] == tenant_id for k in self._accounts)
+                or any(k[0] == tenant_id for k in self._links))
+
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """删掉一个租户在本存储里的全部数据（注销影子租户时由内存控制面调用）。"""
+        for key1 in [k for k, value in self._attempts.items() if value.tenant_id == tenant_id]:
+            del self._attempts[key1]
+        for key2 in [k for k in self._accounts if k[0] == tenant_id]:
+            del self._accounts[key2]
+        for key3 in [k for k in self._links if k[0] == tenant_id]:
+            del self._links[key3]
+
     async def put_attempt(self, attempt: GoogleAttempt, *, now: float) -> None:
         """保存尝试并顺便回收过期项。"""
         expired = [k for k, v in self._attempts.items() if v.expires_at <= now]

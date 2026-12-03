@@ -171,7 +171,10 @@ def test_undefined_variable_is_an_error() -> None:
         ({"models__tiers__huge": {"model": "x"}}, "tiers"),
         ({"listen": {"port": 0}}, "port"),
         ({"control_plane": {"backend": "postgres"}}, "postgres 段"),
-        ({"control_plane": {"backend": "sqlite"}}, "backend"),
+        ({"control_plane": {"backend": "mysql"}}, "backend"),
+        ({"control_plane": {"backend": "sqlite", "sqlite": {"path": "x.db"}}}, "绝对路径"),
+        pytest.param({"models": ...}, "v1.enabled", marks=pytest.mark.v1_off),
+        ({"v1": {"enabeld": True}}, "enabeld"),
         ({"state": {"backend": "postgres"}}, "postgres 段"),
         (
             {
@@ -420,3 +423,13 @@ async def test_metrics_token_reaches_the_platform(tmp_path: Path) -> None:
         assert platform.metrics_enabled
         assert platform.verify_metrics_token(token)
         assert not platform.verify_metrics_token(token + "x")
+
+
+async def test_v1_baseline_section_reaches_the_platform(tmp_path: Path) -> None:
+    """v1.baseline：生产装配把底线开关交给平台；缺省是第一版的安全状态。"""
+    plain = edited(data_dir=str(tmp_path / "plain"))
+    async with open_platform(parse_config(plain, variables=VARIABLES)) as platform:
+        assert platform.baseline.forge_enabled is False
+    text = edited(data_dir=str(tmp_path / "data"), v1__baseline__marketplace_enabled=True)
+    async with open_platform(parse_config(text, variables=VARIABLES)) as platform:
+        assert platform.baseline.marketplace_enabled is True

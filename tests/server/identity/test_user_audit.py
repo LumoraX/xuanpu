@@ -66,6 +66,7 @@ async def wait_until(condition: Callable[[], bool], *, seconds: float = 10.0) ->
         await asyncio.sleep(0.01)
 
 
+@pytest.mark.sandbox
 async def test_session_records_belong_to_the_owner(ident: Any, step: Any, read_turn: Any) -> None:
     """员工的会话里，不论是谁触发的，记录都归这名员工：内核事件、闸门放行的与人工拒绝补记的过闸
     记录，以及会话上的控制面操作。管理员的 key 在这个会话里批准、拒绝、发消息、关闭，``actor`` 是
@@ -119,6 +120,7 @@ async def test_session_records_belong_to_the_owner(ident: Any, step: Any, read_t
     ]
 
 
+@pytest.mark.sandbox
 async def test_gate_record_found_by_thread_belongs_to_the_owner(
     ident: Any, step: Any, read_turn: Any
 ) -> None:
@@ -158,6 +160,7 @@ async def test_gate_record_found_by_thread_belongs_to_the_owner(
     assert record.user_id == alice.user_id
 
 
+@pytest.mark.sandbox
 async def test_stop_and_estimate_belong_to_the_owner(ident: Any, step: Any) -> None:
     """管理员的 key 停下员工会话里的一轮：``turn_cancel_requested`` 的 ``actor`` 是这把 key，
     ``user_id`` 是会话主人；平台补的 ``usage_estimated`` 也归主人。"""
@@ -185,6 +188,7 @@ async def test_stop_and_estimate_belong_to_the_owner(ident: Any, step: Any) -> N
     assert (estimated.source, estimated.user_id) == ("engine", alice.user_id)
 
 
+@pytest.mark.sandbox
 async def test_key_sessions_have_no_owner_in_audit(ident: Any, step: Any, read_turn: Any) -> None:
     """API key 直接建的会话没有主人：会话内的记录 ``user_id`` 为空。"""
     sessions = ident.world.platform.sessions
@@ -196,6 +200,7 @@ async def test_key_sessions_have_no_owner_in_audit(ident: Any, step: Any, read_t
     assert {record.user_id for record in records} == {None}
 
 
+@pytest.mark.sandbox
 async def test_audit_query_filters_by_user(ident: Any, step: Any, read_turn: Any) -> None:
     """``GET /v1/audit?user_id=`` 只返回与这名员工有关的记录，记录里带 ``user_id``；仍只对管理员
     开放。"""
@@ -227,6 +232,7 @@ async def test_audit_query_filters_by_user(ident: Any, step: Any, read_turn: Any
         assert (denied.status_code, denied.json()["error"]["code"]) == (403, "permission_denied")
 
 
+@pytest.mark.sandbox
 async def test_audit_query_filters_by_actor(ident: Any, step: Any, read_turn: Any) -> None:
     """``GET /v1/audit?actor=``：查某个管理员在别人会话里做了什么——记录归会话主人，``actor``
     是他。"""

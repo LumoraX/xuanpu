@@ -314,6 +314,7 @@ async def test_owner_disabled_rule_covers_unfinished_cleanup(ident: Any, step: A
 # --- 会话被别的实例持有 ---
 
 
+@pytest.mark.sandbox
 async def test_session_held_by_another_instance_is_marked_closed(
     ident: Any, step: Any, read_turn: Any, tmp_path: Any
 ) -> None:

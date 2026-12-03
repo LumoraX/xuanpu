@@ -56,6 +56,7 @@ from server.contexts.workshop.work_tasks.registry import TaskRegistry
 from server.contexts.workshop.work_tasks.runner import TaskRunner
 from server.contexts.workshop.work_tasks.service import WorkTaskService
 from server.kernel.audit import AuditLog
+from server.kernel.config_sections.baseline import BaselineSection
 from server.kernel.connectors.connector_process import install_kernel_mcp_log_guard
 from server.kernel.connectors.manual import ManualConnectorService
 from server.kernel.errors import (
@@ -77,12 +78,14 @@ from server.kernel.owner.tenancy import (
     Role,
     Tenant,
     generate_api_key,
+    is_owner_id,
     parse_api_key,
     validate_tenant_id,
     verify_metrics_token,
     verify_root_key,
     verify_secret,
 )
+from server.kernel.plugins.builtin_registry import refuse_reserved_secret
 from server.kernel.plugins.packages import PackageRegistry
 from server.kernel.quota import QuotaGuard
 from server.kernel.runtime.assembler import (
@@ -115,6 +118,7 @@ if TYPE_CHECKING:
     from server.kernel.models.routing import ModelClientFactory
     from server.kernel.owner.identity.service import IdentitySettings
     from server.kernel.owner.identity.store import IdentityStore
+    from server.kernel.plugins.builtin.channel_plugins import ChannelTransport
     from server.kernel.plugins.marketplace.config import MarketplaceConfig
     from server.kernel.runtime.instance_guard import InstanceGuard
     from server.kernel.runtime.sandbox import SandboxProvider
@@ -136,6 +140,12 @@ class IssuedKey:
 from server.kernel.runtime.instance_guard import FileInstanceGuard
 
 logger = logging.getLogger(__name__)
+
+
+def _refuse_shadow(tenant_id: str) -> None:
+    """主人的影子租户不经 /v1 管理入口：当作不存在（不透露它在不在）。"""
+    if is_owner_id(tenant_id):
+        raise NotFoundError(f"租户 {tenant_id!r} 不存在")
 
 
 class Platform:
@@ -180,7 +190,10 @@ class Platform:
         manual_http_transport: httpx.AsyncBaseTransport | None = None,
         proactive_interval: float = 1800.0,
         proactive_scan_seconds: float = 60.0,
+        baseline: BaselineSection | None = None,
+        im_outreach_transport: ChannelTransport | None = None,
         now: Callable[[], float] = time.time,
+        legacy_background: bool = True,
     ) -> None:
         """
         Args:
@@ -209,8 +222,18 @@ class Platform:
                 基地址来自 ``identity_settings``。
             butler: 管家（R5-C）开关与预算；None 时关闭。
             minimal_entry: 极简入口（R5-E）按租户启用；None 时全部租户仍是旧页。
+            baseline: 底线修复（L14）的开关：造匠、市场、各内置插件；None 用第一版的安全
+                默认值（造匠、市场、浏览器、IM 外推都关着）。
+            im_outreach_transport: IM 外推插件的发送器；只在 ``baseline`` 打开 IM 外推时用到。
             now: 取当前时间的函数，测试时可替换。
+            legacy_background: 起不起旧功能的后台工作（工作动态配置、旧任务执行器、提醒、主动
+                检查）；SQLite 控制面（单人自托管）下为 False，它们的 B 层只在内存里、旧功能全关。
+
+        ``durable_execution``、``task_triggers``、``task_activity`` 都是严格名单：打开而名单
+        为空时谁都不放，所以启动时不再拦这种配置。
         """
+        self.baseline = baseline if baseline is not None else BaselineSection()
+        self.legacy_background = legacy_background
         # 内核 MCP 客户端会把连接器 stdout 上的非 JSON 行原样写进日志；平台装配时给这些
         # logger 挂上过滤器（只记长度、截断长参数，见 connector_process 模块说明）
         install_kernel_mcp_log_guard()
@@ -303,7 +326,8 @@ class Platform:
         self.shared_notifications = SharedNotifications(self.shared_matters)
         self.workspace.source_history.bind(self.shared_contexts)
         self.shared_publication_recovery = PublicationRecovery(self.shared_materials)
-        store.workspace_store.configure_activity(task_activity or ActivityConfig())
+        if legacy_background:
+            store.workspace_store.configure_activity(task_activity or ActivityConfig())
         self.quota = QuotaGuard(store, now=now)
         self.packages = PackageRegistry(
             store, self.audit, data_dir=data_dir, objects=self.objects, now=now
@@ -416,16 +440,7 @@ class Platform:
         # 受保护知识问答：采样走助理路由同一配额与计量，来源删除即时使依赖上下文失效
         self.knowledge_contexts = KnowledgeContexts(self.knowledge, store.context_store, self.assistant.sample_protected)
         self.knowledge.removal_listeners.append(self.knowledge_contexts.source_removed)
-        from server.kernel.plugins.builtin.browser_plugin import BrowserSandboxBackendPlugin
-        from server.kernel.plugins.builtin.channel_plugins import ImOutreachChannelPlugin
-        from server.kernel.plugins.builtins import CustomRecordsPlugin
-        from server.kernel.plugins.domain_plugins import (
-            PeopleGraphBackendPlugin,
-            ProactiveBriefingBackendPlugin,
-            TopicWatchBackendPlugin,
-        )
         from server.kernel.plugins.host import PluginHost
-        from server.kernel.plugins.taxonomy_plugin import DocTaxonomyBackendPlugin
 
         self.plugins = PluginHost(self, data_dir=data_dir, now=now)
         self.butler = ButlerService(self, models, data_dir=data_dir, now=now)
@@ -444,16 +459,11 @@ class Platform:
 
         self.releases = ReleaseLedgerService(store.release_store, now=now)
         self.forge = ArtisanForgeService(self, self.releases, data_dir=data_dir, now=now)
-        for plugin in (
-            CustomRecordsPlugin(),
-            TopicWatchBackendPlugin(),
-            ProactiveBriefingBackendPlugin(),
-            PeopleGraphBackendPlugin(),
-            BrowserSandboxBackendPlugin(artifacts=self.trace_artifacts),
-            ImOutreachChannelPlugin(data_dir=data_dir),
-            DocTaxonomyBackendPlugin(),
-        ):
-            self.plugins.register(plugin)
+        from server.kernel.plugins.builtin_registry import register_builtin_plugins
+
+        # 内置插件按 v1.baseline 的开关逐个登记，关着的连模块都不导入
+        register_builtin_plugins(self, self.baseline.builtin_plugins,
+                                 im_transport=im_outreach_transport)
         self.dashboard = DashboardService(self, now=now)
         self.proactive = ProactiveService(workspace=self.workspace, control=store,
             identity=identity_store, sample=self.assistant.sample_proactive, now=now,
@@ -539,11 +549,13 @@ class Platform:
             self.shared_publication_recovery.start()
             await self.shared_notifications.recover_all()
             self.shared_notifications.start()
-            await self.task_registry.open()
+            if self.legacy_background:
+                await self.task_registry.open()
             self.trigger_worker.start()
             self.identity.start()
-            self.reminders.start()
-            self.proactive_worker.start()
+            if self.legacy_background:
+                self.reminders.start()
+                self.proactive_worker.start()
             self.trace_retention.start()
             self.butler.start()
             await self.plugins.mount_all()
@@ -648,8 +660,10 @@ class Platform:
         name: str,
         quota: QuotaLimits | None = None,
     ) -> Tenant:
-        """新建租户。"""
+        """新建租户。主人 id 形状的标识只属于主人开户建的影子租户，这里不许用。"""
         principal.require_platform_admin()
+        if is_owner_id(tenant_id):
+            raise ConflictError("租户标识不能是主人 id 的形状")
         tenant = Tenant(
             tenant_id=validate_tenant_id(tenant_id),
             name=name,
@@ -665,6 +679,7 @@ class Platform:
         principal.require_platform_admin()
         if status not in ("active", "suspended"):
             raise ConflictError(f"未知的租户状态：{status!r}")
+        _refuse_shadow(tenant_id)
         tenant = await self.store.get_tenant(tenant_id)
         if tenant is None:
             raise NotFoundError(f"租户 {tenant_id!r} 不存在")
@@ -687,6 +702,7 @@ class Platform:
         审计里记下改之前与改之后的三项。
         """
         principal.require_platform_admin()
+        _refuse_shadow(tenant_id)
         tenant = await self.store.get_tenant(tenant_id)
         if tenant is None:
             raise NotFoundError(f"租户 {tenant_id!r} 不存在")
@@ -712,10 +728,13 @@ class Platform:
         """签发 API key。
 
         平台管理员可以给任何租户签发；租户管理员只能给自己的租户签发；租户成员不能签发（包括
-        代员工调用的成员，其生效角色是成员）。``act_as_users`` 为真时授予代员工调用的能力
-        （设计 6.3）。设计要求只有平台管理员与租户管理员能授予它，而签发本身已经只有这两种
-        调用者能做，所以不另设规则；以后若放开成员签发，这里要单独拦住这项能力（有测试守着）。
+        代员工调用的成员，其生效角色是成员）。``act_as_users`` 为真时授予代员工调用的能力，
+        只有平台管理员（运营方）能授予：租户管理员若能自授，就能以成员身份读成员的私人内容
+        （红线 2；L1 契约变更请求 1）。主人的影子租户（租户标识是主人 id）一律当作不存在：
+        运营方不能经 /v1 拿到进入主人私人状态的凭据（L1 契约变更请求 3）。
         """
+        if act_as_users and principal.role != "platform_admin":
+            raise PermissionDeniedError("代员工调用只能由平台运营方授予")
         if principal.role == "platform_admin":
             if tenant_id is None:
                 raise ConflictError("平台管理员签发凭据时必须指定租户")
@@ -726,6 +745,7 @@ class Platform:
                 raise NotFoundError("租户不存在")
         if role == "platform_admin":
             raise ConflictError("平台管理员身份只来自根凭据，不能签发")
+        _refuse_shadow(target)
         if await self.store.get_tenant(target) is None:
             raise NotFoundError(f"租户 {target!r} 不存在")
         key, key_id, secret_hash = generate_api_key()
@@ -758,14 +778,16 @@ class Platform:
     # --- 密钥 ---
 
     async def put_secret(self, principal: Principal, name: str, value: str) -> None:
-        """写入或覆盖一条密钥。审计里只记名字。"""
+        """写入或覆盖一条密钥。审计里只记名字；平台自管的保留名（如 IM 回调签名密钥）不许经这里改。"""
         tenant_id = principal.require_tenant_admin()
+        refuse_reserved_secret(name)
         await self.vault.put(tenant_id, name, value, actor=principal.actor)
         await self.audit.control(principal, tenant_id, "secret_written", {"name": name})
 
     async def delete_secret(self, principal: Principal, name: str) -> bool:
-        """删除一条密钥。"""
+        """删除一条密钥；平台自管的保留名不许经这里删。"""
         tenant_id = principal.require_tenant_admin()
+        refuse_reserved_secret(name)
         deleted = await self.vault.delete(tenant_id, name)
         if deleted:
             await self.audit.control(principal, tenant_id, "secret_deleted", {"name": name})

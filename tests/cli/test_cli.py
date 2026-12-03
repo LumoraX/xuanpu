@@ -169,6 +169,26 @@ def test_migrate_with_memory_backend(
     assert "没有需要迁移的表" in capsys.readouterr().out
 
 
+
+def test_migrate_sqlite_message(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """SQLite 控制面：真的迁 ``selfhost`` 集合，并说出迁了什么、库在哪；再跑一次说已是最新。"""
+    data = tmp_path / "data"
+    config = tmp_path / "xuanpu.yaml"
+    config.write_text(json.dumps({
+        "data_dir": str(data), "root_key_hash": "a" * 64,
+        "master_keys": {"k1": base64.b64encode(b"k" * 32).decode()}, "primary_master_key": "k1",
+        "control_plane": {"backend": "sqlite"}, "v1": {"enabled": True}}))
+    db = data / "xuanpu.db"
+    assert main(["migrate", "--config", str(config)]) == 0
+    first = capsys.readouterr().out
+    assert "Postgres" not in first
+    assert "已执行 selfhost/0001_" in first and str(db) in first
+    assert db.exists()
+    assert main(["migrate", "--config", str(config)]) == 0
+    again = capsys.readouterr().out
+    assert f"控制面（SQLite，{db}，集合 selfhost）表结构已是最新" in again
+
+
 def test_unknown_command_is_usage_error() -> None:
     """未知命令按用法错误退出。"""
     with pytest.raises(SystemExit) as caught:

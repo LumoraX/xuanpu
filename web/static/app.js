@@ -31,7 +31,7 @@ const adminMode = isAdminPath() || new URLSearchParams(location.search).get("adm
 const conn = {
   baseUrl: adminMode ? localStorage.getItem("xuanpu.baseUrl") || "" : "",
   apiKey: adminMode ? sessionStorage.getItem("xuanpu.apiKey") || "" : "",
-  epoch: 0, controller: new AbortController(), me: null, ready: false,
+  epoch: 0, controller: new AbortController(), me: null, ready: false, features: {},
 };
 
 function url(path) {
@@ -89,6 +89,32 @@ function fail(error) {
 
 function when(seconds) {
   return seconds ? new Date(seconds * 1000).toLocaleString() : "";
+}
+
+// ---------- 第一版安全基线关掉的入口 ----------
+
+// L14 默认关掉的管理员页签（能力市场）：服务端没有开关字段可读，只能探测一次接口。
+// 2xx 才出现页签；404（没挂载）、403（无权）不出现；其他失败这次也不出现并记日志。结果随身份清空。
+const CONSOLE_FEATURE_PROBES = { marketplace: "/v1/marketplace/items?kind=artisan" };
+
+async function probeConsoleFeatures() {
+  if (conn.me?.role !== "tenant_admin") return;
+  for (const [name, path] of Object.entries(CONSOLE_FEATURE_PROBES)) {
+    try {
+      await api("GET", path);
+      conn.features[name] = true;
+    } catch (error) {
+      if (error.name === "AbortError") throw error;
+      conn.features[name] = false;
+      if (error.status !== 404 && error.status !== 403) console.error("探测入口 " + name + " 失败", error);
+    }
+  }
+}
+
+// 页签带 data-feature 时，还要那项能力探测为开着才出现
+function featureOpen(node) {
+  const name = node.dataset && node.dataset.feature;
+  return !name || conn.features[name] === true;
 }
 
 // ---------- 标签页 ----------

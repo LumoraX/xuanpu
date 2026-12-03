@@ -10,6 +10,9 @@ import httpx
 import pytest
 
 from server.api import create_app
+from server.composition import Composer
+from server.kernel.config_sections import V1Config
+from server.kernel.config_sections.memory import MemorySection
 from server.kernel.owner.identity import LoginSession, UserRecord
 from server.kernel.owner.identity.config import IdentityConfig
 from server.kernel.owner.identity.cookies import login_cookie_name, new_login_token
@@ -45,7 +48,10 @@ async def api(world_opener, local_sandboxes):
             )
         )
         users[user_id] = {"Cookie": f"{login_cookie_name(settings.cookie_secure)}={token}"}
-    app = create_app(world.platform)
+    # 文件与人物的关联用例要建人物：旧人物接口 /v1/people 默认关（v1.memory.people_enabled），这里打开
+    app = create_app(
+        world.platform, composer=Composer(V1Config(enabled=False, memory=MemorySection(people_enabled=True)))
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://xuanpu.example.com"
     ) as client:

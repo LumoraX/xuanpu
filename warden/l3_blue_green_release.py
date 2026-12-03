@@ -3,9 +3,13 @@
 流程：
 1. 采集当前平台 Git 提交、``external/taifeng`` 内核锁定提交与控制面最新迁移号（Expand-and-Contract 校验）；
 2. 执行门禁检查（ruff / mypy / CI 分片完整性，可配置）；
-3. 对影子槽位（Shadow Slot）执行 ``/healthz`` 活性探活；
-4. 以追加式不可变发布节点（``generation = prev + 1``）写入 L3 发布账本并原子切换蓝绿槽位指针；
-5. 支持 ``rollback``：先做目标历史节点活性核验，再追加新代次指回旧槽位（绝不物理删除历史记录）。
+3. 人工批准：批准人针对候选摘要（平台提交、内核提交、迁移号的 SHA-256）签字，
+   ``promote`` 先核对批准，缺少或对不上即拒绝、账本不动；命令行要求 ``--approved-by``
+   并在终端输入摘要前 8 位确认，不提供跳过确认的参数；
+4. 对影子槽位（Shadow Slot）执行 ``/healthz`` 活性探活；
+5. 以追加式不可变发布节点（``generation = prev + 1``）写入 L3 发布账本并原子切换蓝绿槽位指针；
+6. 支持 ``rollback``：先做目标历史节点活性核验，再追加新代次指回旧槽位（绝不物理删除历史记录；
+   回到已验证节点不需要再次批准）。
 """
 
 from __future__ import annotations
@@ -21,6 +25,8 @@ from typing import TYPE_CHECKING, Literal
 from urllib.request import urlopen
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from warden.approval import HumanApproval, candidate_digest, verify_approval
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -39,6 +45,7 @@ class KernelReleaseNode(BaseModel):
     state: Literal["active", "retired", "revoked"] = "active"
     shadow_health_url: str | None = None
     rolled_back_from: str | None = None
+    approved_by: str | None = None
     created_at: str
 
 
@@ -79,10 +86,18 @@ class KernelReleaseLedger:
         platform_commit: str,
         kernel_commit: str,
         migration_version: int,
+        approval: HumanApproval | None,
         shadow_health_url: str | None = None,
         health_probe: Callable[[str], bool] | None = None,
     ) -> KernelReleaseNode:
-        """验活影子槽位后，将旧节点置为 retired 并追加新代次切换蓝绿槽位。"""
+        """核对人工批准、验活影子槽位后，将旧节点置为 retired 并追加新代次切换蓝绿槽位。"""
+        # 第一件事核对批准：缺少或摘要对不上即抛 ApprovalError，账本文件不动
+        approved = verify_approval(
+            approval,
+            platform_commit=platform_commit,
+            kernel_commit=kernel_commit,
+            migration_version=migration_version,
+        )
         probe = health_probe or _default_http_health_probe
         if shadow_health_url is not None and not probe(shadow_health_url):
             raise RuntimeError(f"影子实例探活失败：{shadow_health_url}")
@@ -112,6 +127,7 @@ class KernelReleaseLedger:
             migration_version=migration_version,
             state="active",
             shadow_health_url=shadow_health_url,
+            approved_by=approved.approver,
             created_at=datetime.now(UTC).isoformat(),
         )
         updated.append(created)
@@ -174,8 +190,42 @@ def _git_rev(repo: Path) -> str:
     return proc.stdout.strip()
 
 
-def main(argv: list[str]) -> int:
-    """命令行入口：支持 ``status`` / ``promote`` / ``rollback``。"""
+def _promote_with_confirmation(
+    ledger: KernelReleaseLedger,
+    *,
+    approver: str,
+    migration_version: int,
+    shadow_health_url: str | None,
+    input_fn: Callable[[str], str],
+) -> int:
+    """命令行切流：打印候选摘要，要求批准人输入前 8 位确认，对上才带批准调 ``promote``。"""
+    if not approver.strip():
+        print("批准人不能为空，未切流")
+        return 2
+    root = Path(__file__).resolve().parents[1]
+    platform_commit = _git_rev(root)
+    kernel_commit = _git_rev(root / "external/taifeng")
+    digest = candidate_digest(platform_commit, kernel_commit, migration_version)
+    print(f"候选版本：平台 {platform_commit}，内核 {kernel_commit}，迁移 {migration_version}")
+    print(f"候选摘要：{digest}")
+    answer = input_fn(f"{approver}，请输入候选摘要前 8 位确认切流：").strip()
+    if answer != digest[:8]:
+        print("确认码不符，未切流")
+        return 2
+    approval = HumanApproval(approver=approver, candidate_digest=digest, approved_at=datetime.now(UTC))
+    node = ledger.promote(
+        platform_commit=platform_commit,
+        kernel_commit=kernel_commit,
+        migration_version=migration_version,
+        approval=approval,
+        shadow_health_url=shadow_health_url,
+    )
+    print(json.dumps(node.model_dump(mode="json"), ensure_ascii=False, indent=2))
+    return 0
+
+
+def main(argv: list[str], *, input_fn: Callable[[str], str] = input) -> int:
+    """命令行入口：支持 ``status`` / ``promote`` / ``rollback``；``promote`` 必须有人在终端确认。"""
     parser = argparse.ArgumentParser(description="玄圃 L3 内核蓝绿发布与回退流水线")
     parser.add_argument("--ledger", type=Path, default=Path("data/l3_release_ledger.json"))
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -183,6 +233,7 @@ def main(argv: list[str]) -> int:
     p_prom = sub.add_parser("promote", help="校验并发布新 L3 蓝绿节点")
     p_prom.add_argument("--health-url", default=None, help="影子实例 /healthz 地址")
     p_prom.add_argument("--migration", type=int, required=True, help="控制面当前迁移版本号")
+    p_prom.add_argument("--approved-by", required=True, help="批准这次切流的人")
     p_rb = sub.add_parser("rollback", help="回退到历史验证节点")
     p_rb.add_argument("--to", required=True, help="目标历史 release_id")
     p_rb.add_argument("--revoke", action="store_true", help="紧急熔断旧活跃节点")
@@ -193,15 +244,13 @@ def main(argv: list[str]) -> int:
         print(json.dumps([n.model_dump(mode="json") for n in ledger.load()], ensure_ascii=False, indent=2))
         return 0
     if args.cmd == "promote":
-        root = Path(__file__).resolve().parents[2]
-        node = ledger.promote(
-            platform_commit=_git_rev(root),
-            kernel_commit=_git_rev(root / "external/taifeng"),
+        return _promote_with_confirmation(
+            ledger,
+            approver=args.approved_by,
             migration_version=args.migration,
             shadow_health_url=args.health_url,
+            input_fn=input_fn,
         )
-        print(json.dumps(node.model_dump(mode="json"), ensure_ascii=False, indent=2))
-        return 0
     if args.cmd == "rollback":
         node = ledger.rollback(args.to, mode="revoked" if args.revoke else "retired")
         print(json.dumps(node.model_dump(mode="json"), ensure_ascii=False, indent=2))

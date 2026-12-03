@@ -33,6 +33,7 @@ from server.contexts.organization.directory.config import OrganizationConfig
 from server.contexts.organization.shared_matters.models import SharedMatterConfig
 from server.contexts.steward.butler.config import ButlerConfig
 from server.contexts.workshop.capabilities.config import CapabilityDeliveryConfig
+from server.kernel.config_sections import V1Config
 from server.kernel.errors import ConfigError
 from server.kernel.owner.identity.config import IdentityConfig, normalize_origin
 from server.kernel.plugins.marketplace.config import MarketplaceConfig
@@ -44,6 +45,8 @@ if TYPE_CHECKING:
 
 _VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _SHA256_HEX = r"^[0-9a-f]{64}$"
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+"""只监听本机的地址；``v1.test_auth`` 只许在这些地址上打开。"""
 
 
 class _Section(BaseModel):
@@ -87,11 +90,37 @@ class PostgresConfig(_Section):
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
 
-class ControlPlaneConfig(_Section):
-    """控制面存储。``memory`` 只用于试用：进程退出即丢失。"""
+class SqliteConfig(_Section):
+    """单人自托管的 SQLite 库。
 
-    backend: Literal["memory", "postgres"] = "memory"
+    Attributes:
+        path: 库文件的绝对路径；不给则为 ``<data_dir>/xuanpu.db``（见 ``resolve``）。
+    """
+
+    path: Path | None = None
+
+    @model_validator(mode="after")
+    def _absolute(self) -> SqliteConfig:
+        """给了 ``path`` 就必须是绝对路径。"""
+        if self.path is not None and not self.path.is_absolute():
+            raise ValueError("sqlite.path 必须是绝对路径")
+        return self
+
+    def resolve(self, data_dir: Path) -> Path:
+        """库文件的实际位置：给了 ``path`` 用它，否则 ``<data_dir>/xuanpu.db``。"""
+        return self.path if self.path is not None else data_dir / "xuanpu.db"
+
+
+class ControlPlaneConfig(_Section):
+    """控制面存储。``memory`` 只用于试用：进程退出即丢失。
+
+    后端名对应的打开函数查登记表（``server.kernel.storage.controlplane.backends``）；
+    ``sqlite`` 的打开函数由单人存储线（L2）登记，登记之前选它会在启动时报出已登记的后端。
+    """
+
+    backend: Literal["memory", "postgres", "sqlite"] = "memory"
     postgres: PostgresConfig | None = None
+    sqlite: SqliteConfig = SqliteConfig()
 
     @model_validator(mode="after")
     def _postgres_needs_connection(self) -> ControlPlaneConfig:
@@ -337,7 +366,7 @@ class ServerConfig(_Section):
     root_key_hash: str = Field(pattern=_SHA256_HEX)
     master_keys: dict[str, str] = Field(min_length=1)
     primary_master_key: str
-    models: ModelsConfig
+    models: ModelsConfig | None = None
     listen: ListenConfig = ListenConfig()
     control_plane: ControlPlaneConfig = ControlPlaneConfig()
     state: StateConfig = StateConfig()
@@ -370,6 +399,7 @@ class ServerConfig(_Section):
     instance_id: str | None = None
     proactive_interval_seconds: float = Field(default=1800.0, ge=60)
     proactive_scan_seconds: float = Field(default=60.0, ge=1, le=300)
+    v1: V1Config = V1Config()
 
     @field_validator("public_url")
     @classmethod
@@ -385,8 +415,8 @@ class ServerConfig(_Section):
         if self.primary_master_key not in self.master_keys:
             raise ValueError("primary_master_key 不在 master_keys 里")
         self.decoded_master_keys()
-        if self.state.backend == "postgres" and self.models.protocol != "chat":
-            raise ValueError("state.backend=postgres 的外部会话主存仅支持 models.protocol=chat")
+        self._check_models()
+        self._check_test_auth()
         if self.butler.enabled:
             # 管家的派工预算与执行树依赖执行追踪：名单内租户必须同时开启追踪
             missing = [t for t in self.butler.tenants if not self.execution_trace.allows(t)]
@@ -398,6 +428,24 @@ class ServerConfig(_Section):
             if absent:
                 raise ValueError(f"minimal_entry 租户须同时在 butler 中开启：{absent}")
         return self
+
+    def _check_models(self) -> None:
+        """``models`` 只有 ``v1.enabled`` 为真时可以省略；外部会话主存只支持 Chat 协议。"""
+        if self.models is None:
+            if not self.v1.enabled:
+                # 第一版里模型由主人自己填密钥；旧路径仍要部署方配好的网关
+                raise ValueError("models 必须给出；只有 v1.enabled 为真时可以省略")
+            return
+        if self.state.backend == "postgres" and self.models.protocol != "chat":
+            raise ValueError("state.backend=postgres 的外部会话主存仅支持 models.protocol=chat")
+
+    def _check_test_auth(self) -> None:
+        """``v1.test_auth`` 不验任何凭据，只许在只监听本机时打开。"""
+        if self.v1.test_auth and self.listen.host not in LOOPBACK_HOSTS:
+            raise ValueError(
+                "v1.test_auth 只给测试用（认请求头 X-Test-Owner，不验凭据），只能在 listen.host "
+                f"为本机地址（{', '.join(sorted(LOOPBACK_HOSTS))}）时打开；"
+                f"现在是 {self.listen.host}")
 
     def decoded_master_keys(self) -> dict[str, bytes]:
         """主密钥的原始字节。配置里写的是 base64。"""
@@ -476,8 +524,10 @@ __all__ = [
     "S3ObjectStoreConfig",
     "SandboxConfig",
     "ServerConfig",
+    "SqliteConfig",
     "StateConfig",
     "TierConfig",
+    "V1Config",
     "expand",
     "load_config",
     "parse_config",

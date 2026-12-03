@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from server.kernel.config_sections.baseline import BaselineSection
 from server.kernel.owner.identity.models import UserRecord
 from server.kernel.owner.tenancy import Principal
+from spec import archive_digest
 
 
 async def test_butler_diagnose_trace_tool_reads_transcript_and_summarizes_root_cause(
@@ -40,12 +42,17 @@ async def test_butler_diagnose_trace_tool_reads_transcript_and_summarizes_root_c
     assert trc1 in last_req_str and "span_count" in last_req_str
 
 
-async def test_butler_forge_artisan_tool_enforces_admin_and_full_publish_rollback(
+async def test_butler_forge_artisan_tool_enforces_admin_gates_and_refuses_publish(
     butler: dict[str, Any], step: Any,
 ) -> None:
-    """非管理员调用 forge_artisan 被拒绝；租户管理员可通过管家对话完成建草稿→L-Control→门禁→审核→发版→回退。"""
+    """造匠关着时不给 forge_artisan；打开后非管理员被拒；管理员经管家对话建草稿→L-Control→门禁
+    →审核→发布：L2 不过、作者不能自批、发布一律拒绝；账本里已有的节点可经工具查询与回退。"""
     world = butler["world"]
     platform = world.platform
+
+    # 0. 默认配置下造匠关着，forge_artisan 不给模型
+    assert "forge_artisan" not in [t.name for t in platform.butler.tools.specs()]
+    platform.baseline = BaselineSection(forge_enabled=True)
 
     # 1. 普通成员调用 forge_artisan 必须被拒绝
     world.models.script(
@@ -60,11 +67,12 @@ async def test_butler_forge_artisan_tool_enforces_admin_and_full_publish_rollbac
     assert r_deny.status_code == 200, r_deny.text
     assert "仅限租户管理员" in str(world.models.requests[-1])
 
-    # 2. 切换为租户管理员员工身份，通过管家完整走通造匠发版
+    # 2. 切换为租户管理员员工身份，通过管家建草稿
     await platform.identity.store.create_user(
         UserRecord(tenant_id="acme", user_id="usr_admin_emp", display_name="管理员", role="tenant_admin", created_at=1.0)
     )
-    butler["as"]["who"] = Principal(role="tenant_admin", tenant_id="acme", user_id="usr_admin_emp", key_id=None)
+    admin = Principal(role="tenant_admin", tenant_id="acme", user_id="usr_admin_emp", key_id=None)
+    butler["as"]["who"] = admin
 
     world.models.script(
         step(calls=[("f1", "forge_artisan", {
@@ -79,12 +87,11 @@ async def test_butler_forge_artisan_tool_enforces_admin_and_full_publish_rollbac
         "/v1/assistant/messages", json={"request_id": "forge_adm_1", "text": "建一个 chat-forged 匠人草稿"}
     )
     assert r_create.status_code == 200, r_create.text
-    # 提取建好的 draft_id
     drafts = list(platform.forge._drafts.values())
     assert len(drafts) == 1
     draft_id = drafts[0].draft_id
 
-    # 通过管家一次串行完成：L-Control 设策略 + 添加评测样例 + 门禁校验 + 审核 + 发版
+    # 3. 一次串行：L-Control 设策略 + 添加评测样例 + 门禁 + 作者自批 + 发布
     world.models.script(
         step(calls=[("f2", "forge_artisan", {
             "op": "control_mutate",
@@ -100,17 +107,40 @@ async def test_butler_forge_artisan_tool_enforces_admin_and_full_publish_rollbac
         })]),
         step(calls=[("f3", "forge_artisan", {"op": "run_gates", "draft_id": draft_id})]),
         step(calls=[("f4", "forge_artisan", {
-            "op": "review", "draft_id": draft_id, "summary": "L1/L2/L3 全绿，准予发版", "approved": True,
+            "op": "review", "draft_id": draft_id, "summary": "自己批自己", "approved": True,
         })]),
-        step(calls=[("f5", "forge_artisan", {"op": "publish", "draft_id": draft_id})]),
-        step(text="chat-forged 0.1.0 已通过门禁并发布为正式节点。"),
+        step(text="门禁没全过。"),
     )
     r_pub = await butler["http"].post(
-        "/v1/assistant/messages", json={"request_id": "forge_adm_2", "text": "跑完门禁审核发版"}
+        "/v1/assistant/messages", json={"request_id": "forge_adm_2", "text": "跑完门禁并审核"}
     )
     assert r_pub.status_code == 200, r_pub.text
-    assert "发布为正式节点" in r_pub.json()["message"]
+    seen = str(world.models.requests[-1])
+    assert "草稿没有测试，L2 不通过" in seen
+    assert "审核不能批准自己写的草稿" in seen
+    assert await platform.releases.history("acme", "artisan", "chat-forged") == ()
 
-    # 验证发布节点账本中已生成 generation=1 的活跃节点
-    nodes = await platform.releases.history("acme", "artisan", "chat-forged")
-    assert len(nodes) == 1 and nodes[0].generation == 1 and nodes[0].state == "active"
+    # 4. 账本里已有两代节点（造匠发布关闭，直接登记）：经工具查询并回退到第一代
+    nodes = []
+    for version in ("1.0.0", "1.0.1"):
+        archive = world.archive(version=version)
+        if version != "1.0.0":
+            await platform.packages.publish(world.admin, archive, activate=True)
+        nodes.append(await platform.releases.promote(
+            "acme", layer="artisan", target_name="support-desk", version=version,
+            artifact_digest=archive_digest(archive), actor="test",
+        ))
+    world.models.script(
+        step(calls=[("f6", "forge_artisan", {
+            "op": "rollback", "package_name": "support-desk", "to_release_id": nodes[0].release_id,
+        })]),
+        step(calls=[("f7", "forge_artisan", {"op": "list_releases", "target_name": "support-desk"})]),
+        step(text="已回退到 1.0.0。"),
+    )
+    r_rb = await butler["http"].post(
+        "/v1/assistant/messages", json={"request_id": "forge_adm_3", "text": "回退 support-desk"}
+    )
+    assert r_rb.status_code == 200, r_rb.text
+    assert await platform.packages.active_version("acme", "support-desk") == "1.0.0"
+    history = await platform.releases.history("acme", "artisan", "support-desk")
+    assert [n.generation for n in history] == [3, 2, 1] and history[0].state == "active"

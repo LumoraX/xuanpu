@@ -7,7 +7,8 @@ version = "2026.11.22.0"
 description = "玄圃（xuanpu）—— 基于 taifeng 内核的企业级服务端 Agent 平台"
 readme = "README.md"
 requires-python = ">=3.12"
-license = "Apache-2.0"
+license = "LicenseRef-Xuanpu"
+license-files = ["LICENSE", "NOTICE"]
 authors = [
     { name = "Xuanpu Contributors" },
 ]
@@ -17,6 +18,8 @@ dependencies = [
     "taifeng-sandbox>=2026.10.21.1",
     "taifeng-stores",
     # 规范、服务端、CLI、SDK 与财务子系统统一依赖
+    "aiosmtplib>=3",
+    "aiosqlite>=0.20",
     "anyio>=4",
     "argon2-cffi>=23.1",
     "asyncpg>=0.29",
@@ -25,11 +28,16 @@ dependencies = [
     "fastapi>=0.110",
     "httpx>=0.27",
     "jsonschema>=4.23",
+    "matplotlib>=3.8",
+    "openpyxl>=3.1",
     "pillow>=12",
     "prometheus_client>=0.20",
     "pydantic>=2.6",
     "PyJWT[crypto]>=2.10",
     "pypdf>=6",
+    "python-docx>=1.1",
+    "python-multipart>=0.0.18",  # 命令接口收 multipart/form-data（规范第 6 节）
+    "python-ulid>=3",
     "pyyaml>=6.0",
     "uvicorn>=0.29",
 ]
@@ -52,11 +60,11 @@ xuanpu-finance = "finance.__main__:main"
 xuanpu-finance-maintenance = "finance.maintenance_cli:main"
 
 [build-system]
-requires = ["hatchling>=1.24"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["server", "web", "cli", "spec", "sdk", "finance"]
+packages = ["server", "web", "cli", "spec", "sdk", "finance", "plugins", "evals"]
 
 [tool.uv.sources]
 taifeng = { path = "external/taifeng", editable = true }
@@ -78,6 +86,8 @@ dev = [
     "taifeng[telemetry-otel]",
     "moto[server]>=5.0",
     "boto3-stubs[s3]",
+    "import-linter>=2.17",
+    "rfc3339-validator>=0.1.4",  # jsonschema 校验 date-time 格式要用
 ]
 
 [tool.ruff]
@@ -102,9 +112,24 @@ ignore = ["S101"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "--import-mode=importlib"
+addopts = "--import-mode=importlib -m \"not finance\""
+faulthandler_timeout = 300
+markers = [
+    "postgres: 需要 Postgres（XUANPU_TEST_PG_DSN 或 Docker）；探测不到时跳过",
+    "docker: 需要可用的 Docker 守护进程；探测不到时跳过",
+    "local_port: 需要能监听本机回环端口（moto server 等）；沙盒里会跳过",
+    "network: 需要访问外网；探测不到时跳过",
+    "sandbox: 需要能用的本机进程沙盒（macOS sandbox-exec / Linux bwrap）；沙盒套沙盒的环境里会跳过",
+    "external_repo: 依赖仓外目录（如 ../lumorax-catalog）；目录不存在时跳过",
+    "finance: 财务测试，默认不跑，CI 里单独跑",
+    "real_model: 调真实模型（要私有密钥与配置）；没给配置时由用例自己跳过并写明原因",
+    "v1_off: 专验第一版开关关着的行为；XUANPU_TEST_V1=on 时跳过",
+]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
+disable_error_code = ["type-abstract"]  # 端口多是 Protocol，允许当 type[T] 传
 warn_unused_ignores = true
+# 匠人包的技能脚本是沙盒里跑的进程外数据（红线 1），从样例逐字节照抄，不是服务端模块，不进类型检查
+exclude = ["^plugins/artisans/[^/]+/skills/"]

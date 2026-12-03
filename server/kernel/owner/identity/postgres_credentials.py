@@ -14,6 +14,7 @@ import asyncpg
 from server.kernel.errors import ConflictError, NotFoundError
 from server.kernel.owner.identity.credential_models import AccountToken, LocalCredential
 from server.kernel.owner.identity.postgres_users import affected
+from server.kernel.owner.identity.tables import CREDENTIAL_TABLES
 
 if TYPE_CHECKING:
     from asyncpg.pool import PoolConnectionProxy
@@ -51,8 +52,7 @@ class PostgresCredentialStore:
             namespace: 表所在的 schema 与表名前缀（与控制面相同）。
         """
         self._pool = pool
-        self._credential = namespace.table("local_credential")
-        self._token = namespace.table("account_token")
+        self._token, self._credential = (namespace.table(name) for name in CREDENTIAL_TABLES)
 
     async def _fetchrow(self, sql: str, *args: Any) -> asyncpg.Record | None:
         """取一行。"""
@@ -160,6 +160,19 @@ class PostgresCredentialStore:
         async with self._pool.acquire() as conn, conn.transaction():
             return await self._set_password(conn, tenant_id, user_id, password_hash, at)
 
+    async def erase_credential(self, tenant_id: str, user_id: str) -> bool:
+        """一个事务里删掉这名员工的设置链接与凭据，返回是否删到了凭据。"""
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                f"DELETE FROM {self._token} WHERE tenant_id = $1 AND user_id = $2", tenant_id, user_id
+            )
+            status = await conn.execute(
+                f"DELETE FROM {self._credential} WHERE tenant_id = $1 AND user_id = $2",
+                tenant_id,
+                user_id,
+            )
+            return affected(status) > 0
+
     async def put_account_token(self, token: AccountToken) -> None:
         """同一事务里删掉这名员工已有的链接，再写新的。"""
         try:
@@ -218,6 +231,17 @@ class PostgresCredentialStore:
                 return True
         except _NoCredentialError:
             return False
+
+    async def erase_tenant(self, tenant_id: str) -> None:
+        """一个事务里删掉一个租户的全部凭据与设置链接。"""
+        async with self._pool.acquire() as conn, conn.transaction():
+            await self.delete_tenant_rows(conn, tenant_id)
+
+    async def delete_tenant_rows(self, conn: Connection, tenant_id: str) -> None:
+        """在调用方的事务里删一个租户的设置链接与凭据（身份存储删租户时与身份表同一个事务）。"""
+        await conn.execute(f"DELETE FROM {self._token} WHERE tenant_id = $1", tenant_id)  # noqa: S608
+        await conn.execute(f"DELETE FROM {self._credential} WHERE tenant_id = $1",  # noqa: S608
+                           tenant_id)
 
     async def purge_expired_account_tokens(self, now: float) -> int:
         """删掉已过期的设置链接（跨租户，见协议说明）。"""

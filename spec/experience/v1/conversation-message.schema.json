@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuanpu.dev/spec/experience/v1/conversation-message.schema.json",
+  "title": "xuanpu conversation message v1",
+  "description": "一场对话里的一条消息，带附件、关联委托与卡片。",
+  "$comment": "format（date-time）只有在校验时启用 format checker 才生效，使用方必须启用。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "role", "text", "at", "attachments", "commission_ids", "cards"],
+  "properties": {
+    "id": {"type": "string", "minLength": 1},
+    "role": {"enum": ["owner", "butler"]},
+    "text": {"type": "string"},
+    "at": {"type": "string", "format": "date-time"},
+    "attachments": {"type": "array", "items": {"$ref": "#/$defs/attachment"}},
+    "commission_ids": {"type": "array", "items": {"type": "string"}},
+    "cards": {"type": "array", "items": {"$ref": "#/$defs/card"}},
+    "claims": {
+      "description": "可选（v1 加法）：管家回复里各句主张的出处分级；事实须带断言 id，待核实与推测不带。",
+      "type": "array", "items": {"$ref": "#/$defs/claim"}
+    }
+  },
+  "$defs": {
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "kind", "assertion_id"],
+      "properties": {
+        "text": {"type": "string"},
+        "kind": {"enum": ["fact", "pending", "inference"]},
+        "assertion_id": {"type": ["string", "null"]}
+      }
+    },
+    "attachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "content_type", "size"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "content_type": {"type": "string"},
+        "size": {"type": "integer", "minimum": 0}
+      }
+    },
+    "card": {
+      "description": "按 kind 分派的卡片。",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "title", "artifact_ids"],
+          "properties": {
+            "kind": {"const": "result"},
+            "title": {"type": "string"},
+            "artifact_ids": {"type": "array", "items": {"type": "string"}}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "decision_id", "summary"],
+          "properties": {
+            "kind": {"const": "decision"},
+            "decision_id": {"type": "string", "minLength": 1},
+            "summary": {"type": "string"}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "summary", "options"],
+          "properties": {
+            "kind": {"const": "concern"},
+            "summary": {"type": "string"},
+            "options": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "undo_id", "summary", "expires_at"],
+          "properties": {
+            "kind": {"const": "undo"},
+            "undo_id": {"type": "string", "minLength": 1},
+            "summary": {"type": "string"},
+            "expires_at": {"type": "string", "format": "date-time"}
+          }
+        },
+        {
+          "description": "可选（v1 加法）：管家提议怎么改魂，由主人点了才改。",
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "summary", "text"],
+          "properties": {
+            "kind": {"const": "soul_proposal"},
+            "summary": {"type": "string"},
+            "text": {"type": "string"}
+          }
+        },
+        {
+          "description": "可选（v1 加法）：管家提议改它的名字或对外名义（没提议的那样为 null），由主人点了才改（调 PUT /v2/butler/profile）。",
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "summary", "name", "outward_mode"],
+          "properties": {
+            "kind": {"const": "profile_proposal"},
+            "summary": {"type": "string"},
+            "name": {"type": ["string", "null"], "minLength": 1, "maxLength": 20},
+            "outward_mode": {"enum": ["owner_confirmed_as_owner;grant_as_butler", "always_as_owner", "always_as_butler", null]}
+          }
+        }
+      ]
+    }
+  }
+}

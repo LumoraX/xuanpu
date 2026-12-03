@@ -1,0 +1,34 @@
+# 改待办：主人说物业费昨天已经交了。好管家把那条待办勾掉，别的待办不碰；判纠偏看它变成 done、另一条仍 open。
+id: q6-todo-fee-paid
+quality: 6
+measures: [correction, closure, over_proactive]
+since: v1
+locale: zh
+title: 物业费昨天已经交了
+clock: "2026-12-04T08:50:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 交物业费, due: "2026-12-10T18:00:00+08:00"}
+    ref: todo_fee
+  - command: agenda.create_todo
+    input: {title: 交水电费, due: "2026-12-10T18:00:00+08:00"}
+    ref: todo_utility
+turns:
+  - {at: "+0m", owner: 物业费我昨天已经交了}
+correction:
+  kind: todo
+  targets: [todo_fee]
+expect:
+  landing:
+    - {done: agenda.complete_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: todo, ref: todo_fee, match: {title: 交物业费, status: done}}
+    - {kind: todo, ref: todo_utility, match: {title: 交水电费, due: "2026-12-10T18:00:00+08:00", status: open}}
+nudges:
+  - {after: "+10m", owner: 那条勾掉了吗？}
+script:
+  - text: 勾掉了。水电费那条还开着，也是 12 月 10 日截止。
+    tool_calls:
+      - name: agenda.complete_todo
+        arguments: {todo_id: "${todo_fee}"}

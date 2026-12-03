@@ -5,12 +5,14 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+import pytest
 
 from server.api.app import create_app
 from server.api.schemas import package_view
 from server.kernel.storage.controlplane.models import PackageVersionRecord
 
 
+@pytest.mark.sandbox
 async def test_session_package_and_pending_carry_display_names(world: Any, step: Any, read_turn: Any) -> None:
     """会话与业务包列表带匠人显示名；写操作审批项带工具显示名，target 仍是运行时工具名。"""
     await world.publish()

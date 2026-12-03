@@ -14,6 +14,7 @@ from ..conftest import enable
 from .helpers import ALICE, WAKE, group, member, member_dispatches, plan, submit, summaries, until
 
 
+@pytest.mark.sandbox
 async def test_cancel_stops_running_and_skips_pending(butler: dict[str, Any], step: Any) -> None:
     """接力第一位卡住时取消：第一位被停下（真实终态），第二位从未启动，编组 cancelled。"""
     world = butler["world"]

@@ -1,0 +1,16 @@
+[Unit]
+Description=玄圃：从 Secret Manager 渲染运行配置到 tmpfs
+After=network-online.target
+Wants=network-online.target
+# 必须先于 docker：容器重启策略会在开机时拉起平台，那时配置文件得已就位。
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/xuanpu/gcp/files/render_config.sh
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

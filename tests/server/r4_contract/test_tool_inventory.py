@@ -31,6 +31,7 @@ async def mcp_delivery(r4_world):
     return result
 
 
+@pytest.mark.sandbox
 async def test_probe_records_complete_observed_inventory(r4_world, r4_http, mcp_delivery, monkeypatch):
     """白名单外的实际工具变化也使已确认预检失效。"""
     response = await r4_http['admin'].post('/v1/capabilities', json={

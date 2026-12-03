@@ -1,0 +1,17 @@
+# 委托上下文：一件事从接到到收口，状态由事件折叠而成。
+name: steward.commission
+public:
+  - api.py
+  - events.py
+collections:
+  - steward.commission
+  - steward.commission_source
+publishes:
+  - steward.CommissionOpened
+  - steward.CommissionStepRecorded
+  - steward.CommissionBlocked
+  - steward.CommissionOverdue
+  - steward.CommissionClosed
+  - steward.CommissionReopened
+subscribes:
+  - workflow.TimerFired

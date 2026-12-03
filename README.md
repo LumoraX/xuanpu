@@ -115,14 +115,14 @@ uv run xuanpu pack examples/support-desk -o support-desk.zip
 ```bash
 git submodule update --init --recursive    # 内核与适配包在 external/ 下
 uv sync --all-extras
-uv run pytest
-uv run ruff check --select F,S108,I,TC server web cli spec sdk finance tests
-uv run mypy server web cli spec sdk finance
+uv run pytest                              # 默认不含财务；跑财务用 uv run pytest -m finance
+uv run ruff check --select F,S108,I,TC server web cli spec sdk finance tests plugins evals
+uv run mypy server web cli spec sdk finance plugins evals
 ```
 
 内核 `taifeng`（≥ 2026.11.14.1）与适配包 `taifeng-sandbox`、`taifeng-stores` 以 git submodule 放在 `external/` 下，开发期从子模块取源码；平台只 import `taifeng.__all__` 里的稳定接口。
 
-测试的前提：
+测试怎么跑、各个标记是什么意思、哪些用例在什么环境下跳过，见[测试手册](docs/guides/testing.md)。测试的前提：
 
 - Postgres 相关用例对真实数据库执行。设置 `XUANPU_TEST_PG_DSN`（须装有 pgvector 扩展）使用已有服务，否则用 Docker 临时拉起 `pgvector/pgvector:pg16`；两者都没有时跳过。
 - 沙盒相关用例真的起隔离进程：macOS 用系统自带的 `sandbox-exec`；Linux 需要装 `bubblewrap` 并允许创建用户命名空间。容器后端的用例（含连接器容器、办公执行容器）在本机有 Docker 时才跑。
@@ -131,7 +131,7 @@ uv run mypy server web cli spec sdk finance
 
 ### CI 门禁
 
-`.github/workflows/ci.yml` 在每次推送 main 与每个 PR 上跑两类任务：
+`.github/workflows/ci.yml` 在每次推送 main 与每个 PR 上跑下面两类任务，另有「外部服务用例」（只跑带 `postgres`、`docker`、`local_port`、`sandbox` 标记的用例，不许因缺服务而跳过）与「财务用例」（冻结，允许失败）两个任务，见[测试手册](docs/guides/testing.md#ci-怎么跑)：
 
 - **静态检查**：上面的 ruff、mypy，另跑 `tests/server/test_ci_shards.py` 核对全量分片的覆盖。
 - **全量测试**：Python 3.12、3.13 各按目录切成 4 个分片，共 8 个任务并行，每个任务有自己的 runner 与 Postgres 服务。分片用 pytest 自带的路径参数和 `--ignore` 表达，`--durations=20`、`-o faulthandler_timeout=120` 每片都带：

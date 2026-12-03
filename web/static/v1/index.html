@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- 第一版主壳：顶栏、首页四样（舞台、概览、对话、输入）与单页挂载点；可见文字全部由脚本按语言填写。 -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="same-origin">
+  <title></title>
+  <link rel="stylesheet" href="/assets/v1/v1.css?v=c9e28fa432645a6f">
+  <!-- 舞台皮肤原样复用旧入口的小院画法与样式 -->
+  <link rel="stylesheet" href="/assets/courtyard.css?v=5ed8e5cb5538e5db">
+</head>
+<body>
+  <div id="xv1-app" class="xv1-app">
+    <header id="xv1-topbar" class="xv1-topbar"></header>
+    <main id="xv1-home" class="xv1-home" hidden>
+      <section id="xv1-stage" class="xv1-stage"></section>
+      <div class="xv1-side">
+        <section id="xv1-overview" class="xv1-overview"></section>
+        <section id="xv1-conversation" class="xv1-conversation"></section>
+      </div>
+      <section id="xv1-composer" class="xv1-composer"></section>
+    </main>
+    <main id="xv1-page" class="xv1-page" hidden></main>
+  </div>
+  <!-- 按需脚本（「更多」「我」「天眼」）的指纹清单：键由人加，值由 python -m web.v1_assets 刷新 -->
+  <script type="application/json" id="xv1-manifest">
+{
+  "forms.js": "a6c3aee1738a6b7b",
+  "me/account.js": "e09bc35d408ef120",
+  "me/connections.js": "d8ed20b9d65ec74e",
+  "me/index.js": "dc75aec6a4a188a5",
+  "me/memory.js": "873fc019a69c23dd",
+  "me/model-key.js": "24be1974b3697382",
+  "me/notifications.js": "e8ab2006a3e30f1e",
+  "me/profile.js": "91cb97964b3f7afc",
+  "me/soul.js": "d81d684207202fc1",
+  "me/usage.js": "4a24d6c0a509456a",
+  "more.js": "1b2862508c463b22",
+  "tianyan.js": "a3db4c2cb6346071"
+}
+</script>
+  <script src="/assets/v1/locales/zh.js?v=835d16a66c6e526e"></script>
+  <script src="/assets/v1/locales/en.js?v=2b0c667453af993f"></script>
+  <script src="/assets/v1/i18n.js?v=1f5069b1da1abd8a"></script>
+  <script src="/assets/v1/api.js?v=374fbdebfad24f53"></script>
+  <script src="/assets/v1/loader.js?v=9fcdb78afa1c2d49"></script>
+  <!-- 舞台皮肤：旧入口的插件宿主、小院、皮肤注册表与控制中心注册，原样加载（协议见 docs/architecture/stage-skins.md） -->
+  <script src="/assets/plugin-host.js?v=278adb7289de9ffd"></script>
+  <script src="/assets/courtyard-art.js?v=7b6a2fb2519e7cd9"></script>
+  <script src="/assets/courtyard-scene.js?v=bcae8a4a12eec1bd"></script>
+  <script src="/assets/stage-skins.js?v=d7699092dd2ad0a1"></script>
+  <script src="/assets/skins/control-center/skin.js?v=c8d9746a792da095"></script>
+  <script src="/assets/v1/auth.js?v=8fb464648d7fb66d"></script>
+  <script src="/assets/v1/stream.js?v=809e480e8b5dec66"></script>
+  <script src="/assets/v1/cards.js?v=cb6118f5a89c085a"></script>
+  <script src="/assets/v1/conversation.js?v=668d28db1cac73c3"></script>
+  <script src="/assets/v1/composer.js?v=774421da7efae3c5"></script>
+  <script src="/assets/v1/stage-model.js?v=5b06dfc303b12f59"></script>
+  <script src="/assets/v1/stage-host.js?v=2a3db1c38a7745a3"></script>
+  <script src="/assets/v1/overview.js?v=cfa21a4630e57cff"></script>
+  <script src="/assets/v1/shell.js?v=8b2f6254d12fe0a1"></script>
+</body>
+</html>

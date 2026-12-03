@@ -82,6 +82,34 @@ def _access_record(path: str) -> logging.LogRecord:
             "/v1/sessions?code=x",
             '10.0.0.1:5000 - "GET /v1/sessions?code=x HTTP/1.1" 302',
         ),
+        (
+            "/v2/auth/oauth/google/callback?code=c&state=s",
+            '10.0.0.1:5000 - "GET /v2/auth/oauth/google/callback?… HTTP/1.1" 302',
+        ),
+        (
+            "/v2/auth/oauth/feishu/start?return_to=/x",
+            '10.0.0.1:5000 - "GET /v2/auth/oauth/feishu/start?… HTTP/1.1" 302',
+        ),
+        (
+            "/v2/auth/setup?setup_token=t",
+            '10.0.0.1:5000 - "GET /v2/auth/setup?… HTTP/1.1" 302',
+        ),
+        (
+            "/v2/connections/google/callback?code=c&state=s",
+            '10.0.0.1:5000 - "GET /v2/connections/google/callback?… HTTP/1.1" 302',
+        ),
+        (
+            "/v2/connections/feishu/callback?error=access_denied&state=s",
+            '10.0.0.1:5000 - "GET /v2/connections/feishu/callback?… HTTP/1.1" 302',
+        ),
+        (
+            "/v2/connections?x=1",
+            '10.0.0.1:5000 - "GET /v2/connections?x=1 HTTP/1.1" 302',
+        ),
+        (
+            "/v2/me?x=1",
+            '10.0.0.1:5000 - "GET /v2/me?x=1 HTTP/1.1" 302',
+        ),
     ],
 )
 def test_access_log_hides_the_callback_query(path: str, logged: str) -> None:
@@ -190,6 +218,7 @@ def served(tmp_path: Path) -> Iterator[tuple[str, str]]:
             assert "Application shutdown complete" in output, output
 
 
+@pytest.mark.local_port
 def test_serve_end_to_end(served: tuple[str, str]) -> None:
     """真实进程：存活探测、用根凭据开通租户、租户凭据可用、错误凭据被拒。"""
     url, root_key = served

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from server.api.auth import Caller  # noqa: TC001 —— FastAPI 运行时解析
+from server.api.legacy_entry import closed_to_owners
 from server.contexts.agenda.api import (  # noqa: TC001 —— FastAPI 运行时解析
     DeliveryId,
     DeliveryRequest,
@@ -29,8 +30,11 @@ class ButlerOrganizationBody(BaseModel):
 
 
 def butler_deliveries_router(platform: Platform) -> APIRouter:
-    """登记、回看、取消和重试本人作业，沿用工作台身份与 CSRF。"""
-    router = APIRouter()
+    """登记、回看、取消和重试本人作业，沿用工作台身份与 CSRF。
+
+    后台整理由旧管家执行，与旧管家的其他入口一样对第一版的主人隐藏（``closed_to_owners``）。
+    """
+    router = APIRouter(dependencies=[Depends(closed_to_owners)])
 
     @router.post(_PATH)
     async def create(body: DeliveryRequest, who: Caller) -> dict[str, Any]:

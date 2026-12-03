@@ -1,0 +1,11 @@
+{
+  "items": [
+    {"notification_id": "ntf-401", "kind": "decision", "urgency": "interrupt", "title": "王老师的讲座邀请要你今天定", "body": "以你的名义回复王老师：接受下周四下午的讲座邀请。", "ref": "dec-201", "state": "delivered", "reason": "", "read": false, "merged_count": 1, "at": "2026-12-01T00:41:00Z"},
+    {"notification_id": "ntf-402", "kind": "brief", "urgency": "digest", "title": "晨报：今天有 3 件事", "body": "季度复盘、给妈妈打电话、交物业费。", "ref": "m-recent-05", "state": "deferred", "reason": "digest", "read": true, "merged_count": 1, "at": "2026-12-01T00:00:00Z"},
+    {"notification_id": "ntf-398", "kind": "reminder", "urgency": "interrupt", "title": "给妈妈打电话", "body": "每周日晚上七点半。", "ref": "rem-7", "state": "deferred", "reason": "quiet_hours", "read": true, "merged_count": 2, "at": "2026-11-30T11:30:00Z"}
+  ],
+  "next_after": null,
+  "settings": {"brief_time": "08:00", "quiet_start": "22:00", "quiet_end": "08:00", "daily_limit": 3, "email_enabled": true, "self_message_enabled": false, "email_available": true, "self_message_available": false, "remaining_today": 2},
+  "remaining_today": 2,
+  "email_available": true
+}

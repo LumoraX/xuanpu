@@ -51,9 +51,9 @@ async def test_soul_static_injection_and_plan_stream_separation(
     prompt_text = "\n".join(str(p) for p in first_req.system_prompt)
     assert "玄圃管家素养准则" in prompt_text
     assert "交代即忘" in prompt_text
-    assert "自主规划，不做机械传话筒" in prompt_text
-    assert "默认零多余反问" in prompt_text
-    assert "内果断、外审慎" in prompt_text
+    assert "听懂话外之意" in prompt_text
+    assert "克制沉稳" in prompt_text
+    assert "内果断，外审慎" in prompt_text
 
     # 2. 验证 SSE 包含独立 event: plan 且最终 receipt 回复仅含末轮正文（不含开场预告）
     assert "event: plan\n" in raw_sse

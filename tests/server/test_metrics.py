@@ -171,6 +171,7 @@ async def test_known_label_values_start_at_zero(scrape: Callable[[], Awaitable[s
 # --- 计数 ---
 
 
+@pytest.mark.sandbox
 async def test_turns_and_connector_calls_are_counted(
     metered: tuple[Any, str], scrape: Callable[[], Awaitable[str]], step: Any, read_turn: Any
 ) -> None:
@@ -220,6 +221,7 @@ async def test_turns_and_connector_calls_are_counted(
     assert value(text, "xuanpu_turns_total", outcome="failed") == 0
 
 
+@pytest.mark.sandbox
 async def test_partial_resume_is_its_own_outcome(
     metered: tuple[Any, str], step: Any, read_turn: Any
 ) -> None:
@@ -246,6 +248,7 @@ async def test_partial_resume_is_its_own_outcome(
     assert value(text, "xuanpu_turns_total", outcome="suspended") == 1
 
 
+@pytest.mark.sandbox
 async def test_cancelled_turn_and_the_in_flight_gauge(
     metered: tuple[Any, str], scrape: Callable[[], Awaitable[str]], step: Any
 ) -> None:
@@ -278,6 +281,7 @@ async def test_cancelled_turn_and_the_in_flight_gauge(
     assert value(text, "xuanpu_usage_estimated_total") == 1
 
 
+@pytest.mark.sandbox
 async def test_usage_write_failures_are_counted(
     metered: tuple[Any, str],
     step: Any,
@@ -305,6 +309,7 @@ async def test_usage_write_failures_are_counted(
     assert value(text, "xuanpu_turns_total", outcome="completed") == 1
 
 
+@pytest.mark.sandbox
 async def test_gauges_follow_sessions_and_runtimes(
     metered: tuple[Any, str], step: Any, read_turn: Any
 ) -> None:
@@ -341,6 +346,7 @@ async def test_gauges_follow_sessions_and_runtimes(
     assert gauges() == (0, 0, 0)
 
 
+@pytest.mark.sandbox
 async def test_metrics_carry_no_tenant_session_or_secret(
     metered: tuple[Any, str], scrape: Callable[[], Awaitable[str]], step: Any, read_turn: Any
 ) -> None:
@@ -382,6 +388,7 @@ def test_login_results_match_the_failure_reasons() -> None:
 # --- 每个平台各自一份 ---
 
 
+@pytest.mark.sandbox
 async def test_each_platform_has_its_own_registry(
     metered: tuple[Any, str], tmp_path: Path, step: Any, read_turn: Any
 ) -> None:

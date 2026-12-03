@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 
 from server.api import create_app
+from server.composition import Composer
 from server.contexts.memory.people.google_client import (
     GoogleConnectionsPage,
     GoogleSyncTokenExpiredError,
@@ -17,6 +18,8 @@ from server.contexts.memory.people.google_client import (
     google_person_to_profile,
 )
 from server.contexts.memory.people.google_config import GoogleContactsConfig
+from server.kernel.config_sections import V1Config
+from server.kernel.config_sections.memory import MemorySection
 from server.kernel.owner.identity import LoginSession, UserRecord
 from server.kernel.owner.identity.config import IdentityConfig
 from server.kernel.owner.identity.cookies import login_cookie_name, new_login_token
@@ -144,7 +147,9 @@ async def _open_env(
         principals[user_id] = Principal(
             key_id=None, role="member", tenant_id="acme", user_id=user_id
         )
-    app = create_app(world.platform)
+    app = create_app(
+        world.platform, composer=Composer(V1Config(enabled=False, memory=MemorySection(people_enabled=True)))
+    )
     client = httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
         base_url="https://xuanpu.example.com",

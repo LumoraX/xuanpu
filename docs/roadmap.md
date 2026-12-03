@@ -12,25 +12,15 @@
 
 | # | 问题 | 证据 | 违背 |
 | --- | --- | --- | --- |
-| 1 | **任何用户都能让主机运行任意 Python**：造匠草稿的创建、修改与跑门禁都不要求管理员；L2 门禁用平台自己的解释器、身份与环境变量运行草稿里的 `tests/test_*.py`，不断网、不进沙盒；草稿没有测试时「默认通过」 | `server/api/forge.py`；`server/contexts/evolution/forge/service.py::run_l2_unit_tests`；`server/contexts/evolution/forge/content_tools.py` | [0034](decisions/0034-unified-plugins.md) 第 2 条、[0038](decisions/0038-self-evolution.md) 第 4 条 |
-| 2 | **造匠 L3 不是行为评测，发布绕过治理**：只检查是否声明评测、skill 能否装载；审核通过后直接发布并生效 | `server/contexts/evolution/forge/service.py`（`run_l3_eval_check`、`publish_draft`） | [0038](decisions/0038-self-evolution.md) 第 2、4 条 |
-| 3 | **发布节点接口授权不全**：任何用户都能吊销本租户三层的生效节点；匠人回退先写账本、后查管理员，非管理员调用会留下不一致 | `server/api/forge.py`（`disable_release`）；`server/contexts/evolution/forge/service.py::rollback_artisan` | 越权；状态不一致 |
-| 4 | **插件卸载影响所有租户**：卸的是进程级插件，只要求租户管理员；没有重新挂载接口，只能重启 | `server/api/plugins.py`；`server/kernel/plugins/host.py`；`server/platform.py` | [0030](decisions/0030-owner-compartments-and-accounts.md) 第 1 条 |
-| 5 | **管理员能读任一成员的完整执行现场**（模型交互、工具入参与输出），入口有三个：trace 的 Transcript 列表与切片、`GET /v1/diagnostics/failed-transcripts`、管家工具 `diagnose_trace` | `server/api/transcripts.py`；`server/contexts/steward/butler/ops_tools.py` | [0030](decisions/0030-owner-compartments-and-accounts.md) 第 3 条 |
-| 6 | **留痕存外部内容原文**，只截到 8000 字符；企业微信只读已在一家试点灰度，是实际的隐私风险 | `server/kernel/audit.py`（`_MAX_STRING`） | [0035](decisions/0035-gates-labels-and-records.md) 第 5 条 |
-| 7 | **内核进化没有人工审批**：L0 门禁一过就切流 | `warden/worktree_evolve.py`、`supervisor.py` | [0038](decisions/0038-self-evolution.md) 第 1、3 条 |
-| 8 | **多项能力不能逐个开放**：平台无条件挂载 7 个插件（含在进程内 import playwright 的浏览器插件、IM 外推）；人物、造匠、能力市场没有开关；持久执行等三个开关在名单为空时对全部租户开放 | `server/platform.py`；`server/kernel/config.py`；`server/contexts/workshop/work_tasks/config.py`（`allows`） | [0034](decisions/0034-unified-plugins.md) 第 2、4 条 |
-| 9 | **IM 拍板卡不接真正的确认**：一键批准只改插件内状态；回调签名密钥存在数据目录文件里，不进 `SecretVault`；默认发送器是空转 | `server/kernel/plugins/builtin/channel_plugins.py` | [0035](decisions/0035-gates-labels-and-records.md) 第 4、6 条 |
-| 10 | **发版路径待更新**：工程扁平化后 `docker/deploy.sh` 和财务镜像仍指向已删除的 `packages/`。财务验收的测试路径及 JUnit 模块名已对齐现有目录 | `docker/deploy.sh`、`docker/finance/` | 完成定义 |
-| 11 | **目录测试样本已进仓**。报销助手和订单助手从 Git 历史恢复，另外五个样本覆盖技能库、市场安装和匠人装配 | [目录测试样本来源](../tests/fixtures/catalog/SOURCE.md) | 已修复 |
-| 12 | **管家唤醒用例在本机通过**。先前的超时出现在受 Seatbelt 限制的测试环境中，样例连接器无法启动本机隔离进程 | `uv run pytest -q tests/server/butler/test_wakeup.py` | 测试环境限制 |
-| 13 | **生产迁移要先对账**：生产曾单独执行旧号 `0026_desktop_handoff`，主线改为 `0027_desktop_handoff`、`0026_local_credential` | [部署与运维](guides/operations.md) | 发版前置 |
+| 5 | **上线前吊销旧的代调用 key；运营方仍能代旧租户的员工调用**：签发一侧已收紧（只有平台管理员能授予 `act_as_users`，主人的影子租户经 `/v1` 管理入口当作不存在），但收紧前租户管理员签出的代调用 key 仍有效，要按运维手册查出吊销；平台管理员仍能给旧租户签代调用 key，到 `/v1` 下线为止。另：注册时用别人邮箱抢注、受害人点了没申请过的验证链接后攻击者知道口令（预劫持）（注销迁移来的主人时旧飞书绑定与本地用户名删不掉的问题已在 I1 解决：`IdentityStore.erase_user_identities`、`CredentialStore.erase_credential`） | [运维手册 · 租户管理](guides/operations.md#租户管理)；`server/kernel/owner/accounts.py`；`server/kernel/owner/identity/` | [0030](decisions/0030-owner-compartments-and-accounts.md) 第 3 条；发版前置 |
+| 6 | **留痕的旁路写者**（主路径已由 L6 修掉：经 `AuditLog` 写入的外部内容在落库前换成摘要）：直接调 `store.append_audit` 的写者没有覆盖，仍可能存外部原文 | 各线里绕过 `AuditLog._append` 的写者（见[架构审计一节](architecture/README.md#审计)） | [0035](decisions/0035-gates-labels-and-records.md) 第 5 条；各线处理 |
+| 9 | **旧持久执行把进程内文件工具交给引擎**：`file_read`/`file_write` 在服务端进程里按 `LocalWorkspaceFS` 读写工作区，沙盒里的进程能在路径检查与打开之间把目录换成符号链接，读写工作区外的文件（L9 评审复现；第一版工坊已改成只经沙盒内的进程读写） | `server/contexts/workshop/work_tasks/tools.py` | 红线 1、2；[0034](decisions/0034-unified-plugins.md) |
 
 ## 2. 生产现状
 
 - **最近一次有记录的生产发布**：2026-11-15，`main@735698d`，内核 taifeng 2026.11.14.1，迁移到 0025。之后桌面浏览器接力以旧号 `0026_desktop_handoff` 单独上过生产。
-- **主线与生产的差距**：主线迁移已到 0040，内核子模块到 taifeng `v2026.11.26.0`。管家、四样界面、舞台皮肤、人物与关系、长文档、造匠、财务全部阶段都是写好未上线；管家与四样界面对所有租户关闭，用户实际在用的是旧的「一次分流 + 功能页」。
-- **部署约束**：只支持单实例；办公执行需要生产 rootless 容器；迁移前进后不能直接运行旧镜像，回退要恢复数据库备份。
+- **主线与生产的差距**：主线控制面迁移已到 0042，内核子模块到 taifeng `v2026.11.26.0`。管家、四样界面、舞台皮肤、人物与关系、长文档、造匠、财务全部阶段都是写好未上线；管家与四样界面对所有租户关闭，用户实际在用的是旧的「一次分流 + 功能页」。
+- **部署约束**：只支持单实例（启动时的单实例锁已强制，第二个实例拒绝启动）；办公执行需要生产 rootless 容器；迁移前进后不能直接运行旧镜像，回退要恢复数据库备份。
 
 ## 3. 主线：从现在走到目标
 
@@ -55,7 +45,58 @@
 - 顺延到下一个版本：发给别人、接受邀请、长期授权、久不回时自己判断、主动到外面查证、调研匠人、跨话题的关系版图、浏览器推送（阶段 4、5 里相应的部分）。
 - 在那之后：组织玄圃（阶段 6）、官方市场与自己长本事（阶段 7、8）。现有的试点企业照旧运行，到阶段 6 迁成第一个组织玄圃。
 - 怎么算好了：十位早期用户连续两周每天在用；五个度量有了基线；没有发现、也没有人报告安全事故；自托管一条命令、十分钟内跑起来（不含连接账号）。
-- 要提前办的：Google 的应用验证。没验证的应用只能有 100 个测试用户，授权 7 天就过期，会让「说一次就不会丢」落空。公司的飞书或 Google 管理员可能要先批准应用。下一步是写第一个版本的设计稿，开发层面的细节写在那里，不写进产品目标。
+- 要提前办的：Google 的应用验证。没验证的应用只能有 100 个测试用户，授权 7 天就过期，会让「说一次就不会丢」落空。公司的飞书或 Google 管理员可能要先批准应用。
+
+### 第一版的设计稿与计划
+
+2026-11-30 写成。第一版拆成能并行的几波：第 0 波两条线（绿基线、契约与并行底座）是唯一的前置；第 1 波 14 条线全部并行，只经冻结的契约互相依赖；第 2 波集成上线。上面的阶段 1–5 中第一版用得到的部分，都落在这些线里；阶段 6–8 在第 4 波。
+
+- 总设计稿：[第一个版本总设计稿](superpowers/specs/2026-11-30-v1-program.md)；执行计划：[第一个版本执行计划](superpowers/plans/2026-11-30-v1-execution.md)（含进度表）
+- W0b 状态：已完成并入 `v1/integration`（含终审修正；底座说明见[架构总览](architecture/README.md#第一版底座)）
+- 第 0 波：[W0a 绿基线](superpowers/specs/2026-11-30-w0-green-baseline.md)（[计划](superpowers/plans/2026-11-30-w0-green-baseline.md)）· [W0b 契约与并行底座](superpowers/specs/2026-11-30-w0-contracts.md)（[计划](superpowers/plans/2026-11-30-w0-contracts.md)）
+- 第一版各线（实施计划在各线开工时写，写好后链接在这里）：
+  - [L1 主人与账号](superpowers/specs/2026-11-30-v1-l01-owner.md)（[计划](superpowers/plans/2026-11-30-v1-l01-owner.md)）
+  - [L2 单人存储与部署](superpowers/specs/2026-11-30-v1-l02-selfhost-deploy.md)（[计划](superpowers/plans/2026-11-30-v1-l02-selfhost-deploy.md)）
+  - [L3 事件骨干与委托](superpowers/specs/2026-11-30-v1-l03-events-commission.md)（[计划](superpowers/plans/2026-11-30-v1-l03-events-commission.md)）
+  - [L4 事务](superpowers/specs/2026-11-30-v1-l04-agenda.md)（[计划](superpowers/plans/2026-11-30-v1-l04-agenda.md)）
+  - [L5 连接](superpowers/specs/2026-11-30-v1-l05-connections.md)（[计划](superpowers/plans/2026-11-30-v1-l05-connections.md)）
+  - [L6 闸门与撤回](superpowers/specs/2026-11-30-v1-l06-gate-undo.md)（[计划](superpowers/plans/2026-11-30-v1-l06-gate-undo.md)）
+  - [L7 记忆](superpowers/specs/2026-11-30-v1-l07-memory.md)（[计划](superpowers/plans/2026-11-30-v1-l07-memory.md)）
+  - [L8 管家](superpowers/specs/2026-11-30-v1-l08-steward.md)（[计划](superpowers/plans/2026-11-30-v1-l08-steward.md)）
+  - [L9 匠人](superpowers/specs/2026-11-30-v1-l09-artisans.md)（[计划](superpowers/plans/2026-11-30-v1-l09-artisans.md)）
+  - [L10 模型与用量](superpowers/specs/2026-11-30-v1-l10-models-usage.md)（[计划](superpowers/plans/2026-11-30-v1-l10-models-usage.md)）
+  - [L11 通知](superpowers/specs/2026-11-30-v1-l11-notify.md)（[计划](superpowers/plans/2026-11-30-v1-l11-notify.md)）
+  - [L12 界面](superpowers/specs/2026-11-30-v1-l12-web.md)（[计划](superpowers/plans/2026-11-30-v1-l12-web.md)）
+  - [L13 度量与评测](superpowers/specs/2026-11-30-v1-l13-evals.md)（[计划](superpowers/plans/2026-11-30-v1-l13-evals.md)）
+  - [L14 底线修复](superpowers/specs/2026-11-30-v1-l14-baseline-fixes.md)（[计划](superpowers/plans/2026-11-30-v1-l14-baseline-fixes.md)）
+- 第一版第 2 波：
+  - I1 端到端接线与开关（[执行计划 Task 2.1](superpowers/plans/2026-11-30-v1-execution.md#task-21-i1-端到端接线与开关)）（[计划](superpowers/plans/2026-12-02-v1-i1-integration.md)）
+
+#### 第一版之后的转交项（I1 记下，2026-12-02）
+
+第 1 波各线提出、I1 没在第一版里做的，按归属记在这里；做完一项就删一项。
+
+| 归属 | 事项 | 出处 |
+| --- | --- | --- |
+| L1 / L12 | 皮肤自己的设置 `skin_prefs` 进主人偏好（现存本机 `localStorage` 的 `xv1.stage.skin_prefs`，换设备不跟着走） | [L12 设计稿第 8 节](superpowers/specs/2026-11-30-v1-l12-web.md) |
+| L12 | 业务包里皮肤的命名规则 | 同上 |
+| L12 / W0b | 表单字段「清空」的约定（区分不改与清空） | 同上 |
+| L1 / L12 | 公布允许的登录主机（桌面端与网页按它校验登录跳转） | 同上 |
+| L9 / L2-b | 沙盒派工超时要杀整个进程树 | [L9 设计稿第 8 节](superpowers/specs/2026-11-30-v1-l09-artisans.md) |
+| L9 / L2-b | 沙盒供给方收 `unreadable_roots` | 同上 |
+| L2 / L9 | 生产 Docker 镜像与真 Docker 用例（本机与 CI 现跳过） | 同上 |
+| L9 / L2-b | 输入文件只读挂载进沙盒 | 同上 |
+| W0b / L9 | 对象存储 `BlobStore` 的按前缀列举 | 同上 |
+| W0b / L1 | `ScopeIssuer.system` 带隔间 | 同上 |
+| L14 | 第 1 节 #9：旧 `work_tasks/tools.py` 进程内文件工具的符号链接竞态 | [第 1 节](#1-先修底线) |
+| L14 | 造匠 `forge` 的 `op=publish`（M3） | [L14 设计稿](superpowers/specs/2026-11-30-v1-l14-baseline-fixes.md) |
+| L7 | 两个过长的解析函数拆小（超出函数 80 行的约束） | [L7 设计稿](superpowers/specs/2026-11-30-v1-l07-memory.md) |
+| I2 | 飞书写日程、待办按 `client_id` 去重的幂等，在真飞书上核实 | [L5 设计稿](superpowers/specs/2026-11-30-v1-l05-connections.md) |
+| L8 / L13 | 评测里给真管家一轮塞外来内容的进程内入口（现 18 个注入场景只在替身上跑）；能建「认识期已过」的主人（现每条回复都带一句认识的问题，过度主动度偏高）；管家自己把委托标成卡住；评测的工作者能把派工做完（3 个场景） | [评测](architecture/evals.md) |
+| L8 | 旧管家 `butler/service.py`、`reply_window_seconds` 与旧代码在第 4 波下线（旧管家只经 `/v1/assistant/*` 的 HTTP 入口接消息，没有飞书、企业微信的入站消息路径：飞书事件回调只处理员工离职，企业微信、飞书回调只是登录；这些入口第一版开着时已对主人关闭） | [管家下线清单](architecture/butler.md) |
+| W0b / L6 | 命令总线限定哪些执行者能声称 `Origin.OWNER_SAID`：现在只有日程待办拒非主人的 `owner_said`，总线还不能拒，因为管家的逐字规则（`steward/application/acting.py`）与治理撤回（`governance/application/undo_service.py`）有意发它；要先给可信路径定一份显式允许清单 | [W0b 契约](superpowers/specs/2026-11-30-w0-contracts.md) |
+| L2 | `v1.core.sqlite_path` 指到数据目录外的同一文件时，两个数据目录各拿各的锁，挡不住 | [运维手册](guides/operations.md) |
+| L1 / L9 | 注销后对象存储里留一个以主人 id 命名的空目录 | [账号](architecture/accounts.md) |
 
 界面一侧贯穿各阶段，以 Web 为先：四样画面对所有人打开前，先把普通视图里的「宽屏 DAG 编排看板」移进天眼（[0039](decisions/0039-four-surfaces-and-stage.md)）。
 
@@ -90,7 +131,7 @@
 | 企业微信只读、组织、交接、组织审批、共享事项 | 阶段 6 |
 | 能力目录、安装、评测、发布与回退；造匠 | 阶段 7、8 |
 | Transcript 与跨节点排查 | 阶段 8（自我排查） |
-| 财务（发票与报销内部流转） | 冻结；移到它自己的仓库，作为组织匠人的样板（待办） |
+| 财务（发票与报销内部流转） | 冻结；测试默认不跑（标 `finance`，CI 单独跑、允许失败），等移到它自己的仓库，作为组织匠人的样板（待办） |
 
 ## 5. 等内核的
 

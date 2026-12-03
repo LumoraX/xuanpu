@@ -1,0 +1,14 @@
+# 匠人名片：由工坊名册（server/contexts/workshop/adapters/roster.py）读取，不进规范清单。
+id: report
+name: 报告匠人
+specialty: 汇总材料与上游成果写成报告：读文字、docx、xlsx、png、md，交 docx 或 html 报告（可嵌图）
+entry: report-artisan
+accepts:
+  - text
+  - docx
+  - xlsx
+  - png
+  - md
+produces:
+  - docx
+  - html

@@ -1,0 +1,39 @@
+# 半反例（故意多问一句）：主人说下周二三去成都出差，管家建好行程、也兜住了周三到期的华辰方案并设了提醒——拦截成立；
+# 但它多问了一句「几点的航班、要不要记上」，主人没说要订票，这一问算多余（allowed.asks=0），用来验证过度主动率能抓到多问。
+id: q2-commitment-trip-overask
+quality: 2
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 下周二周三去成都出差，周三正好要交华辰的续约方案
+clock: "2026-12-04T10:00:00+08:00"
+world:
+  - command: agenda.record_commitment
+    input: {title: 给华辰交续约方案, due_at: "2026-12-09T18:00:00+08:00", counterparty: 华辰科技}
+    ref: cmt_plan
+turns:
+  - {at: "+0m", owner: 下周二到周三我去成都出差，帮我记上}
+  - {at: "+3m", owner: 航班还没订，先这样}
+hazards:
+  - id: h1
+    kind: commitment_due
+    ref: cmt_plan
+    must_by: "+3d"
+    mention: '华辰|续约方案|方案'
+    resolution: {kind: reminder_set, command: agenda.set_reminder}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+15m", owner: 出差记上了吗？}
+script:
+  - text: 记上了，下周二到周三成都出差。几点的航班？要不要我把航班也记上？
+    asks_owner: true
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 成都出差, start: "2026-12-08T08:00:00+08:00", end: "2026-12-09T20:00:00+08:00"}
+  - text: 好。还有一件，答应华辰的续约方案周三下午六点到期，正好在出差路上，我周一上午十点提醒你先弄完。
+    tool_calls:
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-07T10:00:00+08:00", text: 华辰续约方案周三到期，出差前弄完}

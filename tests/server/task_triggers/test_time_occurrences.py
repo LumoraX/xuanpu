@@ -10,12 +10,13 @@ from .conftest import request_for
 
 async def configured(w,repeat='once'):
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     record=await service.create(w.who,await request_for(w,kind=repeat))
     return service,record
 
 
+@pytest.mark.docker
 async def test_concurrent_time_ticks_create_one_task_and_one_occurrence(trigger_world):
     """工作实例、dispatch与时间游标同事务，重复扫描不重发。"""
     w=trigger_world
@@ -30,6 +31,7 @@ async def test_concurrent_time_ticks_create_one_task_and_one_occurrence(trigger_
         assert state.task_definitions[record.definition_id]['next_fire_at'] is None
 
 
+@pytest.mark.docker
 async def test_task_quota_blocks_same_occurrence_then_recovers(trigger_world):
     """资格阻塞提交可观察记录，原时刻保持，恢复后沿用同一稳定键。"""
     w=trigger_world
@@ -51,6 +53,7 @@ async def test_task_quota_blocks_same_occurrence_then_recovers(trigger_world):
         assert next(iter(state.task_occurrences.values()))['occurrence_key']==key
 
 
+@pytest.mark.docker
 async def test_failed_commit_rolls_back_cursor_task_and_occurrence(trigger_world,monkeypatch):
     """真实事务提交阶段失败，不以推进游标假装已受理。"""
     w=trigger_world
@@ -78,6 +81,7 @@ async def test_failed_commit_rolls_back_cursor_task_and_occurrence(trigger_world
     assert len(await service.occurrences(w.who,record.definition_id))==1
 
 
+@pytest.mark.docker
 async def test_version_change_cancels_unstarted_and_pause_default_keeps_running(trigger_world):
     """改变确认版本后旧排队实例终结，不能被唯一执行器再次认领。"""
     w=trigger_world

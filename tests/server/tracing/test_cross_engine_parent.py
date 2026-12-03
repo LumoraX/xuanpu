@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+
 from server.contexts.steward.butler.service import ButlerMessageBody
 from server.contexts.steward.butler.trace_link import dispatch_span
 from server.kernel.telemetry.tracing.models import TraceOwner
@@ -47,6 +49,7 @@ async def _settled(world: Any, trace_id: str, *, spans: int) -> Any:
     raise AssertionError(f"trace 未在时限内写完：{view}")
 
 
+@pytest.mark.sandbox
 async def test_artisan_root_hangs_under_dispatch_span(world: Any, step: Any) -> None:
     """管家根 → 派工 span → 匠人根，同一条 trace、记录完整；派工 span 随状态推进。"""
     enable(world)
@@ -80,6 +83,7 @@ async def test_artisan_root_hangs_under_dispatch_span(world: Any, step: Any) -> 
     assert traces.total == 1
 
 
+@pytest.mark.sandbox
 async def test_unbound_session_stays_its_own_trace(world: Any, step: Any, read_turn: Any) -> None:
     """员工直接开的业务会话（没有派工记录）：单独一条 trace，根 span 无父级。"""
     enable(world)

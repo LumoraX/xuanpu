@@ -13,6 +13,7 @@ from server.api import create_app
 from server.contexts.workshop.work_tasks.models import WorkTaskInput
 from server.kernel.errors import PermissionDeniedError
 from server.kernel.owner.tenancy import QuotaLimits
+from server.platform import ROOT_PRINCIPAL
 
 
 async def wait_for(predicate):
@@ -28,6 +29,7 @@ async def source_request(world):
     return {'request_id':'disconnect-task','text':'整理纪要','input_files':[{'item_id':item['id'],'revision':1}]}
 
 
+@pytest.mark.docker
 async def test_http_connection_loss_does_not_cancel_accepted_execution(office_world, step):
     """ASGI发送202时真实抛断线异常；独立执行仍保存两份真实成果。"""
     world, platform, who = office_world, office_world.platform, office_world.office_user
@@ -41,7 +43,7 @@ async def test_http_connection_loss_does_not_cancel_accepted_execution(office_wo
         ('a','file_write',{'path':'outputs/actions.json','content':'[]'}),
         ('f','file_write',{'path':'outputs/manifest.json','content':json.dumps(manifest)})]),
         step(text='根轮结束前保持运行',wait=gate))
-    issued = await platform.issue_key(world.admin,tenant_id='acme',name='断线测试',
+    issued = await platform.issue_key(ROOT_PRINCIPAL,tenant_id='acme',name='断线测试',
                                      role='tenant_member',act_as_users=True)
     body = json.dumps(request).encode()
     scope = {'type':'http','asgi':{'version':'3.0'},'http_version':'1.1','method':'POST',
@@ -76,6 +78,7 @@ async def test_http_connection_loss_does_not_cancel_accepted_execution(office_wo
     assert not current.resources_pending
 
 
+@pytest.mark.docker
 async def test_employee_disable_waits_for_owned_execution_cleanup(office_world, step):
     """停用监听同一执行者并清理容器，失效员工不能再查询内容。"""
     world, platform, who = office_world, office_world.platform, office_world.office_user
@@ -93,6 +96,7 @@ async def test_employee_disable_waits_for_owned_execution_cleanup(office_world, 
 
 
 @pytest.mark.parametrize('failure',['model_timeout','budget'])
+@pytest.mark.docker
 async def test_provider_timeout_or_budget_never_produces_success(office_world, failure):
     """供应商超时注入与真实配额拒绝都无成果，且执行资源确实退出。"""
     world, platform, who = office_world, office_world.platform, office_world.office_user

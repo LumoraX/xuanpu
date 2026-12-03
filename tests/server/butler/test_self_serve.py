@@ -36,7 +36,7 @@ async def test_chitchat_answers_without_dispatch_and_traces_as_butler(
     roots = [s for s in view.spans if s.parent_span_id is None]
     assert [s.kind for s in roots] == ["butler"] and roots[0].state == "completed"
     request = world.models.requests[-1]
-    assert {t.name for t in request.tools} == set(TOOL_NAMES) | {"read_skill"}
+    assert {t.name for t in request.tools} == (set(TOOL_NAMES) - {"forge_artisan"}) | {"read_skill"}  # 造匠默认关着
     assert any("都是**数据**" in part for part in request.system_prompt)
     messages = await world.platform.workspace.messages(butler["alice"], limit=10)
     assert [m["text"] for m in messages][-2:] == ["你好", "你好，我是你的管家。"]
@@ -275,6 +275,6 @@ async def test_butler_tools_have_no_business_or_host_tools(butler: dict[str, Any
     """管家引擎只有管家工具与内核的技能工具；没有连接器、文件、命令或网络工具。"""
     pool = await butler["world"].platform.butler.engines.pool("acme")
     names = pool.tool_registry.names()
-    assert set(TOOL_NAMES) <= names
+    assert set(TOOL_NAMES) - {"forge_artisan"} <= names  # 造匠默认关着，不给
     assert names - set(TOOL_NAMES) <= {"read_skill", "call_skill", "run_script", "search_skills"}
     assert not any(n.startswith("mcp__") for n in names)

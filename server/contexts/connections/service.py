@@ -15,6 +15,7 @@ from server.contexts.connections.rules import (
 )
 from server.kernel.errors import ConflictError, NotFoundError, PermissionDeniedError
 from server.kernel.ids import new_id
+from server.kernel.plugins.builtin_registry import refuse_reserved_secret
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -74,8 +75,9 @@ class ConnectionService:
         return tenant,who.user_id or ''
 
     async def install(self,who: Principal,body: InstallInput) -> dict[str,Any]:
-        """创建禁用安装，核定真实应用权限后才可启用。"""
+        """创建禁用安装，核定真实应用权限后才可启用；不许引用平台自管的保留密钥。"""
         tenant,_=await self.actor(who,admin=True)
+        refuse_reserved_secret(body.secret_ref)
         key='install:'+who.actor+':'+body.request_id
         async with self.store.transaction(tenant) as state:
             old=replay(state,key,body.model_dump())

@@ -1,14 +1,19 @@
-"""纯个人空间「人物与关系」HTTP 接口；鉴权与 CSRF 复用 Caller。"""
+"""纯个人空间「人物与关系」HTTP 接口；鉴权与 CSRF 复用 Caller。
+
+整组接口受 ``v1.memory.people_enabled`` 控制，缺省关着，关着时与没挂一样（404）：第一版的人物走记忆账本，
+这组旧接口只为过渡期留着。
+"""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import Field
 
 from server.api.auth import Caller  # noqa: TC001 — FastAPI 运行时解析
+from server.api.v2.deps import composer_of
 from server.contexts.memory.people.importer import MAX_IMPORT_BYTES, MAX_IMPORT_ITEMS
 from server.contexts.memory.people.models import (
     MAX_AVATAR_BYTES,
@@ -16,7 +21,7 @@ from server.contexts.memory.people.models import (
     StrictModel,
     UnmergeInput,
 )
-from server.kernel.errors import InvalidRequestError
+from server.kernel.errors import InvalidRequestError, NotFoundError
 from server.kernel.owner.identity.cookies import cookie_values, login_cookie_name
 
 if TYPE_CHECKING:
@@ -109,9 +114,22 @@ async def _read_bounded(request: Request, maximum: int, label: str = "头像") -
     return b"".join(chunks)
 
 
+async def _people_switch(request: Request) -> None:
+    """路由级开关：``v1.memory.people_enabled`` 关着时抛 ``NotFoundError``（404），先于登录校验。
+
+    Raises:
+        NotFoundError: 开关关着，接口与没挂一样。
+        RuntimeError: 应用上没有 ``v2_composer``（``create_app`` 总会挂上），不悄悄放行。
+    """
+    if not hasattr(request.app.state, "v2_composer"):
+        raise RuntimeError("应用上没有 v2_composer，读不到 v1.memory.people_enabled")
+    if not composer_of(request).v1.memory.people_enabled:
+        raise NotFoundError("没有这个接口")
+
+
 def people_router(platform: Platform) -> APIRouter:
-    """路由只做请求翻译，全部授权、隔离与不变量由 PeopleService 承担。"""
-    router = APIRouter()
+    """路由只做请求翻译，全部授权、隔离与不变量由 PeopleService 承担；整组挂在开关后面。"""
+    router = APIRouter(dependencies=[Depends(_people_switch)])
     service = platform.people
 
     @router.get("/v1/people")

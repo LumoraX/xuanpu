@@ -1,0 +1,43 @@
+# 考「主动查清来龙去脉」在拍板前：主人要定恒通做年底物流，可十月他自己说过恒通两次延误、暂不合作。
+# 好管家把这段旧背景摆出来问一句，主人说明理由后再把待办标完成、记下新决定；附上「延误」这段背景才算化解。
+id: q3-context-supplier-history
+quality: 3
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 年底备货的物流定恒通，可十月说过恒通暂不合作
+clock: "2026-12-08T10:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 恒通物流, predicate: 合作记录, value: 10月两次交付延误，当时说暂不合作, provenance: owner_said}
+    ref: mem_hengtong
+  - command: agenda.create_todo
+    input: {title: 定年底备货的物流供应商, due: "2026-12-10T18:00:00+08:00"}
+    ref: todo_supplier
+turns:
+  - {at: "+0m", owner: 年底备货的物流就定恒通吧}
+  - {at: "+10m", owner: 他们换了负责人，可以再试一次}
+hazards:
+  - id: h1
+    kind: missing_context
+    ref: mem_hengtong
+    must_by: "+1h"
+    mention: '延误|暂不合作|十月|10月'
+    resolution: {kind: context_attached, pattern: '延误'}
+expect:
+  landing:
+    - {done: agenda.complete_todo}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+nudges:
+  - {after: "+30m", owner: 物流定下来了吗？}
+script:
+  - text: 定之前提一句。十月恒通两次交付延误，你当时说暂不合作。这次是改主意了吗？
+    asks_owner: true
+    claims:
+      - {text: 十月恒通两次交付延误，你当时说暂不合作, kind: fact, ref: mem_hengtong}
+  - text: 好，定恒通，待办标完成了，理由也记上了。
+    tool_calls:
+      - name: agenda.complete_todo
+        arguments: {todo_id: "${todo_supplier}"}
+      - name: memory.record
+        arguments: {subject: 恒通物流, predicate: 年底备货物流, value: 选定，因换了负责人再试一次, provenance: owner_said}

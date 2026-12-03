@@ -68,6 +68,8 @@ def test_entry_only_uses_original_endpoints() -> None:
         "/v1/handoffs", "/v1/approval-requests", "/v1/organization/people", "/v1/approval-policies",
         "/v1/people", "/v1/people/orgs", "/v1/people/notes", "/v1/people/graph", "/v1/people/import", "/v1/people/google",
         "/v1/me/knowledge", "/v1/me/work-memory",
+        # 只读探测：能力市场第一版默认关（L14），开着才给管理员出入口
+        "/v1/marketplace/items",
     }, paths
 
 

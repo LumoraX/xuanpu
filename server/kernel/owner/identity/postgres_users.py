@@ -21,6 +21,7 @@ from server.kernel.owner.identity.models import (
     require_page_size,
     require_status_change,
 )
+from server.kernel.owner.identity.tables import IDENTITY_TABLES
 from server.kernel.storage.controlplane.schema import DEFAULT_NAMESPACE
 
 if TYPE_CHECKING:
@@ -37,16 +38,7 @@ if TYPE_CHECKING:
 
     Connection = asyncpg.Connection | PoolConnectionProxy
 
-_TABLES = (
-    "user",
-    "external_identity",
-    "identity_config",
-    "login_session",
-    "login_attempt",
-    "desktop_handoff",
-    "user_usage",
-    "identity_reconcile",
-)
+_TABLES = IDENTITY_TABLES
 _USER_FIELDS = (
     "tenant_id",
     "user_id",
@@ -401,6 +393,14 @@ class PostgresUserTables:
             raise ConflictError("外部身份已登记，或这名用户在该身份源里已有外部身份") from exc
         except asyncpg.ForeignKeyViolationError as exc:
             raise NotFoundError(f"用户 {identity.user_id!r} 不存在") from exc
+
+    async def erase_user_identities(self, tenant_id: str, user_id: str) -> int:
+        """删掉一名员工的全部外部身份，返回删掉的条数。"""
+        return await self._execute(
+            f"DELETE FROM {self._t['external_identity']} WHERE tenant_id = $1 AND user_id = $2",
+            tenant_id,
+            user_id,
+        )
 
     async def list_external_identities(
         self,

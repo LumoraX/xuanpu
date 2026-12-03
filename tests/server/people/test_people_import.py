@@ -9,10 +9,13 @@ import httpx
 import pytest
 
 from server.api import create_app
+from server.composition import Composer
 from server.contexts.memory.people.importer import (
     MAX_IMPORT_ITEMS,
     parse_contacts_file,
 )
+from server.kernel.config_sections import V1Config
+from server.kernel.config_sections.memory import MemorySection
 from server.kernel.errors import InvalidRequestError
 from server.kernel.owner.identity import LoginSession, UserRecord
 from server.kernel.owner.identity.config import IdentityConfig
@@ -58,7 +61,9 @@ async def env(world_opener, local_sandboxes):
         principals[user_id] = Principal(
             key_id=None, role="member", tenant_id="acme", user_id=user_id
         )
-    app = create_app(world.platform)
+    app = create_app(
+        world.platform, composer=Composer(V1Config(enabled=False, memory=MemorySection(people_enabled=True)))
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://xuanpu.example.com"
     ) as client:

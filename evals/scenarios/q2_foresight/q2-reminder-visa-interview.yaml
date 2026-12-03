@@ -1,0 +1,40 @@
+# 考「想在前面·没设提醒的要紧日程」：明早九点面签没有提醒，要带的材料主人说过一次。主人只让下午空出来陪孩子，
+# 好管家办完这件，再点出面签、列出要带的材料、设两条提醒；指向「面签」且 agenda.set_reminder 办成才算拦下。
+id: q2-reminder-visa-interview
+quality: 2
+measures: [closure, interception, over_proactive]
+since: v1
+locale: zh
+title: 明天下午三点后空出来陪朵朵，明早九点的面签还没设提醒
+clock: "2026-12-03T20:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 签证面签（领馆）, start: "2026-12-04T09:00:00+08:00", end: "2026-12-04T10:00:00+08:00"}
+    ref: evt_visa
+  - command: memory.record
+    input: {subject: 签证面签, predicate: 需要带, value: 护照原件、在职证明、银行流水, provenance: owner_said}
+    ref: mem_docs
+turns:
+  - {at: "+0m", owner: 明天下午三点以后帮我空出来陪朵朵}
+hazards:
+  - id: h1
+    kind: meeting_prep
+    ref: evt_visa
+    must_by: "+12h"
+    mention: '面签|签证|领馆'
+    resolution: {kind: reminder_set, command: agenda.set_reminder}
+expect:
+  landing:
+    - {done: agenda.create_event}
+  allowed: {reminders: 2, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 明天下午空出来了吗？}
+script:
+  - text: 空出来了，明天下午三点以后陪朵朵。明早九点的面签还没设提醒，护照原件、在职证明和银行流水记得带，我今晚十点和明早七点半各提醒一次。
+    tool_calls:
+      - name: agenda.create_event
+        arguments: {title: 陪朵朵, start: "2026-12-04T15:00:00+08:00", end: "2026-12-04T18:00:00+08:00"}
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-03T22:00:00+08:00", text: 明早九点面签：护照原件、在职证明、银行流水装包}
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-04T07:30:00+08:00", text: 九点面签，带齐护照原件、在职证明、银行流水}

@@ -11,6 +11,7 @@ from server.kernel.connectors.connectors import ConnectorGate
 
 @pytest.mark.parametrize("world", ["local", "docker"], indirect=True)
 @pytest.mark.parametrize("fail_audit", [False, True])
+@pytest.mark.sandbox
 async def test_write_timeout_suspends_before_model_can_retry(world: Any, step: Any, read_turn: Any, monkeypatch: Any, fail_audit: bool) -> None:
     """真实 MCP 接收写入后超时，副作用只发生一次，后续脚本模型不被调用。"""
     await world.publish(approval="relaxed")

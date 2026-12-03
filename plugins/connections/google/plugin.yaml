@@ -1,0 +1,21 @@
+# Google 连接插件的清单：域名只给主人看；真正的出口白名单写死在 client.py 的 GOOGLE_HOSTS。
+kind: connection
+id: google
+name: Google
+permissions:
+  network:
+    - accounts.google.com
+    - oauth2.googleapis.com
+    - openidconnect.googleapis.com
+    - www.googleapis.com
+    - tasks.googleapis.com
+    - people.googleapis.com
+    - gmail.googleapis.com
+labels:
+  trust: external
+capabilities:
+  - calendar
+  - todo
+  - contact
+  - mail
+  - doc

@@ -60,7 +60,7 @@ uv run xuanpu --help
 | `root_key_hash` | 是 | — | 根凭据的摘要，`xuanpu keygen root` 生成 |
 | `master_keys` | 是 | — | 加密租户密钥的主密钥，`标识: base64` 的映射，至少一把。`xuanpu keygen master` 生成 |
 | `primary_master_key` | 是 | — | 新写入的密钥用哪一把主密钥加密 |
-| `models` | 是 | — | 模型网关，见下 |
+| `models` | 是（`v1.enabled` 为真时可省略） | — | 模型网关，见下。第一版开着时可以不配：第一版的模型由主人在设置里填自己的密钥；这时旧接口里要调模型的地方报 `model_not_configured` |
 | `listen.host`、`listen.port` | 否 | `127.0.0.1`、`8420` | 监听地址。默认只监听本机；对外提供服务时放在反向代理后面 |
 | `control_plane` | 否 | `memory` | 控制面存储，见下 |
 | `state` | 否 | `local` | 状态面后端，见下 |
@@ -78,6 +78,7 @@ uv run xuanpu --help
 | `proactive_scan_seconds` | 否 | `60` | 主动规则与语义任务扫描频率（秒，1至300）；与模型评估间隔独立 |
 | `execution_mode` | 否 | `single_instance` | 首期唯一支持模式；控制面 PostgreSQL 用专用连接排他持有，memory 仅约束相同数据目录。多 worker 不支持 |
 | `instance_id` | 否 | 随机 | 本实例的标识，写进会话租约与 `/healthz`。建议显式设置稳定标识以便排查重启与旧租约 |
+| `v1` | 否 | 关 | 第一版（`product_v1`）的开关与各线配置，见[第一版配置](#第一版配置v1) |
 
 ### `models`
 
@@ -98,7 +99,8 @@ Responses 当前只支持 `state.backend: local`；`control_plane.backend: postg
 
 | 键 | 说明 |
 | --- | --- |
-| `backend` | `memory`：进程退出即丢失，只用于试用。`postgres`：正式部署 |
+| `backend` | `memory`：进程退出即丢失，只用于试用。`postgres`：正式部署。`sqlite`：单人自托管（第一版），旧功能开关打开时启动失败，见 `v1.selfhost` |
+| `sqlite.path` | `backend: sqlite` 时库文件的绝对路径，默认 `<data_dir>/xuanpu.db` |
 | `postgres.dsn` | 连接串 |
 | `postgres.schema` | 表所在的 schema，默认 `public`。表名都带 `xp_` 前缀 |
 | `postgres.pool_min` / `pool_max` | 连接池大小，默认 1 / 10 |
@@ -205,7 +207,7 @@ identity:
 - **出站网络**：平台要能直连 `identity.feishu_open_base`（默认 `https://open.feishu.cn`），用来换令牌、取员工信息。飞书客户端**不读环境变量里的代理设置**（`HTTPS_PROXY` 等），出口只能是直连或网络层的透明代理。`identity.feishu_accounts_base`（默认 `https://accounts.feishu.cn`）是飞书授权页，由员工的浏览器访问，平台自己不连它。每次调飞书总时限 10 秒，响应体超过 1 MiB 按出错处理。
 - **限速**：`/v1/auth/feishu/login` 与 `/v1/auth/feishu/callback` 不需要凭据，在反向代理上按来源地址限速（见下文[反向代理](#反向代理)）。平台自己也有几道防线：开始登录写的登录尝试 10 分钟就过期，`return_to` 最长 512 个字符；回调里 `state` 形状不对不查库、授权码形状不对不调飞书；每个租户同时在调飞书的登录最多 8 个，再来的最多排队 5 秒，等不到就跳回落地页带 `login_error=identity_unavailable`；匿名请求刷不出审计记录。
 - **清理**：每个实例每 5 分钟清一次过期的登录尝试与登录会话（不需要配置）。清理出错只在标准错误里记一条，下一轮再试。
-- **访问日志**：回调地址的查询串里有授权码。`xuanpu serve` 的访问日志把这一行的查询串抹成 `?…`（`GET /v1/auth/feishu/callback?… HTTP/1.1`）；2026-10-04 已用真实 CLI 与模拟飞书登录验证，见[接入手册的实际日志](feishu-login.md#6-本地验证边界与真实应用核对清单)。反向代理的访问日志要自己处理，比如不记这个路径的查询串。
+- **访问日志**：回调地址的查询串里有授权码。`xuanpu serve` 的访问日志把这一行的查询串抹成 `?…`（`GET /v1/auth/feishu/callback?… HTTP/1.1`）；2026-10-04 已用真实 CLI 与模拟飞书登录验证，见[接入手册的实际日志](feishu-login.md#6-本地验证边界与真实应用核对清单)。第一版的登录路径（`/v2/auth/` 下全部，含 OAuth 开始与回调）同样抹掉查询串，比如 `GET /v2/auth/oauth/google/callback?… HTTP/1.1`。反向代理的访问日志要自己处理，比如不记 `/v1/auth/feishu/callback` 与 `/v2/auth/` 的查询串。
 - **事件回调**：离职事件经 `POST <public_url>/v1/identity/feishu/events/<租户>` 推给平台（见[接口文档的飞书事件回调一节](../architecture/http-api.md#飞书事件回调)），所以这个地址要能从飞书的服务器访问到（公网可达）。它不需要平台的凭据、只认飞书的签名，在反向代理上同样按来源地址限速；请求体最大 1 MiB。签名不符的请求只计指标 `xuanpu_feishu_events_total{result="bad_signature"}`、记一条告警，不写审计。
 
 ### 飞书仅登录模式
@@ -216,7 +218,7 @@ identity:
 
 ### `google_contacts`
 
-本人「人物与关系」里的 Google 通讯录只读关联默认关闭。开启 `enabled` 并配置 `client_id`、`client_secret` 与顶层 `public_url` 后，员工可以发起授权。在 Google Cloud Console 注册 OAuth 2.0 Web 客户端、启用 People API，并把回调地址配成 `<public_url>/v1/people/google/callback`。 [人物与关系接口](../architecture/http-api.md#人物与关系-v1people)
+本人「人物与关系」里的 Google 通讯录只读关联（接口见[接口文档的人物与关系一节](../architecture/http-api.md#人物与关系-v1people)）。默认关闭，不配置时不发任何外网请求；`enabled`、`client_id`、`client_secret` 与顶层 `public_url` 四者齐备才能发起授权。要在 Google Cloud Console 注册 OAuth 2.0 Web 客户端、启用 People API，并把回调地址配成 `<public_url>/v1/people/google/callback`。
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
@@ -225,7 +227,295 @@ identity:
 | `google_contacts.auth_base` | `https://accounts.google.com` | 授权页的基地址，只写源，规整规则同 `public_url` |
 | `google_contacts.token_base` | `https://oauth2.googleapis.com` | 换令牌的基地址，只写源 |
 | `google_contacts.people_api_base` | `https://people.googleapis.com` | People API 的基地址，只写源。测试时指向模拟服务端才需要改 |
-| `google_contacts.scopes` | `openid`、`email`、`profile`、`https://www.googleapis.com/auth/contacts.readonly` | OAuth 申请的权限，默认包含账户身份及只读通讯录权限 |
+| `google_contacts.scopes` | `openid`、`email`、`profile`、`https://www.googleapis.com/auth/contacts.readonly` | 申请的授权范围；只读通讯录，不申请写权限 |
+
+### 第一版配置（`v1`）
+
+第一版（`product_v1`）在 `/v2/` 下提供新的接口，由 `v1` 段控制。不写 `v1` 段时开关关着，平台的行为与以前完全一样。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v1.enabled` | `false` | 总开关。关着时 `/v2/` 下任何路径、任何方法都返回 404，第一版的组合根什么都不接、不启动工作者。开着时启动前检查各线声明要用的端口都有实现，缺了就拒绝启动并说出缺哪个；`models` 段可以省略 |
+| `v1.test_auth` | `false` | **只给测试用**：`/v2/` 认请求头 `X-Test-Owner` 里的主人 id，不验任何凭据。正式部署必须关着；只许在 `listen.host` 是本机地址（`127.0.0.1`、`::1`、`localhost`）时打开，否则配置校验拒绝启动；打开时启动日志里有一条 WARNING。请求时也只认本机直连、不带转发头的请求，经反向代理来的一律不认。关着时 `X-Test-Owner` 不起作用，`/v2/` 只认登录会话 |
+
+`v1.core` 是 W0b 自己的核心存储；其余每条线一个配置段，W0b 时都还是空的（没有可配的键，写了别的键会报错）；各线加键时在自己那一小节里写明。
+
+#### `v1.core`
+
+核心存储（W0b）：各线的文档、事件日志、全文索引与对象都经 `Storage` 端口存在这里。第一版开着时由组合模块 `server/composition/core.py` 在启动时打开，作为 `Storage`、`EventReader`、`OwnerInventory` 三个端口交给各线。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `backend` | `memory` | `memory`：进程内，重启即丢，只给开发与测试。`sqlite`：单人自托管，一个库文件加一个对象目录，启动时自动把 `core` 与各线声明的迁移集合迁到最新。`postgres`：云服务，许多主人同一个库，按主人开行级安全；表由 `xuanpu migrate` 建，启动时不迁移 |
+| `sqlite_path` | `<data_dir>/core.db` | `backend: sqlite` 时库文件的绝对路径；对象放在库文件旁的 `<库名>-blobs/` 目录（缺省 `<data_dir>/core-blobs/`） |
+| `postgres_dsn` | 无 | `backend: postgres` 时必填：**运行时角色**的连接串 |
+| `postgres_migrate_dsn` | 同 `postgres_dsn` | **迁移角色**的连接串，只有 `xuanpu migrate` 用它 |
+| `postgres_schema` | `public` | 核心表所在的 schema，表名都带 `xp_` 前缀（`xp_documents`、`xp_events`、`xp_event_seq`、`xp_text_docs`、`xp_blobs`，台账 `xp_core_schema_migrations`） |
+| `pool_max_size` | `10` | 运行时连接池的连接数上限（至少 1）；按数据库允许的连接数与副本数调 |
+| `pool_acquire_timeout_seconds` | `10` | 从运行时连接池（上限 `pool_max_size`）取连接最多等几秒；等不到就报 `storage_pool_timeout`（503），不会一直挂着 |
+
+Postgres 的对象字节存在平台的对象存储里（`object_store` 段），库里只存元数据。
+
+核心存储的台账是 `xp_core_schema_migrations`，控制面的是 `xp_schema_migrations`；两者可以由不同的迁移角色执行。
+
+**升级提醒（核心台账分开之前建的 Postgres 库）。** 早先的版本把 `core` 与各线的集合也记在 `<postgres_schema>.xp_schema_migrations` 里；新版只看 `xp_core_schema_migrations`，不处理就会把 `core/0001` 等脚本当成没跑过再跑一遍（建表撞上已有的表，`xuanpu migrate` 失败）。升级前停掉旧服务，用迁移角色（`postgres_migrate_dsn` 那个）执行下面这段，把 `controlplane` 以外的记录抄进新台账（`public` 换成你的 `v1.core.postgres_schema`；重复执行无害）：
+
+```sql
+BEGIN;
+CREATE TABLE IF NOT EXISTS public.xp_core_schema_migrations (
+    migration_set TEXT NOT NULL DEFAULT 'controlplane', version INTEGER NOT NULL,
+    name TEXT NOT NULL, checksum TEXT NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (migration_set, version));
+INSERT INTO public.xp_core_schema_migrations (migration_set, version, name, checksum, applied_at)
+SELECT migration_set, version, name, checksum, applied_at
+  FROM public.xp_schema_migrations
+ WHERE migration_set <> 'controlplane'
+ON CONFLICT (migration_set, version) DO NOTHING;
+COMMIT;
+```
+
+表结构与 `xuanpu migrate` 自己建的台账一致；抄过来之后 `xuanpu migrate` 按摘要认出这些脚本，不重跑。旧台账里的这些记录留着不删（回滚到旧版本时它还要用）。全新的库、或核心存储用 SQLite / 内存的，不用做这一步。
+
+**两个角色。** 主人隔离靠行级安全（表上开着并 `FORCE`），只有运行时角色既不是超级用户、也没有 `BYPASSRLS` 时它才真正起作用；而 `owners()` 用的安全定义函数 `owner_ids()` 以它的属主（迁移角色）身份执行，属主必须能绕过行级安全，否则它什么都查不到。`serve` 打开核心存储时两项都核对，不满足就以 `RoleSetupError` 拒绝启动、说清是哪个角色缺什么。两个角色同库不同权限：
+
+```sql
+-- 全文检索用的扩展：由有权限的角色先装一次（核心迁移里的 CREATE EXTENSION IF NOT EXISTS 就会跳过）
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+-- 迁移角色：建表、建函数；要能绕过行级安全（托管 Postgres 的主用户通常两者都不是，要单独授予）
+CREATE ROLE xuanpu_migrate LOGIN PASSWORD '…' BYPASSRLS;
+GRANT CREATE, USAGE ON SCHEMA public TO xuanpu_migrate;
+
+-- 运行时角色：不是超级用户、没有 BYPASSRLS
+CREATE ROLE xuanpu_app LOGIN PASSWORD '…' NOSUPERUSER NOBYPASSRLS;
+GRANT USAGE ON SCHEMA public TO xuanpu_app;
+
+-- 迁移角色以后建的表、序列与函数，运行时角色自动拿到读写与执行权限
+-- （各线以后的迁移集合在同一个 schema 里加表，不用再逐张授权）
+ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO xuanpu_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
+    GRANT USAGE, SELECT ON SEQUENCES TO xuanpu_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE xuanpu_migrate IN SCHEMA public
+    GRANT EXECUTE ON FUNCTIONS TO xuanpu_app;
+```
+
+配置里 `postgres_migrate_dsn` 用 `xuanpu_migrate`，`postgres_dsn` 用 `xuanpu_app`。默认权限只对**之后**建的对象生效，所以先执行上面几句，再跑 `xuanpu migrate`；在这之前已经建好的核心表要补一次 `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO xuanpu_app` 与 `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO xuanpu_app`。
+
+**迁移集合。** `xuanpu migrate` 先迁控制面（集合 `controlplane`，控制面是 Postgres 时），再按 `v1.core.backend` 迁 `core` 与各线在组合模块里用 `composer.migration_set(...)` 声明的集合（按声明顺序）。Postgres 上这一整批在一个事务里，开头取咨询锁，任何一个脚本失败整批回滚；台账按（集合，版本）记录：控制面记在 `xp_schema_migrations`，`core` 与各线的集合记在核心自己的 `xp_core_schema_migrations`。
+
+#### `v1.owner`
+
+主人与账号（L1）：注册、登录、邮箱验证与找回口令、导出与注销。
+
+| 字段 | 默认 | 含义 |
+| --- | --- | --- |
+| `signup` | `invite` | 注册策略。`open`：谁都能注册；`invite`：必须带邀请或设置令牌；`closed`：不开放自助注册，只收运维打出的设置令牌与邀请令牌（没有令牌回 `403 signup_closed`；`open` 时带了令牌也认） |
+| `session_ttl_days` | `30` | 登录会话有效天数，1–365，不滑动 |
+| `google.client_id` / `google.client_secret` | 空 | Google OAuth 应用；两个要么都给要么都不给，都不给即不开 Google 登录。`client_secret` 是密文字段 |
+| `feishu.app_id` / `feishu.app_secret` | 空 | 飞书应用，成对出现；`app_secret` 是密文字段 |
+| `feishu.open_base` / `feishu.accounts_base` | `https://open.feishu.cn` / `https://accounts.feishu.cn` | 飞书接口地址，私有化部署时改 |
+| `accept_legacy_session` | `false` | 为真时 `/v2` 也认旧 `/v1` 的登录 cookie（经旧员工与主人的对应认出主人，只读） |
+| `legacy_backfill` | `off` | 旧数据回填：`off` 不做；`dry_run` 只报告（日志一条，含旧员工数、已有对应、待建、失败）；`apply` 真做。幂等，可反复跑 |
+| `export_retention_days` | `7` | 导出包保留天数，到期后删包、文档标 `expired` |
+| `worker_interval_seconds` | `30` | 导出、注销、过期清理工作者的轮询间隔（秒） |
+
+**回调地址。** 在 Google 与飞书的应用后台登记 `<public_url>/v2/auth/oauth/google/callback` 与 `<public_url>/v2/auth/oauth/feishu/callback`。**必须配置 `server.public_url`**：没配时 `/v2` 不认 `xp_session` cookie，所有要写 cookie 的接口（注册、登录、验证、OAuth）回 `503`「没有配置 public_url」。`public_url` 是 https 时 cookie 带 Secure。
+
+**限速。** 注册按 IP 每小时至多 10 次；找回口令按 IP 每小时至多 10 次、按邮箱每小时至多 3 次（超了接口照常回 `202`，只是不发信）。这些限速都在**进程内存里**，每个进程各算各的，重启即清零；按**直连的客户端地址**算，注册与找回口令的限速都取 `request.client.host`：放在反向代理后面时，要让 uvicorn 信任代理并还原真实客户端地址（启动参数 `--proxy-headers`，并把 `--forwarded-allow-ips` 设成代理的地址，只信自己的代理，不要设成 `*`），否则所有人共用代理那一个地址，很快互相限死，多实例部署时上限按实例数放大。
+
+**首位主人、找回与邀请链接。** 都由 `OwnerBootstrapService` 在本机进程里打出，不开 HTTP：`setup_link()`（已有主人时返回 `None`；24 小时）、`reset_link(email)`（1 小时）、`invite_link(email=None)`（7 天，用一次；给了邮箱只有该邮箱能用）。链接形如 `<public_url>/setup#token=…`，令牌在片段里。命令行入口（`xuanpu up`）归 L2，本线不提供。验证邮件 24 小时有效；发信走 `TransactionalMail` 端口（SMTP 由 L11 提供）。
+
+**迁移与权限。** 迁移集合 `owner`（七张表：`xp_owners`、`xp_owner_logins`、`xp_owner_sessions`、`xp_owner_tokens`、`xp_owner_oauth_attempts`、`xp_owner_legacy_links`、`xp_owner_erasure_progress`），随 `xuanpu migrate` 迁。Postgres 运行角色需要这些表的 DML 权限；`v1.core` 一节里的默认权限语句已覆盖新建的表，不用另授权。
+
+**工作者。** `owner.export`：导出、注销（断点续删）、过期清理；`owner.legacy_backfill`：只在 `legacy_backfill` 不是 `off` 时起，跑一遍就结束。
+
+#### `v1.selfhost`
+
+单人存储与部署（L2）：SQLite 后端、本机开通与找回链接。
+
+**没有 `v1.selfhost` 配置段，没有字段。** 自托管只是换后端，开关在别处：
+
+- 控制面用 SQLite：`control_plane.backend: sqlite`；库文件 `control_plane.sqlite.path`，不给就是 `<data_dir>/xuanpu.db`。
+- 核心存储用 SQLite：`v1.core.backend: sqlite`；`v1.core.sqlite_path` 要写成**同一个**绝对路径，两者共用一个库文件（不给则核心存储另用 `<data_dir>/core.db`）；对象字节在库文件旁的 `<库名>-blobs/`。
+- `xuanpu up` 首次运行时按以上写好 `config.yaml`，手册见[自托管](selfhost.md)。手工配时，`state`、`sandbox`、`object_store` 同样选 `local`。
+
+SQLite 模式的几个边界：
+
+- 旧 `/v1` 功能的 17 个子存储（B 层）是内存实现，**不跨重启**；打开时日志里有一行警告。
+- 旧功能开关 `butler`、`knowledge`、`connections`、`organization`、`shared_matters`、`handoffs`、`approvals`、`capability_delivery`、`durable_execution`、`task_triggers`、`task_activity`、`google_contacts` 任何一项 `enabled: true`，启动即失败，错误里列出打开的项；改成 `false`，或改用 `control_plane.backend: postgres`。
+- 身份存储是内存实现，这个模式下没有旧的 `/v1` 登录（账号、口令与登录由主人线提供）。
+- 迁移用 `selfhost` 集合（只有 SQLite 方言），不碰 `controlplane` 集合。
+
+#### `v1.events`
+
+事件骨干与委托（L3）：事件分发、事件流（SSE）、概览与舞台。
+
+字段都有默认值，数值都必须大于 0；写别的键会报错。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v1.events.dispatcher_max_parallel` | `16` | 分发器同时处理的（主人，处理器）对的上限；某个处理器卡死会一直占一个名额 |
+| `v1.events.dispatcher_reconcile_seconds` | `30` | 分发器兜底对账的间隔（秒）：遍历全部主人与处理器，补上丢失的提交提示 |
+| `v1.events.dispatcher_page_size` | `200` | 分发器与事件流每次从日志读取的事件条数 |
+| `v1.events.scheduler_tick_seconds` | `1` | 定时器与分发器工作者循环的最长睡眠（秒）；处理器失败、定时触发失败后的重试也按这个节拍检查（退避 1、5、30、120、600、3600 秒，之后每小时一次） |
+| `v1.events.presence_grace_seconds` | `60` | 页面断开事件流后仍算在线的宽限（秒），刷新页面不算离线 |
+| `v1.events.stream_idle_poll_seconds` | `5` | 事件流空闲时兜底重读日志的间隔（秒），补上丢失的提交提示 |
+| `v1.events.stream_gap_grace_seconds` | `10` | 事件流遇到 seq 空洞时等它补上的宽限（秒），超过就记一条 WARNING 并越过 |
+| `v1.events.stage_recent` | `200` | 舞台不带游标时给的最近事件条数 |
+| `v1.events.overview_notifications_limit` | `20` | 概览通知块的条数 |
+
+当前只支持单实例：分发与定时没有租约，不要同时跑多个服务进程指向同一个核心存储。全部定时装在内存里，启动时重建；对账每 `dispatcher_reconcile_seconds` 遍历全部主人。处理器连续失败时不会跳过，退避到每小时重试一次：每次失败记一条 WARNING（处理器名、主人、seq、事件类型、异常类名，不含 payload 与异常消息），游标文档里留下 `attempts`、`next_attempt_at` 与 `error_code`。分发器另有进程内计数（`DurableDispatcher.stats()`：送到条数、失败次数、停在退避里的对数），目前没有接到 `GET /metrics`，排查看日志与游标文档。定时触发失败按同样的退避重试，同一条定时只在第一次失败（或异常类变了）时记一条 WARNING，恢复时记一条 INFO，故障期间不刷屏。
+
+#### `v1.agenda`
+
+事务（L4）：事项、待办、日程、提醒、承诺与撞车判定（见[第一版事务](../architecture/agenda.md)）。事务全用核心存储的通用文档，没有自己的迁移集合。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `tight_gap_minutes` | `30` | 两条日程之间的间隔不足这么多分钟算「挨得太紧」（首尾相接也算）；`0` 表示只报重叠。范围 0–1440 |
+| `source_write_timeout_seconds` | `10` | 写进正本（飞书、Google 的日历与待办）最多等几秒；超时按「写不进去」处理：先存在玄圃这边、告诉主人、稍后重试。范围 (0, 120] |
+| `source_read_timeout_seconds` | `3` | 合并视图读每一家来源最多等几秒；超时的那一家这次算没读到，其余照常返回并写明是哪一家。范围 (0, 60] |
+
+#### `v1.connections`
+
+连接（L5）：主人自己的 Google、飞书与联网搜索，选正本。不写这一段也能启动；没配哪一家，连那一家时返回 409（`provider_not_configured`）。怎么在对方平台登记应用、权限与限制见[连接使用手册](connections.md)。
+
+| 字段 | 缺省 | 含义 |
+| --- | --- | --- |
+| `redirect_base_url` | `public_url` | 平台对外的地址，如 `https://xuanpu.example.com`；回调地址是 `<redirect_base_url>/v2/connections/{google\|feishu}/callback`，要原样登记到对方平台。不写用顶层的 `public_url`，两个都没有就连不了任何一家；是 `https://` 时授权用的 Cookie 带 `Secure` |
+| `return_path` | `/more/connections` | 回调办完后浏览器跳回的界面路径，查询串带结果 |
+| `app_secrets_tenant` | `platform` | 平台应用 secret 存在保管库的哪个租户下；自托管只有一位主人时可填主人的 owner_id，用 `PUT /v1/secrets/<名字>` 写入（名字不要以 `conn-` 开头） |
+| `google` | 无 | Google 应用：`client_id`（Google 的 client id）与 `client_secret_ref`（secret 在保管库里的密钥名，须符合密钥名规则）；不配就连不了 Google |
+| `feishu` | 无 | 飞书应用：`client_id`（飞书的 app id）与 `client_secret_ref`；不配就连不了飞书 |
+| `http_timeout_seconds` | `15.0` | 调对方接口的超时（秒） |
+| `attempt_ttl_seconds` | `300` | 一次授权尝试的有效期（秒），过期的回调一律作废 |
+| `refresh_lease_seconds` | `20.0` | 刷新令牌的租约时长（秒）：同一连接同时只有一个刷新，别的调用最多等这么久再用新令牌 |
+
+`client_id` 与 `client_secret_ref` 是 `google`、`feishu` 两小段里各自的键，写法见 `examples/xuanpu.yaml`。应用 secret 放进 `app_secrets_tenant` 租户下，配置里只写它的名字。
+
+#### `v1.gate`
+
+闸门与撤回（L6）：判定、等我定、留痕、撤回。
+
+| 字段 | 缺省 | 含义 |
+| --- | --- | --- |
+| `sweep_hour` | `3` | 每天清理过期撤回快照与 30 天前已了结判定的钟点，0–23，按主人当地时间 |
+| `undo_timeout_seconds` | `30.0` | 撤回时派发反向命令的超时（秒），必须大于 0；超时记结果不明，句柄停在 `unknown`：不再派发，也没有后续流程，只提示主人到原处核对，到期后由每日清理删掉 |
+
+#### `v1.memory`
+
+记忆（L7）：记什么、怎么检索、怎么忘。
+
+| 字段 | 缺省 | 含义 |
+| --- | --- | --- |
+| `people_enabled` | `false` | 旧的人物接口 `/v1/people/**`（连同 Google 授权回调 `/v1/people/google/callback` 与事项反查 `/v1/workspace/items/{id}/people`）开不开。关着时这组接口不论登没登录都返回 404，与没挂一样；第一版的人物走记忆账本，旧接口只为过渡期留着。这个开关不依赖 `v1.enabled` |
+| `max_entities` | `10000` | 每位主人最多记多少个实体（人、组织等），至少 1；到上限再建明确报错，不丢弃，忘掉之后腾出名额 |
+| `max_assertions` | `100000` | 每位主人最多记多少条断言，至少 1；到上限再记明确报错，不丢弃，忘掉之后腾出名额 |
+
+#### `v1.steward`
+
+管家（L8）：对话、魂、委托与晨报。
+
+| 字段 | 缺省 | 含义 |
+| --- | --- | --- |
+| `ack_window_seconds` | `3.0` | 收到一句话后等多久：窗口内办完就交回真回复，否则先回一条「在办」；大于 0、至多 5（产品目标：5 秒内回一句），超出配置校验拒绝启动 |
+| `max_surfaced` | `3` | 一次回复或一份晨报最多点几件事，1–3；其余记下（`surfaced=false`），只在概览里看得到 |
+| `stall_days` | `3` | 委托或事项几天没推进算停滞，至少 1 |
+| `nudge_cooldown_days` | `7` | 同一件事提过之后多少天内不再提，至少 1 |
+| `surface_dedupe_hours` | `24` | 同一件事多少小时内不重复点出，至少 1 |
+| `onboarding_days` | `3` | 新主人头几天：每条回复最多附一句认识主人的问题；0 表示不问 |
+| `max_rounds` | `6` | 一轮管家最多「想一步、做一步」几次，2–20；到了以一句确定性的话收尾 |
+| `model_tier` | `balanced` | 管家对话用的模型档位：`fast`、`balanced`、`deep` |
+| `history_page_max` | `200` | `GET /v2/conversation/messages` 一页最多几条，1–1000 |
+| `butler_commands` | 见说明 | 管家在对话里能直接调的命令名单（每次调用都过闸门）。缺省：`agenda.create_todo`、`agenda.update_todo`、`agenda.complete_todo`、`agenda.create_event`、`agenda.update_event`、`agenda.set_reminder`、`agenda.create_matter`、`agenda.record_commitment`。加载时校验：记忆的核实、撤回与忘记（`memory.confirm`、`memory.retract`、`memory.forget`、`memory.forget_entity`、`memory.forget_import`、`memory.restore_revision`、`memory.restore_entity`、`memory.merge_entities`、`memory.unmerge_entities`），魂、名字与对外名义（`steward.update_soul`、`steward.reset_soul`、`steward.set_butler_name`、`steward.set_outward_name`），`governance.resolve_decision`、`governance.undo`、`notify.update_settings`，以及 `identity.`、`owner.`、`account.`、`accounts.`、`settings.`、`models.`、`connections.`、`usage.` 开头的命令写进来就报错；效应不是 `owner_domain` 的命令组合时记 ERROR、不给管家用 |
+
+#### `v1.workshop`
+
+匠人（L9）：文件、成果、并行与接力。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v1.workshop.max_parallel_jobs` | `3` | 同一主人同时在跑的派工上限，1–16；多出来的排队，前面有一件结束才开始 |
+| `v1.workshop.max_job_seconds` | `900` | 一次尝试（匠人干一遍）最长多少秒，大于 0；超时关沙盒、派工 `failed(timeout)`。验收不过重做的那一次另起时限，所以一件派工最长约两倍 |
+| `v1.workshop.purge_after_days` | `30` | 资料库里删掉的文件保留多少天，至少 1；期间可撤回（`vault.undelete_file`），到期由定时真删（文档、成果记录与全部版本的字节） |
+| `v1.workshop.sandbox_python` | `python3` | 沙盒里跑技能脚本的解释器。本机后端写宿主上的解释器（建议写绝对路径）；Docker 后端写镜像里的解释器 |
+| `v1.workshop.extra_readable_roots` | 空 | 沙盒里额外可读的目录。**本机后端必须把解释器与技能脚本依赖（`python-docx`、`openpyxl`、`matplotlib` 等）所在的目录列进来**，否则脚本起不来：Python 虚拟环境要列虚拟环境目录（`sys.prefix`）与它背后的解释器安装目录（`sys.base_prefix`）。Docker 后端按原路径只读挂载进容器。列进来的目录对所有匠人可读，只放解释器与依赖 |
+| `v1.workshop.workspace_dir` | 空（`<data_dir>/workshop`） | 各派工工作区的根目录，下面是 `<owner_id>/<job_id>-<attempt>/`；每次尝试结束（成败、取消）都整个删掉 |
+| `v1.workshop.artisans_dir` | 空（仓库里的 `plugins/artisans`） | 匠人包目录，每个子目录一位匠人；有一个包不合规，名册整体报错 |
+| `v1.workshop.max_output_bytes` | `20971520`（20 MiB） | 一次交付的字节上限：每个成果文件不超过它（验收），清单加全部成果的导出总量也不超过它；至少 1 |
+
+**只能单实例（硬性要求，已强制）。** 第一版的匠人调度只支持一个服务实例：两个实例会把对方正在跑的派工当成「干到一半」重新排队，同一件活跑两遍。启动时先拿单实例锁（见[单实例运行与停机](#单实例运行与停机)），同一数据目录或同一控制面库上的第二个实例报「数据目录 … 已有一个玄圃实例在运行」并拒绝启动；`xuanpu up --reset-password` 也要先停掉正在跑的服务。
+
+**沙盒后端。** 匠人用 `server.sandbox` 选的后端，断网、只读包目录与 `extra_readable_roots`、只写自己的工作区。正式部署用 `docker`：输入只读挂载，销毁容器时全部进程一起没。`local`（seatbelt / bubblewrap）**只供开发**，启动时记一条 WARNING：没有只读挂载，输入复制进工作区并改成只读权限，但沙盒里的进程能把权限改回去（只影响这次工作区的副本，不碰资料库）；不限内存与 CPU；`fork` + `setsid` 脱离进程组的子进程在派工收尾后还活着；`/usr`、`/opt`、`/etc`（macOS 还有 `/Library`、`/System` 等）总是可读。
+
+**数据不能放在沙盒可读的目录下。** `data_dir`、`v1.workshop.workspace_dir`、SQLite 库文件与它旁边的对象字节目录、本机对象存储目录，只要（解析后）落在 `extra_readable_roots`、匠人包目录或本机后端的系统可读目录（`/usr`、`/opt`、`/etc`、`/Library` 等）之下，启动就报错拒绝，报错里写明是哪个路径在哪个可读目录下。沙盒后端不可用时派工 `failed(sandbox_unavailable)`，不会退回无隔离执行。
+
+**沙盒镜像要带的东西**（`docker` 后端的 `server.sandbox.image`；本机后端则是 `extra_readable_roots` 里那套 Python）：Python 3.12、`python-docx`、`openpyxl`、`matplotlib`（版本与 `pyproject.toml` 一致），以及一套开源中文字体（如 Noto Sans CJK），否则图表里的中文是方框。默认的 `python:3.12-slim` 不带这些；镜像归 L2（设计稿第 8 节请求 5）。Docker 下的匠人执行还没有在真 Docker 上跑过。
+
+设计与行为见[匠人与资料库](../architecture/artisans.md)。
+
+#### `v1.usage`
+
+模型与用量（L10）：主人自己的模型密钥、计量与上限。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v1.usage.allow_private_base_url` | `false` | 主人填的模型接口地址能不能落在内网。关着（云上）：回环、私有、链路本地地址一律拒绝。自托管写 `true`：允许回环与私有地址（接本机模型）。已知的云元数据地址（`169.254.169.254`、`fd00:ec2::254`、`100.100.100.200`、`169.254.170.2`）不管开不开都拒绝——其中 AWS 的 IPv6 元数据地址按类别是私有地址，是单列出来拒的；其他链路本地、非公网地址也一律拒绝。检查在每次调用前按此刻的解析结果做。`xuanpu up` 现在还不写这一项，自托管要接本机模型需手动在配置里写 `true` |
+| `v1.usage.provider_retry_delay_seconds` | `1.0` | 模型服务商返回 429、5xx 或传输出错、且这次还没交出任何内容时，重试一次前等多久（秒，不小于 0） |
+
+设计与行为见[模型与用量](../architecture/models-usage.md)。
+
+#### `v1.notify`
+
+通知（L11）：投递、静默时段与每日次数。主人的晨报时间、静默时段、每天次数是主人自己的设置（「更多」→ 设置，或 `PUT /v2/notifications/settings`），不在配置文件里；这里只配发信通道。不配 `smtp` 时不发邮件（通知只在页面里），注册验证、找回口令这类事务邮件会报 `email_not_configured`（503）。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v1.notify.public_base_url` | 空（用 `server.public_url`，也没配用 `http://localhost:8000`） | 邮件里「回到玄圃」的链接 |
+| `v1.notify.smtp.host` | （必填） | SMTP 主机；托管服务（如 Amazon SES）填它的 SMTP 端点 |
+| `v1.notify.smtp.port` | `587` | 端口；465 端口配 `use_tls: true` |
+| `v1.notify.smtp.starttls` | `true` | 连上后升级 TLS（`use_tls` 为真时不用） |
+| `v1.notify.smtp.use_tls` | `false` | 一连上就是 TLS |
+| `v1.notify.smtp.username` | 空 | 登录名；不填表示不登录 |
+| `v1.notify.smtp.password_secret` | 空 | 口令在密钥库里的名字（口令本身不写进配置文件） |
+| `v1.notify.smtp.password_tenant` | `operator` | 口令所在的密钥库租户：云上放运营方保留名下；自托管填主人的 owner_id |
+| `v1.notify.smtp.from_address` | （必填） | 发件人地址 |
+| `v1.notify.smtp.timeout_seconds` | `10` | 连接与每条命令的超时（秒） |
+
+口令要先写进密钥库：租户是 `password_tenant`、名字是 `password_secret`，发信那一刻才解出来。自托管时 `password_tenant` 填主人的 owner_id（影子租户与主人同号），以该租户身份经 `PUT /v1/secrets/<名字>` 写入；云上运营方保留租户的写入工具第一版还没有，要由部署脚本直接写密钥库。设计与行为见[通知](../architecture/notify.md)。
+
+#### `v1.baseline`
+
+底线修复（L14）：第一版先把造匠、能力市场、浏览器插件、IM 外推关掉，进程内插件逐个开关。**这一段管的是旧路径，不论 `v1.enabled` 开没开都生效**；默认值就是第一版的安全状态，不写这一段即可。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `forge_enabled` | `false` | 造匠与发布节点接口（`/v1/forge/**`、`/v1/releases/**`）。关着时全部 404，管家的 `forge_artisan` 回「造匠没有开放」。打开也只给租户管理员，草稿代码不在主机上执行（L2 一律不通过），发布一律拒绝 |
+| `marketplace_enabled` | `false` | 能力市场（`/v1/marketplace/**`）。关着时全部 404 |
+| `builtin_plugins` | 见下 | 进程内置后端插件逐个开关，键是插件 id。只写要改的键，其余取默认；写了不认识的 id 配置校验失败、拒绝启动 |
+
+`builtin_plugins` 的默认值：`custom-records`、`topic-watch`、`proactive-briefing`、`people-graph`、`doc-taxonomy` 开；`browser-sandbox`、`im-outreach` 关。
+
+- `browser-sandbox` 在服务进程里启动 Chromium，违背 [ADR 0034](../decisions/0034-unified-plugins.md) 第 2 条（外来代码不进内核进程），它的「批准」还可以被调用方自己填。只在试点确实要用时由运维打开，并清楚这是在等第 4 波把它移出进程。
+- `im-outreach` 第一版没有真实的飞书、企业微信发送器：打开它而没有注入发送器时挂载被拒，**平台启动失败**。它的卡片不再带批准、驳回按钮（拍板只在玄圃里做），回调签名密钥按租户存在保管库（名字 `im-outreach-hmac`，平台自管，租户的密钥接口写、删它都会被拒；业务包的连接器也不许引用它：发布时整包 `package_invalid`，运行时按清单取密钥的地方再拒一次）；数据目录下旧的 `secrets/im_outreach_hmac.key` 在每次启动时删除，以前发出的卡片只剩「查看」。
+
+示例（打开浏览器插件，其余不变）：
+
+```yaml
+v1:
+  baseline:
+    builtin_plugins:
+      browser-sandbox: true
+```
+
+与这一段一起生效、但写在别处的两条启动检查：
+
+- `durable_execution`、`task_triggers`、`task_activity` 任一 `enabled: true` 而 `tenant_ids` 为空时拒绝启动，错误里写出是哪个字段（如 `durable_execution.tenant_ids`）。以前空名单表示「全部租户」，第一版不再这样；要开就列出租户。
+- 进程级插件的卸载与重新挂载（`POST /v1/plugins/{id}/unmount`、`/mount`）只给平台管理员（根凭据），留痕记在作用域 `_platform` 下。
+
+> 生产装配（`server/bootstrap.py`）把 `v1.baseline` 传给平台的那一行由协调者加（L14 设计稿第 8 节请求 3）；在那之前生产按上表默认值运行，配置里写的这一段不生效。
 
 ## 初次部署
 
@@ -235,7 +525,8 @@ xuanpu keygen root
 xuanpu keygen master
 xuanpu keygen metrics      # 可选：要开指标端点时生成抓取令牌（见「指标」）
 
-# 2. 建控制面的表（状态面的表在每个租户第一次对话时自动建）
+# 2. 建控制面的表，第一版开着且核心存储是 Postgres 时连同核心与各线的表（见「第一版配置」）；
+#    状态面的表在每个租户第一次对话时自动建
 xuanpu migrate --config /srv/xuanpu/xuanpu.yaml
 
 # 3. 启动
@@ -267,6 +558,33 @@ curl -i localhost:8420/openapi.json
 # {"detail":"Not Found"}
 ```
 
+### 核心存储的数据库角色（Postgres，行级安全）
+
+核心存储（文档、事件、检索、对象元数据，迁移集合 `core`）是许多主人共用一个库，靠行级安全按主人隔离。它还没有接入 `xuanpu migrate` / `serve`，接入之后也照下面的要求配角色。要两个角色：
+
+- **迁移角色**：执行 `core` 迁移，也是迁移建出的函数 `owner_ids()` 的属主。它必须是超级用户，或者有 `BYPASSRLS`。否则这个函数受行级安全约束，查不到任何主人，内核启动时就不会重建定时器、不会对账。托管 Postgres（RDS、Cloud SQL）的主用户通常两者都不是，要另建一个有 `BYPASSRLS` 的角色来跑迁移。
+- **运行时角色**：服务的连接池用它登录。它必须是 `NOSUPERUSER NOBYPASSRLS`，因为超级用户和有 `BYPASSRLS` 的角色总是绕过行级安全。
+
+迁移之后，用迁移角色建运行时角色并授权（`<schema>` 换成实际的 schema）：
+
+```sql
+CREATE ROLE xuanpu_app LOGIN PASSWORD '…' NOSUPERUSER NOBYPASSRLS;
+GRANT USAGE ON SCHEMA "<schema>" TO xuanpu_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "<schema>" TO xuanpu_app;
+GRANT EXECUTE ON FUNCTION "<schema>"."xp_owner_ids"() TO xuanpu_app;
+```
+
+`PostgresStorage.open` 打开时会核对这两条，不满足就报 `RoleSetupError`，指明是哪个角色、缺了或多了什么，不会带着失效的隔离继续跑。例如连接池误用了 `postgres`：
+
+```
+运行时角色 'postgres' 有 SUPERUSER、BYPASSRLS，会绕过行级安全，主人隔离不由数据库强制。请让连接池用 NOSUPERUSER NOBYPASSRLS 的角色登录
+```
+
+另外两点：
+
+- 连接池的上限要大于同时开着的事务数：一个事务占一条连接，事务里读已提交的数据还要另取一条。
+- 迁移会执行 `CREATE EXTENSION IF NOT EXISTS pg_trgm`，迁移角色需要建扩展的权限（PG13 起 pg_trgm 是可信扩展，有库的 `CREATE` 权限即可）。
+
 ## 单实例运行与停机
 
 R0 只支持 `execution_mode: single_instance`。每套控制面只运行一个服务进程，包含会话、
@@ -279,7 +597,7 @@ PostgreSQL 控制面使用独立连接上的会话级咨询锁，范围为当前
 不自动重连继续旧工作，需要进程退出并重新启动。已有外部请求可能已经执行或稍后完成，
 咨询锁不是存储 fencing，不能据此承诺外部写入严格一次。
 
-memory 试用只锁相同 `data_dir/instance.lock`。不同数据目录不互斥，因此不作为生产多实例保护。
+memory 与 SQLite 控制面锁相同 `data_dir/instance.lock`（非阻塞 `flock`，进程退出即由系统释放）。不同数据目录不互斥：把 `v1.core.sqlite_path` 指到数据目录外、再让两个数据目录共用它，锁拦不住，不要这样配。
 以 Python 库直接组装 PostgreSQL 平台时，须显式注入 `PostgresInstanceGuard`；配置启动入口已代为装配。
 
 正常停机先停止接受新工作，取消主动、提醒、路由和身份后台，再按 `shutdown_drain_seconds`
@@ -343,6 +661,10 @@ curl -X PUT localhost:8420/v1/admin/tenants/acme/quota \
 新值立即生效：配额每次检查都现读，下一次建会话、发消息就按新值。已经超出新上限的不受影响（活动会话不会被关掉），只拦之后的。每次修改在该租户的审计里记一条 `tenant_quota_changed`，带改之前与改之后的值。
 
 目前没有删除租户的接口。
+
+**代员工调用的 key 只能由根凭据签发**：`POST /v1/admin/tenants/{id}/keys` 或 `POST /v1/keys` 里带 `"act_as_users": true` 时，调用者不是平台管理员就回 403「代员工调用只能由平台运营方授予」。这道限制之前租户管理员自己签出的代调用 key 不会自动失效，升级上线前查出来吊销：在控制面审计里找 `action = 'api_key_issued'`、`data` 里 `act_as_users` 为真、执行者不是根凭据的记录，对其中的 `key_id` 调 `DELETE /v1/keys/{key_id}`。
+
+**主人的影子租户不归运营方管**：租户标识是主人 id（`own_` 加 26 位）的租户由主人开户时建，放着主人的保险箱与运行时状态。上面四个接口都当它不存在（404），`GET /v1/admin/tenants` 不列它，也不能新建这种形状的租户（409）。
 
 ### 员工停用与离职
 
@@ -464,25 +786,28 @@ P1 控制面迁移为 `0004_identity.sql`，增加用户、外部身份、登录
 
 桌面客户端浏览器接力（~~ADR 0021~~ ADR 0030 第 7 条）的表结构曾以 `0026_desktop_handoff` 单独部署到生产，与主线的 `0026_local_credential`（玄圃自有账号）撞号，合并后改为 `0027_desktop_handoff`。**只有执行过旧 `0026_desktop_handoff` 的库**需要在升级到合并后的版本前做一次对账；其他库照常迁移即可。
 
-直接迁移会报「迁移 0026 已执行，但脚本内容与执行时不同」并拒绝执行，不会改动数据。先确认是这种情况：
+直接迁移会报「迁移 controlplane/0026 已执行，但脚本内容与执行时不同」并拒绝执行，不会改动数据。用对账脚本 `deploy/prod/preflight_0026.py`（在仓库根目录运行，台账旧形态与迁移执行器转换后的形态都认）。连接串经环境变量 `XUANPU_PREFLIGHT_DSN` 给（`read -rs` 读入，不留在 shell 历史里）；`--dsn` 也能用，但连接串里的口令会出现在进程列表里，同机的人用 `ps` 看得见。默认只读，先确认是不是这种情况：
 
 ```bash
-docker compose exec -T postgres psql -U xuanpu -d xuanpu -At \
-  -c "SELECT version, name FROM xp_schema_migrations WHERE version >= 26 ORDER BY version"
-# 26|desktop_handoff        ← 只有这一行时才需要对账
+read -rs XUANPU_PREFLIGHT_DSN && export XUANPU_PREFLIGHT_DSN   # 粘贴 postgresql://xuanpu:…@localhost/xuanpu
+uv run python deploy/prod/preflight_0026.py
+# 要对账：台账里有旧号 26|desktop_handoff      ← 只有这一句时才需要对账
+# 不用对账：台账里没有 26|desktop_handoff        ← 其他库照常迁移
 ```
 
-停平台、按上文备份后，删掉台账里的这一行，再正常迁移：
+停平台、按上文备份后，带上备份文件（须非空、不早于 24 小时，否则脚本直接退出，什么都不改）再执行 `--apply`。脚本在一个事务里删掉台账里这一行，然后把控制面迁到最新：
 
 ```bash
-docker compose exec -T postgres psql -U xuanpu -d xuanpu \
-  -c "DELETE FROM xp_schema_migrations WHERE version = 26 AND name = 'desktop_handoff'"
-docker compose --profile operations run --rm migrate
+uv run python deploy/prod/preflight_0026.py --apply --backup backup.sql
+# 要对账：台账里有旧号 26|desktop_handoff
+# 已删除台账行 26|desktop_handoff
 # 已执行 0026_local_credential
 # 已执行 0027_desktop_handoff
+# 已执行 0028_capability_assignments
+# ……（其后到最新版本的迁移依次列出）
 ```
 
-`0027_desktop_handoff` 全部是 `IF NOT EXISTS`，已有的 `client` 列与 `desktop_handoff` 表及其中数据原样保留。只删 `name = 'desktop_handoff'` 的那一行；台账里 26 已是 `local_credential` 的库不要动。
+`0027_desktop_handoff` 全部是 `IF NOT EXISTS`，已有的 `client` 列与 `desktop_handoff` 表及其中数据原样保留。脚本只删 `name = 'desktop_handoff'` 的那一行；台账里 26 已是 `local_credential` 的库它不碰（`--apply` 只是照常迁移）。控制面不在 `public` 时加 `--schema`。
 
 ### P0 状态面升级
 
@@ -746,7 +1071,7 @@ grant_revoked须重新明确确认；misfire_window_expired是错过记录；sam
 
 验收工具为scripts/acceptance/r2_durable.py（显式credentials/evidence/mode）及r2_effect_server.py（明确私网/回环监听、SQLite持久合成计数）。每次运行使用新证据目录；production模式仍只允许独立r2-acceptance-租户。凭据私有保存，原始模型产物与业务评估分开；关闭测试定义、提醒、用户、key和登录，遵守末位管理员保护，保留证据。
 
-R2配置中的`task_activity.enabled`控制工作动态通知，默认false；`task_activity.tenant_ids`、`task_triggers.tenant_ids`与`durable_execution.tenant_ids`分别限制灰度租户。非空名单须同时满足相关开关的范围，员工请求不能修改名单；空名单仅在管理员显式enabled=true时全量生效。
+R2配置中的`task_activity.enabled`控制工作动态通知，默认false；`task_activity.tenant_ids`、`task_triggers.tenant_ids`与`durable_execution.tenant_ids`分别限制灰度租户。非空名单须同时满足相关开关的范围，员工请求不能修改名单；三个名单都是严格名单：**名单为空时谁都不放**（`enabled=true`也一样，平台照常启动），第一版不再把空名单当作全部租户。
 
 `durable_execution.max_task_tokens`为管理员配置的单项任务累计上限，默认150000，允许1–300000；即使调大也仍同时受员工已确认的grant总额与租户额度限制。请求须在发送前覆盖完整保守上界，不能只按历史平均用量放行。额度不足保存blocked/block_budget，原生查询与取消可用；确认卡展示单项和累计两个限制。
 
@@ -847,9 +1172,29 @@ call_context:
 
 租户私钥每次签发从保险库读取，轮换时接收方先配置新kid公钥再切换签发配置，保留旧公钥至在途短令牌过期。服务签名最长60秒，接收方允许5秒时钟差；运维须保证时钟同步。请求签名绑定实际HTTP报文，工具审批通过后才签发，不可作为财务业务批准。无真实员工会话或不在origin/audience许可表内的调用拒绝，不回退为任意身份。独立财务实例配置见[财务F0指南](finance-f0.md)，轻量报销与人工网关见[财务F1指南](finance-f1.md)。
 
+## 内核蓝绿切流要人工批准（L0）
+
+`warden/` 是 L0 监护根。平台与内核的切流（`python -m warden.l3_blue_green_release promote`，以及 `L0Supervisor.promote_with_watchdog` 与 `evolve_kernel_from_worktree`）都要一份**与候选版本对得上的人工批准**：候选摘要是平台提交、内核提交、迁移号三者的 SHA-256，批准里的摘要必须与之相同，账本节点记下批准人（`approved_by`）。没有批准、摘要对不上、或者没有配置门禁（`gate_runner`）时一律拒绝，账本不变。回退（`rollback`）回到已验证过的节点，不要批准。
+
+命令行切流必须写 `--approved-by`，并在终端里输入候选摘要的前 8 位确认；没有跳过确认的参数。2026-11-30 在 L14 工作树里实际跑的一次（确认码故意输错）：
+
+```text
+$ echo 00000000 | python -m warden.l3_blue_green_release --ledger $TMPDIR/l3demo.json promote --migration 40 --approved-by ops-alice
+候选版本：平台 c63bc36334b4，内核 c63bc36334b4，迁移 40
+候选摘要：a0d8c0e68320fe8086448954b0aa709d58b447221658ff997a718085d0d62d41
+ops-alice，请输入候选摘要前 8 位确认切流：确认码不符，未切流
+$ echo $?
+2
+
+$ python -m warden.l3_blue_green_release --ledger $TMPDIR/l3demo.json promote --migration 40
+python -m warden.l3_blue_green_release promote: error: the following arguments are required: --approved-by
+```
+
+（那个工作树没有初始化 `external/taifeng` 子模块，所以内核提交读到的是平台自己的提交；正式切流前先 `git submodule update --init`。）批准只绑定候选摘要、不看时间：同一个候选在回退之后再切一次，要重新走一遍确认。
+
 ## 能力市场配置（匠人市场 + 通用技能市场）
 
-`marketplace` 默认为空（`catalog_dirs: []`）。配置一个或多个包含 `xuanpu.yaml` 包目录或 `.zip` 归档的目录后，控制台「能力市场」页即可自动区分展示**匠人市场**与 **Skill 市场**，并支持租户管理员按依赖拓扑一键安装。
+第一版里能力市场默认关：先在 `v1.baseline.marketplace_enabled` 打开（见[第一版配置](#v1baseline)），否则 `/v1/marketplace/**` 一律 404。`marketplace` 默认为空（`catalog_dirs: []`）。配置一个或多个包含 `xuanpu.yaml` 包目录或 `.zip` 归档的目录后，控制台「能力市场」页即可自动区分展示**匠人市场**与 **Skill 市场**，并支持租户管理员按依赖拓扑一键安装。
 
 | 配置项 | 含义 |
 | --- | --- |

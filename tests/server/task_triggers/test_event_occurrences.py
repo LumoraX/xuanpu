@@ -10,7 +10,7 @@ from .conftest import request_for
 
 async def event_definition(w):
     service=w.platform.task_definitions
-    service.config=service.config.model_copy(update={'enabled':True})
+    service.config=service.config.model_copy(update={'enabled':True,'tenant_ids':('acme',)})
     service.now=lambda:w.now
     request=await request_for(w)
     source=request['template']['input_files'][0]['item_id']
@@ -20,6 +20,7 @@ async def event_definition(w):
     return service,record,source
 
 
+@pytest.mark.docker
 async def test_file_event_uses_exact_revision_and_delivery_is_idempotent(trigger_world):
     """事件后又更新正本，首次实例仍只读取事件指定revision。"""
     w=trigger_world
@@ -41,6 +42,7 @@ async def test_file_event_uses_exact_revision_and_delivery_is_idempotent(trigger
     assert len(await service.tasks.store.list(w.who))==1
 
 
+@pytest.mark.docker
 async def test_source_rollback_has_no_event_or_subscription_leak(trigger_world,monkeypatch):
     """源文件真实写流程的提交异常不能留下投递或新revision。"""
     w=trigger_world
@@ -65,6 +67,7 @@ async def test_source_rollback_has_no_event_or_subscription_leak(trigger_world,m
         assert not state.task_domain_events and not state.task_event_deliveries
 
 
+@pytest.mark.docker
 async def test_later_definition_and_client_metadata_cannot_forge_subscription(trigger_world):
     """没有公共发布事件入口，客户端也不能写清除可信来源的字段。"""
     w=trigger_world
