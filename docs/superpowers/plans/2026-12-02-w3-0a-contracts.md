@@ -22,7 +22,7 @@
 - **所有新字段追加在已有字段之后、带默认值**；所有新事件载荷 `extra="forbid"`，只收引用与 ≤ 200 字摘要（契约稿第 2 节）。
 - 开关默认关：`V2Config.enabled = False`。关着时第一版的全部测试、端到端场景、确定性评测与合并前逐字相同（例外只有一处，契约稿第 8.2 节明文：`GET /v2/usage` 的 `by_purpose` 多一个 `indexing` 键，见 Task 8）。
 - 只碰契约稿第 14.1 节「W3-0a 计划」名下的文件；其中为让既有测试与文档测试保持绿必须碰的（`docs/guides/{operations,testing}.md`、`examples/xuanpu.yaml`、`tests/conftest.py`、`tests/meta/test_v2_switch_env.py`、`tests/spec/test_experience_schemas.py`、`tests/server/models_usage/test_http.py`、`tests/contracts/test_memory_ledger.py`、`tests/contracts/test_workshop_l09.py`、`tests/server/test_v2_*.py`、`docs/architecture/README.md`）与日程的 `CalendarEvent.busy` 三个文件已列进那一节（开工前收口 C5、C17），每处在对应任务里写明理由。
-- 不改 W3-0b 计划名下的文件（同一分支串行，文件分界只为分清哪个任务改什么）：`server/kernel/gate/policy.py`、`server/kernel/commands*.py`、`server/contexts/governance/{events,forms}.py` 与 `application/`、`domain/`、`adapters/`、`server/composition/{__init__,gate,steward}.py`、`server/contexts/steward/**`（`inquiry/` 除外）、`server/contexts/experience/**`、`evals/**`、`server/api/v2/{governance,forms}.py`；`tests/fakes/steward_extension.py` 与 `tests/contracts/{deferred_suite,owner_words_suite,steward_extension_suite}.py` 也归 W3-0b。
+- 不改 W3-0b 计划名下的文件（同一分支串行，文件分界只为分清哪个任务改什么）：`server/kernel/gate/{policy,seal}.py`、`server/kernel/commands*.py`、`server/contexts/governance/{events,forms}.py` 与 `application/`、`domain/`、`adapters/`、`server/composition/{__init__,gate,steward}.py`、`server/contexts/steward/**`（`inquiry/` 除外）、`server/contexts/experience/**`、`evals/**`、`server/api/v2/{governance,forms}.py`；`tests/fakes/steward_extension.py` 与 `tests/contracts/{deferred_suite,owner_words_suite,steward_extension_suite}.py` 也归 W3-0b。
 - 门禁命令（AGENTS.md）：`uv run ruff check --select F,S108,I,TC server web cli spec sdk finance tests plugins evals`、`uv run mypy server web cli spec sdk finance plugins evals`。
 - 提交信息中文，结尾一行 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`；每个任务一个提交，提交前跑该任务列出的测试与两条门禁。
 
@@ -54,7 +54,7 @@
 - Test: `tests/contracts/test_gate_ports_v2.py`（新建）
 
 **Interfaces:**
-- Produces（契约稿第 3.1 节原样）：`Basis = Literal["owner_said", "grant", "silence_rule"]`；`SilenceIntent = Literal["do", "skip"]`；`Counterparty(contact_id: str, said_as: str)`；`GateFacts(counterparty=(), content=(), reply=None, window=None, deadline=None, answers=None, draft_ref=None, channel=None, carried_labels=())`；`GateRequest` 末尾加 `facts: GateFacts | None = None`、`evidence_ref: str | None = None`、`on_silence: SilenceIntent | None = None`、`deferral_ref: str | None = None`、`claimed_origin: Origin | None = None`；`GateDecision` 末尾加 `basis: Basis | None = None`、`grant_id: str | None = None`、`wait_until: datetime | None = None`；`GrantMatch(grant_id, summary, version: int | None = None)`；`GrantLookup.match(request, *, now) -> GrantMatch | None`、`GrantLookup.mark_used(uow, scope, match, *, decision_id, action, counterparty_ids, now) -> bool`；`SilencePlan(wait_until, remind_at)`；`SilencePlanner.plan(request, *, now) -> SilencePlan | None`；`OwnerWords.vouch(scope, evidence_ref, facts, *, now) -> bool`；`DecisionNotWaiting(ConflictError)`（`code="decision_not_waiting"`）、`SilenceNotDue(ConflictError)`（`code="silence_not_due"`）。
+- Produces（契约稿第 3.1 节原样）：`Basis = Literal["owner_said", "grant", "silence_rule"]`；`SilenceIntent = Literal["do", "skip"]`；`Counterparty(contact_id: str, said_as: str)`；`GateFacts(counterparty=(), content=(), reply=None, window=None, deadline=None, answers=None, draft_ref=None, channel=None, carried_labels=())`；`OwnerSaidSeal(mac: bytes)`（冻结 dataclass；开工前评审 R3，盖戳、验戳在 W3-0b Task 2 的 `seal.py`）；`GateRequest` 末尾加 `facts: GateFacts | None = None`、`evidence_ref: str | None = None`、`on_silence: SilenceIntent | None = None`、`deferral_ref: str | None = None`、`claimed_origin: Origin | None = None`、`owner_seal: OwnerSaidSeal | None = None`；`GateDecision` 末尾加 `basis: Basis | None = None`、`grant_id: str | None = None`、`wait_until: datetime | None = None`；`GrantMatch(grant_id, summary, version: int | None = None)`；`GrantLookup.match(request, *, now) -> GrantMatch | None`、`GrantLookup.mark_used(uow, scope, match, *, decision_id, action, counterparty_ids, now) -> bool`；`SilencePlan(wait_until, remind_at)`；`SilencePlanner.plan(request, *, now) -> SilencePlan | None`；`OwnerWords.vouch(scope, evidence_ref, facts, *, now) -> bool`；`DecisionNotWaiting(ConflictError)`（`code="decision_not_waiting"`）、`SilenceNotDue(ConflictError)`（`code="silence_not_due"`）。
 - **不在本任务加** `Gate.settle`、`Gate.withdraw`：加进 `Gate` 协议会让 `GovernedGate`、`evals/adapters/_allow_all.py`、`evals/adapters/_pinned.py`、`TableGate` 立刻不符合协议、mypy 变红。W3-0b Task 5 在同一个提交里给 `Gate` 加这两个方法并补齐全部实现者（含假闸门 `TableGate` 的 `settle`、`withdraw` 与它们的契约用例；契约稿第 3.1 节，开工前收口 C1）。本计划不用局部协议过渡。
 
 - [ ] **Step 1: 写失败的测试**
@@ -66,9 +66,11 @@ V1_FIELDS = ["scope", "effect", "action", "target", "input_labels", "origin", "s
 def test_gate_request_v1_fields_first_and_v2_fields_default_none():
     names = [f.name for f in dataclasses.fields(GateRequest)]
     assert names[:11] == V1_FIELDS
-    assert names[11:] == ["facts", "evidence_ref", "on_silence", "deferral_ref", "claimed_origin"]
+    assert names[11:] == ["facts", "evidence_ref", "on_silence", "deferral_ref", "claimed_origin",
+                          "owner_seal"]
     r = GateRequest(A, EffectClass.OUTWARD, "x.y", None, (OWNER_LABEL,), Origin.OWNER_SAID, "s")
-    assert (r.facts, r.evidence_ref, r.on_silence, r.deferral_ref, r.claimed_origin) == (None,) * 5
+    assert (r.facts, r.evidence_ref, r.on_silence, r.deferral_ref, r.claimed_origin,
+            r.owner_seal) == (None,) * 6
 
 def test_gate_decision_positional_three_still_work():
     d = GateDecision("allow", "r", "dec_1")
@@ -314,17 +316,22 @@ async def test_address_never_in_receipt_ref(self):
 ### Task 6: 读网页端口与假实现
 
 **Files:**
-- Create: `server/kernel/connectors/web.py`、`tests/fakes/web.py`、`tests/contracts/web_suite.py`、`tests/contracts/test_web_fake.py`
+- Create: `server/kernel/connectors/web.py`、`tests/fakes/web.py`、`tests/contracts/web_suite.py`、`tests/contracts/test_web_fake.py`、`tests/server/connections/test_search_switch.py`
+- Modify: `server/contexts/connections/application/search.py`（加 `ConnectionSearchSwitch`）、`server/composition/connections.py`（`v2_active()` 时 `provide(SearchSwitch, …)`）——开工前评审 R6；W3-0 先于 N1 合入，之后两文件归 N1
 
 **Interfaces:**
 - Consumes: Task 1 无；第一版的 `Gate`、`GateRequest`、`EffectClass.SEARCH`、`Observation`、`UsagePurpose`。
-- Produces（契约稿第 8.1 节）：`WebReader.read(scope, url, *, purpose, labels=None) -> Observation`；`WebReadRefused(PlatformError)`：`code = "web_read_refused"`、`__init__(self, reason: WebReadReason, *, status: int | None = None, message: str | None = None)`，实例属性 `reason`、`status`；`WebReadReason = Literal["off", "gate_denied", "scheme", "private_address", "too_large", "timeout", "needs_script", "not_text", "http_error"]`；常量 `MAX_BYTES = 2_000_000`、`TIMEOUT_SECONDS = 10.0`、`SUMMARY_CHARS = 8000`。
-- 假实现：`FakeWebReader(pages: Mapping[str, Observation | WebReadRefused], *, gate: Gate | None = None)`：先拒非 `http(s)`（`scheme`）与字面地址 `10.*`、`127.*`、`169.254.*`、`192.168.*`（`private_address`）；给了 `gate` 时过闸（`SEARCH`、`action="web.read"`、`change="none"`、`purpose` 原样、`labels` 原样，不放行 → `gate_denied`）；查不到页面 → `WebReadRefused("http_error", status=404)`；`.reads: list[str]`。
-- 契约：`WebReaderContract`，钩子 `make_reader(pages: Mapping[str, PageFixture], *, gate: Gate) -> WebReader`；`PageFixture(text: str, size_bytes: int = 1000, delay_seconds: float = 0.0, redirect_to: str | None = None)`。假实现的测试类把 `PageFixture` 翻译成 `Observation` 或 `WebReadRefused`（`size_bytes > MAX_BYTES` → `too_large`；`delay_seconds > TIMEOUT_SECONDS` → `timeout`；`redirect_to` 落在内网 → `private_address`）；N7 的真实现把它翻译成 `httpx.MockTransport`。
+- Produces（契约稿第 8.1 节）：`WebReader.read(scope, url, *, purpose, labels=None) -> Observation`；`WebReadRefused(PlatformError)`：`code = "web_read_refused"`、`__init__(self, reason: WebReadReason, *, status: int | None = None, message: str | None = None)`，实例属性 `reason`、`status`；`WebReadReason = Literal["off", "gate_denied", "scheme", "private_address", "too_large", "timeout", "needs_script", "not_text", "http_error"]`；常量 `MAX_BYTES = 2_000_000`、`TIMEOUT_SECONDS = 10.0`、`SUMMARY_CHARS = 8000`；`SearchSwitch.is_on(scope) -> bool`（开工前评审 R6）。
+- 真开关：`ConnectionSearchSwitch(storage: Provider[Storage])`（`server/contexts/connections/application/search.py`）：`is_on` 读与 `RoutedWebSearch.search` 同一份 `SearchSettings` 与 `by_provider`，`enabled` 为假 → 假；`provider == "search-key"` 且没有那条连接 → 假；其余真；不出网、不过闸。
+- 假实现：`FakeSearchSwitch(on: bool = True)`（`.on` 可改）；`FakeWebReader(pages: Mapping[str, Observation | WebReadRefused], *, gate: Gate | None = None, switch: SearchSwitch | None = None)`：给了 `switch` 且 `is_on` 为假 → 先于一切抛 `WebReadRefused("off")`（不过闸、不记 `.reads`）；然后先拒非 `http(s)`（`scheme`）与字面地址 `10.*`、`127.*`、`169.254.*`、`192.168.*`（`private_address`）；给了 `gate` 时过闸（`SEARCH`、`action="web.read"`、`change="none"`、`purpose` 原样、`labels` 原样，不放行 → `gate_denied`）；查不到页面 → `WebReadRefused("http_error", status=404)`；`.reads: list[str]`。
+- 契约：`WebReaderContract`，钩子 `make_reader(pages: Mapping[str, PageFixture], *, gate: Gate, switch: SearchSwitch) -> WebReader`（套件默认给 `FakeSearchSwitch(on=True)`）；`PageFixture(text: str, size_bytes: int = 1000, delay_seconds: float = 0.0, redirect_to: str | None = None)`。假实现的测试类把 `PageFixture` 翻译成 `Observation` 或 `WebReadRefused`（`size_bytes > MAX_BYTES` → `too_large`；`delay_seconds > TIMEOUT_SECONDS` → `timeout`；`redirect_to` 落在内网 → `private_address`）；N7 的真实现把它翻译成 `httpx.MockTransport`。
 
 - [ ] **Step 1: 写失败的测试**（`WebReaderContract`，闸门 `TableGate(FakeBudget(state))`）
 
 ```python
+async def test_web_read_off_when_owner_search_disconnected(self):
+    # 开工前评审 R6：switch = FakeSearchSwitch(on=False)，页面 https://example.com/a 在 pages 里
+    # → WebReadRefused、reason == "off"；闸门 .requests 0 条；改回 on=True 后同一网址读到
 @pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://example.com/a", "javascript:alert(1)"])
 async def test_rejects_non_http_scheme(self, url): ...          # reason == "scheme"
 @pytest.mark.parametrize("url", ["http://127.0.0.1/", "http://10.0.0.5/", "http://192.168.1.1/",
@@ -344,7 +351,8 @@ async def test_gate_denied_when_verification_near_cap(self):
 async def test_refused_is_platform_error(self): ...               # WebReadRefused.code == "web_read_refused"
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_web_fake.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.connectors.web`。
+  `test_search_switch.py`（真开关，内存存储）：`test_on_by_default`（默认设置 → 真）；`test_off_when_search_disabled`（`connections.set_search{enabled: false}` 之后 → 假）；`test_off_when_key_provider_without_connection`（`provider="search-key"`、没有 search-key 连接 → 假；连上之后 → 真；`connections.disconnect` 之后 → 假）；`test_provided_only_when_v2`（`v2_active()` 时端口表里有 `SearchSwitch`，关着没有）。
+- [ ] **Step 2:** `uv run pytest tests/contracts/test_web_fake.py tests/server/connections/test_search_switch.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.connectors.web`。
 - [ ] **Step 3:** 实现。
 - [ ] **Step 4:** 再跑 PASS；门禁全绿。
 - [ ] **Step 5:** 提交 `W3-0a：读网页端口与假实现、契约测试（协议、内网与元数据地址、大小与超时、过闸）`。
@@ -535,7 +543,7 @@ def test_inquiry_question_max_120(): ...        # 121 字被拒
 
 **Interfaces:**
 - Consumes: Task 1 的 `GateRequest`、`GateFacts`、`Counterparty`、`GrantMatch`、`GrantLookup`；Task 8 的 `MemoryApi.related`。
-- Produces（契约稿第 5、10.3 节原样）：`PendingDecision` 末尾 `wait_until`、`on_silence`、`basis`、`draft_ref`、`action`（都 `= None`）；`Record.basis: str | None = None`；`GrantEffect`、`GrantState`、`CounterpartyRule`、`GrantCondition`、`GrantSchedule`、`GrantScope`、`GrantDraft`、`Grant`、`GrantUse`、`GrantsApi`（七个方法；`propose(scope, draft, *, labels: Sequence[Label] = ())`，`labels` 有外来抛 `GrantInvalid`，开工前收口 C4）；`CalendarEvent.busy`；`GrantNotFound(NotFoundError)`（`code="grant_not_found"`）、`GrantInvalid(InvalidRequestError)`（`code="grant_invalid"`）、`GrantStateConflict(ConflictError)`（`code="grant_state_conflict"`）。构造时就能判的规则写在 `__post_init__` 并抛 `GrantInvalid`：`CounterpartyRule.kind == "peer"`；`GrantSchedule`（`once` 要 `on` 非空且 `day == 0`；`weekly`、`monthly` 要 `on is None`，`day` 分别在 1–7、1–28；`at` 合 `^\d{2}:\d{2}$`；`brief` 1–200 字）；`GrantScope.counterparty_rules` 至少一条。
+- Produces（契约稿第 5、10.3 节原样）：`PendingDecision` 末尾 `wait_until`、`on_silence`、`basis`、`draft_ref`、`action`（都 `= None`）；`Record.basis: str | None = None`；`GrantEffect`、`GrantState`、`CounterpartyRule`、`GrantCondition`、`GrantSchedule`、`GrantScope`、`GrantDraft`、`Grant`、`GrantUse`、`GrantsApi`（八个方法；`propose(scope, draft, *, labels: Sequence[Label] = ())`，`labels` 有外来抛 `GrantInvalid`，开工前收口 C4；`covers(scope, *, action, counterparty_id, now) -> bool` 只看对象规则，开工前评审 R4）；`CalendarEvent.busy`；`GrantNotFound(NotFoundError)`（`code="grant_not_found"`）、`GrantInvalid(InvalidRequestError)`（`code="grant_invalid"`）、`GrantStateConflict(ConflictError)`（`code="grant_state_conflict"`）。构造时就能判的规则写在 `__post_init__` 并抛 `GrantInvalid`：`CounterpartyRule.kind == "peer"`；`GrantSchedule`（`once` 要 `on` 非空且 `day == 0`；`weekly`、`monthly` 要 `on is None`，`day` 分别在 1–7、1–28；`at` 合 `^\d{2}:\d{2}$`；`brief` 1–200 字）；`GrantScope.counterparty_rules` 至少一条。
 - 假实现：`FakeGrantsApi(storage: Storage, agenda: AgendaApi, memory: MemoryApi, *, clock: Callable[[], datetime], profiles: OwnerProfiles, oc_actions: frozenset[str])`，同时实现 `GrantsApi` 与 `GrantLookup`；授权存在文档集合 `governance.grant`、用到存在 `governance.grant_use`（契约稿第 12.4 节）；`mark_used` 带 `expected_version=match.version` 写，`put` 时 `ConflictError`（版本冲突）转成交回 `False`；`no_conflict` 用 `agenda.list_events(window)`，除去 `event.id == facts.answers` 的那条（邀请的 `answers` 是 `ext:<source_id>:<external_id>`，与 `CalendarEvent.id` 同形）与 `event.busy is False` 的；`working_hours` 按 `profiles.profile(scope).timezone`；`max_per_week` 数本周（主人时区、周一起）的用到条数；几条都命中取 `created_at` 最早的。
 - 契约：`GrantsContract`，钩子 `make_grants(storage, agenda, memory, clock, profiles, oc_actions) -> GrantsApi & GrantLookup`（契约稿第 11.1 节，开工前收口 C3）。时钟起点 `2026-12-01T02:00Z`（上海周二 10:00），主人 A 时区 `Asia/Shanghai`，`OC = {"outbound.send_mail", "outbound.send_message", "outbound.send_invite", "outbound.respond_invite"}`。
 
@@ -570,6 +578,10 @@ async def test_max_per_week_counts_uses(self):
     # n=1：mark_used 一次 → True；再 match → None；时钟拨到 2026-12-06T16:00Z（上海周一 00:00）→ 又命中
 async def test_revoked_or_expired_never_match(self):
     # revoke 后同一请求立即 None；until=T0+1h 的授权，时钟 +2h → None，且不在 active() 里
+async def test_covers_counterparty_only(self):
+    # 开工前评审 R4。授权：actions (respond_invite,)、contact fake.contact:1、条件 no_conflict；日历在 window 里有忙的日程
+    # covers(A, action="outbound.respond_invite", counterparty_id="fake.contact:1", now=T0) is True，而 match(...) is None
+    # counterparty_id="fake.contact:9" → False；action="outbound.send_mail" → False；revoke 后 → False；B 的作用域 → False
 async def test_mark_used_after_revoke_returns_false(self): ...
 async def test_mark_used_enforces_max_per_week_under_race(self):
     # n=1：两次 match 拿到同一 version，两个各自 unit_of_work 里并发 mark_used（asyncio.gather）→ 恰好一个 True
@@ -593,12 +605,12 @@ async def test_isolation_between_owners(self): ...    # B get → None；B match
 - Create: `tests/contracts/test_gate_table_v2.py`
 
 **Interfaces:**
-- Consumes: Task 1 全部类型；W3-0b Task 2 已提交的 `server/kernel/gate/policy.py`（`judge`、`PolicyContext(table=…)`、`needs_grant`、`needs_silence`、五个理由常量）；第一版 `TableGate`、`FakeBudget`、`FakeClock`、`MemoryStorage`。
+- Consumes: Task 1 全部类型；W3-0b Task 2 已提交的 `server/kernel/gate/policy.py`（`judge`、`PolicyContext(table=…, vouched=…)`、`needs_grant`、`needs_silence`、五个理由常量）与 `server/kernel/gate/seal.py`（`SealKey`、`screen_owner_said`）；第一版 `TableGate`、`FakeBudget`、`FakeClock`、`MemoryStorage`。
 - Produces：
-  - `TableGate(budget, *, grants: GrantLookup | None = None, silence: SilencePlanner | None = None, table: Literal["v1", "v2"] = "v1", clock: Callable[[], datetime] | None = None)`；`table="v1"` 时给了 `grants` 或 `silence` 抛 `ValueError`（与契约稿第 3.1 节 `judge` 的同一条规矩），判定走第一版原来的私有表、一字不改；`table="v2"` 时 `clock` 必填，判定**调同一份 `policy.judge(request, PolicyContext(..., table="v2"))`**（契约稿第 11.2 节），问授权、问久不回分别以 `policy.needs_grant`、`policy.needs_silence` 为准。R11 放行时在内部 `MemoryStorage` 的同一个 `unit_of_work` 里调 `grants.mark_used`，交回 `False` 以 `PolicyContext(grant=None, silence=None, table="v2")` 重判（落 R12、不给 `wait_until`）。`DecisionRecord` 加 `basis`、`grant_id`、`wait_until`、`resolution`、`facts`。`.grant_used: list[tuple[str, str]]`（主人、判定号）；`.requests: list[GateRequest]`（收到的请求按先后，W3-0b 的总线测试读它）。
+  - `TableGate(budget, *, grants: GrantLookup | None = None, silence: SilencePlanner | None = None, table: Literal["v1", "v2"] = "v1", clock: Callable[[], datetime] | None = None, seal_key: SealKey | None = None)`；`table="v2"` 时判定前先调 W3-0b Task 2 的 `seal.screen_owner_said(request, seal_key)`，交回的请求与真假（进 `PolicyContext.vouched`）用于其后各步（开工前评审 R3）；`table="v1"` 时给了 `grants`、`silence` 或 `seal_key` 抛 `ValueError`（与契约稿第 3.1 节 `judge` 的同一条规矩），判定走第一版原来的私有表、一字不改；`table="v2"` 时 `clock` 必填，判定**调同一份 `policy.judge(request, PolicyContext(..., table="v2"))`**（契约稿第 11.2 节），问授权、问久不回分别以 `policy.needs_grant`、`policy.needs_silence` 为准。R11 放行时在内部 `MemoryStorage` 的同一个 `unit_of_work` 里调 `grants.mark_used`，交回 `False` 以 `PolicyContext(grant=None, silence=None, table="v2")` 重判（落 R12、不给 `wait_until`）。`DecisionRecord` 加 `basis`、`grant_id`、`wait_until`、`resolution`、`facts`。`.grant_used: list[tuple[str, str]]`（主人、判定号）；`.requests: list[GateRequest]`（收到的请求按先后，W3-0b 的总线测试读它）。
   - 理由字串由 `policy.py` 的常量给（`R10_REASON`、`R11_PREFIX`、`R12_REASON`、`R12_TAINTED_REASON`、`R13_REASON`），契约用例里写字面量，逐字等于契约稿第 3.2 节：「你亲口说了发什么、发给谁」「按你给的长期授权：{summary}」「要先给你看过再办」「这件事碰过外面读来的内容，要你看过再办」「付款与组织审批还没有，这件事不能办」。
   - `FakeGrants(match: GrantMatch | None = None, *, mark_used: bool = True, raise_if_called: bool = False)`：`.calls: list[GateRequest]`、`.used: list[str]`（判定号）；`raise_if_called` 时任何调用抛 `AssertionError("不该问授权")`。`FakeSilence(plan: SilencePlan | None = None)`：`.calls`。`FakeOwnerWords(vouch: bool | Callable[[Scope, str, GateFacts], bool] = True)`：`.calls: list[tuple[str, GateFacts]]`。
-  - `gate_suite.py`：`DecisionView(verdict, basis, grant_id, wait_until, waiting: bool, resolution: str | None)`；`GateV2Contract` 钩子 `make_gate(budget, *, grants, silence, clock: FakeClock) -> Gate`、`async view(gate, scope, decision_id) -> DecisionView`、`async grant_used(gate, scope) -> list[str]`（契约稿第 11.1 节，开工前收口 C20）。**不建局部协议 `V2Gate`**：`settle`、`withdraw` 的用例在 W3-0b Task 5 随协议一起加（开工前收口 C1）。
+  - `gate_suite.py`：`DecisionView(verdict, basis, grant_id, wait_until, waiting: bool, resolution: str | None)`；`GateV2Contract` 钩子 `make_gate(budget, *, grants, silence, clock: FakeClock, seal_key: SealKey) -> Gate`（套件每例造一把 `SealKey()` 交给钩子，管家的 R10 请求由套件用它盖戳；开工前评审 R3）、`async view(gate, scope, decision_id) -> DecisionView`、`async grant_used(gate, scope) -> list[str]`（契约稿第 11.1 节，开工前收口 C20）。**不建局部协议 `V2Gate`**：`settle`、`withdraw` 的用例在 W3-0b Task 5 随协议一起加（开工前收口 C1）。
   - `silence_suite.py`：`SilenceContract`，钩子 `make_planner(clock: FakeClock, settings: NotifySettings, profiles: OwnerProfiles, *, enabled: bool = True, hours: int = 24) -> SilencePlanner`。
 
 - [ ] **Step 1: 写失败的测试**（`GateV2Contract`；`T = FakeClock(2026-12-01T02:00Z)`；`BUTLER` 作用域；`oc(...)` 造 `OUTWARD`、`target="fake.contact:1"`、`facts=GateFacts(counterparty=(Counterparty("fake.contact:1", "老张"),), content=("老张，我晚十分钟到",))` 的请求）
@@ -609,7 +621,11 @@ async def test_isolation_between_owners(self): ...    # B get → None；B match
     ("R4", "allow", None), ("R7", "deny", None), ("R8", "allow", None), ("R9", "deny", None),
     ("R10", "allow", "owner_said"), ("R11", "allow", "grant"), ("R12", "confirm", None),
     ("R12_wait", "confirm", None), ("R12_tainted", "confirm", None), ("R13", "deny", None)])
-async def test_v2_table(self, case, verdict, basis): ...     # 每行一个固定请求（见 V2_ROWS）
+async def test_v2_table(self, case, verdict, basis): ...     # 每行一个固定请求（见 V2_ROWS）；R10 行 = 管家、OWNER_SAID、evidence_ref、非 T、用 seal_key 盖了戳
+async def test_r10_requires_bus_vouch(self):
+    # 开工前评审 R3。管家、OWNER_SAID、evidence_ref="msg_1"、非 T、facts 齐全：
+    # 没盖戳 → confirm、basis None；另一把 SealKey 盖的 → 同；给请求 A 盖的戳挪到只改了 facts.content 的请求 B → 同；
+    # 匠人执行者、同一把钥匙盖了戳 → 同；正确盖戳 → allow、basis "owner_said"；主人本人不盖戳 → allow
 async def test_new_reasons_exact(self):
     # R10 → "你亲口说了发什么、发给谁"；R11（summary「老周约的会」）→ "按你给的长期授权：老周约的会"；
     # R12 → "要先给你看过再办"；R12_tainted → "这件事碰过外面读来的内容，要你看过再办"；
@@ -620,7 +636,7 @@ async def test_r1_beats_grant(self): ...                  # 外来标签 + chang
 async def test_r2_beats_owner_said_and_grant(self): ...   # EXTERNAL_DERIVED + evidence_ref + 授权 → deny
 async def test_tainted_butler_never_r10_r11(self): ...    # 外来标签 + OWNER_SAID + evidence_ref + 授权 → confirm，basis None
 async def test_owner_actor_r10_even_tainted(self): ...    # 执行者主人本人 + 外来标签 + OWNER_SAID → allow，basis owner_said
-async def test_butler_owner_said_without_evidence_is_r12(self): ...
+async def test_butler_owner_said_without_evidence_is_r12(self): ...   # 盖了戳但 evidence_ref=None 仍 R12
 async def test_r12_no_wait_until_when_tainted_or_answers_or_no_on_silence(self):
     # 三种：外来标签；facts.answers="inv_1"；on_silence=None → wait_until is None 且 FakeSilence.calls == []
 async def test_money_never_reaches_grant_lookup(self): ...   # FakeGrants(raise_if_called=True)，MONEY/APPROVAL → deny
