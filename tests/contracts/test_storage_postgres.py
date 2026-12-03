@@ -32,12 +32,13 @@ if TYPE_CHECKING:
 
 @dataclass
 class PgEnv:
-    """一个存储用到的库资源：管理连接池、运行时连接池、命名空间、运行时角色。"""
+    """一个存储用到的库资源：管理连接池、运行时连接池、命名空间、运行时角色与它的口令。"""
 
     admin: asyncpg.Pool
     app: asyncpg.Pool
     namespace: SqlNamespace
     role: str
+    password: str
 
 
 async def open_env(dsn: str) -> PgEnv:
@@ -56,7 +57,7 @@ async def open_env(dsn: str) -> PgEnv:
         await conn.execute(
             f'GRANT EXECUTE ON FUNCTION {namespace.table("owner_ids")}() TO "{role}"')
     app = await asyncpg.create_pool(dsn, user=role, password=password, min_size=1, max_size=12)
-    return PgEnv(admin, app, namespace, role)
+    return PgEnv(admin, app, namespace, role, password)
 
 
 async def close_env(env: PgEnv) -> None:

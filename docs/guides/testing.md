@@ -81,7 +81,8 @@ uv run pytest -m "sandbox and not finance" tests/server/butler
 要 Postgres 时二选一：
 
 - 已有服务：`export XUANPU_TEST_PG_DSN=postgresql://用户:口令@127.0.0.1:5432/库名`（须装有 pgvector）；经 Unix 套接字连时用 libpq 写法 `export XUANPU_TEST_PG_DSN='postgresql://用户@/库名?host=/套接字目录&port=5432'`（探测连的是 `/套接字目录/.s.PGSQL.5432`）。跑之前先用 `uv run pytest -q -rs tests/server/test_controlplane_migrations.py` 看一眼：要是跳过原因还写着「Postgres 不可达」，说明 DSN 没写对，带 `postgres` 标记的用例会全部跳过；
-- 本机有 Docker：什么都不用设，用例临时拉起 `pgvector/pgvector:pg16`。
+- 本机有 Docker：什么都不用设，用例临时拉起 `pgvector/pgvector:pg16`；本机已有常驻的 Docker Postgres 时，在里面建一个专用库（如 `xuanpu_test`，装 `pg_trgm`）再把 `XUANPU_TEST_PG_DSN` 指过去，不要用业务在用的库。
+- SQLite 只是本机后退版：控制面夹具 `store` / `identity_stores` 默认只跑 `memory` 与 `postgres`，设 `XUANPU_TEST_SQLITE=on` 才多跑一遍 `sqlite`。
 
 沙盒在 macOS 用系统自带的 `sandbox-exec`；Linux 装 `bubblewrap`，并允许非特权用户命名空间（Ubuntu 24.04：`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`）。
 

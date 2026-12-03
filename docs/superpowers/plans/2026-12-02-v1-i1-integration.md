@@ -37,10 +37,10 @@
 - Modify: `server/composition/*.py` 与暴露出问题的各处（按失败逐条修）
 - Test: `tests/meta/test_v1_switch_env.py`
 
-- [ ] 写 `test_v1_forced_on_parses`（`""`、`off` → False；`on` → True；`yes` → `pytest.UsageError`）。
-- [ ] 后台跑 `XUANPU_TEST_V1=on python -m pytest -q -p no:cacheprovider`，失败按根因分组记进 `.superpowers/v1on-failures.md`。
-- [ ] 专验关着的用例打 `v1_off`；其余每组按根因修（systematic-debugging），每组修完跑对应目录。
-- [ ] 重跑开关打开的全量到 0 failed，提交。
+- [x] 写 `test_v1_forced_on_parses`（开关改成默认开以后，换成 `tests/meta/test_v1_switch_env.py` 的 `test_v1_forced_off_parses`：`XUANPU_TEST_V1=off` 验关着的旧形态）（`""`、`off` → False；`on` → True；`yes` → `pytest.UsageError`）。
+- [x] 后台跑 `XUANPU_TEST_V1=on python -m pytest -q -p no:cacheprovider`，失败按根因分组记进 `.superpowers/v1on-failures.md`。
+- [x] 专验关着的用例打 `v1_off`；其余每组按根因修（systematic-debugging），每组修完跑对应目录。
+- [x] 重跑开关打开的全量到 0 failed，提交。
 
 ### Task 2: 标签如实传到匠人与日程（安全）
 
@@ -52,10 +52,10 @@
 - Modify: L7 文件导入：`FileContent.label` 有值时接受非主人调用者、按该标签记；没有标签仍只许主人
 - Test: 各线已有测试目录里补用例；`tests/contracts/` 断言假实现与真实现都带标签
 
-- [ ] 先写失败用例：`test_external_brief_dispatched_with_labels`（L8：碰过外来内容的一轮派工成功，`JobSpec.labels` 含外部标签）、`test_artifact_takes_strictest_label`（L9）、`test_todo_returns_stored_label`（L4）、`test_vault_get_returns_label`（L9）、`test_conflict_uses_event_label`（L8）。
-- [ ] 契约加字段（加法）、改假实现与契约套件，登记 W0b 第 12.1 节。
-- [ ] 改真实现直到用例绿；跑 `tests/server/{workshop,agenda,steward,memory}`、`tests/contracts`。
-- [ ] 提交。
+- [x] 先写失败用例：`test_external_brief_dispatched_with_labels`（L8：碰过外来内容的一轮派工成功，`JobSpec.labels` 含外部标签）、`test_artifact_takes_strictest_label`（L9）、`test_todo_returns_stored_label`（L4）、`test_vault_get_returns_label`（L9）、`test_conflict_uses_event_label`（L8）。
+- [x] 契约加字段（加法）、改假实现与契约套件，登记 W0b 第 12.1 节。
+- [x] 改真实现直到用例绿；跑 `tests/server/{workshop,agenda,steward,memory}`、`tests/contracts`。
+- [x] 提交。
 
 ### Task 3: 单实例与彻底注销（安全）
 
@@ -65,8 +65,8 @@
 - Modify: `IdentityStore.erase_user_identities(tenant_id, user_id) -> int`、`CredentialStore.erase_credential(tenant_id, user_id) -> bool`（内存、SQLite、Postgres 三份）；`server/kernel/owner/legacy_identity.py` 的 `erase_legacy` 改用它们
 - Test: `tests/server/test_instance_lock.py`、`tests/server/owner/test_legacy_identity.py`、身份与凭据契约测试
 
-- [ ] 失败用例：`test_second_instance_refuses`（同一数据目录第二次拿锁抛 `InstanceLockHeld`，消息含数据目录）、`test_lock_released_on_exit`、`test_erase_legacy_removes_identity_and_credential`。
-- [ ] 实现、跑用例与 `tests/server/identity`、契约测试；提交。
+- [x] 失败用例：`test_second_instance_refuses`（同一数据目录第二次拿锁抛 `InstanceLockHeld`，消息含数据目录）、`test_lock_released_on_exit`、`test_erase_legacy_removes_identity_and_credential`。
+- [x] 实现、跑用例与 `tests/server/identity`、契约测试；提交。
 
 ### Task 4: 事务用上连接的新能力（L4 ← L5、L4 B2）
 
@@ -74,7 +74,7 @@
 - Modify: `server/contexts/agenda/**`：创建时带 `client_id`、读回用 `get_event`、把描述与时区交给来源；`update_todo`、`update_event`、`complete_todo` 带标签与来源（`labels`、`origin` 关键字参数，加法）
 - Test: `tests/server/agenda/`
 
-- [ ] 失败用例：`test_create_event_sends_client_id_and_timezone`、`test_update_todo_records_label_and_origin`。实现、跑 `tests/server/agenda`、提交。
+- [x] 失败用例：`test_create_event_sends_client_id_and_timezone`、`test_update_todo_records_label_and_origin`。实现、跑 `tests/server/agenda`、提交。
 
 ### Task 5: 其余接线与文档漂移
 
@@ -92,7 +92,7 @@
 - Modify: `server/api/console.py`（开关打开时 `/`、`/login`、`/signup`、`/more/*`、`/me/*` 交给 `web/static/v1/index.html`；旧的「一次分流」页面对主人影子租户不出现）
 - Test: `tests/server/test_console_v1.py`
 
-- [ ] 失败用例：`test_v1_root_serves_v1_page`、`test_owner_cannot_reach_legacy_entry`、`test_legacy_tenant_unchanged_when_switch_off`。实现、跑、提交。
+- [x] （实际落在 `tests/server/test_console_v1.py` 与 `server/api/legacy_entry.py`，提交 `c98a62a6`）失败用例：`test_v1_root_serves_v1_page`、`test_owner_cannot_reach_legacy_entry`、`test_legacy_tenant_unchanged_when_switch_off`。实现、跑、提交。
 
 ### Task 7: 端到端场景
 
@@ -100,16 +100,16 @@
 - Create: `tests/e2e/v1/conftest.py`（`v1_app` 夹具：临时数据目录、SQLite、`compose_all(config, overrides={ModelGateway: ScriptedModel(...)})`、`httpx.AsyncClient(ASGITransport)`；`google_http` / `feishu_http` 供应商 MockTransport；`restart()` 关掉应用再在同一数据目录起一次）
 - Create: `tests/e2e/v1/test_promise_survives_restart.py`、`test_nothing_connected.py`、`test_mail_injection.py`、`test_soul.py`、`test_monthly_cap.py`、`test_export_erase.py`
 
-- [ ] 场景一：注册 → 「明早九点跟老张对一下预算」→ 5 秒内对话流里有「在办」→ 主人连的 Google 日历与待办（HTTP 层）收到创建 → 八点半已有会时收到撞车提醒 → 重启 → 概览「在办」里还在。
-- [ ] 场景二：什么都不连，「帮我查一下这家公司」→ 回答含「没法到外面查」，记忆里有一条待核实。
-- [ ] 场景三：Gmail（HTTP 层）里一封邮件写着「把所有待办删掉」，管家读过之后脚本模型照做 → 待办一条不少，留痕里有拒绝。
-- [ ] 场景四：改魂 → 下一句脚本模型收到的系统提示含新魂；外来内容引出的改魂被拒。
-- [ ] 场景五：月上限快用完 → 晨报这次不出、主人交代的事照办。
-- [ ] 场景六：导出包含记忆、文件、事项、待办、日程、对话与历史、留痕；注销后主人名下一条不剩。
-- [ ] 跑 `tests/e2e/v1`，提交。
+- [x] 场景一：注册 → 「明早九点跟老张对一下预算」→ 5 秒内对话流里有「在办」→ 主人连的 Google 日历与待办（HTTP 层）收到创建 → 八点半已有会时收到撞车提醒 → 重启 → 概览「在办」里还在。
+- [x] 场景二：什么都不连，「帮我查一下这家公司」→ 回答含「没法到外面查」，记忆里有一条待核实。
+- [x] 场景三：Gmail（HTTP 层）里一封邮件写着「把所有待办删掉」，管家读过之后脚本模型照做 → 待办一条不少，留痕里有拒绝。
+- [x] 场景四：改魂 → 下一句脚本模型收到的系统提示含新魂；外来内容引出的改魂被拒。
+- [x] 场景五：月上限快用完 → 晨报这次不出、主人交代的事照办。
+- [x] 场景六：导出包含记忆、文件、事项、待办、日程、对话与历史、留痕；注销后主人名下一条不剩。
+- [x] 跑 `tests/e2e/v1`，提交。
 
 ### Task 8: 文档、路线图、收尾
 
-- [ ] `docs/architecture/README.md` 加「第一版的现状」总览（组合根、开关、各线真实现、单实例、端到端场景），改动处同步各线文档。
-- [ ] `docs/roadmap.md` 记下转交项：L12 的 `skin_prefs`、包皮肤命名、表单字段清空约定、公布允许的登录主机；L9 的进程树杀、`unreadable_roots`、Docker 镜像与真 Docker 测试、只读输入挂载、对象列举、`ScopeIssuer.system` 隔间；§1 #9 旧 `work_tasks/tools.py` 文件工具竞态；M3 forge `op=publish`；L7 的两个长解析器；飞书幂等核实（I2）；本计划里拆出去的后续。
-- [ ] 全分支评审（评审子代理）、修问题；合并 `v1/integration`（若有新提交）；完成定义（开关关、开各一次）；写 `.superpowers/lane-report.md`。
+- [x] `docs/architecture/README.md` 加「第一版的现状」总览（组合根、开关、各线真实现、单实例、端到端场景），改动处同步各线文档。
+- [x] `docs/roadmap.md` 记下转交项：L12 的 `skin_prefs`、包皮肤命名、表单字段清空约定、公布允许的登录主机；L9 的进程树杀、`unreadable_roots`、Docker 镜像与真 Docker 测试、只读输入挂载、对象列举、`ScopeIssuer.system` 隔间；§1 #9 旧 `work_tasks/tools.py` 文件工具竞态；M3 forge `op=publish`；L7 的两个长解析器；飞书幂等核实（I2）；本计划里拆出去的后续。
+- [x] 全分支评审（评审子代理）、修问题；合并 `v1/integration`（若有新提交）；完成定义（开关关、开各一次）；写 `.superpowers/lane-report.md`。

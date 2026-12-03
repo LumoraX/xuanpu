@@ -6,11 +6,15 @@
 
 内置 ``memory`` 与 ``postgres``（没有 Postgres 时跳过）；别的后端在 ``tests/support/store_backends/``
 下加模块登记。
+
+``sqlite`` 只是本机后退版（单人自托管的兜底），默认不进参数化：设 ``XUANPU_TEST_SQLITE=on`` 才对它也跑
+一遍。默认对着本机 Docker 的 Postgres（``XUANPU_TEST_PG_DSN``）验。
 """
 
 from __future__ import annotations
 
 import importlib
+import os
 import pkgutil
 import secrets
 from contextlib import asynccontextmanager
@@ -42,6 +46,9 @@ __all__ = ["migrated_schema", "register_store_fixture", "store_factory", "store_
 _FACTORIES: dict[str, StoreFactory] = {}
 _discovered = False
 
+OPT_IN: dict[str, str] = {"sqlite": "XUANPU_TEST_SQLITE"}
+"""默认不参数化、要显式打开的后端：后端名 → 打开它的环境变量（取值 ``on``）。"""
+
 
 def register_store_fixture(name: str, factory: StoreFactory) -> None:
     """登记一个后端的夹具工厂；同名登记两次抛 ``ValueError``。"""
@@ -63,9 +70,20 @@ def _discover() -> None:
 
 
 def store_fixture_names() -> list[str]:
-    """登记的后端名，按登记顺序（内置的在前）。"""
+    """参数化用的后端名，按登记顺序（内置的在前）；``OPT_IN`` 里的后端要对应环境变量为 ``on`` 才算。"""
     _discover()
-    return list(_FACTORIES)
+    return [name for name in _FACTORIES if _opted_in(name)]
+
+
+def _opted_in(name: str) -> bool:
+    """后端是否参与参数化：不在 ``OPT_IN`` 里的总参与；在的看环境变量，只认 on、off 与不设。"""
+    variable = OPT_IN.get(name)
+    if variable is None:
+        return True
+    value = os.environ.get(variable, "").strip().lower()
+    if value not in ("", "on", "off"):
+        raise ValueError(f"{variable} 只认 on 或 off，收到 {value!r}")
+    return value == "on"
 
 
 def store_factory(name: str) -> StoreFactory:

@@ -82,7 +82,8 @@ async def test_two_roles_as_documented(postgres_dsn: str, tmp_path: Path) -> Non
 async def test_exhausted_pool_times_out_clearly(postgres_dsn: str, tmp_path: Path) -> None:
     """连接池一条连接被事务占着：再开事务在时限内报 PoolTimeout，而不是一直挂着。"""
     env = await open_env(postgres_dsn)
-    small = await asyncpg.create_pool(postgres_dsn, user=env.role, min_size=1, max_size=1)
+    small = await asyncpg.create_pool(postgres_dsn, user=env.role, password=env.password,
+                                      min_size=1, max_size=1)
     try:
         storage = await PostgresStorage.open(small, env.namespace,
                                              blobs=LocalObjectStore(tmp_path / "b"),
