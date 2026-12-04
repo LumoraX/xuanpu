@@ -23,6 +23,7 @@ const HOME_ROUTES = {
   "GET /v2/conversation/messages": { items: [], next_before: null },
   "GET /v2/stream": () => h.text("", { headers: { "content-type": "text/event-stream" } }),
   "GET /v2/overview": { today: [], waiting: [], in_progress: [], notifications: [] },
+  "GET /v2/decisions": { decisions: [] },
   "GET /v2/stage": { events: [], last_seq: 0 },
 };
 const UNDO = { undo_id: "undo-77", expires_at: "2026-12-31T09:00:00Z" };

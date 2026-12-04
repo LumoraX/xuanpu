@@ -1,0 +1,14 @@
+{
+  "today": [],
+  "waiting": [
+    {"id": "decision:dec_1", "kind": "decision", "title": "给老张、李总发邮件：周五的安排", "due_at": "2026-12-08T12:00:00Z", "ref": "dec_1"},
+    {"id": "decision:dec_2", "kind": "decision", "title": "回复老周的会议邀请（12月11日 10:00–11:00）：接受", "due_at": "2026-12-10T07:00:00Z", "ref": "dec_2"},
+    {"id": "decision:dec_3", "kind": "decision", "title": "付酒店定金 300 元", "due_at": "2026-12-08T06:50:00Z", "ref": "dec_3"},
+    {"id": "commission_blocked:c_9", "kind": "commission_blocked", "title": "给车做年检：需要你拍一张行驶证照片", "ref": "c_9"}
+  ],
+  "in_progress": [],
+  "notifications": [
+    {"id": "notification:n_1", "kind": "notification", "title": "还有 2 小时就到点：给老张、李总发邮件", "due_at": "2026-12-08T06:55:00Z", "ref": "dec_1"},
+    {"id": "notification:n_2", "kind": "notification", "title": "晨报：今天有 3 件事", "due_at": "2026-12-08T00:30:00Z", "ref": "m-1"}
+  ]
+}

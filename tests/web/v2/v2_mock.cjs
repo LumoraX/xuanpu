@@ -10,13 +10,13 @@
 //     mode："v2"（缺省，全部路径）或 "v1"（第二版的新路径一律回 404 not_found、/v2/decisions 没有五个新键）；
 //     missing：若批路径单独设成 404，可含 "semantic"（GET /v2/memory/semantic）、"watches"（GET /v2/queries/silence.watches）、
 //              "hold"（POST /v2/commands/silence.hold）；
-//     latency：每个第二版路径（含 /v2/decisions）在假时钟上等多少毫秒再回（缺省 0），用来量同时在途的请求数；
+//     latency：每个第二版路径（含 /v2/decisions）在假时钟上等多少毫秒再回（缺省 0），用来量同时在途的请求数（概览并取的 /v2/decisions 与 silence.watches 不计）；
 //     decisions：覆盖 /v2/decisions 的列表（缺省按 mode 取 fixtures/decisions.json）。
 //   lines.routes：{ "方法 路径": 处理函数 }，并进 createEnv 的路由表；lines.state：内存状态（drafts/grants/inquiries/consults 是 Map，
 //     relations/contradictions/semantic/silence/watches/decisions/uses）；lines.commands：收到的命令 [{name, body, headers}]；
 //     lines.active / lines.maxActive：当前与历史最多同时在途的第二版请求数；lines.hits[路由键]：每条路由被请求的次数。
 //   m.bootV2(opts)：起一个首页。opts 另有 now（假时钟起点毫秒，缺省 NOW = 2026-12-08T07:00:00Z 即上海 15:00）、
-//     locale（"zh" 缺省 / "en"）、timezone（缺省 "Asia/Shanghai"）、displayName（缺省「陈明」）、seed（预置消息）、count（历史条数）、
+//     url（起始地址，缺省 "/"）、locale（"zh" 缺省 / "en"）、timezone（缺省 "Asia/Shanghai"）、displayName（缺省「陈明」）、seed（预置消息）、count（历史条数）、
 //     routes（额外路由，最后并入）、before(XV1, env)（脚本跑完、主壳启动前调用，比如登记替身卡片渲染器）、scripts（替换首屏脚本表）。
 //   m.fixture(name)：读 tests/web/v2/fixtures/<name>.json 的新副本；m.card(name)：fixtures/cards.json 里的一张卡（新副本）。
 //   m.cardMessage(id, cards, at?)：一条带卡片的管家消息；m.serialize(node)：把 DOM 子树写成稳定的字符串（比对「逐字相同」用）。
@@ -225,8 +225,18 @@ function sharedRoutes(lines) {
   };
 }
 
+// 概览每次重取都并取的判定列表与盯守不算进「同时在途」（那个上限管的是卡片现取，见验收 13）
+const UNCOUNTED = new Set(["GET /v2/decisions", "GET /v2/queries/silence.watches"]);
+
 /** 给一条路由包上计数与假时钟延迟（量同时在途的请求数）。 */
 function instrument(lines, key, handler) {
+  if (UNCOUNTED.has(key)) {
+    return async req => {
+      lines.hits[key] = (lines.hits[key] || 0) + 1;
+      if (lines.latency && lines.env) await lines.env.sleep(lines.latency, req.signal);
+      return handler(req);
+    };
+  }
   return async req => {
     lines.hits[key] = (lines.hits[key] || 0) + 1;
     lines.active += 1;
@@ -289,7 +299,7 @@ async function bootV2(opts = {}) {
   const talk = createTalk({ count: opts.count || 0, seed: opts.seed || [] });
   const locale = opts.locale || "zh";
   const env = h.createEnv({
-    url: "/", language: locale === "zh" ? "zh-CN" : "en-US", now: opts.now ?? NOW,
+    url: opts.url || "/", language: locale === "zh" ? "zh-CN" : "en-US", now: opts.now ?? NOW,
     routes: { ...talk.routes, ...lines.routes, ...(opts.routes || {}) },
   });
   talk.env = env;

@@ -9,6 +9,8 @@
 //   line(doc, decision, opts) -> <p data-role="wait-line"> | null：一行等待说明，登记进全页计时器；aria-live="off"，倒计时不打扰读屏。
 //     opts 同 text（now 可以是函数）；行从页面上拿掉后计时器自动不再管它。
 //   basisLine(doc, basis, t) -> <p data-role="basis-line"> | null。
+//   holdButton(doc, decisionId, opts) -> <button data-action="hold">「到点也别自己办」：opts = { t, api, onHeld(), onFail(文字) }；
+//     点了发 POST /v2/commands/silence.hold {decision_id, reason}（reason 取语言包，≤ 80 字），成功调 onHeld，被拒或出错调 onFail 并放开按钮。
 //   refresh()：立刻重算所有还在页面上的等待行；stats() -> { ticks, lines }（测试用：计时器跑了几次、现在管着几行）。
 //   全页只有一个 60 秒的计时器，有等待行时才开；页面隐藏（visibilitychange）时停，回来时先重算一次再接着走。
 (function (root) {
@@ -144,8 +146,37 @@
     return node;
   }
 
+  /** 「到点也别自己办」按钮（见文件头）。 */
+  function holdButton(doc, decisionId, opts) {
+    const t = opts.t;
+    const node = doc.createElement("button");
+    node.type = "button";
+    node.className = "xv1-button";
+    node.textContent = t("v2_wait_hold");
+    node.setAttribute("data-action", "hold");
+    node.addEventListener("click", async () => {
+      node.disabled = true;
+      let result;
+      try {
+        result = await opts.api.post("/v2/commands/silence.hold", { decision_id: decisionId, reason: t("v2_wait_hold_reason") });
+      } catch (err) {
+        root.console.error("xv1: silence.hold failed: " + decisionId, err);
+        node.disabled = false;
+        opts.onFail(t("card_failed"));
+        return;
+      }
+      if (!result || result.ok === false) {
+        node.disabled = false;
+        opts.onFail(t("decision_not_done", { reason: String(result && result.reason ? result.reason : t("card_failed")) }));
+        return;
+      }
+      opts.onHeld();
+    });
+    return node;
+  }
+
   XV1.v2.waiting = {
-    isV2, text, basisText, line, basisLine, refresh, formatWhen,
+    isV2, text, basisText, line, basisLine, holdButton, refresh, formatWhen,
     stats: () => ({ ticks: state.ticks, lines: entries.size }),
   };
 })(globalThis);

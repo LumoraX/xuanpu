@@ -14,6 +14,7 @@ const HOME_ROUTES = {
   "GET /v2/stream": () => h.text("", { headers: { "content-type": "text/event-stream" } }),
   // 首页概览（Task 5 起首页挂概览）：四块都空
   "GET /v2/overview": { today: [], waiting: [], in_progress: [], notifications: [] },
+  "GET /v2/decisions": { decisions: [] },
   // 首页舞台（Task 6 起首页挂舞台）：没有事件
   "GET /v2/stage": { events: [], last_seq: 0 },
   // 「更多」（Task 8 起按表单生成）：没有表单
