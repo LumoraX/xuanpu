@@ -19,8 +19,8 @@ SEGMENT_MODULES = {"outbound": "server.composition.outbound",
                    "push": "server.composition.push",
                    "research": "server.composition.research"}
 
-FILLED = frozenset({"grants"})
-"""已由各线接上真实现的段（N2：grants）；关着时仍什么都不登记。"""
+FILLED = frozenset({"grants", "silence"})
+"""已由各线接上真实现的段（N2：grants；N3：silence）；关着时仍什么都不登记。"""
 
 
 def composer_for(*, v2_on: bool, segments: dict[str, Any] | None = None) -> Composer:
