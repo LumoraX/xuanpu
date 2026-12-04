@@ -82,6 +82,7 @@ v2:
     - memory.EntityUnmerged
   collections:
     - memory.relation
+    - memory.relation_node
     - memory.contradiction
     - memory.vector_mark
     - memory.vector_state

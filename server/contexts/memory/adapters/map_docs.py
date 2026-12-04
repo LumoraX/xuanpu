@@ -12,13 +12,14 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from server.contexts.memory.domain.model import stamp, unstamp
 from server.contexts.memory.domain.relations import Edge
+from server.kernel.scope import Label
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from server.contexts.memory.api import Provenance
     from server.contexts.memory.domain.relations import EdgeBy, NodeKind
-    from server.kernel.scope import Label, Scope
+    from server.kernel.scope import Scope
     from server.kernel.storage.ports import Document, DocumentStore, UnitOfWork
 
 __all__ = ["CONTRADICTIONS", "MAP_COLLECTIONS", "RELATIONS", "VECTOR_MARKS", "VECTOR_STATE",
@@ -28,7 +29,9 @@ RELATIONS = "memory.relation"
 CONTRADICTIONS = "memory.contradiction"
 VECTOR_MARKS = "memory.vector_mark"
 VECTOR_STATE = "memory.vector_state"
-MAP_COLLECTIONS = (RELATIONS, CONTRADICTIONS, VECTOR_MARKS, VECTOR_STATE)
+RELATION_NODES = "memory.relation_node"
+"""每个节点一份：以它为一头的边 id（按 id 取，邻边不用扫全表）。"""
+MAP_COLLECTIONS = (RELATIONS, RELATION_NODES, CONTRADICTIONS, VECTOR_MARKS, VECTOR_STATE)
 STATE_ID = "assertion"
 """索引状态文档的 id（命名空间 ``memory.assertion`` 一份）。"""
 
@@ -127,8 +130,8 @@ def _mark_from(doc: Document) -> VectorMark:
 class MapDocs:
     """四个集合的读写；``page_size`` 是读全部时每页取多少条。"""
 
-    def __init__(self, *, page_size: int = 200) -> None:
-        """记下翻页大小。"""
+    def __init__(self, *, page_size: int = 1000) -> None:
+        """记下翻页大小（存储一页一次扫描，边多时页大些少扫几遍）。"""
         self._page = page_size
 
     async def _all(self, store: DocumentStore, scope: Scope, collection: str, *,
@@ -175,12 +178,53 @@ class MapDocs:
         return [_edge_from(d) for d in await self._all(store, scope, RELATIONS, where=where)]
 
     async def put_edge(self, uow: UnitOfWork, scope: Scope, e: Edge) -> None:
-        """写一条边。"""
+        """写一条边；新边记进两头的节点文档。"""
+        is_new = await uow.documents.get(scope, RELATIONS, e.id) is None
         await self._put(uow, scope, RELATIONS, e.id, _edge_body(e), e.label)
+        if is_new:
+            for node in (e.subject_id, e.object_id):
+                await self._node(uow, scope, node, add=e.id)
 
     async def delete_edge(self, uow: UnitOfWork, scope: Scope, edge_id: str) -> bool:
-        """删一条边。"""
-        return await self._delete(uow, scope, RELATIONS, edge_id)
+        """删一条边，并从两头的节点文档里拿掉。"""
+        doc = await uow.documents.get(scope, RELATIONS, edge_id)
+        if doc is None:
+            return False
+        await uow.documents.delete(scope, RELATIONS, edge_id, expected_version=doc.version)
+        for node in (doc.body["subject_id"], doc.body["object_id"]):
+            await self._node(uow, scope, node, remove=edge_id)
+        return True
+
+    async def _node(self, uow: UnitOfWork, scope: Scope, node: str, *, add: str | None = None,
+                    remove: str | None = None) -> None:
+        """改一个节点文档的边 id 列表；空了删掉。"""
+        cur = await uow.documents.get(scope, RELATION_NODES, node)
+        ids = [] if cur is None else list(cur.body["edge_ids"])
+        if add is not None and add not in ids:
+            ids.append(add)
+        if remove is not None and remove in ids:
+            ids.remove(remove)
+        if not ids:
+            if cur is not None:
+                await uow.documents.delete(scope, RELATION_NODES, node,
+                                           expected_version=cur.version)
+            return
+        await uow.documents.put(scope, RELATION_NODES, node, {"edge_ids": ids},
+                                label=Label(scope.compartment, "owner"),
+                                expected_version=None if cur is None else cur.version)
+
+    async def neighbors(self, store: DocumentStore, scope: Scope,
+                        nodes: Sequence[str]) -> list[Edge]:
+        """以这些节点为一头的边（按节点文档逐条按 id 取，只留本隔间的）。"""
+        out: dict[str, Edge] = {}
+        for node in nodes:
+            doc = await store.get(scope, RELATION_NODES, node)
+            for edge_id in [] if doc is None else doc.body["edge_ids"]:
+                if edge_id not in out:
+                    e = await self.edge(store, scope, edge_id)
+                    if e is not None:
+                        out[edge_id] = e
+        return list(out.values())
 
     # ---- 矛盾 ----
 

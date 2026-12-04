@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import defaultdict
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from server.contexts.memory.adapters.documents import MemoryDocuments
 from server.contexts.memory.adapters.map_docs import MapDocs
@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from server.contexts.memory.application.projection import MapProjection
     from server.contexts.memory.domain.model import AssertionRecord
     from server.kernel.scope import Scope
-    from server.kernel.storage.ports import DocumentStore, Storage
+    from server.kernel.storage.ports import Document, DocumentStore, Page, Storage
 
 __all__ = ["MAX_FRONTIER", "RelationReader"]
 
@@ -45,6 +45,26 @@ MAX_FRONTIER = 200
 
 type Neighbors = Callable[[list[str]], Awaitable[list[Edge]]]
 type Path = tuple[Edge, ...]
+
+
+class _ReadCache:
+    """一次 ``related`` 里按 id 读过的文档记下来（同一实体、同一断言在多条路上反复出现）。"""
+
+    def __init__(self, store: DocumentStore) -> None:
+        """包住一份只读的文档存储。"""
+        self._store = store
+        self._got: dict[tuple[str, str], Document | None] = {}
+
+    async def get(self, scope: Scope, collection: str, id: str) -> Document | None:  # noqa: A002
+        """按 id 读，同一次调用里只读一回。"""
+        key = (collection, id)
+        if key not in self._got:
+            self._got[key] = await self._store.get(scope, collection, id)
+        return self._got[key]
+
+    async def query(self, scope: Scope, collection: str, **kw: Any) -> Page[Document]:
+        """查询照常转给存储。"""
+        return await self._store.query(scope, collection, **kw)
 
 
 class RelationReader:
@@ -75,7 +95,7 @@ class RelationReader:
             raise ValueError("hops 要在 1..3")
         if limit < 1:
             raise ValueError("limit 至少为 1")
-        store = self._storage().documents
+        store = cast("DocumentStore", _ReadCache(self._storage().documents))
         seeds = await self._seeds(store, scope, entity_id, text)
         neighbors = await self._neighbors(store, scope)
         out: list[Relation] = []
@@ -110,13 +130,9 @@ class RelationReader:
         projection = self._projection
         if projection is not None:
             async def projected(nodes: list[str]) -> list[Edge]:
-                """以这些节点为任一头的、没被断开的边。"""
-                found: dict[str, Edge] = {}
-                for field in ("subject_id", "object_id"):
-                    for e in await projection.maps.edges(store, scope, {field: {"$in": nodes}}):
-                        if e.state == "active" and e.assertion_ids:
-                            found[e.id] = e
-                return list(found.values())
+                """以这些节点为任一头的、没被断开的边（经节点文档按 id 取）。"""
+                return [e for e in await projection.maps.neighbors(store, scope, nodes)
+                        if e.state == "active" and e.assertion_ids]
             return projected
         edges = await self._live_edges(store, scope)
 
