@@ -10,10 +10,13 @@ commands:
   - steward.snooze_followup
   - steward.cancel_followup
   - steward.dismiss_concern
+  - inquiry.open
+  - inquiry.cancel
 queries:
   - steward.conversation_search
   - steward.followups
   - steward.concerns
+  - inquiry.list
 events:
   - steward.MessageReceived
   - steward.AckSent
@@ -38,12 +41,14 @@ subscribes:
   - agenda.CommitmentDue
   - agenda.EventScheduled
   - notify.SettingsChanged
+  - steward.InquiryOpened
 collections:
   - steward.message
   - steward.soul
   - steward.profile
   - steward.concern
   - steward.followup
+  - steward.inquiry
 namespaces:
   - steward.conversation
 migration_set: null
