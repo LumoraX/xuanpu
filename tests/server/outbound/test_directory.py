@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+from server.contexts.outbound.adapters.directory import LedgerOutboundDirectory, contact_ref
 from server.contexts.outbound.adapters.documents import OutboundDocuments
 from server.contexts.outbound.domain.draft import sent_record_id
 from server.kernel.connectors.outbound import (
@@ -58,7 +59,8 @@ async def test_message_only_feishu_and_alias_bridge() -> None:
     zhang = w.contacts.seed(A, name="张伟", emails=("zw@example.com",))
     await w.person("own_a", "老张", aliases=("张伟",), email="zw@example.com")
     [r] = await w.directory.resolve(A, "老张", channel="message")
-    assert r.contact_id == f"feishu.contact:{zhang.external_id}"
+    assert r.contact_id == contact_ref("own_a", "feishu.contact", zhang.external_id)
+    assert zhang.external_id not in r.contact_id
     assert r.address == zhang.external_id
     assert await w.directory.get(A, r.contact_id, channel="message") == r
     entity = (await w.directory.resolve(A, "老张", channel="mail"))[0]
@@ -85,10 +87,26 @@ async def test_isolation_and_unknown_ids() -> None:
     c = w.contacts.seed(A, name="老周", emails=("zhou@example.com",))
     entity = await w.person("own_a", "老周", email="zhou@example.com")
     assert await w.directory.resolve(B, "老周", channel=None) == []
-    assert await w.directory.get(B, f"feishu.contact:{c.external_id}", channel="mail") is None
+    assert await w.directory.get(B, contact_ref("own_a", "feishu.contact", c.external_id),
+                                 channel="mail") is None
+    assert await w.directory.get(B, contact_ref("own_b", "feishu.contact", c.external_id),
+                                 channel="mail") is None
+    assert await w.directory.get(A, f"feishu.contact:{c.external_id}", channel="mail") is None
     assert await w.directory.get(B, entity, channel="mail") is None
     assert await w.directory.get(A, "other.contact:1", channel="mail") is None
     assert await w.directory.get(A, "ent_999", channel="mail") is None
+
+
+async def test_contact_id_opaque_and_found_after_restart() -> None:
+    """联系人号不含外部 id；进程里没记过这个号（重启过）时现查通讯录也能取回同一个人。"""
+    w = directory_world()
+    w.contacts.seed(A, name="张伟", emails=("zw@example.com",))
+    [r] = await w.directory.resolve(A, "张伟", channel="mail")
+    fresh = LedgerOutboundDirectory(senders=lambda: w.channels, sources=lambda: w.sources,
+                                    memory=lambda: w.memory, storage=lambda: w.storage,
+                                    clock=lambda: w.clock.now)
+    assert await fresh.get(A, r.contact_id, channel="mail") == r
+    assert await fresh.get(B, r.contact_id, channel="mail") is None
 
 
 async def test_resolve_cached_sixty_seconds() -> None:
@@ -110,7 +128,8 @@ async def test_identify_by_email_and_open_id() -> None:
     c = w.contacts.seed(A, name="老周", emails=("Zhou@Example.com",))
     entity = await w.person("own_a", "王总", email="wang@example.com")
     by_mail = await w.directory.identify(A, "zhou@example.com")
-    assert by_mail is not None and by_mail.contact_id == f"feishu.contact:{c.external_id}"
+    assert by_mail is not None
+    assert by_mail.contact_id == contact_ref("own_a", "feishu.contact", c.external_id)
     by_id = await w.directory.identify(A, c.external_id)
     assert by_id is not None and by_id.name == "老周"
     by_memory = await w.directory.identify(A, "wang@example.com")
@@ -137,8 +156,6 @@ async def test_pick_channels_and_not_connected() -> None:
 async def test_no_channel_senders_means_not_connected() -> None:
     """连接侧的发送器没接上：发什么都抛 ``ChannelNotConnected``。"""
     w = directory_world()
-    from server.contexts.outbound.adapters.directory import LedgerOutboundDirectory
-
     bare = LedgerOutboundDirectory(senders=lambda: None, sources=lambda: w.sources,
                                    memory=lambda: w.memory, storage=lambda: w.storage,
                                    clock=lambda: w.clock.now)

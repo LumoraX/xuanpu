@@ -3,8 +3,12 @@
 **认人**（``resolve``）：候选来自两处，按地址去重（同一个人在两处只算一个）：
 
 1. 连接通讯录（``SourceDirectory`` 里这位主人打开着的 ``contact`` 来源，``ContactSource.list_contacts``）
-   名字归一后全等的；``contact_id`` 是 ``<source_id>:<external_id>``。读通讯录经组合根交出的来源，
-   连接侧已经包了闸（读也留痕），这里不另过闸；
+   名字归一后全等的；``contact_id`` 是不透明的 ``<source_id>:h<sha256(主人 id、外部 id)[:20]>``——
+   飞书的外部 id 就是 ``open_id``（发消息的地址），Google 的是 ``people/c…``，规则统一都不透明，
+   地址与外部 id 一律不进事件、视图与留痕（验收 #18）。按号取人（``get``）先看进程内的反查表（认人、
+   认组织者时记下号到外部 id 的对应），有就按外部 id 到通讯录现查这个人；没有（进程重启过）就把这位
+   主人打开着的那个通讯录列一遍、按同一规则算号比对。反查表只在内存里，不落库、不导出。读通讯录经组合根交出的来源，连接侧已经包了闸（读也留痕），这里
+   不另过闸；
 2. 记忆里 ``kind=person`` 的实体（只经 ``MemoryApi``），名字或别名归一后全等的；联系方式只认
    ``provenance ∈ {owner_said, verified}`` 的 ``contact.email``——外来内容写进记忆的地址不能拿来发信。
 
@@ -23,6 +27,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -68,6 +73,18 @@ MESSAGE_PROVIDER = "feishu"
 SEARCH_LIMIT = 50
 """每处每次最多看多少个同名候选。"""
 
+SCAN_LIMIT = 2000
+"""反查表没有时，现查一个通讯录最多列多少人。"""
+
+HASH_CHARS = 20
+"""不透明联系人号里摘要的位数（十六进制）。"""
+
+IndexKey = tuple[str, str]
+"""反查表的键：（主人，不透明联系人号）。"""
+
+REF_LIMIT = 10000
+"""反查表最多记多少个号；满了扔最早记的。"""
+
 CacheKey = tuple[str, str, str, str]
 """缓存键：（主人，隔间，归一后的称呼，渠道或 ``*``）。"""
 
@@ -77,10 +94,19 @@ def _provider(source_id: str) -> str:
     return source_id.split(".", 1)[0]
 
 
-def _contact_recipient(source_id: str, contact: Contact,
+def contact_ref(owner_id: str, source_id: str, external_id: str) -> str:
+    """通讯录里一个人的不透明联系人号：``<source_id>:h<sha256(主人 id、外部 id)[:20]>``。
+
+    外部 id 不出现在号里（飞书的外部 id 就是 ``open_id``）；摘要带主人 id，别的主人算不出同一个号。
+    """
+    digest = hashlib.sha256(f"{owner_id}\0{source_id}\0{external_id}".encode()).hexdigest()
+    return f"{source_id}:h{digest[:HASH_CHARS]}"
+
+
+def _contact_recipient(owner_id: str, source_id: str, contact: Contact,
                        channel: OutboundChannel | None) -> Recipient | None:
     """通讯录里的一个人在这个渠道上的收件人；这个渠道上没有地址为 ``None``。"""
-    contact_id = f"{source_id}:{contact.external_id}"
+    contact_id = contact_ref(owner_id, source_id, contact.external_id)
     email = contact.emails[0] if contact.emails else None
     open_id = contact.external_id if _provider(source_id) == MESSAGE_PROVIDER else None
     if channel == "message":
@@ -149,6 +175,19 @@ class LedgerOutboundDirectory:
         self._memory = memory
         self._ledger = SendLedger(storage=storage, clock=clock)
         self._cache = _Cache(clock, cache_seconds)
+        self._refs: dict[IndexKey, str] = {}
+
+    def _recipient(self, scope: Scope, source_id: str, contact: Contact,
+                   channel: OutboundChannel | None) -> Recipient | None:
+        """通讯录里的人在这个渠道上的收件人，顺手把不透明号记进反查表（只在内存里）。"""
+        recipient = _contact_recipient(scope.owner_id, source_id, contact, channel)
+        if recipient is not None:
+            key = (scope.owner_id, recipient.contact_id)
+            self._refs.pop(key, None)
+            self._refs[key] = contact.external_id
+            while len(self._refs) > REF_LIMIT:
+                self._refs.pop(next(iter(self._refs)))
+        return recipient
 
     # ---- 认人 ----
 
@@ -172,9 +211,11 @@ class LedgerOutboundDirectory:
     async def get(self, scope: Scope, contact_id: str, *,
                   channel: OutboundChannel) -> Recipient | None:
         """按联系人号取这个渠道上的收件人；不认识、别的主人的、这个渠道上没地址都是 ``None``。"""
-        source_id, sep, external_id = contact_id.partition(":")
+        source_id, sep, ref = contact_id.partition(":")
         if sep and "." in source_id:
-            return await self._contact_by_id(scope, source_id, external_id, channel)
+            if not ref.startswith("h"):
+                return None
+            return await self._contact_by_id(scope, source_id, contact_id, channel)
         entity = await self._memory().entity(scope, contact_id)
         if entity is None or entity.kind != "person":
             return None
@@ -204,10 +245,10 @@ class LedgerOutboundDirectory:
             if _provider(source_id) != MESSAGE_PROVIDER:
                 return None
             contact = await source.get_contact(scope, address)
-            return None if contact is None else _contact_recipient(source_id, contact, None)
+            return None if contact is None else self._recipient(scope, source_id, contact, None)
         for contact in await source.list_contacts(scope, query=address, limit=SEARCH_LIMIT):
             if wanted in {e.casefold() for e in contact.emails}:
-                return _contact_recipient(source_id, contact, None)
+                return self._recipient(scope, source_id, contact, None)
         return None
 
     async def _contacts_named(self, scope: Scope, name: str,
@@ -215,7 +256,7 @@ class LedgerOutboundDirectory:
         """通讯录里名字归一后全等的人在这个渠道上的收件人。"""
         out: list[Recipient] = []
         for source_id, contact in await self._contacts(scope, name):
-            recipient = _contact_recipient(source_id, contact, channel)
+            recipient = self._recipient(scope, source_id, contact, channel)
             if recipient is not None:
                 out.append(recipient)
         return out
@@ -235,14 +276,25 @@ class LedgerOutboundDirectory:
                     out.append((source_id, contact))
         return out
 
-    async def _contact_by_id(self, scope: Scope, source_id: str, external_id: str,
+    async def _contact_by_id(self, scope: Scope, source_id: str, contact_id: str,
                              channel: OutboundChannel) -> Recipient | None:
-        """按通讯录号取人；来源不是这位主人打开着的就当不认识。"""
+        """按不透明联系人号取人；来源不是这位主人打开着的就当不认识。
+
+        反查表里有就按外部 id 现查这个人；没有（进程重启过、号是别处来的）就把这个通讯录列一遍，
+        按同一规则算号比对。
+        """
         if source_id not in await self._sources().sources(scope, "contact"):
             return None
         source = cast("ContactSource", self._sources().get(source_id))
-        contact = await source.get_contact(scope, external_id)
-        return None if contact is None else _contact_recipient(source_id, contact, channel)
+        external_id = self._refs.get((scope.owner_id, contact_id))
+        if external_id is not None:
+            contact = await source.get_contact(scope, external_id)
+            return None if contact is None else self._recipient(scope, source_id, contact,
+                                                                 channel)
+        for contact in await source.list_contacts(scope, limit=SCAN_LIMIT):
+            if contact_ref(scope.owner_id, source_id, contact.external_id) == contact_id:
+                return self._recipient(scope, source_id, contact, channel)
+        return None
 
     async def _people_named(self, scope: Scope, name: str) -> list[Entity]:
         """记忆里名字或别名归一后全等的人。"""
@@ -270,7 +322,7 @@ class LedgerOutboundDirectory:
             for alias in _names(entity):
                 for source_id, contact in await self._contacts(scope, alias,
                                                                provider=MESSAGE_PROVIDER):
-                    recipient = _contact_recipient(source_id, contact, "message")
+                    recipient = self._recipient(scope, source_id, contact, "message")
                     if recipient is not None:
                         out.append(recipient)
         return _dedupe(out)
@@ -326,4 +378,4 @@ class LedgerOutboundDirectory:
         return LedgeredInviteResponder(inner, self._ledger)
 
 
-__all__ = ["EMAIL_PREDICATE", "TRUSTED", "LedgerOutboundDirectory"]
+__all__ = ["EMAIL_PREDICATE", "TRUSTED", "LedgerOutboundDirectory", "contact_ref"]
