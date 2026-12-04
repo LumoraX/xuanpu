@@ -555,7 +555,7 @@
   - `steward.py`：`v2_active()` 时 `ToolCatalog(composer.commands, allow=section.butler_commands + composer.v2.butler_commands())`、`ButlerActions(bus, catalog, v2=True)`、`TurnRunner(..., extensions=lambda: StewardExtensions(composer.extensions(StewardExtension)), planner_rules=planner_rules_v2(outbound=composer.v2_active("outbound")) + 各扩展 rules, research=composer.v2_active("research"))`；`provide(OwnerWords, StewardOwnerWords(docs=docs, directory=<OutboundDirectory 端口，没交出为 None>))`；`provide(ScheduledTurns, runner)`。关着时一样都不做（`TurnRunner` 构造参数与合并前相同）。
   - `test_v2_wiring.py`：契约稿第 11.3 节的检查（含开工前评审 R3、R5、R7 加的三项），加「关着」一例。
 
-- [ ] **Step 1: 写失败的测试** `test_v2_wiring.py`：
+- [x] **Step 1: 写失败的测试** `test_v2_wiring.py`：
   - `test_all_on_composes`：`v1.enabled`、`v2.enabled` 与七段全开，模块 = `lane_modules()` + `"tests.fakes.composition_filler"` → `compose_all` 成功；`ScheduledTurns`、`OwnerWords`、`DeferredStore` 端口都在。
   - `test_every_command_has_form_and_effect`：`composer.commands()` 每条 `form` 非空、`effect` 是 `EffectClass`。
   - `test_v2_oc_commands_declare_facts`：效应 `OUTWARD`/`COMMITMENT` 的命令 `facts is not None`（N 线没合时为空集合，测试仍跑）。
@@ -565,10 +565,10 @@
   - `test_seal_key_only_in_gate_and_bus`（开工前评审 R3）：同样用 `ast` 扫 `server/`、`plugins/`、`evals/`，出现名字 `SealKey` 或属性调用 `.seal_key()` 的文件只能是 `server/kernel/gate/seal.py`、`server/kernel/commands.py`、`server/composition/__init__.py`、`server/composition/gate.py`、`server/contexts/governance/application/gate_service.py`；`composer` 的端口表里没有 `SealKey`。
   - `test_decision_notice_registered`（开工前评审 R5）：全开时事件处理器里有 `governance.decision_notice`（订阅 `governance.DecisionRequested`）；`v2.silence.enabled=False` 时仍有。
   - `test_v2_off_registers_nothing_new`：`v2.enabled=False`、同样模块 → 命令名、查询名、事件处理器名的集合与「只调第一版那批模块」相同（没有 `governance.decision_notice`）；`composer.extensions(StewardExtension) == ()`；没有 `DeferredStore` 端口；`composer.seal_key()` 抛 `RuntimeError`。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/test_v2_wiring.py tests/server/steward tests/server/test_config.py -q`；ruff；mypy。
-- [ ] **Step 5: 提交**：「W3-0b：管家接上扩展、核对与到点的一轮；拒绝清单；第二版接线测试」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/test_v2_wiring.py tests/server/steward tests/server/test_config.py -q`；ruff；mypy。
+- [x] **Step 5: 提交**：「W3-0b：管家接上扩展、核对与到点的一轮；拒绝清单；第二版接线测试」。
 
 ### Task 17: 舞台映射
 
