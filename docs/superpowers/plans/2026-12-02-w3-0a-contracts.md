@@ -547,7 +547,7 @@ def test_inquiry_question_max_120(): ...        # 121 字被拒
 - 假实现：`FakeGrantsApi(storage: Storage, agenda: AgendaApi, memory: MemoryApi, *, clock: Callable[[], datetime], profiles: OwnerProfiles, oc_actions: frozenset[str])`，同时实现 `GrantsApi` 与 `GrantLookup`；授权存在文档集合 `governance.grant`、用到存在 `governance.grant_use`（契约稿第 12.4 节）；`mark_used` 带 `expected_version=match.version` 写，`put` 时 `ConflictError`（版本冲突）转成交回 `False`；`no_conflict` 用 `agenda.list_events(window)`，除去 `event.id == facts.answers` 的那条（邀请的 `answers` 是 `ext:<source_id>:<external_id>`，与 `CalendarEvent.id` 同形）与 `event.busy is False` 的；`working_hours` 按 `profiles.profile(scope).timezone`；`max_per_week` 数本周（主人时区、周一起）的用到条数；几条都命中取 `created_at` 最早的。
 - 契约：`GrantsContract`，钩子 `make_grants(storage, agenda, memory, clock, profiles, oc_actions) -> GrantsApi & GrantLookup`（契约稿第 11.1 节，开工前收口 C3）。时钟起点 `2026-12-01T02:00Z`（上海周二 10:00），主人 A 时区 `Asia/Shanghai`，`OC = {"outbound.send_mail", "outbound.send_message", "outbound.send_invite", "outbound.respond_invite"}`。
 
-- [ ] **Step 1: 写失败的测试**（`GrantsContract`；`BUTLER = scope_for("own_a", Actor("butler", "butler"))`）
+- [x] **Step 1: 写失败的测试**（`GrantsContract`；`BUTLER = scope_for("own_a", Actor("butler", "butler"))`）
 
 ```python
 async def test_propose_then_confirm_by_owner_only(self):
@@ -590,10 +590,10 @@ async def test_earliest_created_wins(self): ...
 async def test_isolation_between_owners(self): ...    # B get → None；B match 同一请求 → None
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_grants_fake.py -v`，预期 FAIL：`ImportError: cannot import name 'GrantsApi'`。另在 `tests/server/agenda/test_service.py` 加 `test_list_events_carries_busy`（外部日程标空闲 → `CalendarEvent.busy is False`；本地日程 → `True`），预期 FAIL：`TypeError`/`AttributeError`。
-- [ ] **Step 3:** 实现。
-- [ ] **Step 4:** `uv run pytest tests/contracts/test_grants_fake.py tests/contracts/test_context_apis.py tests/contracts/test_agenda_real.py tests/server/agenda tests/server/governance -q` PASS；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：长期授权的值类型、GrantsApi、等我与留痕的新字段，日程带忙闲，假实现与授权契约`。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_grants_fake.py -v`，预期 FAIL：`ImportError: cannot import name 'GrantsApi'`。另在 `tests/server/agenda/test_service.py` 加 `test_list_events_carries_busy`（外部日程标空闲 → `CalendarEvent.busy is False`；本地日程 → `True`），预期 FAIL：`TypeError`/`AttributeError`。
+- [x] **Step 3:** 实现。
+- [x] **Step 4:** `uv run pytest tests/contracts/test_grants_fake.py tests/contracts/test_context_apis.py tests/contracts/test_agenda_real.py tests/server/agenda tests/server/governance -q` PASS；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：长期授权的值类型、GrantsApi、等我与留痕的新字段，日程带忙闲，假实现与授权契约`。
 
 ### Task 12: 假闸门的第二版表与第二版闸门契约
 

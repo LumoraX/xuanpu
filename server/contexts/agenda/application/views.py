@@ -117,7 +117,7 @@ class EventView:
         """转成 ``AgendaApi`` 的 ``CalendarEvent``：``source`` 外部的取来源 id，带存着的标签。"""
         return CalendarEvent(id=self.ref, title=self.title, start=self.start, end=self.end,
                              attendees=self.attendees, source=self.source_id or self.source,
-                             label=self.label)
+                             label=self.label, busy=self.busy)
 
     def as_json(self) -> dict[str, Any]:
         """JSON 形状。"""

@@ -127,13 +127,13 @@ class FakeAgenda:
 
     async def create_event(self, scope: Scope, title: str, start: datetime, end: datetime, *,
                            attendees: tuple[str, ...] = (), source: str = "owner",
-                           label: Label = OWNER_LABEL) -> CalendarEvent:
-        """新建日程；结束不晚于开始则拒绝。标签存在文档上，也随值交回。"""
+                           label: Label = OWNER_LABEL, busy: bool = True) -> CalendarEvent:
+        """新建日程；结束不晚于开始则拒绝。标签存在文档上，也随值交回；``busy`` 为假即主人标为空闲。"""
         _aware(start, end)
         if end <= start:
             raise ValueError("日程结束必须晚于开始")
         event = CalendarEvent(f"evt_{next(self._ids)}", title, start, end, attendees, source,
-                              label=label)
+                              label=label, busy=busy)
         await self._events.put(scope, event.id, event, label=label)
         return event
 

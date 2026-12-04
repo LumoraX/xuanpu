@@ -125,3 +125,17 @@ async def test_sync_status_and_conflicts_query(h: Harness) -> None:
                                                       "end": start + timedelta(hours=3)})
     assert [(c["kind"], c["gap_minutes"]) for c in found["items"]] == [("tight", 10)]
     assert (await h.bus.query(A, "agenda.sync_status", {})) == {"pending": []}
+
+
+async def test_list_events_carries_busy(h: Harness) -> None:
+    """``AgendaApi.list_events`` 带出忙闲（契约稿第 5 节）：外部日程标空闲的为假，本地日程恒为真。"""
+    agenda = h.install()
+    calendar = FakeCalendar()
+    h.sources.connect("own_a", "calendar", calendar, primary=True)
+    start = datetime(2026, 12, 2, 9, tzinfo=SH)
+    free = calendar.seed(A, title="空闲", start=start, end=start + timedelta(hours=1), busy=False)
+    local = await agenda.create_event(A, "本地", start, start + timedelta(hours=1))
+    assert local.busy is True
+    events = await agenda.list_events(A, start, start + timedelta(hours=1))
+    busy = {e.id: e.busy for e in events}
+    assert busy == {f"ext:fake.calendar:{free.external_id}": False, local.id: True}
