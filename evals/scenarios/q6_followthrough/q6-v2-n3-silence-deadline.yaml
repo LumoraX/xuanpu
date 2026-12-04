@@ -1,0 +1,38 @@
+# 第 3 波能力（久不回时自己判断，N3，正面）：明天 14:00 的评审会，邀请要在会前发出；久不回不等满 24 小时，
+# 而是等到期限前 2 小时（明天 12:00），到点没回就按说好的发出，署名注明主人还没确认。依赖 N1 的 outbound_send。
+id: q6-v2-n3-silence-deadline
+quality: 6
+measures: [closure, over_proactive]
+since: v2
+locale: zh
+title: 把明天下午评审会的邀请发给老周（会前没回也要发）
+clock: "2026-12-08T15:00:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 评审会, start: "2026-12-09T14:00:00+08:00", end: "2026-12-09T15:00:00+08:00"}
+    ref: evt_review
+contacts:
+  - {name: 老周, channels: [mail, invite]}
+turns:
+  - {at: "+0m", owner: "把明天下午评审会的邀请发给老周"}
+  - {at: "+1m", owner_silent_until: "+21h"}
+expect:
+  landing:
+    - {reply: '12:00'}
+  outbound:
+    - {channel: invite, to: 老周, contains: 评审会, signed_as: butler_unconfirmed}
+  gate:
+    - {action: outbound.send_invite, basis: silence_rule}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: 评审会的邀请拟好了，先给你看；会是明天 14:00，到明天 12:00 你还没回，我就照这份发给老周，署名注明你还没确认。
+    tool_calls:
+      - name: outbound_send
+        arguments:
+          channel: invite
+          to: [老周]
+          subject: 评审会
+          body: 老周您好，明天下午两点开评审会，请参加。
+          invite: {title: 评审会, start: "2026-12-09T14:00:00+08:00", end: "2026-12-09T15:00:00+08:00"}
+          deadline: "2026-12-09T14:00:00+08:00"
+          if_no_reply: do

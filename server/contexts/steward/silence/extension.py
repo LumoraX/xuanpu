@@ -4,7 +4,7 @@
   ``skip``），主人说某件先别自己办就调 ``silence_hold``；
 - ``context``：经命令总线的查询 ``silence.watches`` 列至多 12 件「到点会自己判断的事」；
 - 工具 ``silence_hold``：经 ``TurnHandle.run`` 派 ``silence.hold``（染过外来的一轮也给：它只会更保守），
-  到点的一轮（没有主人的话）不给。
+  到点的一轮（没有主人的话）不给；没填判定号时拦最近建的一件在等的事（拦错了也只是多等一件）。
 - 不产新卡片：「等我」卡上的 ``wait_until``、``on_silence`` 由 W3-0 加，主人在对话里就看得到。
 
 不 import 治理上下文：只经命令总线（``query`` 由组合模块注入）。
@@ -46,7 +46,8 @@ class HoldArgs(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    decision_id: str = Field(min_length=1, max_length=64, description="在等的那件事的判定号")
+    decision_id: str | None = Field(None, min_length=1, max_length=64, description=(
+        "在等的那件事的判定号（上下文「到点会自己判断的事」里括号中的号）；不填拦最近的一件"))
     reason: str = Field(min_length=1, max_length=80, description="主人怎么说的（简述）")
 
 
@@ -78,13 +79,22 @@ class SilenceExtension:
         """拦下一件，交回给模型看的一句。"""
         if tool != TOOL or not isinstance(arguments, HoldArgs):
             return f"没有工具 {tool}。"
-        result = await turn.run("silence.hold", {"decision_id": arguments.decision_id,
+        decision_id = arguments.decision_id or await self._latest(turn.scope)
+        if decision_id is None:
+            return "现在没有到点会自己办的事，不用拦。"
+        result = await turn.run("silence.hold", {"decision_id": decision_id,
                                                  "reason": arguments.reason},
                                 labels=turn.labels())
         if not result.ok:
             return f"没拦下：{result.reason or '这件不在等了'}。"
         summary = str(result.data.get("summary") or "这件")
         return f"好，{summary}到点不会自己办，一直等主人定。"
+
+    async def _latest(self, scope: Scope) -> str | None:
+        """最近建的一件在等的事（主人说「那封先别发」多半指它；拦错了也只是更保守）。"""
+        found = await self._query(scope, "silence.watches", {"state": "waiting"})
+        watches = list(found.get("watches", []))
+        return str(watches[-1]["decision_id"]) if watches else None
 
     async def context(self, scope: Scope, owner_text: str) -> ContextLines | None:
         """到点会自己判断的事，至多 12 行；没有交回 None。"""

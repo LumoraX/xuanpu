@@ -43,6 +43,7 @@ class FakeTurn:
 
     scheduled: bool = False
     tainted: bool = False
+    scope: Any = BUTLER
     result: CommandResult = field(default_factory=lambda: CommandResult(
         ok=True, data={"decision_id": "dec_1", "state": "held", "summary": "给老周回邮件"}))
     runs: list[tuple[str, dict[str, Any], tuple[Label, ...]]] = field(default_factory=list)
@@ -113,3 +114,14 @@ class TestSilenceExtensionContract(StewardExtensionContract):
     def sample_call(self) -> tuple[str, dict[str, Any]]:
         """拦下一件。"""
         return TOOL, {"decision_id": "dec_1", "reason": "主人说先别发"}
+
+
+async def test_hold_without_id_takes_latest() -> None:
+    """没填判定号：拦最近建的一件；没有在等的事就说不用拦。"""
+    later = {**WATCH, "decision_id": "dec_2", "summary": "给老李发消息"}
+    turn = FakeTurn()
+    await make([WATCH, later]).handle(turn, TOOL, HoldArgs(reason="先别发"))  # type: ignore[arg-type]
+    assert turn.runs[0][1]["decision_id"] == "dec_2"
+    empty = FakeTurn()
+    out = await make([]).handle(empty, TOOL, HoldArgs(reason="先别发"))  # type: ignore[arg-type]
+    assert out == "现在没有到点会自己办的事，不用拦。" and empty.runs == []
