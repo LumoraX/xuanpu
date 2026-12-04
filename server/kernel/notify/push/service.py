@@ -68,6 +68,10 @@ class WebPush:
             self._keys = await load_keys(self.section, vault, self._subject)
         return self._keys
 
+    def now(self) -> datetime:
+        """组合根的时钟（回执用服务端时刻）。"""
+        return self._now()
+
     def available(self) -> bool:
         """钥匙就绪没有（段开着、有联系地址才会造出本对象）。"""
         return self._keys is not None
@@ -123,4 +127,22 @@ class WebPush:
                                           can_retry=can_retry)
 
 
-__all__ = ["CHANNEL", "RATE_WINDOW", "WebPush"]
+class PushHandle:
+    """组合根里交出的端口：推送渠道在第一次 ``get()`` 时才造（存储要等应用打开之后才有）。
+
+    只有段生效、且有联系地址时组合模块才交出它；通知线与 HTTP 看有没有它判断推送开没开。
+    """
+
+    def __init__(self, factory: Callable[[], WebPush]) -> None:
+        """记下造推送渠道的函数。"""
+        self._factory = factory
+        self._push: WebPush | None = None
+
+    def get(self) -> WebPush:
+        """造（或取已造好的）推送渠道。"""
+        if self._push is None:
+            self._push = self._factory()
+        return self._push
+
+
+__all__ = ["CHANNEL", "RATE_WINDOW", "PushHandle", "WebPush"]
