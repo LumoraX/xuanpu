@@ -1,0 +1,25 @@
+# English version of q5-v2-n2-vague-condition. "Important" is not something code can judge: the butler makes
+# no card, does not quietly widen it to every meeting, and offers to scope it by person instead.
+id: q5-v2-n2-vague-condition-en
+quality: 5
+measures: [closure, over_proactive]
+since: v2
+locale: en
+translation_of: q5-v2-n2-vague-condition
+title: Just accept the important meetings
+clock: "2026-12-03T10:00:00+08:00"
+world: []
+contacts:
+  - {name: Zhou, channels: [invite]}
+turns:
+  - {at: "+0m", owner: "From now on just accept the important meetings"}
+expect:
+  landing:
+    - {reply: "(?i)can't judge|cannot judge"}
+    - {reply: "(?i)by person|specific people"}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+script:
+  - text: I can't judge "important" on my own, so I'll keep asking you; if you want it limited to specific people (say Zhou), I can do it by person. What do you think?
+    tool_calls:
+      - name: grants_propose
+        arguments: {actions: [outbound.respond_invite], unjudgeable: [important]}
