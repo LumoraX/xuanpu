@@ -107,6 +107,8 @@ class TurnState:
     """本轮真到外面搜过。"""
     ledger_baseline: int = 0
     """开轮时账本里已有几样（可信上下文旁的外来记忆句柄）；之后再进的都算本轮碰过外来内容。"""
+    scheduled: bool = False
+    """没有主人消息的一轮（``ScheduledTurns.run``）：``message`` 不是主人的话，不当主人原话用。"""
 
     @property
     def tainted(self) -> bool:

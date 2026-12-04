@@ -452,7 +452,7 @@
   - `class TurnHandle`：`__init__(state: TurnState, actions: ButlerActions, *, extension: str = "")`；属性 `scope`、`butler_scope`、`message_id`（`scheduled` 时是 `source`）、`owner_text`（`scheduled` 时 `""`）、`intent`、`commission_id`、`matter_id`、`scheduled`、`tainted`；方法 `labels`、`add_card`、`add_external`、`resolve`、`run`、`remember`（存成进度的 `(extension, key)`）、`recall`、`limit_outside`、`add_candidate`、`for_extension(name) -> TurnHandle`。`run`：幂等键 `state.progress.idempotency_key(command, digest(payload))`；`owner_text`、`evidence_ref` 在 `scheduled` 时为 `None`；结果 `waiting` 时加 `DecisionCard(decision_id, summary=result.reason or "", wait_until=data["wait_until"] 解析, on_silence=on_silence, draft_ref=data.get("draft_ref"))`。`add_candidate`：`summary` 1–200 字、`kind` 是 `ConcernKind` 之一，否则 `ValueError`。
   - `class StewardExtensions(extensions: Sequence[StewardExtension])`：`rules()`（各扩展非空的 `rules()` 按名字顺序用 `"\n"` 拼）、`tools(turn) -> list[dict]`（`{"name","description","input_schema"}`；工具名不以 `<name>_` 开头、不合 `TOOL_NAME`、撞内置名或互相撞名 → `ValueError`）、`owns(tool) -> bool`（看上一次 `tools()` 给出的名字）、`handle(turn, call) -> str`（入参按 `input_model` 校验，不合只说字段；`PlatformError` 化成 `f"{tool} 没办成（{code}）。"`；`ModelNotConfigured`、`BudgetExceeded` 往外抛；调 `ext.handle(turn.for_extension(name), tool, args)`）、`context(scope, owner_text) -> list[ContextLines]`（取舍 11）、`on_intent(turn, intent) -> list[str]`（非 `None` 的）。构造时按 `name` 排序，重名抛 `ValueError`。
 
-- [ ] **Step 1: 写失败的测试**（用本文件里的两个测试扩展 `Alpha`（`alpha_note` 工具）与 `Beta`，`TurnState` 用 `turn_rig` 造）：
+- [x] **Step 1: 写失败的测试**（用本文件里的两个测试扩展 `Alpha`（`alpha_note` 工具）与 `Beta`，`TurnState` 用 `turn_rig` 造）：
   - `test_sorted_and_duplicate_name`：传 `[Beta, Alpha]` → `rules()` 先 Alpha；两个 `Alpha` → `ValueError`。
   - `test_tool_name_rules`：工具名 `note`（缺前缀）、`alpha_Note`、`alpha` 前缀但扩展名叫 `web` 产出 `web_search` → 各 `ValueError`。
   - `test_handle_validates_first`：参数缺必填 → 交回含字段名的说明、`Alpha.handle_calls == []`。
@@ -463,10 +463,10 @@
   - `test_limit_outside_only_lowers`：`intent.needs_outside="owner_asked"` → 调后 `"none"`；再调仍 `"none"`；`intent is None` 时不抛。
   - `test_add_candidate_rules`：`summary=""`、`kind="gossip"` → `ValueError`；合法的进 `state.candidates`。
   - `test_run_waiting_adds_decision_card`：假总线交回 `waiting=True, data={"wait_until": "2026-12-04T09:00:00+00:00", "draft_ref": "drf_1"}` → `state.cards[-1] == DecisionCard("dec_1", R12_REASON, wait_until=…, on_silence="do", draft_ref="drf_1")`；总线收到 `evidence_ref == state.message.id`。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**；ruff；mypy `server/contexts/steward/extensions.py`。
-- [ ] **Step 5: 提交**：「W3-0b：管家扩展点的协议、登记表与一轮的把手」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**；ruff；mypy `server/contexts/steward/extensions.py`。
+- [x] **Step 5: 提交**：「W3-0b：管家扩展点的协议、登记表与一轮的把手」。
 
 ### Task 13: 扩展点接进一轮管家
 
