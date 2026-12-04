@@ -2,7 +2,7 @@
 
 第 3 波的加法（契约稿第 9.1 节）：关系由生效的 ``rel.*`` 断言与值以 ``ent_`` 开头的 ``works_at`` 断言现算，
 两个方向都可走，``relation_id`` 恒为 ``None``；只认与作用域同一隔间的断言；矛盾只看本文件的
-``FAKE_SINGLE_VALUED``（N5 在谓词表加 ``single_valued`` 后以谓词表为准）；``semantic`` 等于 ``find(text=…)``，
+谓词表的 ``single_valued``（``FAKE_SINGLE_VALUED`` 由它算出）；``semantic`` 等于 ``find(text=…)``，
 ``semantic_mode`` 恒为 ``"text"``。
 """
 
@@ -23,7 +23,12 @@ from server.contexts.memory.api import (
     SubjectRef,
 )
 from server.contexts.memory.domain.model import SELF_ID
-from server.contexts.memory.domain.predicates import is_preference, normalize_predicate
+from server.contexts.memory.domain.predicates import (
+    PREDICATES,
+    is_preference,
+    is_single_valued,
+    normalize_predicate,
+)
 from server.kernel.errors import NotFoundError
 from server.kernel.scope import Label
 from server.kernel.storage.memory import MemoryStorage
@@ -35,9 +40,8 @@ if TYPE_CHECKING:
     from server.contexts.memory.api import Provenance
     from server.kernel.scope import Scope
 
-FAKE_SINGLE_VALUED = frozenset({"works_at", "title", "department", "city", "birthday", "gender",
-                                "occupation"})
-"""假实现认的单值谓词（开工前收口 C7）。"""
+FAKE_SINGLE_VALUED = frozenset(p for p in PREDICATES if is_single_valued(p))
+"""假实现认的单值谓词：以谓词表为准（开工前收口 C7；N5 定 ``occupation`` 不算单值）。"""
 
 _PROVENANCE_RANK: dict[str, int] = {"owner_said": 0, "verified": 1, "inferred": 2, "pending": 3}
 """出处由强到弱。"""
