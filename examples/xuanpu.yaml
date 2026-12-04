@@ -454,3 +454,8 @@ approvals:
 #     web_read_max_bytes: 2000000
 #     web_read_timeout_seconds: 10
 #     consult_max_artisans: 4
+#     web_search_per_job: 8          # 匠人每次尝试至多搜几次
+#     web_read_per_job: 12           # 匠人每次尝试至多读几页
+#     web_read_ports: [80, 443]      # 读网页只连这些端口
+#     web_read_max_redirects: 5
+#     web_read_text_chars: 8000      # 交给匠人的正文至多多少字

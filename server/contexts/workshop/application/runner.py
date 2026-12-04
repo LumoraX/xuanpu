@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
     from server.contexts.vault.api import VaultApi, VaultArtifacts
     from server.contexts.workshop.api import JobId
-    from server.contexts.workshop.application.ports import JobExecutor
+    from server.contexts.workshop.application.ports import ArtisanRoster, JobExecutor
     from server.contexts.workshop.domain.job import Job
     from server.kernel.scope import OwnerId, Scope, ScopeIssuer
     from server.kernel.storage.ports import Document, Storage
@@ -57,13 +57,14 @@ class JobRunner:
     def __init__(self, storage: Storage, issuer: ScopeIssuer, vault: VaultApi,
                  artifacts: VaultArtifacts, executor: JobExecutor,
                  clock: Callable[[], datetime], *, max_parallel: int, max_seconds: float,
-                 max_bytes: int) -> None:
-        """注入存储、签发器、资料库、执行器、时钟与上限。"""
+                 max_bytes: int, roster: ArtisanRoster | None = None) -> None:
+        """注入存储、签发器、资料库、执行器、时钟与上限；名册给验收看名片（第 3 波）。"""
         if max_parallel < 1:
             raise ValueError("max_parallel 至少为 1")
         self._storage = storage
         self._issuer = issuer
-        self._deps = Deps(storage, vault, artifacts, executor, clock, max_seconds, max_bytes)
+        self._deps = Deps(storage, vault, artifacts, executor, clock, max_seconds, max_bytes,
+                          roster)
         self._max_parallel = max_parallel
         self._tasks: dict[_Key, asyncio.Task[None]] = {}
         self._kicks: set[asyncio.Task[None]] = set()

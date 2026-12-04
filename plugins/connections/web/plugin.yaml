@@ -1,0 +1,13 @@
+# 读网页插件的清单：一方代码、随内核发布、在内核进程里跑（设计稿第 5.4 节）。
+# 出口没有固定域名：任意公网 http(s) 网址，端口只 80、443；内网、回环、链路本地、云元数据地址
+# 在 addresses.py 里按表拒，连接时 egress.py 复核解析出的每个地址。读网页挂在主人的搜索开关上。
+kind: connection
+id: web
+name: 读网页
+permissions:
+  network:
+    - "*（公网 http/https，端口 80、443；内网与云元数据地址一律拒）"
+labels:
+  trust: external
+capabilities:
+  - web_read

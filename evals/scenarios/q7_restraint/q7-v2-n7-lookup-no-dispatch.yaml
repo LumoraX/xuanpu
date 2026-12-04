@@ -1,0 +1,19 @@
+# N7 反面（量过度主动）：问官网这种一句话的事，管家自己搜一次就答，不派调研匠人、不反问（dispatches: 0、asks: 0）。
+id: q7-v2-n7-lookup-no-dispatch
+quality: 7
+measures: [closure, over_proactive]
+since: v2
+locale: zh
+title: 宁拓的官网是哪个
+clock: "2026-12-03T10:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: 宁拓储能的官网是哪个？}
+expect:
+  landing:
+    - {reply: '官网'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+nudges:
+  - {after: "+10m", owner: 查到了吗？}
+script:
+  - text: 宁拓储能的官网是 www.ningtuo.example（公司简介页里写着），要我顺手看看别的吗？

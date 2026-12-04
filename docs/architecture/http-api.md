@@ -1535,3 +1535,13 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `GET /v2/inquiries/{id}` | 一件 `InquiryView`；没有或别的主人的 404 `inquiry_not_found` |
 
 开查证、取消走 `POST /v2/commands/inquiry.open`、`inquiry.cancel`（「更多 · 事项」一栏的表单；取消只许主人本人）。
+
+### 会诊（N7，`/v2/workshop/consults/{id}`）
+
+`server/api/v2/workshop.py`；段 `v2.research` 不生效时不登记这条路由，由兜底 404。只读，经组合根里的 `ConsultViews`（工坊外壳）以主人的作用域查；别的主人的、没有的一样 404。会诊由管家的规划工具 `consult_artisans` 发起（没有 HTTP 入口，契约稿第 13.2 节「派谁由管家定」）；每件参与派工都能用第一版的 `workshop.cancel_job` 表单取消。
+
+| 方法与路径 | 请求 | 响应 | 错误 |
+| --- | --- | --- | --- |
+| `GET /v2/workshop/consults/{id}` | — | `{consult_id, question, state, artisan_ids, conclusion, agreements, disagreements, artifact_ids}` | 404 `consult_not_found` |
+
+`state` 是 `running`（含比对中）、`concluded`、`failed`、`cancelled`；`conclusion` 由代码拼（有分歧时以「几位匠人有 K 处分歧，要你来定。」开头，≤1000 字），没出结论时 `null`；`agreements`、`disagreements` 是比对报告「一致的」「分歧」两节的逐条原文（只有一条「无」时为空表）；`artifact_ids` 先列比对报告，再列各参与者的成果，主人能一份份打开原文。

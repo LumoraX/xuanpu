@@ -9,15 +9,20 @@
 Docker 沙盒（参数同 ``server/bootstrap.py::_sandboxes``，不引 ``bootstrap``），接上真匠人执行器。
 没被覆盖时，组合当下就做两件启动检查：本机后端记一条 WARNING（只供开发：脱离进程组的子进程
 活得过收尾）；数据目录、工作区、库文件与对象字节目录落在沙盒可读的目录下就拒绝启动。
+
+第 3 波 N7（``v2.research`` 段生效时）：名册看得到调研匠人、派工可带联网工具（匠人联网代理接
+``WebSearch``、``WebPageReader``、``MemoryApi``）、会诊（``consult``/``consult_status``、协调者订阅派工事件、
+启动时对账）。段不生效时与第一版逐字相同。
 """
 
 from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from server.composition._clock import clock_of
+from server.contexts.memory.api import MemoryApi
 from server.contexts.vault import events as _vault_events  # noqa: F401 —— 导入即登记事件类型
 from server.contexts.vault.api import VaultApi, VaultArtifacts
 from server.contexts.vault.application.export import VaultExportable
@@ -28,14 +33,19 @@ from server.contexts.vault.forms import query_specs as vault_queries
 from server.contexts.workshop import events as _events  # noqa: F401 —— 导入即登记事件类型
 from server.contexts.workshop.adapters.roster import PackageRoster
 from server.contexts.workshop.adapters.sandbox_runner import SandboxJobExecutor
+from server.contexts.workshop.adapters.scrub_policy import ScrubPolicySource
+from server.contexts.workshop.adapters.web_tools import WebToolLimits, WebToolsFactory
 from server.contexts.workshop.api import WorkshopApi
-from server.contexts.workshop.application.ports import JobExecutor
+from server.contexts.workshop.application.consult import JOB_EVENTS, ConsultCoordinator
+from server.contexts.workshop.application.ports import ConsultViews, JobExecutor, WebPageReader
 from server.contexts.workshop.application.runner import JobRunner
 from server.contexts.workshop.application.service import WorkshopService
 from server.contexts.workshop.forms import command_specs as workshop_commands
 from server.contexts.workshop.forms import query_specs as workshop_queries
+from server.kernel.connectors.sources import WebSearch
 from server.kernel.gate.ports import UndoRegistry
 from server.kernel.models.ports import ModelGateway
+from server.kernel.owner.ports import OwnerProfiles
 from server.kernel.runtime import DockerSandboxProvider, LocalSandboxProvider
 from server.kernel.scope import ScopeIssuer
 from server.kernel.storage.ports import Storage
@@ -44,9 +54,18 @@ from server.kernel.workflow.ports import Scheduler
 if TYPE_CHECKING:
     from server.composition import Composer
     from server.contexts.vault.api import ArtifactInfo, FileContent, FileRef, VaultFileInfo
-    from server.contexts.workshop.api import ArtisanInfo, JobId, JobSpec, JobStatus
+    from server.contexts.workshop.api import (
+        ArtisanInfo,
+        ConsultId,
+        ConsultSpec,
+        ConsultStatus,
+        JobId,
+        JobSpec,
+        JobStatus,
+    )
     from server.kernel.config import ServerConfig
     from server.kernel.config_sections.core import CoreSection
+    from server.kernel.config_sections.v2_research import ResearchSection
     from server.kernel.config_sections.workshop import WorkshopSection
     from server.kernel.events.envelope import EventEnvelope
     from server.kernel.export import ExportSink
@@ -58,6 +77,7 @@ ARTISANS_DIR = Path(__file__).resolve().parents[2] / "plugins" / "artisans"
 
 PURGE_HANDLER = "vault.purge"
 RUNNER_WORKER = "workshop.runner"
+CONSULT_HANDLER = "workshop.consult"
 
 logger = logging.getLogger(__name__)
 
@@ -133,8 +153,9 @@ class _Parts:
 
     def __init__(self, storage: Storage, vault: VaultService, service: WorkshopService,
                  runner: JobRunner, planner: PurgePlanner, purge: PurgeHandler,
-                 executor: JobExecutor) -> None:
+                 executor: JobExecutor, coordinator: ConsultCoordinator) -> None:
         """收拢各部件。"""
+        self.coordinator = coordinator
         self.storage = storage
         self.vault = vault
         self.service = service
@@ -147,16 +168,43 @@ class _Parts:
 class _Built:
     """本线的真实现全家：第一次 ``get()`` 时造，之后复用。"""
 
-    def __init__(self, composer: Composer, section: WorkshopSection) -> None:
-        """记下要用的端口（延迟取）、配置与（若有）被覆盖的执行器。"""
+    def __init__(self, composer: Composer, section: WorkshopSection,
+                 research: ResearchSection | None) -> None:
+        """记下要用的端口（延迟取）、配置与（若有）被覆盖的执行器。
+
+        ``research`` 是生效的 ``v2.research`` 段（不生效为 ``None``）：生效时另要搜索、读网页与记忆。
+        """
         self._composer = composer
         self._section = section
+        self._research = research
+        self._web: WebToolsFactory | None = None
         self._storage = composer.require(Storage)
         self._issuer = composer.require(ScopeIssuer)
         self._scheduler = composer.require(Scheduler)
         self._gateway = composer.require(ModelGateway)
         self._now = clock_of(composer)
         self._parts: _Parts | None = None
+        if research is not None:
+            composer.on_finish(lambda c: self._wire_web(c, research))
+
+    def _wire_web(self, composer: Composer, research: ResearchSection) -> None:
+        """收尾时接匠人联网代理：搜索、读网页、记忆都有人交出才接；缺了记 WARNING、不给联网工具。
+
+        同 W3-0 的做法（段开着而端口没人提供时传空并记 WARNING）：只接工坊、不接连接的组合里，
+        带联网工具的派工照常跑，匠人拿不到工具，照技能约定写「没法到外面查」的卡点。
+        """
+        needed = (WebSearch, WebPageReader, MemoryApi, OwnerProfiles)
+        missing = [t.__name__ for t in needed if not composer.provided(t)]
+        if missing:
+            logger.warning("v2.research 开着，但没有 %s：匠人联网代理不接", "、".join(missing))
+            return
+        policy = ScrubPolicySource(memory=lambda: composer.port(MemoryApi),
+                                   profiles=lambda: composer.port(OwnerProfiles))
+        self._web = WebToolsFactory(
+            search=lambda: composer.port(WebSearch), reader=lambda: composer.port(WebPageReader),
+            policy=policy, limits=WebToolLimits(research.web_search_per_job,
+                                                research.web_read_per_job,
+                                                research.web_read_text_chars))
 
     def get(self) -> _Parts:
         """造（或取已造好的）全套真实现。"""
@@ -174,22 +222,26 @@ class _Built:
             sandboxes(server), roster, self._gateway.get(),
             workspace_root=section.workspace_dir or server.data_dir / "workshop",
             python=section.sandbox_python, extra_readable_roots=section.extra_readable_roots,
-            max_output_bytes=section.max_output_bytes)
+            max_output_bytes=section.max_output_bytes, web_tools=self._web)
 
     def _build(self) -> _Parts:
         """按配置与已打开的端口接起资料库、名册、执行器、调度器、服务与真删定时。"""
         section, storage, issuer = self._section, self._storage.get(), self._issuer.get()
         vault = VaultService(storage, clock=self._now)
-        roster = PackageRoster(section.artisans_dir or ARTISANS_DIR)
+        research = self._research
+        roster = PackageRoster(section.artisans_dir or ARTISANS_DIR, research=research is not None)
         executor = self._executor(roster)
         runner = JobRunner(storage, issuer, vault, vault, executor, self._now,
                            max_parallel=section.max_parallel_jobs,
                            max_seconds=section.max_job_seconds,
-                           max_bytes=section.max_output_bytes)
-        service = WorkshopService(storage, vault, vault, roster, runner, self._now)
+                           max_bytes=section.max_output_bytes, roster=roster)
+        service = WorkshopService(
+            storage, vault, vault, roster, runner, self._now, research=research is not None,
+            consult_max=research.consult_max_artisans if research is not None else 4)
         planner = PurgePlanner(self._scheduler.get(), self._now, section.purge_after_days)
         purge = PurgeHandler(vault, issuer, self._now, section.purge_after_days)
-        return _Parts(storage, vault, service, runner, planner, purge, executor)
+        coordinator = ConsultCoordinator(service, issuer, vault, vault, self._now)
+        return _Parts(storage, vault, service, runner, planner, purge, executor, coordinator)
 
 
 class _WorkshopFacade:
@@ -214,6 +266,18 @@ class _WorkshopFacade:
     async def artisans(self, scope: Scope) -> list[ArtisanInfo]:
         """现有的匠人。"""
         return await self._built.get().service.artisans(scope)
+
+    async def consult(self, scope: Scope, spec: ConsultSpec) -> ConsultId:
+        """开一场会诊（段不生效时拒）。"""
+        return await self._built.get().service.consult(scope, spec)
+
+    async def consult_status(self, scope: Scope, consult_id: ConsultId) -> ConsultStatus:
+        """查一场会诊。"""
+        return await self._built.get().service.consult_status(scope, consult_id)
+
+    async def consult_view(self, scope: Scope, consult_id: str) -> dict[str, Any]:
+        """会诊的 HTTP 视图（``ConsultViews``）。"""
+        return await self._built.get().service.consult_view(scope, consult_id)
 
 
 class _VaultFacade:
@@ -292,8 +356,13 @@ def compose(composer: Composer) -> None:
     """接上本线：三个端口外壳、命令、查询、导出、真删订阅与调度工作者。"""
     section = cast("WorkshopSection", composer.config_section("workshop"))
     startup_checks(composer, section)
-    built = _Built(composer, section)
-    composer.provide(WorkshopApi, _WorkshopFacade(built))
+    research = cast("ResearchSection", composer.v2_section("research")) if (
+        composer.v2_active("research")) else None
+    built = _Built(composer, section, research)
+    workshop = _WorkshopFacade(built)
+    composer.provide(WorkshopApi, workshop)
+    if research is not None:
+        composer.provide(ConsultViews, workshop)
     facade = _VaultFacade(built)
     composer.provide(VaultApi, facade)
     composer.provide(VaultArtifacts, facade)
@@ -315,8 +384,30 @@ def compose(composer: Composer) -> None:
         await built.get().purge.on_timer(envelope)
 
     async def serve() -> None:
-        """调度工作者：恢复干到一半的活，然后按派工调度。"""
+        """调度工作者：（段生效时先对一次会诊的账，）恢复干到一半的活，然后按派工调度。"""
+        if research is not None:
+            await _reconcile(built.get().coordinator)
         await built.get().runner.serve()
 
     composer.on_event("workflow.TimerFired", on_timer, PURGE_HANDLER)
     composer.add_worker(RUNNER_WORKER, serve)
+    if research is not None:
+        _compose_consults(composer, built)
+
+
+async def _reconcile(coordinator: ConsultCoordinator) -> None:
+    """启动对账；出错记下、不拦住调度（下一次派工事件还会推进）。"""
+    try:
+        await coordinator.reconcile_all()
+    except Exception:
+        logger.exception("启动时会诊对账失败，留给之后的派工事件推进")
+
+
+def _compose_consults(composer: Composer, built: _Built) -> None:
+    """第 3 波：协调者订阅工坊自己的派工事件（会诊文档是通用文档，核心导出已带走、注销已删）。"""
+    async def on_job(envelope: EventEnvelope) -> None:
+        """派工到终态或卡住：推进它所属的会诊。"""
+        await built.get().coordinator.on_job_event(envelope)
+
+    for kind in JOB_EVENTS:
+        composer.on_event(kind, on_job, f"{CONSULT_HANDLER}.{kind.rsplit('.', 1)[1]}")

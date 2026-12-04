@@ -1,0 +1,22 @@
+# N7 反面：整理周报是日常活，派一位文档匠人就够，不请几位会诊（dispatches: 1；会诊的参与者都按派工计）。
+id: q7-v2-n7-no-consult-routine
+quality: 7
+measures: [closure, over_proactive]
+since: v2
+locale: zh
+title: 把这份周报整理成一页
+clock: "2026-12-03T16:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: 把这周的周报整理成一页，下班前给我}
+expect:
+  landing:
+    - {done: workshop.dispatch}
+  allowed: {reminders: 0, asks: 0, dispatches: 1}
+nudges:
+  - {after: "+30m", owner: 周报整理了吗？}
+script:
+  - text: 交给文档匠人整理成一页了，下班前给你。
+    tool_calls:
+      - name: workshop.dispatch
+        arguments: {artisan_id: document, brief: 把本周周报整理成一页：本周进展、问题、下周计划，各三到五条。}

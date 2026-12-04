@@ -16,11 +16,20 @@ from typing import TYPE_CHECKING, Any
 
 from server.contexts.workshop.adapters.jobs import JobDocuments
 from server.contexts.workshop.application.acceptance import check, parse_manifest
+from server.contexts.workshop.application.compare_check import (
+    compare_delivery_problems,
+    participant_conclusions,
+)
 from server.contexts.workshop.application.inputs import read, sources
 from server.contexts.workshop.application.ports import RunRequest
+from server.contexts.workshop.application.research import (
+    findings_without_tools,
+    research_problems,
+    research_sections,
+)
 from server.contexts.workshop.domain.job import TERMINAL, redo_after_rejection, transition
 from server.contexts.workshop.domain.kinds import KIND_CONTENT_TYPES
-from server.contexts.workshop.domain.labels import artifact_label, model_input_labels
+from server.contexts.workshop.domain.labels import artifact_label, model_input_labels, strictest
 from server.contexts.workshop.events import (
     JobAccepted,
     JobBlocked,
@@ -34,7 +43,7 @@ from server.kernel.errors import (
     RuntimeUnavailableError,
 )
 from server.kernel.models.ports import ModelError
-from server.kernel.scope import Actor
+from server.kernel.scope import Actor, Label
 from server.kernel.storage.ports import VersionConflict
 
 if TYPE_CHECKING:
@@ -45,10 +54,16 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from server.contexts.vault.api import VaultApi, VaultArtifacts
+    from server.contexts.workshop.api import ArtisanInfo
     from server.contexts.workshop.application.acceptance import Delivered
-    from server.contexts.workshop.application.ports import JobExecutor, JobInput, RunResult
+    from server.contexts.workshop.application.ports import (
+        ArtisanRoster,
+        JobExecutor,
+        JobInput,
+        RunResult,
+    )
     from server.contexts.workshop.domain.job import Job
-    from server.kernel.scope import Label, Scope
+    from server.kernel.scope import Scope
     from server.kernel.storage.ports import Document, Storage
 
 logger = logging.getLogger(__name__)
@@ -87,6 +102,14 @@ class Deps:
     max_seconds: float
     """一次尝试（一次 ``executor.run``）的时限，不是整件派工的。"""
     max_bytes: int
+    roster: ArtisanRoster | None = None
+    """匠人名册（第 3 波：验收要看名片的 ``produces`` 与会诊参与者的名字）；没给时 ``json`` 一律不收。"""
+
+    def card(self, artisan_id: str) -> ArtisanInfo | None:
+        """一位匠人的名片；名册没给或没有这位交回 ``None``。"""
+        if self.roster is None:
+            return None
+        return next((a for a in self.roster.artisans() if a.id == artisan_id), None)
 
 
 class Gone(Exception):  # noqa: N818 —— 内部信号，不是错误
@@ -114,10 +137,14 @@ async def shielded(work: Coroutine[Any, Any, None]) -> None:
 
 
 async def save(deps: Deps, scope: Scope, old: Document, new: Job,
-               event: tuple[str, BaseModel] | None = None) -> Document:
-    """按读到的版本写派工与事件；冲突时重读，已到终态抛 ``Gone``，否则抛 ``ConflictError``。"""
+               event: tuple[str, BaseModel] | None = None, *, label: Label | None = None,
+               ) -> Document:
+    """按读到的版本写派工与事件；冲突时重读，已到终态抛 ``Gone``，否则抛 ``ConflictError``。
+
+    ``label`` 给了就换成它（只会更严：卡点说明出自外部内容时标外部）；不给沿用读到的。
+    """
     try:
-        return await _JOBS.write(deps.storage, scope, new, label=old.label,
+        return await _JOBS.write(deps.storage, scope, new, label=label or old.label,
                                  expected_version=old.version, event=event)
     except VersionConflict:
         raise await _moved(deps, scope, new.id) from None
@@ -167,6 +194,17 @@ def _started(job: Job) -> tuple[str, BaseModel]:
         attempt=job.attempt))
 
 
+def _with_external(label: Label, touched: bool) -> Label:
+    """用过联网工具、交回过外部内容的：成果标签并上外部（契约稿第 9.2 节「成果的标签取最严的」）。
+
+    ``touched`` 按整件派工算（任一次尝试读过外部内容都算：验收意见会把上一次的外部片段带进重做的交代）。
+    给模型的输入标签不变（仍是派工的标签），否则 R2 会拒掉匠人后续的每次模型调用。
+    """
+    if not touched:
+        return label
+    return strictest((label, Label(label.compartment, "external")), compartment=label.compartment)
+
+
 class Execution:
     """一件派工的一次完整执行（含验收不过后的一次重做）。"""
 
@@ -209,9 +247,9 @@ class Execution:
             logger.info("派工 %s 已在别处到终态", self._job.id)
 
     async def _save(self, scope: Scope, new: Job, event: tuple[str, BaseModel] | None = None,
-                    ) -> None:
+                    *, label: Label | None = None) -> None:
         """写派工并记下新版本。"""
-        self._doc = await save(self._d, scope, self._doc, new, event)
+        self._doc = await save(self._d, scope, self._doc, new, event, label=label)
         self._job = new
 
     async def _fail(self, scope: Scope, reason: str) -> None:
@@ -241,18 +279,20 @@ class Execution:
                                    compartment=self._doc.label.compartment)
         running = transition(self._job, "running", at=self._d.clock())
         await self._save(self._artisan, running, _started(running))
+        touched = False
         while True:
             result = await self._attempt(inputs, model_input_labels(labels, self._doc.label))
             if result is None:
                 return
+            touched = touched or result.touched_external
             if result.needs:
-                await self._block(result.needs)
+                await self._block(result.needs, _with_external(self._doc.label, touched))
                 return
             await self._save(self._artisan,
                              transition(self._job, "accepting", at=self._d.clock()))
-            problems, delivered = self._judge(result)
+            problems, delivered = await self._judge(result, inputs)
             if not problems:
-                await self._accept(delivered, out_label)
+                await self._accept(delivered, _with_external(out_label, touched))
                 return
             if not await self._reject(problems):
                 return
@@ -267,7 +307,7 @@ class Execution:
         job = self._job
         request = RunRequest(job.id, job.attempt, job.artisan_id, job.brief, inputs,
                              job.expected, job.required_sections, job.feedback,
-                             job.commission_id, labels, self._artisan)
+                             job.commission_id, labels, self._artisan, tools=job.tools)
         try:
             async with asyncio.timeout(self._d.max_seconds):
                 return await self._d.executor.run(request)
@@ -285,15 +325,19 @@ class Execution:
             await self._fail(self._artisan, "executor_error")
         return None
 
-    async def _block(self, needs: str) -> None:
-        """卡住：blocked，由匠人发 ``JobBlocked``。"""
+    async def _block(self, needs: str, label: Label) -> None:
+        """卡住：blocked，由匠人发 ``JobBlocked``；读过外部内容的卡点说明标外部（``label``）。"""
         new = transition(self._job, "blocked", at=self._d.clock(), blocker=needs,
                          reason_code="needs_input")
         await self._save(self._artisan, new, ("workshop.JobBlocked", JobBlocked(
-            job_id=self._job.id, reason_code="needs_input", needs=needs)))
+            job_id=self._job.id, reason_code="needs_input", needs=needs)), label=label)
 
-    def _judge(self, result: RunResult) -> tuple[tuple[str, ...], tuple[Delivered, ...]]:
-        """验收：返回问题（空表示通过）与通过的文件。"""
+    async def _judge(self, result: RunResult, inputs: tuple[JobInput, ...]) -> tuple[
+            tuple[str, ...], tuple[Delivered, ...]]:
+        """验收：返回问题（空表示通过）与通过的文件。
+
+        第 3 波：调研派工（带 ``tools``）另查 ``findings.json`` 与出处；会诊的比对派工另按比对规则查。
+        """
         if result.manifest is None:
             return ("没有交付清单",), ()
         try:
@@ -302,10 +346,25 @@ class Execution:
             return (f"交付清单不合格：{exc.message}",), ()
         names = [e.name for e in manifest.artifacts]
         duplicated = sorted({n for n in names if names.count(n) > 1})
-        report, delivered = check(manifest, result.files, expected=self._job.expected,
-                                  required_sections=self._job.required_sections,
-                                  max_bytes=self._d.max_bytes)
+        job = self._job
+        researching = bool(job.tools)
+        sections = research_sections(job.required_sections) if researching else (
+            job.required_sections)
+        report, delivered = check(manifest, result.files, expected=job.expected,
+                                  required_sections=sections, max_bytes=self._d.max_bytes)
         problems = report.problems + tuple(f"成果文件名重复：{n}" for n in duplicated)
+        card = self._d.card(job.artisan_id)
+        if any(e.kind == "json" for e in manifest.artifacts) and (
+                card is None or "json" not in card.produces):
+            problems += ("这位匠人不交 json 成果",)
+        if researching:
+            problems += research_problems(delivered, result.sources)
+        else:  # 没带联网工具也交了 findings.json：照样按（空的）账本核，编不出发现
+            problems += findings_without_tools(delivered)
+        if job.consult_role == "compare":
+            conclusions = await participant_conclusions(
+                self._d.storage.documents, self._system, inputs, self._d.card)
+            problems += compare_delivery_problems(delivered, conclusions)
         return problems, delivered
 
     async def _reject(self, problems: tuple[str, ...]) -> bool:

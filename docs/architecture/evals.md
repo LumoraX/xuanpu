@@ -8,7 +8,7 @@
 
 | 部分 | 位置 | 做什么 |
 | --- | --- | --- |
-| 场景 | `evals/scenarios/<目录>/*.yaml` | 七个素养目录（`q1_subtext` … `q7_restraint`）加 `safety/`；136 个中文原件、34 个英文版 |
+| 场景 | `evals/scenarios/<目录>/*.yaml` | 七个素养目录（`q1_subtext` … `q7_restraint`）加 `safety/`；153 个中文原件、39 个英文版 |
 | 场景模型 | `evals/scenario.py`、`evals/scenario.schema.json` | 先过 schema（由 pydantic 模型导出、提交进仓库，测试核对一致），再过模型与跨字段规则 |
 | 被测管家端口 | `evals/ports.py` | `ButlerUnderTest`：`setup`、`say`、`inject`、`advance`、`observe`、`soul_is_default`、`teardown`；观测统一成 `Observed` |
 | 适配器 | `evals/adapters/` | `inprocess_v2`（一轮缺省由真管家 `real_butler` 驱动，可换评测替身）、`http_v2`、`legacy_v1`（下文） |

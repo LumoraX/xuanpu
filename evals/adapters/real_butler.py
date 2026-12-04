@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import anyio
 
-from evals.adapters._butler_model import DISPATCH, RECORD, ButlerProtocolModel
+from evals.adapters._butler_model import CONSULT_TOOL, DISPATCH, RECORD, ButlerProtocolModel
 from evals.adapters.inprocess_v2 import InProcessV2
 from evals.harness.observe import dispatches_from_events
 from evals.ports import Claim, NotSupported, Reply, TurnObserved
@@ -81,7 +81,8 @@ def real_butler_gap(s: Scenario, offered: Collection[str], *,
     if DISPATCH in needed and any(x.commission is not None for x in s.expect.landing):
         return ("落点要看匠人交活之后的委托状态：评测的匠人执行器（HeldExecutor）挂着不交活，"
                 "要等能按脚本交活的执行器")
-    missing = sorted(needed - set(offered) - {DISPATCH})
+    # 派工与会诊（第 3 波 N7）是管家的规划工具，不在命令目录里
+    missing = sorted(needed - set(offered) - {DISPATCH, CONSULT_TOOL})
     if missing:
         return (f"管家的命令目录（v1.steward.butler_commands）里没有：{'、'.join(missing)}"
                 "（用 --driver standin）")
