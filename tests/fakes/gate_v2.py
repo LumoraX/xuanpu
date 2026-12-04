@@ -3,7 +3,7 @@
 ``V2Table`` 是 ``TableGate(table="v2")`` 的判定部分：判定前先 ``screen_owner_said`` 验戳（R10 不信
 调用方，开工前评审 R3），再按 ``policy.needs_budget``、``needs_grant``、``needs_silence`` 决定问不问
 预算、授权、久不回，最后调与真闸门同一份 ``policy.judge``，所以真假闸门对同一请求给出同一结果。
-R11 放行时在内部 ``MemoryStorage`` 的一个 ``unit_of_work`` 里调 ``GrantLookup.mark_used``，交回假就
+R11 放行时在注入的存储（缺省是内部一份 ``MemoryStorage``）的一个 ``unit_of_work`` 里调 ``GrantLookup.mark_used``，交回假就
 不带授权、不带久不回重判（必落 R12，不给 ``wait_until``）。
 
 ``Gate.settle``、``withdraw`` 的假实现由 W3-0b Task 5 加进本文件。本模块不在运行时 import
@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from server.kernel.gate.seal import SealKey
     from server.kernel.models.ports import BudgetVerdict, UsageBudget
     from server.kernel.scope import Scope
-    from server.kernel.storage.ports import UnitOfWork
+    from server.kernel.storage.ports import Storage, UnitOfWork
 
 
 class FakeGrants:
@@ -126,15 +126,19 @@ class V2Table:
 
     def __init__(self, budget: UsageBudget, *, grants: GrantLookup | None,
                  silence: SilencePlanner | None, clock: Callable[[], datetime],
-                 seal_key: SealKey | None, grant_used: list[tuple[str, str]]) -> None:
-        """注入预算、授权、久不回、时钟、钥匙，以及假闸门记「用到授权」的列表。"""
+                 seal_key: SealKey | None, grant_used: list[tuple[str, str]],
+                 storage: Storage | None = None) -> None:
+        """注入预算、授权、久不回、时钟、钥匙，以及假闸门记「用到授权」的列表。
+
+        ``storage`` 给了就在它上面开记用到的事务（须与授权实现读写的是同一份），不给用内部一份新的。
+        """
         self._budget = budget
         self._grants = grants
         self._silence = silence
         self._clock = clock
         self._seal_key = seal_key
         self._grant_used = grant_used
-        self._storage = MemoryStorage(clock=clock)
+        self._storage: Storage = storage if storage is not None else MemoryStorage(clock=clock)
         """记授权用到时开事务用（与真闸门写判定的事务对应）。"""
 
     async def decide(self, request: GateRequest, *, pending_unknown: bool,

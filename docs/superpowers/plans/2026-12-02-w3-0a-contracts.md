@@ -698,7 +698,7 @@ def test_inquiry_source_pair_strict():
 - Consumes: Task 5–12 的全部假实现与 `InMemoryVectorIndex`；Task 2 的 `v2_active`。
 - Produces: `fake_ports(*, v2: bool = False) -> dict[type[Any], object]`：`v2=False` 时与现在逐项相同；`v2=True` 时另加 `OutboundDirectory: FakeOutboundDirectory()`、`WebReader: FakeWebReader({}, gate=gate)`、`Embedder: FakeEmbedder(budget=budget)`、`VectorIndex: InMemoryVectorIndex()`、`GrantsApi` 与 `GrantLookup`（同一个 `FakeGrantsApi(storage, agenda, memory, clock=now, profiles=profiles, oc_actions=OC_COMMANDS)`）、`SilencePlanner: FakeSilence()`、`OwnerWords: FakeOwnerWords()`，`Gate` 换成 `TableGate(budget, grants=grants, silence=silence, table="v2", clock=now)`；`wire(composer, *, without=(), v2=False)`；`compose(composer)` 与 `composition_filler.compose` 都用 `composer.v2_active()` 决定 `v2`（W3-0b Task 1 已提交）。`OC_COMMANDS` 常量放本文件（四个 `outbound.*` 发送与回复命令名）。W3-0b Task 16 的 `test_v2_wiring` 靠 `composition_filler` 给没交出的第二版端口补假。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 NEW_PORTS = {OutboundDirectory, WebReader, Embedder, VectorIndex, GrantsApi, GrantLookup, SilencePlanner, OwnerWords}
@@ -722,10 +722,10 @@ def test_filler_fills_v2_ports_when_on():
     assert isinstance(composer.port(OutboundDirectory), FakeOutboundDirectory)
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/server/test_v2_fake_composition.py -v`，预期 FAIL：`TypeError: fake_ports() got an unexpected keyword argument 'v2'`。
-- [ ] **Step 3:** 实现。
-- [ ] **Step 4:** `uv run pytest tests/server/test_v2_fake_composition.py tests/server/test_v1_composition.py tests/server/test_v1_wiring.py tests/evals -q` PASS；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：组合用的假实现在第二版开着时接上全部新端口`。
+- [x] **Step 2:** `uv run pytest tests/server/test_v2_fake_composition.py -v`，预期 FAIL：`TypeError: fake_ports() got an unexpected keyword argument 'v2'`。
+- [x] **Step 3:** 实现。
+- [x] **Step 4:** `uv run pytest tests/server/test_v2_fake_composition.py tests/server/test_v1_composition.py tests/server/test_v1_wiring.py tests/evals -q` PASS；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：组合用的假实现在第二版开着时接上全部新端口`。
 
 ### Task 15: 前端占位与第 3 波依赖
 

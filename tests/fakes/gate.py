@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from server.kernel.gate.seal import SealKey
     from server.kernel.models.ports import UsageBudget
     from server.kernel.scope import Scope
+    from server.kernel.storage.ports import Storage
     from tests.fakes.scheduler import FakeClock
 
 Verdict = Literal["allow", "confirm", "deny"]
@@ -116,11 +117,14 @@ class TableGate:
     def __init__(self, budget: UsageBudget, *, grants: GrantLookup | None = None,
                  silence: SilencePlanner | None = None, table: Literal["v1", "v2"] = "v1",
                  clock: Callable[[], datetime] | None = None,
-                 seal_key: SealKey | None = None) -> None:
+                 seal_key: SealKey | None = None, storage: Storage | None = None) -> None:
         """注入用量预算（R7 问它）；第二版另注入授权、久不回、时钟与验戳钥匙。
 
+        ``storage`` 是第二版 R11 记授权用到时开事务的存储：组合时给授权所在的同一份
+        （``FakeGrantsApi.mark_used`` 读写事务里的 ``uow.documents``）；不给时用内部一份新的。
+
         Raises:
-            ValueError: 第一版表却给了授权、久不回或钥匙；第二版表没给时钟；不认识的表。
+            ValueError: 第一版表却给了授权、久不回、钥匙或存储；第二版表没给时钟；不认识的表。
         """
         self._budget = budget
         self._ids = count(1)
@@ -133,13 +137,14 @@ class TableGate:
         """（主人，判定号）：R11 放行时与记授权用到同一事务记下。"""
         self._v2: V2Table | None = None
         if table == "v1":
-            if grants is not None or silence is not None or seal_key is not None:
-                raise ValueError("第一版判定表不收长期授权、久不回规划与验戳钥匙")
+            if grants is not None or silence is not None or seal_key is not None \
+                    or storage is not None:
+                raise ValueError("第一版判定表不收长期授权、久不回规划、验戳钥匙与存储")
         elif table == "v2":
             if clock is None:
                 raise ValueError("第二版判定表要注入时钟")
             self._v2 = V2Table(budget, grants=grants, silence=silence, clock=clock,
-                               seal_key=seal_key, grant_used=self.grant_used)
+                               seal_key=seal_key, grant_used=self.grant_used, storage=storage)
         else:
             raise ValueError(f"不认识的判定表：{table!r}")
 
