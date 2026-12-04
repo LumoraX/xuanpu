@@ -62,3 +62,13 @@ async def test_transactional_mail_records_without_scope() -> None:
     assert mail.sent[0].purpose == "verify_email"
     with pytest.raises(ValueError, match="邮箱"):
         await mail.send("not-an-address", "x", "y", purpose="invite")
+
+
+def test_notification_merge_defaults_true() -> None:
+    """第二版的 ``merge`` 追加在末尾、缺省为真：第一版的调用方不传，照旧合并（契约稿第 9.4 节）。"""
+    assert note().merge is True
+
+
+def test_settings_push_enabled_default_true() -> None:
+    """第二版的 ``push_enabled`` 追加在末尾、缺省为真；第一版的四个位置参数照旧可用。"""
+    assert NotifySettings(time(8), time(22), time(8), 3).push_enabled is True

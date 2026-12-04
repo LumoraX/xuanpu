@@ -46,6 +46,8 @@ class Notification:
         body: 正文。
         ref: 指向委托、事项或决定。
         proactive: 没人交代、管家自己要说的。
+        merge: 第二版加（契约稿第 9.4 节）：为假时不并进同一 ``(kind, ref)`` 的未读通知，照常
+            计数与投递；缺省为真，第一版的调用方不传，行为不变。
     """
 
     kind: str
@@ -54,6 +56,7 @@ class Notification:
     body: str
     ref: str | None
     proactive: bool
+    merge: bool = True
 
 
 @dataclass(frozen=True)
@@ -80,12 +83,14 @@ class NotifySettings:
         quiet_start: 静默开始，默认 22:00。
         quiet_end: 静默结束，默认 08:00；早于开始表示跨午夜。
         daily_limit: 每天主动提醒的上限，默认 3。
+        push_enabled: 第二版加（契约稿第 9.4 节）：是否给已订阅的浏览器发推送，默认开。
     """
 
     brief_local_time: time
     quiet_start: time
     quiet_end: time
     daily_limit: int
+    push_enabled: bool = True
 
     def __post_init__(self) -> None:
         """上限不能是负数。"""

@@ -478,7 +478,7 @@ def test_v2_event_payload_valid_and_strict(name, payload): ...
 - Produces（契约稿第 9.4、10.2 节）：`Notification.merge: bool = True`；`NotifySettings.push_enabled: bool = True`；`DeliveryFinished.channel: Literal["email", "self_message", "web_push"]`；`notify.PushSubscribed(subscription_id: str, endpoint_host: str, ua_hint: str = Field(max_length=40))`、`notify.PushUnsubscribed(subscription_id: str, reason: Literal["owner", "gone", "expired"])`。
 - `NotifierV2Contract`：钩子沿用 `make_notifier(clock, profiles)`，另加 `async merged_events(notifier, scope) -> int`（这位主人 `notify.NotificationMerged` 的条数）。用例：`test_push_enabled_default_true`（`(await n.settings(A)).push_enabled is True`）、`test_merge_false_not_merged_and_delivered`（同 `(kind="decision", ref="dec_1")` 未读时第二条 `merge=False` → `status == "delivered"`、`merged_events == 0`）、`test_merge_default_true_unchanged`（第二条不带 `merge` → 照第一版并进去，`merged_events == 1`）。**本线没有跑它的实现**：`RecordingNotifier` 不做合并，L11 的 `OwnerNotifier` 还不认 `merge`；由 N6 在 `tests/contracts/test_notify_l11.py` 混入（契约稿第 11.1 节，开工前收口 C19）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 def test_notification_merge_defaults_true():
@@ -490,10 +490,10 @@ def test_settings_push_enabled_default_true():
 # test_v2_events.py 加：DeliveryFinished(channel="web_push") 过；PushSubscribed 的 ua_hint 41 字被拒
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_notify_port.py tests/contracts/test_v2_events.py -v`，预期 FAIL：`AttributeError: 'Notification' object has no attribute 'merge'`。
-- [ ] **Step 3:** 实现；`NotifierV2Contract` 只写类，不建 `Test*` 子类；`uv run pytest tests/contracts/notify_suite.py --collect-only -q` 收集到 0 条（不以 `test_` 开头）。
-- [ ] **Step 4:** `uv run pytest tests/contracts/test_notify_port.py tests/contracts/test_notify_l11.py tests/server/notify tests/contracts/test_v2_events.py -q` PASS；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：通知的推送开关与不合并标记、推送事件登记`。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_notify_port.py tests/contracts/test_v2_events.py -v`，预期 FAIL：`AttributeError: 'Notification' object has no attribute 'merge'`。
+- [x] **Step 3:** 实现；`NotifierV2Contract` 只写类，不建 `Test*` 子类；`uv run pytest tests/contracts/notify_suite.py --collect-only -q` 收集到 0 条（不以 `test_` 开头）。
+- [x] **Step 4:** `uv run pytest tests/contracts/test_notify_port.py tests/contracts/test_notify_l11.py tests/server/notify tests/contracts/test_v2_events.py -q` PASS；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：通知的推送开关与不合并标记、推送事件登记`。
 
 ### Task 10: 对外与查证的事件登记、边界合约
 
