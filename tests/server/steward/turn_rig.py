@@ -24,6 +24,7 @@ from server.contexts.steward.application.turn import TurnRunner
 from server.contexts.steward.commission import events as _commission_events  # noqa: F401
 from server.contexts.steward.domain.messages import Message
 from server.contexts.steward.forms import command_specs, query_specs
+from server.contexts.steward.inquiry.application.search import PolicySource
 from server.kernel.commands import CommandBus
 from server.kernel.config_sections.steward import StewardSection
 from server.kernel.gate.ports import UndoRegistry
@@ -112,12 +113,15 @@ def rig(*, section: StewardSection | None = None, bus: InMemoryCommandBus | None
                                 workshop=lambda: w.workshop, model=lambda: w.model,
                                 notifier=lambda: w.notifier, issuer=lambda: issuer,
                                 section=section, clock=now)
+    # 搜索词清洗依据缺省是 N4 的 PolicySource（同组合根）；``runner`` 里给了 ``policies`` 就用给的
+    policies = runner.pop("policies", None) or PolicySource(memory=lambda: w.memory,
+                                                            profiles=lambda: w.profiles)
     r = Rig(w, docs, souls, attention, followups, reports, None, section)  # type: ignore[arg-type]
     r.runner = TurnRunner(
         docs=docs, souls=souls, filing=filing, actions=actions, catalog=catalog,
         model=lambda: w.model, commission=lambda: w.commission, workshop=lambda: w.workshop,
         agenda=lambda: w.agenda, memory=lambda: w.memory, web_search=lambda: r.search,
-        attention=attention, followups=followups, profiles=lambda: w.profiles,
+        policies=policies, attention=attention, followups=followups, profiles=lambda: w.profiles,
         section=section, clock=now, sources=lambda: w.directory, **runner)
     return r
 

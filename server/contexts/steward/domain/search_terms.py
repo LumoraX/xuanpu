@@ -7,6 +7,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from server.kernel.errors import PlatformError
+
 if TYPE_CHECKING:
     from collections.abc import Collection
 
@@ -60,6 +62,13 @@ _CONTACTS = (
     re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),                          # 邮箱
 )
 _CLAUSE = re.compile(r"[，。！？；、,.!?;\n]")
+
+
+class ScrubIncomplete(PlatformError):  # noqa: N818 —— 与 SearchUnavailable 同一种说法
+    """记忆太多、清洗依据取不全：这次不出网（N4 的查证与管家自带的 ``web_search`` 共用）。"""
+
+    code = "scrub_incomplete"
+    status = 409
 
 
 @dataclass(frozen=True)

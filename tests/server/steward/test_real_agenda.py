@@ -12,6 +12,7 @@ from server.contexts.steward.application.acting import ButlerActions, ToolCatalo
 from server.contexts.steward.application.filing import Filing
 from server.contexts.steward.application.planner import REPLY
 from server.contexts.steward.application.turn import TurnRunner
+from server.contexts.steward.inquiry.application.search import PolicySource
 from server.kernel.config_sections.agenda import AgendaSection
 from server.kernel.config_sections.steward import StewardSection
 from server.kernel.connectors.sources import SourceDirectory
@@ -58,7 +59,9 @@ def _rig() -> Rig:
         docs=docs, souls=AskedAll(docs, clock=now), filing=filing, actions=actions,
         catalog=catalog, model=lambda: w.model, commission=lambda: w.commission,
         workshop=lambda: workshop, agenda=lambda: agenda, memory=lambda: w.memory,
-        web_search=lambda: None, attention=NoAttention(), followups=NoFollowUps(),
+        web_search=lambda: None,
+        policies=PolicySource(memory=lambda: w.memory, profiles=lambda: w.profiles),
+        attention=NoAttention(), followups=NoFollowUps(),
         profiles=lambda: w.profiles, section=section, clock=now)
     return Rig(w, docs, runner, workshop)
 

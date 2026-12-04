@@ -47,7 +47,7 @@ from server.contexts.steward.application.planner import (
 )
 from server.contexts.steward.application.ports import TurnOutcome
 from server.contexts.steward.application.progress import TurnProgress
-from server.contexts.steward.application.turn_checks import TurnChecks
+from server.contexts.steward.application.turn_checks import ScrubPolicies, TurnChecks
 from server.contexts.steward.application.turn_report import TurnReporter
 from server.contexts.steward.application.turn_tools import TurnState, TurnTools
 from server.contexts.steward.domain.claims import ButlerReply, verify_claims
@@ -144,14 +144,15 @@ class TurnRunner:
                  model: Callable[[], ModelGateway], commission: Callable[[], CommissionApi],
                  workshop: Callable[[], WorkshopApi], agenda: Callable[[], AgendaApi],
                  memory: Callable[[], MemoryApi], web_search: Callable[[], WebSearch | None],
-                 attention: AttentionBudget, followups: FollowUpSource,
+                 policies: ScrubPolicies, attention: AttentionBudget, followups: FollowUpSource,
                  profiles: Callable[[], OwnerProfiles],
                  section: StewardSection, clock: Callable[[], datetime],
                  sources: Callable[[], SourceDirectory | None] | None = None,
                  extensions: Callable[[], StewardExtensions] | None = None,
                  planner_rules: str = "", research: bool = False) -> None:
         """注入各端口（延迟取的用函数）与配置段；``agenda``、``web_search``、``profiles`` 给撞车、
-        搜索与「今天」用，``attention``、``followups`` 给禀报与先放放用；``sources`` 给读主人
+        搜索与「今天」用，``policies`` 是搜索词的清洗依据（与 N4 同一来源），``attention``、
+        ``followups`` 给禀报与先放放用；``sources`` 给读主人
         邮箱的 ``read_mail``（不给就没有这个工具）。
 
         第二版的三样（缺省时与第一版逐字相同）：``extensions`` 是登记好的管家扩展；
@@ -166,7 +167,7 @@ class TurnRunner:
         self._section = section
         self._clock = clock
         self._loop = PlannerLoop(model, tier=section.model_tier, max_rounds=section.max_rounds)
-        self._checks = TurnChecks(agenda=agenda, memory=memory, web_search=web_search,
+        self._checks = TurnChecks(agenda=agenda, web_search=web_search, policies=policies,
                                   profiles=profiles, followups=followups)
         self._reporter = TurnReporter(souls=souls, memory=memory, web_search=web_search,
                                       attention=attention, followups=followups,
