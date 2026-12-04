@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from server.contexts.vault.api import VaultApi
     from server.kernel.connectors.sources import SourceDirectory
     from server.kernel.scope import Scope
-    from server.kernel.storage.ports import Storage
+    from server.kernel.storage.ports import DocumentStore, Storage
 
 __all__ = ["MemoryService"]
 
@@ -67,6 +67,7 @@ class MemoryService:
         时维护语义索引的标记、``semantic`` 走混合检索；没给时 ``semantic`` 退回文字检索。
         """
         limits = limits if limits is not None else Limits()
+        self.storage = storage
         self.entities_svc = Entities(storage=storage, clock=clock, limits=limits)
         self.ledger = Ledger(storage=storage, clock=clock, limits=limits,
                              entities=self.entities_svc)
@@ -166,3 +167,14 @@ class MemoryService:
                              ) -> list[Contradiction]:
         """说法对不上的地方（单值谓词）；段关着交回空。"""
         return await self.relations.contradictions(scope, subject=subject, state=state)
+
+    async def semantic_status(self, scope: Scope) -> dict[str, object]:
+        """``memory.semantic_status``：语义检索为什么开着或没开（段关着为 ``off``）。"""
+        if self.semantic_search is None:
+            return {"mode": "text", "reason": "off", "model": None, "eligible": 0,
+                    "indexed": 0, "max_rows": 0}
+        return await self.semantic_search.status(scope)
+
+    def ledger_store(self) -> DocumentStore:
+        """事务外读用的文档存储（已提交的数据）。"""
+        return self.storage().documents

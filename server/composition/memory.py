@@ -6,11 +6,15 @@
 
 资料库（``VaultApi``）是可选的：主干上还没有它的真实现时照样组合得起来，只有「从资料库的文件导入」
 （vCard / CSV、笔记）用到它时抛 ``VaultUnavailable``（HTTP 503，给主人看的一句话），不悄悄当作空。
+
+第二版 ``relation_map`` 段生效时（N5）：记忆服务在账本事务里维护关系、矛盾与向量标记三样投影，语义检索
+接上 ``VectorIndex`` 与 ``Embedder``（由组合模块 ``relation_map`` 交出），导出多两个文件。段关着时与
+第一版逐字相同。
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from server.composition._clock import clock_of
 from server.contexts.memory import events as _events  # noqa: F401 —— 导入即登记事件类型
@@ -19,14 +23,17 @@ from server.contexts.memory.api import MemoryApi
 from server.contexts.memory.application import Limits
 from server.contexts.memory.application.commands import MemoryCommands
 from server.contexts.memory.application.handlers import DISCARD_ACTOR, DiscardForgotten
+from server.contexts.memory.application.semantic import VectorDeps
 from server.contexts.memory.application.service import MemoryService
 from server.contexts.memory.domain.errors import VaultUnavailable
 from server.contexts.memory.forms import command_specs, query_specs
 from server.contexts.vault.api import VaultApi
 from server.kernel.connectors.sources import SourceDirectory
 from server.kernel.gate.ports import UndoRegistry
+from server.kernel.models.ports import Embedder, UsageBudget
 from server.kernel.scope import ScopeIssuer
 from server.kernel.storage.ports import Storage
+from server.kernel.storage.vector import VectorIndex
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -50,6 +57,19 @@ def _optional_vault(composer: Composer) -> Callable[[], VaultApi]:
     return get
 
 
+def _map_options(composer: Composer) -> dict[str, Any]:
+    """关系版图段生效时记忆服务多收的参数：投影、最多几跳、语义索引的端口与参数。"""
+    from server.composition.relation_map import provide_ports, section_of
+
+    provide_ports(composer)
+    lane = section_of(composer)
+    return {"relation_map": True, "max_hops": lane.max_hops, "vectors": VectorDeps(
+        index=composer.require(VectorIndex).get, embedder=composer.require(Embedder).get,
+        budget=composer.require(UsageBudget).get, max_rows=lane.vector_max_rows,
+        min_score=lane.semantic_min_score, embed_timeout_seconds=lane.embed_timeout_seconds,
+        batches_per_run=lane.index_batches_per_run)}
+
+
 def compose(composer: Composer) -> None:
     """把记忆接进组合根。"""
     section = cast("MemorySection", composer.config_section("memory"))
@@ -57,17 +77,19 @@ def compose(composer: Composer) -> None:
     undo = composer.require(UndoRegistry).get
     issuer = composer.require(ScopeIssuer).get
     now = clock_of(composer)
+    mapped = composer.v2_active("relation_map")
     service = MemoryService(
         storage=storage, clock=now,
         limits=Limits(max_entities=section.max_entities, max_assertions=section.max_assertions),
-        vault=_optional_vault(composer), sources=composer.require(SourceDirectory).get)
+        vault=_optional_vault(composer), sources=composer.require(SourceDirectory).get,
+        **(_map_options(composer) if mapped else {}))
     composer.provide(MemoryApi, service)
     commands = MemoryCommands(service=lambda: service, undo=undo)
     for spec in command_specs(commands):
         composer.register_command(spec)
     for query in query_specs(lambda: service):
         composer.register_query(query)
-    composer.register_exportable(MemoryExportable(storage=storage))
+    composer.register_exportable(MemoryExportable(storage=storage, relation_map=mapped))
     composer.on_event(FORGOTTEN_EVENT, DiscardForgotten(undo=undo, issuer=issuer),
                       DISCARD_ACTOR)
     composer.migration_set("memory")

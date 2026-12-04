@@ -8,6 +8,13 @@
   → ``memory.confirm``，``{"state": "retracted"}`` → ``memory.retract``；
 - ``DELETE /memory/{assertion_id}`` → ``memory.forget``（真删，不能撤回）。
 
+第二版 ``relation_map`` 段生效时另有三条（N5，契约稿第 13.1 节）；段关着时不登记，由 ``/v2`` 的兜底 404：
+
+- ``GET /memory/related?entity_id=|q=&hops=2&limit=20`` → 查询 ``memory.related``（``{relations, semantic}``；
+  两个都给或都不给 400）；
+- ``GET /memory/contradictions?subject=&state=open|resolved|all`` → 查询 ``memory.contradictions``；
+- ``GET /memory/semantic`` → 查询 ``memory.semantic_status``。
+
 找不到或属于别的主人的 id 由应用的错误处理器转成 404，请求不合法转成 400。
 """
 
@@ -18,11 +25,14 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict
 
+from server.api.v2._v2 import v2_active
 from server.api.v2.forms import ScopeDep, result_json
 from server.kernel.commands import CommandBus
 from server.kernel.errors import InvalidRequestError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from server.composition import Composer
 
 __all__ = ["router"]
@@ -50,6 +60,40 @@ def _patch_command(assertion_id: str, body: PatchBody) -> tuple[str, dict[str, A
     return name, {"assertion_id": assertion_id}
 
 
+def _given(**kw: Any) -> dict[str, Any]:
+    """只留给了的参数（缺省值由查询自己定）。"""
+    return {k: v for k, v in kw.items() if v is not None}
+
+
+def _relation_map_routes(api: APIRouter, bus: Callable[[], CommandBus]) -> None:
+    """关系版图的三条只读接口（路径比 ``/memory/{assertion_id}`` 先登记）。"""
+
+    @api.get("/memory/related")
+    async def related(scope: ScopeDep, entity_id: Annotated[str | None, Query()] = None,
+                      q: Annotated[str | None, Query()] = None,
+                      hops: Annotated[int | None, Query()] = None,
+                      limit: Annotated[int | None, Query()] = None) -> dict[str, Any]:
+        """关联与这时的语义检索方式。"""
+        if (entity_id is None) == (q is None):
+            raise InvalidRequestError("entity_id 与 q 必须给且只给一个")
+        result = await bus().query(scope, "memory.related", _given(
+            entity_id=entity_id, q=q, hops=hops, limit=limit))
+        return {"relations": result["relations"], "semantic": result["semantic"]}
+
+    @api.get("/memory/contradictions")
+    async def contradictions(scope: ScopeDep, subject: Annotated[str | None, Query()] = None,
+                             state: Annotated[str | None, Query()] = None) -> dict[str, Any]:
+        """说法对不上的地方。"""
+        result = await bus().query(scope, "memory.contradictions",
+                                   _given(subject=subject, state=state))
+        return {"contradictions": result["contradictions"]}
+
+    @api.get("/memory/semantic")
+    async def semantic(scope: ScopeDep) -> dict[str, Any]:
+        """语义检索为什么开着或没开。"""
+        return dict(await bus().query(scope, "memory.semantic_status", {}))
+
+
 def router(composer: Composer) -> APIRouter:
     """记忆的三条接口。"""
     api = APIRouter()
@@ -57,6 +101,9 @@ def router(composer: Composer) -> APIRouter:
     def bus() -> CommandBus:
         """组合根里的命令总线。"""
         return cast("CommandBus", composer.port(CommandBus))
+
+    if v2_active(composer, "relation_map") and "memory.related" in composer.queries():
+        _relation_map_routes(api, bus)
 
     @api.get("/memory")
     async def find(scope: ScopeDep, subject: Annotated[str | None, Query()] = None,

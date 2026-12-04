@@ -10,8 +10,10 @@ from itertools import count
 from typing import TYPE_CHECKING, Any
 
 from server.contexts.memory.application.commands import MemoryCommands
+from server.contexts.memory.application.map_commands import MapCommands
 from server.contexts.memory.application.service import MemoryService
 from server.contexts.memory.forms import command_specs, query_specs
+from server.contexts.memory.forms_map import map_command_specs, map_query_specs
 from server.kernel.commands import InMemoryCommandBus
 from server.kernel.scope import OWNER_LABEL, Actor
 from server.kernel.storage.memory import MemoryStorage
@@ -35,8 +37,11 @@ BUTLER = scope_for("own_a", Actor("butler", "butler"))
 class Env:
     """一套接好的命令环境；``clock`` 管撤回期限，记忆的时钟每读一次往后走一微秒。"""
 
-    def __init__(self) -> None:
-        """造齐闸门、总线、撤回、存储、资料库、来源目录与记忆服务，登记本线命令与查询。"""
+    def __init__(self, *, relation_map: bool = False) -> None:
+        """造齐闸门、总线、撤回、存储、资料库、来源目录与记忆服务，登记本线命令与查询。
+
+        ``relation_map`` 为真时投影开着，另登记关系版图的命令与查询（N5）。
+        """
         self.clock = FakeClock(T0)
         ticks = count(1)
 
@@ -51,12 +56,19 @@ class Env:
         self.vault = FakeVault()
         self.directory = FakeSourceDirectory()
         self.mem = MemoryService(storage=lambda: self.st, clock=now,
-                                 vault=lambda: self.vault, sources=lambda: self.directory)
+                                 vault=lambda: self.vault, sources=lambda: self.directory,
+                                 relation_map=relation_map)
         self.commands = MemoryCommands(service=lambda: self.mem, undo=lambda: self.undo)
         for spec in command_specs(self.commands):
             self.bus.register(spec)
         for query in query_specs(lambda: self.mem):
             self.bus.register_query(query)
+        if relation_map:
+            maps = MapCommands(service=lambda: self.mem, undo=lambda: self.undo)
+            for spec in map_command_specs(maps):
+                self.bus.register(spec)
+            for query in map_query_specs(lambda: self.mem):
+                self.bus.register_query(query)
 
     async def run(self, name: str, payload: dict[str, Any], scope: Scope = A,
                   **kw: Any) -> CommandResult:
