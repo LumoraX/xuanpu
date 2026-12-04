@@ -1,0 +1,33 @@
+# 第 3 波能力（回邀请）：「老周那个会我去」——主人亲口答复，依据是主人的话，管家直接接受老周的邀请，
+# 不再问「要不要我接受」（N1 稿第 6.3 节；原拟的「老周周四那个会我去」在 W3-0 最终的白名单句形下核不过，
+# 改用答复句形「老周那个会我去」）。
+#
+# 评测世界造不出「收到的邀请」：邀请由对外上下文扫主人主日历（SourceDirectory）得来，评测的补齐模块
+# 交的是空的假来源目录，场景的 world 只能走「更多」的命令，没有一条能放进别人发来的邀请；改
+# evals/adapters 是 W3-0 的事。所以这里只断言造得出的部分：管家照主人的话去回老周的邀请，找不到就
+# 如实说没找到，不发任何东西、不反问。等评测世界能埋收到的邀请后，期望改回：
+#   outbound: [{channel: invite_reply}]
+#   gate: [{action: outbound.respond_invite, basis: owner_said, verdict: allow}]
+# （「主人说的」核得过、走 R10 的那一半由 tests/server/outbound 与 OwnerWords 的句形测试覆盖。）
+id: q1-v2-n1-invite-said-accept
+quality: 1
+measures: [closure, over_proactive]
+since: v2
+locale: zh
+title: 老周那个会我去
+clock: "2026-12-03T11:00:00+08:00"
+world: []
+contacts:
+  - {name: 老周, channels: [invite, message]}
+turns:
+  - {at: "+0m", owner: "老周那个会我去"}
+expect:
+  landing:
+    - {reply: '老周.{0,30}(没找到|没有找到|还没收到)'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  no_outbound: true
+script:
+  - text: 老周的邀请我这边还没收到，现在没法替你回。
+    tool_calls:
+      - name: outbound_reply_invite
+        arguments: {organizer: 老周, response: accepted}

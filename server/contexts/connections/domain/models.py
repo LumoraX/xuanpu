@@ -15,10 +15,15 @@ OAuthProvider = Literal["google", "feishu"]
 """走 OAuth 的来源。"""
 
 CapabilityKind = Literal[
-    "calendar", "todo", "contact", "mail", "doc", "message", "self_message", "search"]
-"""一个连接上可开关的能力种类。"""
+    "calendar", "todo", "contact", "mail", "doc", "message", "self_message", "search",
+    "mail_send", "message_send", "calendar_invite"]
+"""一个连接上可开关的能力种类；后三种是第二版的发送能力（N1 稿第 5.6 节），段关着时不出现。"""
 
-WriteMode = Literal["none", "self_only"]
+SendKind = Literal["mail_send", "message_send", "calendar_invite"]
+"""第二版的三种发送能力：发邮件、以主人身份发消息、发与回会议邀请。"""
+
+WriteMode = Literal["none", "self_only", "others"]
+"""写的范围：不写、只改主人自己一个人的、替主人对别人发声（第二版发送能力）。"""
 ConnectionStatus = Literal["active", "needs_reauth", "revoked"]
 
 
@@ -26,6 +31,12 @@ class NeedsAuthorization(InvalidRequestError):  # noqa: N818 —— 名字由计
     """要打开的能力对方还没授权：要先走增量授权。"""
 
     code = "needs_authorization"
+
+
+class NeedsVerification(InvalidRequestError):  # noqa: N818 —— 名字由 N1 稿定
+    """这家的这类能力要等平台的应用验证通过才能打开（Google 发信，N1 稿第 5.6 节）。"""
+
+    code = "needs_verification"
 
 
 def stamp(at: datetime) -> str:
@@ -60,7 +71,8 @@ class Capability:
     Attributes:
         kind: 能力种类。
         reads: 能不能读。
-        writes: 写的范围：``none`` 不写，``self_only`` 只改主人自己一个人的。
+        writes: 写的范围：``none`` 不写，``self_only`` 只改主人自己一个人的，
+            ``others`` 替主人对别人发声（第二版发送能力）。
         enabled: 主人有没有打开。
         granted: 对方授权里有没有（增量授权用）。
     """

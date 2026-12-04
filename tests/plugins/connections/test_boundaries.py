@@ -12,6 +12,7 @@ ALLOWED_PREFIXES = (
     "plugins.connections",
     "httpx",
     "server.kernel.connectors.sources",
+    "server.kernel.connectors.outbound",
     "server.kernel.scope",
     "server.kernel.errors",
     "server.kernel.models.ports",

@@ -39,6 +39,9 @@ NOTICES = {"feishu": "请到飞书里移除玄圃的授权",
 NEEDS_AUTH_REASON = "这一类还没授权：请先在连接里加上它"
 
 Kind = Literal["calendar", "todo", "contact", "mail", "doc", "message", "self_message"]
+SendableKind = Literal["calendar", "todo", "contact", "mail", "doc", "message", "self_message",
+                       "mail_send", "message_send", "calendar_invite"]
+"""第二版对外段开着时能开关、能授权的种类：第一版的加三种发送能力（N1 稿第 5.6 节）。"""
 
 
 def _label(zh: str, en: str) -> JsonDict:
@@ -55,6 +58,13 @@ class ConnectInput(BaseModel):
         None, json_schema_extra=_label("要加的能力（不选则用默认）", "Capabilities to add"))
     browser_hash: str | None = Field(
         None, json_schema_extra=_label("浏览器绑定", "Browser binding"))
+
+
+class SendConnectInput(ConnectInput):
+    """第二版对外段开着时发起连接的入参：能力里多了三种发送能力。"""
+
+    capabilities: list[SendableKind] | None = Field(  # type: ignore[assignment]
+        None, json_schema_extra=_label("要加的能力（不选则用默认）", "Capabilities to add"))
 
 
 class CompleteInput(BaseModel):
@@ -85,6 +95,13 @@ class CapabilityInput(BaseModel):
     connection_id: str = Field(json_schema_extra=_label("连接", "Connection"))
     kind: Kind = Field(json_schema_extra=_label("哪一类", "Kind"))
     enabled: bool = Field(json_schema_extra=_label("打开", "Enabled"))
+
+
+class SendCapabilityInput(CapabilityInput):
+    """第二版对外段开着时开关一类能力的入参：种类里多了三种发送能力。"""
+
+    kind: SendableKind = Field(  # type: ignore[assignment]
+        json_schema_extra=_label("哪一类", "Kind"))
 
 
 class PrimaryInput(BaseModel):
@@ -228,12 +245,18 @@ def _spec(name: str, model: type[BaseModel], handler: object, form: FormSpec, *,
 
 
 def command_specs(*, flow: Provider[OAuthFlow], settings: Provider[ConnectionSettings],
-                  undo: Provider[UndoRegistry]) -> list[CommandSpec]:
-    """六条命令；各服务与撤回登记处延迟取（组合时还没装好）。"""
+                  undo: Provider[UndoRegistry], sending: bool = False) -> list[CommandSpec]:
+    """六条命令；各服务与撤回登记处延迟取（组合时还没装好）。
+
+    ``sending``：第二版对外段生效时为真，连接与开关能力的入参多出三种发送能力；为假时入参与表单
+    逐字同第一版。
+    """
     h = _Handlers(flow, settings, undo)
+    connect_model = SendConnectInput if sending else ConnectInput
+    capability_model = SendCapabilityInput if sending else CapabilityInput
     return [
-        _spec("connections.connect", ConnectInput, h.connect,
-              _without_browser_hash(form_from_model(ConnectInput, section=SECTION)),
+        _spec("connections.connect", connect_model, h.connect,
+              _without_browser_hash(form_from_model(connect_model, section=SECTION)),
               change="create", title={"zh": "连接一家外部服务", "en": "Connect a service"},
               undoable=False, grant=True),
         _spec("connections.complete", CompleteInput, h.complete,
@@ -244,8 +267,8 @@ def command_specs(*, flow: Provider[OAuthFlow], settings: Provider[ConnectionSet
               form_from_model(DisconnectInput, section=SECTION),
               change="delete", title={"zh": "断开连接", "en": "Disconnect"},
               undoable=False, grant=True, target_field="connection_id"),
-        _spec("connections.set_capability", CapabilityInput, h.set_capability,
-              form_from_model(CapabilityInput, section=SECTION),
+        _spec("connections.set_capability", capability_model, h.set_capability,
+              form_from_model(capability_model, section=SECTION),
               change="modify", title={"zh": "开关一类能力", "en": "Toggle a capability"},
               undoable=True, grant=False, target_field="connection_id"),
         _spec("connections.set_primary", PrimaryInput, h.set_primary,

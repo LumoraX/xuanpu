@@ -16,3 +16,6 @@ capabilities:
   - doc
   - message
   - self_message
+  - mail_send
+  - message_send
+  - calendar_invite

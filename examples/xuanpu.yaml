@@ -326,6 +326,7 @@ approvals:
 #     http_timeout_seconds: 15.0                     # 调对方接口的超时（秒）
 #     attempt_ttl_seconds: 300                       # 一次授权尝试的有效期（秒）
 #     refresh_lease_seconds: 20.0                    # 刷新令牌的租约时长（秒）：同一连接同时只有一个刷新
+#     google_mail_send: false                        # Google 发信（gmail.send）应用验证通过了没有；第二版对外段才看它
 #   gate:                  # 闸门与撤回
 #     sweep_hour: 3        # 每天清理过期撤回快照的钟点（主人当地时间，0-23）
 #     undo_timeout_seconds: 30.0  # 撤回时反向命令的超时（秒）
@@ -395,6 +396,13 @@ approvals:
 #   outbound:              # 对外渠道
 #     enabled: true
 #     butler_commands: [outbound.edit_draft]
+#     invitation_horizon_days: 30     # 收到的邀请读今后多少天的
+#     invitation_scan_minutes: 30     # 有回邀请的长期授权时，多少分钟定时读一次主日历
+#     invitation_refresh_minutes: 5   # 看邀请列表时，距上次读超过多少分钟就再读一次
+#     max_recipients: 20              # 一份拟稿收件人加抄送的上限
+#     body_max_chars: 20000           # 正文字数上限
+#     preview_chars: 500              # 拟稿卡上正文预览的字数
+#     resolve_cache_seconds: 60       # 按称呼认人的结果缓存秒数
 #   grants:                # 长期授权
 #     enabled: true
 #     default_days: 90

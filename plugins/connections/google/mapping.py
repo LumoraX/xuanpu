@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from zoneinfo import ZoneInfo
 
 from plugins.connections._common.text import clip, join_summary
@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 Json = dict[str, Any]
+MyResponse = Literal["needs_action", "accepted", "declined", "tentative"]
 
 BODY_LIMIT = 299
 """摘要里正文的上限；加上截断的「…」后不超过 300 个字符。"""
@@ -39,19 +40,40 @@ def _when(part: Json) -> tuple[datetime, bool]:
     return moment, False
 
 
+RESPONSES: dict[str, MyResponse] = {
+    "needsAction": "needs_action", "accepted": "accepted", "declined": "declined",
+    "tentative": "tentative"}
+"""Google 参与人的 ``responseStatus`` 到 ``ExternalEvent.my_response``。"""
+
+
+def my_response_of(item: Json, owners: set[str]) -> MyResponse | None:
+    """主人（``self: true`` 或邮箱在主人身份里）那一项参与人的回应；不在参与人里为 None。"""
+    for attendee in item.get("attendees", []):
+        if attendee.get("self") is True or str(attendee.get("email", "")).lower() in owners:
+            return RESPONSES.get(str(attendee.get("responseStatus", "")))
+    return None
+
+
 def event_from_google(item: Json, *, source_id: str, owner_ids: Sequence[str]) -> ExternalEvent:
-    """Google 的 event 到 ``ExternalEvent``；``organizer.self`` 或邮箱在 ``owner_ids`` 里即主人。"""
+    """Google 的 event 到 ``ExternalEvent``；``organizer.self`` 或邮箱在 ``owner_ids`` 里即主人。
+
+    第二版补两个字段（N1 稿第 5.6 节）：``my_response`` 取主人那一项参与人的 ``responseStatus``；
+    ``organizer`` 是别人组织时的组织者邮箱（主人自己组织的为 None）。
+    """
     owners = {o.lower() for o in owner_ids}
     start, all_day = _when(item["start"])
     end, _ = _when(item["end"])
     organizer = item.get("organizer", {})
     is_owner = bool(organizer.get("self")) or str(organizer.get("email", "")).lower() in owners
+    organizer_email = organizer.get("email")
     return ExternalEvent(
         source_id=source_id, external_id=item["id"], title=item.get("summary", ""),
         start=start, end=end, all_day=all_day,
         attendees=tuple(a["email"] for a in item.get("attendees", []) if "email" in a),
         organizer_is_owner=is_owner, busy=item.get("transparency", "opaque") != "transparent",
-        ref=item.get("htmlLink", ""), label=EXTERNAL_LABEL)
+        ref=item.get("htmlLink", ""), label=EXTERNAL_LABEL,
+        my_response=my_response_of(item, owners),
+        organizer=None if is_owner or not organizer_email else str(organizer_email))
 
 
 def todo_from_google(item: Json, *, source_id: str) -> ExternalTodo:

@@ -49,6 +49,7 @@
 1. 在 Google Cloud Console 建一个项目，启用 Google Calendar API、Google Tasks API、People API；要邮件、文档再启用 Gmail API、Google Drive API。
 2. 「OAuth 同意屏幕」选「外部」，加上要用的范围：`openid`、`email`、`.../auth/calendar.events`、`.../auth/tasks`、`.../auth/contacts.readonly`；要邮件、文档再加 `.../auth/gmail.readonly`、`.../auth/drive.readonly`。
 3. 「凭据」→ 建「OAuth 客户端 ID」，类型选「Web 应用」，「已获授权的重定向 URI」填上面的 Google 回调地址。
+   第二版（`v2.enabled` 与 `v2.outbound.enabled` 都开）主人打开「发会议邀请」时不加新范围（仍是 `calendar.events`，但用途变成替主人发邀请与回复，验证说明要改，见[应用验证](app-verification.md)第 1.1 节）；Google 发邮件要 `.../auth/gmail.send`，**应用验证通过前不开**：`v1.connections.google_mail_send` 默认为假，这时能力行带 `needs_verification: true`、打开报 400，发邮件只走飞书。
 4. 把 client id 写进配置 `v1.connections.google.client_id`，client secret 存进保管库（见下），名字写进 `client_secret_ref`。
 
 Google 的限制，上线前要知道：
@@ -62,6 +63,7 @@ Google 的限制，上线前要知道：
 1. 在飞书开放平台建「企业自建应用」，记下 App ID 与 App Secret。
 2. 「安全设置」→「重定向 URL」填上面的飞书回调地址。
 3. 「权限管理」开通用户身份的权限：`offline_access`、`calendar:calendar`、`task:task:write`、`contact:contact:readonly`、`search:user`；要邮件、文档、消息再开 `mail:user_mailbox.message:readonly`、`drive:drive:readonly`、`search:docs:read`、`im:message:readonly`、`im:chat:readonly`。「发给自己」用应用身份发消息，开通机器人能力与 `im:message:send_as_bot`。
+   第二版替主人发消息、发邮件（主人在「更多 › 连接」里打开时增量授权）：发消息要 `im:message` 加 `im:message.send_as_user`，发邮件要 `mail:user_mailbox.message:send`（只支持自建应用）；发邀请、回邀请用已有的 `calendar:calendar`。核实出处见[应用验证](app-verification.md)第 2.1 节。
 4. 发布应用版本；公司的飞书管理员可能要先审核通过，否则主人会看到 `admin_approval`。
 5. App ID 写进 `v1.connections.feishu.client_id`，App Secret 存进保管库，名字写进 `client_secret_ref`。
 

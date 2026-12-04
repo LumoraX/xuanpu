@@ -1346,7 +1346,7 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 
 | 方法与路径 | 说明 |
 | --- | --- |
-| `GET /v2/connections` | 总览，不含任何密钥：`{"connections": [{"id", "provider", "account", "status", "connected_at", "last_ok_at", "capabilities": [{"kind", "reads", "writes", "enabled", "granted"}]}], "primary": {"calendar": id\|null, "todo": id\|null, "contact": id\|null}, "search": {"enabled", "provider", "key_connection_id"}}`。`provider` 是 `google`、`feishu`、`search-key`；`status` 是 `active` 或 `needs_reauth`（断开正在进行、或断开中途出错没删掉时可能看到 `revoked`）；搜索的 `provider` 是 `search-model` 或 `search-key`；`primary` 为 null 表示用玄圃自己的一份 |
+| `GET /v2/connections` | 总览，不含任何密钥：`{"connections": [{"id", "provider", "account", "status", "connected_at", "last_ok_at", "capabilities": [{"kind", "reads", "writes", "enabled", "granted"}]}], "primary": {"calendar": id\|null, "todo": id\|null, "contact": id\|null}, "search": {"enabled", "provider", "key_connection_id"}}`。`provider` 是 `google`、`feishu`、`search-key`；`status` 是 `active` 或 `needs_reauth`（断开正在进行、或断开中途出错没删掉时可能看到 `revoked`）；搜索的 `provider` 是 `search-model` 或 `search-key`；`primary` 为 null 表示用玄圃自己的一份。第二版对外段生效时（N1），`capabilities` 里另有三种发送能力 `mail_send`、`message_send`（只有飞书）、`calendar_invite`（`writes` 为 `others`），且每个能力行多一个键 `needs_verification`（布尔；Google 的 `mail_send` 在 `v1.connections.google_mail_send` 为假时是 `true`，这时要授权或打开它报 400 `needs_verification`）；段关着时形状逐字同上 |
 | `POST /v2/connections/{provider}/start` | 开始连一家。`provider` 是 `google` 或 `feishu`：请求体可省，或 `{"capabilities": ["mail", …] \| null}`（要加的能力；不给用默认或已授权的，别的字段 400）；响应是 `CommandResult`，办成时 `data.authorize_url` 是要把浏览器带去的授权地址，同时写 Cookie `xp_conn_nonce`（HttpOnly、`SameSite=Lax`、`Path=/v2/connections`，回调地址是 `https` 时带 `Secure`，有效期同授权尝试）。`search-model`：请求体空，把搜索切到模型自带的并打开（经命令 `connections.set_search`）；响应是 `CommandResult`，办成时 `data` 是搜索设置 `{"enabled", "provider", "key_connection_id"}`，`undo` 里有撤回凭据（撤回只回滚选用，不带密钥）。`search-key`：请求体 `{"api_key": "<非空字符串>"}`，建搜索密钥连接并把搜索切过去，响应同上，密钥只进保管库。别的 `provider` 404，请求体不合法 400（`invalid_request`） |
 | `GET /v2/connections/{provider}/callback?code=&state=&error=` | 对方授权后把浏览器跳回这里，只认 `google`、`feishu`（别的 404）。一律 **303** 跳到 `return_path`（缺省 `/more/connections`），并清掉 Cookie `xp_conn_nonce`；查询串是 `status=connected&connection=<连接 id>`（同一类已有别家当正本时再加 `&ask_primary=calendar,todo`，让界面问主人以哪家为准），或 `status=error&reason=<原因>`，原因是 `expired`（尝试过期、用过、不是这位主人或这个浏览器，或授权码已失效）、`denied`（主人在对方那里点了拒绝）、`admin_approval`（对方要组织管理员先批准）、`failed`（缺 `code`/`state`、闸门没放行、对方不可用、平台没配好）。带 `error` 回来时，这次授权尝试当场作废（之后同一个 `state` 再回来也是 `expired`）。授权码与 `state` 不写日志：`xuanpu serve` 的访问日志把这条路径的查询串抹成 `?…` |
 | `DELETE /v2/connections/{connection_id}` | 断开：对方能撤销的撤销（Google），删本地全部密钥；响应是 `CommandResult`，`data` 为 `{"provider", "revoked", "notice"?}`，飞书没有撤销接口，`revoked` 为 false 且 `notice` 提醒主人到飞书里自己移除授权；不是自己的 404 |
@@ -1507,7 +1507,25 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 
 拦下一件在等的事走通用命令 `POST /v2/commands/silence.hold`（`{decision_id, reason}`）；在等的列表走 `GET /v2/queries/silence.watches?state=waiting|all`。
 
-## 会诊（N7，`/v2/workshop/consults/{id}`）
+## 第二版接口（第 3 波）
+
+第二版（`v2.enabled`）各线新加的路由；段不生效时一律 404，第一版的形状不受影响。
+
+### 对外发送与邀请（N1）
+
+实现在 `server/api/v2/outbound.py`，只在第二版对外段生效时（`v1.enabled`、`v2.enabled`、`v2.outbound.enabled` 都开）挂上，否则一律 404。改东西经命令总线 `dispatch`，列表经 `query`，单份拟稿经 `OutboundApi` 只读；视图里没有任何地址。设计见[对外发送与邀请](outbound.md)。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/outbound/drafts?state=&limit=` | 拟稿列表（查询 `outbound.drafts`），新建的在前：`{"drafts": [DraftView]}`，`DraftView` 是 `{id, version, channel, to: [{contact_id, name}], cc, subject, body, state, decision_id, wait_until, on_silence, sign_as, created_at, updated_at, trust, edited_by}`。`state` 是 `draft`、`pending`、`sent`、`failed`、`discarded`、`all`（缺省），`limit` 1–200（缺省 50），不合法 400 |
+| `GET /v2/outbound/drafts/{id}` | 一份 `DraftView`；没有或别的主人的 404（`draft_not_found`） |
+| `PUT /v2/outbound/drafts/{id}` | 改稿，请求体 `{expected_version, to?, cc?, subject?, body?}`（`to`、`cc` 是联系人号列表；多余字段或类型不对 400），转命令 `outbound.edit_draft`，响应是 `CommandResult`（`data{draft_id, version, state}`，带撤回句柄）；版本不符、已发、已丢 409（`draft_conflict`），没有 404 |
+| `GET /v2/outbound/invitations?state=` | 收到的邀请（查询 `outbound.invitations`；距上次读主日历超过 `v2.outbound.invitation_refresh_minutes` 分钟先读一次），开始早的在前：`{"invitations": [{id, source_id, title, start, end, organizer: {contact_id, name}, my_response, decision_id, answered_basis}]}`；`state` 是 `needs_action`、`answered`、`all`（缺省）；`title` 是外来内容的 ≤ 200 字摘要，认不出的组织者 `contact_id` 为 `null` |
+| `GET /v2/outbound/sent?limit=` | 已发出的记录（查询 `outbound.sent`），新的在前：`{"sent": [{id, draft_id, channel, to: [名字], sent_at, basis, grant_id, signed_as, receipt_ref}]}`；只读，没有撤回入口 |
+
+发送、回邀请、撤回邀请、丢稿走 `POST /v2/commands/outbound.send_mail`、`outbound.send_message`、`outbound.send_invite`、`outbound.respond_invite`、`outbound.cancel_invite`、`outbound.discard_draft`（见下节）；对外与承诺的这几条先经 `facts` 钩子，拟稿或邀请不存在、不在可发可回的状态、管家不带拟稿号直接发、非主人撤回邀请都在过闸前化成 `ok=false` 与一句理由。
+
+### 会诊（N7，`/v2/workshop/consults/{id}`）
 
 `server/api/v2/workshop.py`；段 `v2.research` 不生效时不登记这条路由，由兜底 404。只读，经组合根里的 `ConsultViews`（工坊外壳）以主人的作用域查；别的主人的、没有的一样 404。会诊由管家的规划工具 `consult_artisans` 发起（没有 HTTP 入口，契约稿第 13.2 节「派谁由管家定」）；每件参与派工都能用第一版的 `workshop.cancel_job` 表单取消。
 

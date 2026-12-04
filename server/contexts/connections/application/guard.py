@@ -7,17 +7,23 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, cast
 
 from server.contexts.connections.adapters.documents import ConnectionDocuments
+from server.kernel.connectors.outbound import ChannelNotConnected
 from server.kernel.connectors.sources import ReauthRequired, SourceNotConnected
 from server.kernel.storage.ports import VersionConflict
 
 if TYPE_CHECKING:
     from server.contexts.connections.application import Clock, Provider
     from server.contexts.connections.application.tokens import TokenService
-    from server.contexts.connections.domain.models import Connection
+    from server.contexts.connections.domain.models import Connection, SendKind
     from server.contexts.connections.domain.models import Provider as ProviderName
+    from server.kernel.connectors.outbound import OutboundChannel
     from server.kernel.connectors.sources import SourceKind
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Storage
+
+SEND_CHANNELS: dict[str, OutboundChannel] = {
+    "mail_send": "mail", "message_send": "message", "calendar_invite": "invite"}
+"""发送能力到对外渠道（``ChannelNotConnected`` 里说是哪个渠道）。"""
 
 LAST_OK_THROTTLE = timedelta(seconds=60)
 """``last_ok_at`` 比现在早这么久以上才再写一次，免得每次调用都写文档。"""
@@ -50,6 +56,25 @@ class ConnectionGuard:
             raise SourceNotConnected(kind)
         if conn.status == "needs_reauth":
             raise ReauthRequired(conn.id)
+        return conn
+
+    async def check_send(self, scope: Scope, provider: str, kind: SendKind) -> Connection:
+        """这一家这种发送能力能不能用；同 ``check``，但不能用一律抛 ``ChannelNotConnected``。
+
+        发送的处理函数把 ``ChannelNotConnected`` 记成「确定没发出去」（拟稿 ``failed``）：没连、已撤销、
+        没打开、授权已失效都是这样，一个字节都还没发。授权失效的提示主人去重新授权。
+        """
+        channel = SEND_CHANNELS[kind]
+        found = await _DOCS.by_provider(self._storage().documents, scope,
+                                        cast("ProviderName", provider))
+        if found is None:
+            raise ChannelNotConnected(channel)
+        conn, _ = found
+        enabled = any(c.kind == kind and c.enabled for c in conn.capabilities)
+        if conn.status == "revoked" or not enabled:
+            raise ChannelNotConnected(channel)
+        if conn.status == "needs_reauth":
+            raise ChannelNotConnected(channel, "这个连接的授权已失效：请到「更多 › 连接」重新授权")
         return conn
 
     async def succeeded(self, scope: Scope, conn: Connection) -> None:

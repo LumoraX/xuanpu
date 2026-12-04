@@ -393,6 +393,7 @@ SQLite 模式的几个边界：
 | `http_timeout_seconds` | `15.0` | 调对方接口的超时（秒） |
 | `attempt_ttl_seconds` | `300` | 一次授权尝试的有效期（秒），过期的回调一律作废 |
 | `refresh_lease_seconds` | `20.0` | 刷新令牌的租约时长（秒）：同一连接同时只有一个刷新，别的调用最多等这么久再用新令牌 |
+| `google_mail_send` | `false` | Google 发信范围 `gmail.send` 的应用验证通过没有（第二版对外段 N1）。为假时 Google 的发邮件能力行带 `needs_verification: true`，授权或打开它报 400 `needs_verification`，发邮件只走飞书邮箱；验证通过后改成 `true`。第二版对外段关着时不起作用（见[应用验证](app-verification.md)） |
 
 `client_id` 与 `client_secret_ref` 是 `google`、`feishu` 两小段里各自的键，写法见 `examples/xuanpu.yaml`。应用 secret 放进 `app_secrets_tenant` 租户下，配置里只写它的名字。
 
@@ -534,12 +535,19 @@ v1:
 
 #### `v2.outbound`
 
-对外渠道（N1）：替主人发邮件、消息，回复邀请。
+对外渠道（N1）：替主人发邮件、消息、会议邀请，回复收到的邀请，撤回发出的邀请。段生效时连接多出三种发送能力，要主人在「更多 › 连接」里自己打开；Google 发邮件还受 `v1.connections.google_mail_send` 管。怎么工作见[对外发送与邀请](../architecture/outbound.md)。
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | `true` | 段开关 |
 | `butler_commands` | `["outbound.edit_draft"]` | 管家只经命令目录改稿；建稿与发送走管家的专用工具，不进命令目录 |
+| `invitation_horizon_days` | `30` | 收到的邀请读今后多少天的（1–365） |
+| `invitation_scan_minutes` | `30` | 主人有含回邀请的长期授权时，每多少分钟定时读一次主日历（≥ 1）；没有这种授权就不定时读 |
+| `invitation_refresh_minutes` | `5` | 看邀请列表时，距上次读主日历超过多少分钟就先再读一次（≥ 1） |
+| `max_recipients` | `20` | 一份拟稿收件人加抄送的上限（1–20） |
+| `body_max_chars` | `20000` | 正文的字数上限（1–20000） |
+| `preview_chars` | `500` | 对话里拟稿卡的正文预览字数（≥ 1） |
+| `resolve_cache_seconds` | `60` | 按称呼认人的结果缓存多少秒（≥ 0，0 表示不缓存） |
 
 #### `v2.grants`
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from zoneinfo import ZoneInfo
 
 from plugins.connections._common.errors import SourceUnavailable
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 Json = dict[str, Any]
+MyResponse = Literal["needs_action", "accepted", "declined", "tentative"]
 
 BODY_LIMIT = 299
 """摘要里正文的上限；加上截断的「…」后不超过 300 个字符。"""
@@ -52,17 +53,52 @@ def _when(part: Json) -> tuple[datetime, bool]:
     return (moment.astimezone(ZoneInfo(zone)) if zone else moment), False
 
 
+RSVP: dict[str, MyResponse] = {
+    "needs_action": "needs_action", "accept": "accepted", "decline": "declined",
+    "tentative": "tentative"}
+"""飞书参与人的 ``rsvp_status`` 到 ``ExternalEvent.my_response``；``removed`` 等没有对应。"""
+
+
+def my_response_of(items: Sequence[Json], owner_ids: Sequence[str]) -> MyResponse | None:
+    """主人（``is_self`` 或 ``user_id`` 是主人的 open_id）那一项参与人的回应；不在参与人里为 None。"""
+    owners = set(owner_ids)
+    for a in items:
+        if a.get("is_self") is True or (a.get("type") == "user"
+                                         and a.get("user_id") in owners):
+            return RSVP.get(str(a.get("rsvp_status", "")))
+    return None
+
+
+def organizer_of(item: Json, items: Sequence[Json]) -> str | None:
+    """组织者的 open_id：日程的 ``event_organizer.user_id``，没给时取参与人里标了组织者的那一项。"""
+    found = (item.get("event_organizer") or {}).get("user_id")
+    if found:
+        return str(found)
+    for a in items:
+        if a.get("is_organizer") is True and a.get("user_id"):
+            return str(a["user_id"])
+    return None
+
+
 def event_from_feishu(item: Json, *, source_id: str, calendar_id: str,
-                      attendees: Sequence[str]) -> ExternalEvent:
-    """飞书的 event 到 ``ExternalEvent``；组织者日历就是主日历才算主人组织的。"""
+                      attendees: Sequence[str], attendee_items: Sequence[Json] = (),
+                      owner_ids: Sequence[str] = ()) -> ExternalEvent:
+    """飞书的 event 到 ``ExternalEvent``；组织者日历就是主日历才算主人组织的。
+
+    第二版补两个字段（N1 稿第 5.6 节）：``my_response`` 取主人那一项参与人的 ``rsvp_status``；
+    ``organizer`` 是别人组织时组织者的 open_id（主人自己组织的为 None）。
+    """
     start, all_day = _when(item["start_time"])
     end, _ = _when(item["end_time"])
+    is_owner = item.get("organizer_calendar_id") == calendar_id
     return ExternalEvent(
         source_id=source_id, external_id=item["event_id"], title=item.get("summary", ""),
         start=start, end=end, all_day=all_day, attendees=tuple(attendees),
-        organizer_is_owner=item.get("organizer_calendar_id") == calendar_id,
+        organizer_is_owner=is_owner,
         busy=item.get("free_busy_status", "busy") != "free",
-        ref=item.get("app_link", ""), label=EXTERNAL_LABEL)
+        ref=item.get("app_link", ""), label=EXTERNAL_LABEL,
+        my_response=my_response_of(attendee_items, owner_ids),
+        organizer=None if is_owner else organizer_of(item, attendee_items))
 
 
 def attendee_ids(items: Sequence[Json]) -> tuple[str, ...]:

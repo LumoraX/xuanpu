@@ -25,8 +25,9 @@ from server.contexts.connections.application.apps import client_for
 from server.contexts.connections.application.tokens import CLEANUP_SECONDS, vault_actor
 from server.contexts.connections.domain.models import Connection, OAuthAttempt
 from server.contexts.connections.domain.rules import (
-    CATALOG,
     DEFAULT_KINDS,
+    SEND_OFF,
+    SendPolicy,
     attempt_secret_name,
     capabilities_for,
     merge_grant,
@@ -83,10 +84,10 @@ def attempt_id_of(state: str) -> str:
     return hashlib.sha256(state.encode("utf-8")).hexdigest()
 
 
-def _ordered(provider: OAuthProvider,
-             kinds: frozenset[CapabilityKind]) -> tuple[CapabilityKind, ...]:
-    """按这家目录的顺序排好能力种类；不在目录里的抛 ``InvalidRequestError``。"""
-    known = [kind for kind, _, _ in CATALOG[provider]]
+def _ordered(provider: OAuthProvider, kinds: frozenset[CapabilityKind],
+             policy: SendPolicy) -> tuple[CapabilityKind, ...]:
+    """按这家（现在的）目录的顺序排好能力种类；不在目录里的抛 ``InvalidRequestError``。"""
+    known = [kind for kind, _, _ in policy.catalog(provider)]
     unknown = sorted(kinds - set(known))
     if unknown:
         raise InvalidRequestError(f"{provider} 没有这些能力：{', '.join(unknown)}")
@@ -98,8 +99,9 @@ class OAuthFlow:
 
     def __init__(self, *, storage: Provider[Storage], vault: Provider[SecretVault],
                  clients: Mapping[str, OAuthClient], apps: AppResolver, tokens: TokenService,
-                 clock: Clock, attempt_ttl_seconds: int) -> None:
-        """注入存储与保管库（延迟取）、各家对接、平台应用、令牌服务、时钟与尝试的有效期（秒）。"""
+                 clock: Clock, attempt_ttl_seconds: int, policy: SendPolicy = SEND_OFF) -> None:
+        """注入存储与保管库（延迟取）、各家对接、平台应用、令牌服务、时钟、尝试的有效期（秒）
+        与第二版发送能力的开关。"""
         self._storage = storage
         self._vault = vault
         self._clients = clients
@@ -107,6 +109,7 @@ class OAuthFlow:
         self._tokens = tokens
         self._clock = clock
         self._ttl = timedelta(seconds=attempt_ttl_seconds)
+        self._policy = policy
 
     # ---- 发起 ----
 
@@ -116,10 +119,13 @@ class OAuthFlow:
 
         ``kinds=None``：新连接用默认的类，已有连接（重新授权）用它已授权的类；
         给了 ``kinds`` 就再加上已授权的类（增量授权）。顺手删掉本主人过期的尝试。
+        要加的类里有要等应用验证的（Google 发信）抛 ``NeedsVerification``，不发起。
         """
+        if kinds is not None:
+            self._policy.check_openable(provider, kinds)
         client = client_for(self._clients, provider)
         app = await self._apps.app(provider)
-        want = _ordered(provider, await self._wanted(scope, provider, kinds))
+        want = _ordered(provider, await self._wanted(scope, provider, kinds), self._policy)
         state = secrets.token_urlsafe(32)
         attempt_id = attempt_id_of(state)
         verifier, challenge = pkce_pair()
@@ -137,10 +143,14 @@ class OAuthFlow:
 
     async def _wanted(self, scope: Scope, provider: OAuthProvider,
                       kinds: frozenset[CapabilityKind] | None) -> frozenset[CapabilityKind]:
-        """这次要申请的能力：按有没有已有连接与给没给 ``kinds`` 定。"""
+        """这次要申请的能力：按有没有已有连接与给没给 ``kinds`` 定。
+
+        已授权的只算现在目录里的：第二版对外段关掉后，重新授权不再申请发送能力的范围。
+        """
         found = await _DOCS.by_provider(self._storage().documents, scope, provider)
-        granted = frozenset(c.kind for c in found[0].capabilities if c.granted) if found else (
-            frozenset())
+        known = self._policy.kinds(provider)
+        granted = frozenset(c.kind for c in found[0].capabilities
+                            if c.granted and c.kind in known) if found else frozenset()
         if kinds is not None:
             return kinds | granted
         return granted or DEFAULT_KINDS[provider]
@@ -275,11 +285,13 @@ class OAuthFlow:
             return Connection(
                 id=new_connection_id(), provider=provider, account=identity.account,
                 owner_external_ids=identity.owner_ids, status="active",
-                capabilities=capabilities_for(provider, granted=kinds, enabled=kinds),
+                capabilities=capabilities_for(provider, granted=kinds, enabled=kinds,
+                                              policy=self._policy),
                 granted_scopes=tokens.scopes, secret_refs=(), connected_at=now,
                 last_ok_at=now), None
         existing, version = found
-        return replace(merge_grant(existing, kinds=kinds, scopes=tokens.scopes),
+        return replace(merge_grant(existing, kinds=kinds, scopes=tokens.scopes,
+                                   policy=self._policy),
                        account=identity.account, owner_external_ids=identity.owner_ids,
                        last_ok_at=now, refresh_lease_until=None), version
 

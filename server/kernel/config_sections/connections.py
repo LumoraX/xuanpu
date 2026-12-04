@@ -44,6 +44,10 @@ class ConnectionsSection(LaneSection):
     """一次授权尝试的有效期（秒）。"""
     refresh_lease_seconds: float = Field(default=20.0, gt=0)
     """刷新令牌的租约时长（秒）：同一连接同时只有一个刷新。"""
+    google_mail_send: bool = False
+    """Google 发信（``gmail.send``）的应用验证通过没有（N1 稿第 5.6 节）。为假时第二版的 Google
+    ``mail_send`` 不能打开（``needs_verification``），发邮件只走飞书邮箱；验证通过后运维改成真。
+    第二版对外段关着时不起作用。"""
 
     def with_public_url(self, public_url: str | None) -> ConnectionsSection:
         """回调地址的来源定下来：本段写了 ``redirect_base_url`` 用它，否则用平台的 ``public_url``。
