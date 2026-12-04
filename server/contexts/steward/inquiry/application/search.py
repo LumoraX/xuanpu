@@ -1,0 +1,90 @@
+"""本线唯一持有 ``WebSearch`` 的地方：``ScrubbedSearch``（设计稿第 5.5 节末）。
+
+每一次出网搜索都先过 ``scrub``，清洗后空了就不搜；清洗依据 ``ScrubPolicy`` 由 ``PolicySource`` 从记忆
+与主人资料现取：认识的人名与别名、主人自己的名字、记忆里私事断言的值（关系、联系方式、生日、健康……）。
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from server.contexts.steward.domain.search_terms import ScrubPolicy, ScrubResult, scrub
+from server.kernel.connectors.sources import SearchUnavailable
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from server.contexts.memory.api import MemoryApi
+    from server.kernel.connectors.sources import Observation, WebSearch
+    from server.kernel.models.ports import UsagePurpose
+    from server.kernel.owner.ports import OwnerProfiles
+    from server.kernel.scope import Label, Scope
+
+PRIVATE_PREDICATES = ("rel.", "contact.", "birthday", "health", "family", "finance", "gender",
+                      "address")
+"""谓词以这些开头的断言是私事，它们的值不进搜索词。"""
+_LIMIT = 200
+
+
+class PolicySource:
+    """清洗依据的取法：记忆里的人与私事值、主人自己的名字。"""
+
+    def __init__(self, *, memory: Callable[[], MemoryApi],
+                 profiles: Callable[[], OwnerProfiles]) -> None:
+        """注入记忆与主人资料。"""
+        self._memory = memory
+        self._profiles = profiles
+
+    async def people(self, scope: Scope) -> list[str]:
+        """记忆里认识的人：名字与别名。"""
+        found: list[str] = []
+        for e in await self._memory().entities(scope, kind="person", limit=_LIMIT):
+            found.extend((e.name, *e.aliases))
+        return found
+
+    async def policy(self, scope: Scope, owner_text: str,
+                     extra_people: Sequence[str] = ()) -> ScrubPolicy:
+        """这一次的清洗依据。"""
+        profile = await self._profiles().profile(scope)
+        values = [a.value for a in await self._memory().find(scope, limit=_LIMIT)
+                  if a.predicate.startswith(PRIVATE_PREDICATES) and len(a.value.strip()) >= 2]
+        return ScrubPolicy(owner_text=owner_text,
+                           known_people=[*await self.people(scope), *extra_people],
+                           owner_names=[profile.display_name] if profile.display_name else [],
+                           private_values=values)
+
+
+class ScrubbedSearch:
+    """清洗过才出网的搜索。"""
+
+    def __init__(self, search: Callable[[], WebSearch | None]) -> None:
+        """注入取搜索端口的函数（没接为 None）。"""
+        self._search = search
+
+    @staticmethod
+    def clean(term: str, policy: ScrubPolicy) -> ScrubResult:
+        """只清洗、不出网（开查证时存下清洗过的词用）。"""
+        return scrub(term, policy)
+
+    def connected(self) -> bool:
+        """搜索接了没有。"""
+        return self._search() is not None
+
+    async def search(self, scope: Scope, term: str, policy: ScrubPolicy, *,
+                     purpose: UsagePurpose, labels: Sequence[Label]
+                     ) -> tuple[ScrubResult, list[Observation]]:
+        """清洗、出网搜一次；清洗后空了不搜，交回空结果。
+
+        Raises:
+            SearchUnavailable: 没接搜索，或搜索那一头用不了。
+        """
+        cleaned = scrub(term, policy)
+        if not cleaned.query:
+            return cleaned, []
+        port = self._search()
+        if port is None:
+            raise SearchUnavailable("no_provider")
+        return cleaned, await port.search(scope, cleaned.query, purpose=purpose, labels=labels)
+
+
+__all__ = ["PRIVATE_PREDICATES", "PolicySource", "ScrubbedSearch"]
