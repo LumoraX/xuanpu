@@ -205,7 +205,7 @@
   - `gate_v2.requested_payload(decision) -> dict[str, Any]`（`kind="confirm"`、`summary`、`action`，有值才加 `wait_until`、`draft_ref`）
 - 第二版 `decide` 的顺序照契约稿第 3.3 节，第 0 步先 `screen_owner_said(request, seal_key)`，之后一律用它交回的请求，交回的真假进 `PolicyContext.vouched`（开工前评审 R3）；`mark_used` 交回 `False` 时以 `PolicyContext(pending, admission, grant=None, silence=None, table="v2")` 重判；`confirm` 时追加 `DecisionRequested`；R11 放行时追加 `governance.GrantUsed{grant_id, decision_id, action, counterparty_ids}`；留痕行 `basis` 有值；`GrantLookup`、`SilencePlanner` 的异常照常往外抛。
 
-- [ ] **Step 1: 写失败的测试** `test_gate_v2_decide.py`（内存存储、固定时钟 `T = 2026-12-03T09:00Z`、`FakeBudget`、`FakeGrants`、`FakeSilence`）：
+- [x] **Step 1: 写失败的测试** `test_gate_v2_decide.py`（内存存储、固定时钟 `T = 2026-12-03T09:00Z`、`FakeBudget`、`FakeGrants`、`FakeSilence`）：
   - `test_v1_payload_keys_unchanged`：`table="v1"` 下一次 R3 判定的 `GateDecided` 载荷键集合 `== {"decision_id","effect","action","target","verdict","rule","summary","tainted","origin","change"}`。
   - `test_r11_marks_used_same_tx`：`FakeGrants(match=GRANT, mark_used=True)` → 判定 `allow`、`basis="grant"`；事件依次 `GateDecided`、`GrantUsed`（载荷 `counterparty_ids == ["c:zhou"]`）；`FakeGrants.used == [判定号]`。
   - `test_mark_used_false_rejudges_r12`：`mark_used=False`、`FakeSilence(plan=PLAN)`、`on_silence="do"` → `confirm`、`wait_until is None`、理由 `== R12_REASON`、`GrantUsed` 0 条。
@@ -216,11 +216,11 @@
   - `test_claimed_origin_recorded`：`GateRequest.claimed_origin=Origin.OWNER_SAID`、`origin=BUTLER_DRAFTED` → `GateDecided.claimed_origin == "owner_said"`，判定文档同值。
   - `test_direct_owner_said_demoted_by_gate`（开工前评审 R3）：不经总线、管家作用域直接 `decide(OWNER_SAID, evidence_ref="msg_1", facts=FACTS)`、没戳 → `confirm`、判定文档与 `GateDecided` 的 `origin == "butler_drafted"`、`claimed_origin == "owner_said"`、留痕行同；同一请求用 `seal_key` 盖戳 → `allow`、`basis == "owner_said"`；`owner_seal` 不进判定文档、事件与留痕（三处序列化后都找不到 `mac` 的十六进制）。
   - `test_v2_owner_domain_reason_same`：`table="v2"` 下 R3 理由 `== R3_REASON`，载荷没有新键。
-- [ ] **Step 2:** `test_gate_v2_contract.py`：`class TestGovernedGateV2(GateV2Contract)`，钩子照契约稿第 11.1 节：`make_gate(budget, *, grants, silence, clock, seal_key)` 造 `GovernedGate(storage=…, budget=…, clock=clock.now, grants=(lambda: grants) if grants else None, silence=(lambda: silence) if silence else None, table="v2", seal_key=seal_key)`（`GateV2Contract.test_r10_requires_bus_vouch` 随之对真闸门跑一遍）；`view` 读判定文档拼 `DecisionView`；`grant_used` 读 `governance.GrantUsed` 事件的判定号。另加本线的 `test_confirm_sets_waiting_and_requests_decision`（判定 `waiting` 且追加 `DecisionRequested`；契约稿第 11.1 节归本线跑的那一例）。
-- [ ] **Step 3: 跑测试确认失败**：`uv run pytest tests/server/governance/test_gate_v2_decide.py tests/server/governance/test_gate_v2_contract.py -q`（`settle`/`withdraw` 的契约用例 Task 5 才加）。
-- [ ] **Step 4: 实现** `gate_v2.py` 与 `decide`（拆成 `_context(request, pending) -> tuple[PolicyContext, GrantMatch | None]` 与 `_write(...)`，各 ≤ 80 行）。
-- [ ] **Step 5: 跑测试**：本任务的用例与 `GateV2Contract` 全部用例过；`uv run pytest tests/server/governance tests/contracts/test_governed_gate.py -q` 全过；ruff；mypy。
-- [ ] **Step 6: 提交**：「W3-0b：真闸门按第二版判定表判定（授权、久不回、R11 同事务记用到）」。
+- [x] **Step 2:** `test_gate_v2_contract.py`：`class TestGovernedGateV2(GateV2Contract)`，钩子照契约稿第 11.1 节：`make_gate(budget, *, grants, silence, clock, seal_key)` 造 `GovernedGate(storage=…, budget=…, clock=clock.now, grants=(lambda: grants) if grants else None, silence=(lambda: silence) if silence else None, table="v2", seal_key=seal_key)`（`GateV2Contract.test_r10_requires_bus_vouch` 随之对真闸门跑一遍）；`view` 读判定文档拼 `DecisionView`；`grant_used` 读 `governance.GrantUsed` 事件的判定号。另加本线的 `test_confirm_sets_waiting_and_requests_decision`（判定 `waiting` 且追加 `DecisionRequested`；契约稿第 11.1 节归本线跑的那一例）。
+- [x] **Step 3: 跑测试确认失败**：`uv run pytest tests/server/governance/test_gate_v2_decide.py tests/server/governance/test_gate_v2_contract.py -q`（`settle`/`withdraw` 的契约用例 Task 5 才加）。
+- [x] **Step 4: 实现** `gate_v2.py` 与 `decide`（拆成 `_context(request, pending) -> tuple[PolicyContext, GrantMatch | None]` 与 `_write(...)`，各 ≤ 80 行）。
+- [x] **Step 5: 跑测试**：本任务的用例与 `GateV2Contract` 全部用例过；`uv run pytest tests/server/governance tests/contracts/test_governed_gate.py -q` 全过；ruff；mypy。
+- [x] **Step 6: 提交**：「W3-0b：真闸门按第二版判定表判定（授权、久不回、R11 同事务记用到）」。
 
 ### Task 5: 拍板、久不回的结论与收回（`Gate` 协议同一提交加两个方法）
 

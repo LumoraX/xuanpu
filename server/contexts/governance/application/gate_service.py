@@ -1,4 +1,8 @@
-"""真闸门 ``GovernedGate``：判定表落库、发事件、写留痕；拍板只记，不办事、不重试。"""
+"""真闸门 ``GovernedGate``：判定表落库、发事件、写留痕；拍板只记，不办事、不重试。
+
+``table="v2"`` 时按 W3-0 契约稿第 3.3 节判定：先验「主人说的」的戳，再按需问预算、长期授权、久不回，
+R11 放行时在写判定的同一事务里记授权用到；判定文档与载荷的拼装在 ``gate_v2``。
+"""
 
 from __future__ import annotations
 
@@ -9,18 +13,35 @@ from ulid import ULID
 
 from server.contexts.governance import events as _events  # noqa: F401 —— 导入即登记事件类型
 from server.contexts.governance.adapters.documents import GovernanceDocuments, label_for
+from server.contexts.governance.application import gate_v2
 from server.contexts.governance.domain.models import Decision, RecordItem
 from server.contexts.governance.domain.summary import check_summary
 from server.kernel.errors import ConflictError, PermissionDeniedError
-from server.kernel.gate.policy import PolicyContext, is_tainted, judge, needs_budget
+from server.kernel.gate.policy import (
+    PolicyContext,
+    is_tainted,
+    judge,
+    needs_budget,
+    needs_grant,
+    needs_silence,
+)
 from server.kernel.gate.ports import DecisionNotFound, GateDecision
+from server.kernel.gate.seal import screen_owner_said
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from datetime import datetime
 
     from server.contexts.governance.application import Clock, Provider
     from server.kernel.gate.policy import Verdict
-    from server.kernel.gate.ports import GateRequest
+    from server.kernel.gate.ports import (
+        GateRequest,
+        GrantLookup,
+        GrantMatch,
+        SilencePlan,
+        SilencePlanner,
+    )
+    from server.kernel.gate.seal import SealKey
     from server.kernel.models.ports import BudgetVerdict, UsageBudget
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Storage, UnitOfWork
@@ -30,19 +51,39 @@ type Policy = Callable[[GateRequest, PolicyContext], Verdict]
 
 
 class GovernedGate:
-    """按判定表 R0–R9 判定，并把判定、事件与留痕在同一事务里落库。"""
+    """按判定表（第一版 R0–R9，第二版加 R10–R13）判定，并把判定、事件与留痕在同一事务里落库。"""
 
     def __init__(self, *, storage: Provider[Storage], budget: Provider[UsageBudget],
-                 clock: Clock, policy: Policy = judge) -> None:
-        """注入存储、用量预算、时钟；``policy`` 只在测试里换（第一版判定表不产生 confirm）。"""
+                 clock: Clock, policy: Policy = judge,
+                 grants: Provider[GrantLookup] | None = None,
+                 silence: Provider[SilencePlanner] | None = None,
+                 table: Literal["v1", "v2"] = "v1", seal_key: SealKey | None = None) -> None:
+        """注入存储、用量预算、时钟；``policy`` 只在测试里换（第一版判定表不产生 confirm）。
+
+        第二版（``table="v2"``）另可注入长期授权、久不回规划与验戳钥匙；不注入的对应规则永远不命中。
+
+        Raises:
+            ValueError: 第一版表却给了授权、久不回或钥匙；不认识的表。
+        """
+        if table == "v1":
+            if grants is not None or silence is not None or seal_key is not None:
+                raise ValueError("第一版判定表不收长期授权、久不回规划与验戳钥匙")
+        elif table != "v2":
+            raise ValueError(f"不认识的判定表：{table!r}")
         self._storage = storage
         self._budget = budget
         self._clock = clock
         self._policy = policy
+        self._grants = grants
+        self._silence = silence
+        self._table = table
+        self._seal_key = seal_key
         self._docs = GovernanceDocuments()
 
     async def decide(self, request: GateRequest) -> GateDecision:
         """判定一次动作；一个事务里写判定、GateDecided 事件与一行留痕。"""
+        if self._table == "v2":
+            return await self._decide_v2(request)
         check_summary(request.summary)
         storage, scope = self._storage(), request.scope
         key = request.idempotency_key
@@ -70,13 +111,87 @@ class GovernedGate:
                 "origin": str(request.origin.value), "change": request.change},
                 label=label_for(scope))
             if decision.verdict == "deny":
-                uow.events.append("governance.GateDenied", {
-                    "decision_id": decision.id, "rule": decision.rule,
-                    "reason": decision.reason, "effect": decision.effect,
-                    "action": decision.action, "origin": str(request.origin.value)},
-                    label=label_for(scope))
+                self._append_denied(uow, scope, decision)
             await self._append_row(uow, scope, "decided", decision)
         return GateDecision(verdict.verdict, verdict.reason, decision.id)
+
+    async def _decide_v2(self, request: GateRequest) -> GateDecision:
+        """第二版判定（契约稿第 3.3 节第 0–7 步）；授权、久不回端口的异常照常外抛，不落判定。"""
+        # 第 0 步：验戳；之后一律用交回的请求。戳验完即清掉，不进任何端口、文档、事件与留痕
+        screened, vouched = screen_owner_said(request, self._seal_key)
+        screened = replace(screened, owner_seal=None)
+        check_summary(screened.summary)
+        storage, scope = self._storage(), screened.scope
+        key = screened.idempotency_key
+        pending = key is not None and await self._docs.has_unknown(
+            storage.documents, scope, key)
+        now = self._clock()
+        ctx, grant = await self._context(screened, pending, vouched, now)
+        verdict = self._policy(screened, ctx)
+        decision_id = f"dec_{ULID()}"
+        async with storage.unit_of_work(scope) as uow:
+            if verdict.rule == "R11" and grant is not None and not await self._mark_used(
+                    uow, screened, grant, decision_id, now):
+                # 授权在判定与落库之间不再适用：不带授权、不带久不回重判，交给主人定（必落 R12）
+                verdict = self._policy(screened, replace(ctx, grant=None, silence=None))
+            decision = gate_v2.decision_from(screened, verdict, id=decision_id, now=now)
+            await self._write_v2(uow, screened, decision)
+        return GateDecision(verdict.verdict, verdict.reason, decision.id, verdict.basis,
+                            verdict.grant_id, verdict.wait_until)
+
+    async def _context(self, request: GateRequest, pending: bool, vouched: bool,
+                       now: datetime) -> tuple[PolicyContext, GrantMatch | None]:
+        """按需问预算、长期授权、久不回规划，拼第二版的 ``PolicyContext``；交回它与授权命中。"""
+        admission: BudgetVerdict | None = None
+        if needs_budget(request, pending_unknown=pending):
+            assert request.purpose is not None  # needs_budget 已保证有用途
+            admission = await self._budget().admit(request.scope, request.purpose)
+        grant: GrantMatch | None = None
+        if self._grants is not None and needs_grant(request, pending_unknown=pending):
+            grant = await self._grants().match(request, now=now)
+        plan: SilencePlan | None = None
+        if self._silence is not None and needs_silence(
+                request, pending_unknown=pending, grant=grant):
+            plan = await self._silence().plan(request, now=now)
+        ctx = PolicyContext(pending, admission, grant=grant, silence=plan, table="v2",
+                            vouched=vouched)
+        return ctx, grant
+
+    async def _mark_used(self, uow: UnitOfWork, request: GateRequest, grant: GrantMatch,
+                         decision_id: str, now: datetime) -> bool:
+        """在写判定的事务里记授权用到；交回假表示授权已不再适用。"""
+        assert self._grants is not None  # 只在问过授权之后调
+        return await self._grants().mark_used(
+            uow, request.scope, grant, decision_id=decision_id, action=request.action,
+            counterparty_ids=gate_v2.counterparty_ids(request), now=now)
+
+    async def _write_v2(self, uow: UnitOfWork, request: GateRequest,
+                        decision: Decision) -> None:
+        """写第二版判定文档、GateDecided、（拒绝时）GateDenied、（确认时）DecisionRequested、
+        （按授权放行时）GrantUsed 与一行留痕。"""
+        scope = request.scope
+        label = label_for(scope)
+        await self._docs.put_decision(uow, scope, decision, expected_version=None)
+        uow.events.append("governance.GateDecided",
+                          gate_v2.decided_payload(decision, request), label=label)
+        if decision.verdict == "deny":
+            self._append_denied(uow, scope, decision)
+        if decision.verdict == "confirm":
+            uow.events.append("governance.DecisionRequested",
+                              gate_v2.requested_payload(decision), label=label)
+        if decision.basis == "grant":
+            uow.events.append("governance.GrantUsed", gate_v2.grant_used_payload(decision),
+                              label=label)
+        await self._append_row(uow, scope, "decided", decision)
+
+    @staticmethod
+    def _append_denied(uow: UnitOfWork, scope: Scope, decision: Decision) -> None:
+        """追加 ``GateDenied``（与 ``GateDecided`` 同一事务）。"""
+        uow.events.append("governance.GateDenied", {
+            "decision_id": decision.id, "rule": decision.rule,
+            "reason": decision.reason, "effect": decision.effect,
+            "action": decision.action, "origin": str(decision.origin.value)},
+            label=label_for(scope))
 
     async def record(self, scope: Scope, decision_id: str, *, outcome: Outcome,
                      receipt_ref: str | None) -> None:
@@ -160,4 +275,4 @@ class GovernedGate:
             id=f"rec_{ULID()}", at=self._clock(), actor=scope.actor, kind=kind,
             action=d.action, summary=d.summary, effect=d.effect, verdict=d.verdict,
             outcome=d.outcome if kind == "outcome" else None, ref=d.id, undo_id=None,
-            target=d.target, origin=str(d.origin.value), decision_id=d.id))
+            target=d.target, origin=str(d.origin.value), decision_id=d.id, basis=d.basis))
