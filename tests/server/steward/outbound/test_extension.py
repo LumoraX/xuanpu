@@ -8,6 +8,8 @@ from zoneinfo import ZoneInfo
 
 from server.composition import Composer
 from server.composition import outbound as outbound_module
+from server.contexts.steward.application.external import ParsedExternal
+from server.contexts.steward.domain.intent import FactDraft
 from server.contexts.steward.domain.messages import DecisionCard, DraftCard
 from server.contexts.steward.extensions import StewardExtension, StewardExtensions
 from server.kernel.config_sections import V1Config
@@ -78,20 +80,29 @@ async def test_19_resolve_none_or_many_builds_no_draft() -> None:
     assert await o.drafts() == [] and o.gate.requests == []
 
 
-async def test_reply_to_handle_carries_external_id_and_label() -> None:
-    """``reply_to`` 的句柄换成那封的外部 id 进拟稿；外来标签随之进来 → 停在门前、不给久不回。"""
+async def test_reply_to_value_ref_carries_message_id_and_label() -> None:
+    """``reply_to`` 是解析器抽出的值引用：换成那封的消息号进拟稿；外来标签随之进来 → 停在门前、
+    不给久不回。引用不认识不建稿，提示先调 ``read_external``。"""
     o = outbound_rig(vouch=True)
     turn_ = await o.turn("回老张那封邮件说收到")
     handle = turn_.add_external(Observation(
         source="mail", external_id="m_42", kind="message", summary=MARKER, ref="mail://m_42",
         fetched_at=o.r.w.clock.now, label=EXTERNAL_LABEL))
+    # 解析器从那封里抽出了消息号（测试直接放进账本，等同 read_external 之后）
+    refs = turn_._state.ledger.put_values(handle, ParsedExternal(facts=[FactDraft(
+        subject="那封邮件", predicate="message_id", value="m_42")]))
+    ref = f"{handle}.facts.0.value"
+    assert ref in refs
+    unknown = await o.call(turn_, "outbound_send", channel="mail", to=["老张"], body="收到",
+                           reply_to=f"{handle}.facts.9.value", if_no_reply="do")
+    assert unknown == "没发出去：reply_to 引用不认识，先调 read_external 拿到那封的消息号引用。"
+    assert await o.drafts() == []
     text = await o.call(turn_, "outbound_send", channel="mail", to=["老张"], subject="回复",
-                        body="收到", reply_to=handle, if_no_reply="do")
+                        body="收到", reply_to=ref, if_no_reply="do")
     assert MARKER not in text
     assert text.startswith("先给主人看：") and "一直等着" in text
-    replied = [d for d in await o.drafts() if d.in_reply_to == "m_42"]
-    assert len(replied) == 1 and replied[0].answers == "m_42"
-    assert replied[0].label.trust == "external"
+    [draft] = await o.drafts()
+    assert (draft.in_reply_to, draft.answers, draft.label.trust) == ("m_42", "m_42", "external")
 
 
 async def test_reply_invite_owner_said_answers() -> None:

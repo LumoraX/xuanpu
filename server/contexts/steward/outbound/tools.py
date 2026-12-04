@@ -1,7 +1,7 @@
 """管家对外扩展的两个规划工具与交给模型的固定文字（N1 稿第 5.8 节）。
 
 - ``outbound_send``：发消息、邮件、邀请；``to`` 写主人对对方的叫法，``if_no_reply`` 必填（到时还没回
-  打算怎么办，没说好就不给久不回）；``reply_to`` 是本轮外来账本的句柄 ``ext:n``（回哪封）。
+  打算怎么办，没说好就不给久不回）；``reply_to`` 是解析器抽出的值引用 ``ext:n.<字段>``（那封的消息号）。
 - ``outbound_reply_invite``：回一份收到的会议邀请；按组织者的叫法与日期找，没有 ``if_no_reply``
   （回应外来条目久不回不碰）。
 
@@ -58,8 +58,9 @@ class SendArgs(Base):
     subject: str | None = Field(None, max_length=200)
     body: str = Field("", max_length=20_000)
     invite: InviteArgs | None = None
-    reply_to: str | None = Field(None, pattern=r"^ext:\d+$",
-                                 description="回哪封：本轮外来数据的句柄 ext:n")
+    reply_to: str | None = Field(None, pattern=r"^ext:\d+\.[A-Za-z0-9_.]+$",
+                                 description="回哪封：那封消息号的值引用 ext:n.<字段>"
+                                             "（先调 read_external 拿到）")
     deadline: AwareDatetime | None = None
     locale: Literal["zh", "en"] | None = None
     if_no_reply: SilencePlan = Field(description="到时主人还没回我，打算发（do）还是不发（skip）")

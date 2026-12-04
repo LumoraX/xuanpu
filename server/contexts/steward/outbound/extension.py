@@ -2,8 +2,9 @@
 
 - ``outbound_send``：逐个认人（0 个、多个都不建稿，回一句让模型问主人）→ ``TurnHandle.run`` 建稿 →
   ``run(send_*, {draft_id}, on_silence=if_no_reply)``。停在门前时加一张 ``DraftCard``（等我卡由
-  ``TurnHandle.run`` 自动加）。``reply_to`` 的句柄换成那封的外部 id，进拟稿的 ``in_reply_to`` 与
-  ``answers``，那封的外来标签随之进标签（外来内容引起的发送照样停在门前、不给久不回）。
+  ``TurnHandle.run`` 自动加）。``reply_to`` 是解析器抽出的值引用，经 ``TurnHandle.resolve`` 换成那封的
+  消息号，进拟稿的 ``in_reply_to`` 与 ``answers``，外来标签随之进标签（外来内容引起的发送照样停在门前、
+  不给久不回）。
 - ``outbound_reply_invite``：按组织者的叫法认人，在在等回复的邀请里按组织者与日期找，恰好一个才派
   ``respond_invite``；零个或多个只把个数与起止交给模型。停在门前时把判定号记到邀请上
   （``OutboundApi.note_reply_pending``），日程开始后过期扫描据此收回。
@@ -33,6 +34,7 @@ from server.contexts.steward.outbound.tools import (
     waiting_text,
 )
 from server.kernel.connectors.outbound import ChannelNotConnected
+from server.kernel.errors import InvalidRequestError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -62,17 +64,20 @@ def _code(result: CommandResult) -> str:
     return str(code) if code else (result.reason or "unknown")
 
 
-def _reply_target(turn: TurnHandle, handle: str) -> tuple[str, Label]:
-    """回哪封：句柄 ``ext:n`` → 那封的外部 id 与它的标签。
+REPLY_REF_UNKNOWN = "reply_to 引用不认识，先调 read_external 拿到那封的消息号引用"
+"""``reply_to`` 的值引用不认识时交给模型的原因。"""
 
-    契约缺口：``TurnHandle`` 只有 ``resolve``（换解析器抽出的值引用），没有按句柄取观测的入口；这里
-    读本轮外来账本取观测（只取外部 id 与标签，不碰摘要与原文），已在回报里提契约变更请求。
 
-    Raises:
-        InvalidRequestError: 句柄不认识。
+def _reply_target(turn: TurnHandle, ref: str) -> tuple[str, tuple[Label, ...]] | None:
+    """回哪封：解析器抽出的值引用 ``ext:n.<字段>`` → 那封的消息号与它的标签（经 ``TurnHandle.resolve``）。
+
+    引用不认识（``InvalidRequestError``）交回 ``None``，由调用方告诉模型先调 ``read_external``。
     """
-    obs = turn._state.ledger.observation(handle)  # noqa: SLF001 —— 见上：契约变更请求
-    return obs.external_id, obs.label
+    try:
+        payload, labels = turn.resolve({"in_reply_to": {"$ext": ref}})
+    except InvalidRequestError:
+        return None
+    return str(payload["in_reply_to"]), labels
 
 
 class OutboundExtension:
@@ -144,8 +149,8 @@ class OutboundExtension:
     # ---- 发送 ----
 
     def _draft_payload(self, turn: TurnHandle, args: SendArgs, to: list[dict[str, str]],
-                       cc: list[dict[str, str]]) -> tuple[dict[str, Any], tuple[Label, ...]]:
-        """建稿入参与额外的标签（回哪封时那封的外来标签）。"""
+                       cc: list[dict[str, str]]) -> tuple[dict[str, Any], tuple[Label, ...]] | None:
+        """建稿入参与额外的标签（回哪封时那封的外来标签）；``reply_to`` 引用不认识为 ``None``。"""
         payload: dict[str, Any] = {"channel": args.channel, "to": to, "cc": cc, "body": args.body}
         if args.subject is not None:
             payload["subject"] = args.subject
@@ -160,9 +165,10 @@ class OutboundExtension:
             payload["locale"] = args.locale
         extra: tuple[Label, ...] = ()
         if args.reply_to is not None:
-            external_id, label = _reply_target(turn, args.reply_to)
-            payload["in_reply_to"] = external_id
-            extra = (label,)
+            target = _reply_target(turn, args.reply_to)
+            if target is None:
+                return None
+            payload["in_reply_to"], extra = target
         return payload, extra
 
     async def _send(self, turn: TurnHandle, args: SendArgs) -> str:
@@ -173,7 +179,10 @@ class OutboundExtension:
         cc = await self._recipients(turn, args.cc, args.channel)
         if isinstance(cc, str):
             return cc
-        payload, extra = self._draft_payload(turn, args, to, cc)
+        built = self._draft_payload(turn, args, to, cc)
+        if built is None:
+            return failed_text(REPLY_REF_UNKNOWN)
+        payload, extra = built
         labels = turn.labels(*extra)
         created = await turn.run(CREATE, payload, labels=labels)
         if not created.ok:
