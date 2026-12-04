@@ -613,7 +613,7 @@ async def test_isolation_between_owners(self): ...    # B get → None；B match
   - `gate_suite.py`：`DecisionView(verdict, basis, grant_id, wait_until, waiting: bool, resolution: str | None)`；`GateV2Contract` 钩子 `make_gate(budget, *, grants, silence, clock: FakeClock, seal_key: SealKey) -> Gate`（套件每例造一把 `SealKey()` 交给钩子，管家的 R10 请求由套件用它盖戳；开工前评审 R3）、`async view(gate, scope, decision_id) -> DecisionView`、`async grant_used(gate, scope) -> list[str]`（契约稿第 11.1 节，开工前收口 C20）。**不建局部协议 `V2Gate`**：`settle`、`withdraw` 的用例在 W3-0b Task 5 随协议一起加（开工前收口 C1）。
   - `silence_suite.py`：`SilenceContract`，钩子 `make_planner(clock: FakeClock, settings: NotifySettings, profiles: OwnerProfiles, *, enabled: bool = True, hours: int = 24) -> SilencePlanner`。
 
-- [ ] **Step 1: 写失败的测试**（`GateV2Contract`；`T = FakeClock(2026-12-01T02:00Z)`；`BUTLER` 作用域；`oc(...)` 造 `OUTWARD`、`target="fake.contact:1"`、`facts=GateFacts(counterparty=(Counterparty("fake.contact:1", "老张"),), content=("老张，我晚十分钟到",))` 的请求）
+- [x] **Step 1: 写失败的测试**（`GateV2Contract`；`T = FakeClock(2026-12-01T02:00Z)`；`BUTLER` 作用域；`oc(...)` 造 `OUTWARD`、`target="fake.contact:1"`、`facts=GateFacts(counterparty=(Counterparty("fake.contact:1", "老张"),), content=("老张，我晚十分钟到",))` 的请求）
 
 ```python
 @pytest.mark.parametrize(("case", "verdict", "basis"), [
@@ -652,10 +652,10 @@ async def test_v1_table_unchanged_when_table_v1(self): ...   # make_gate 的 v1 
   `SilenceContract`（只写，不建 `Test*` 子类；主人 A 在上海，静默 22:00–08:00；`T0 = 2026-12-01T02:00Z` 即上海 10:00）：
   `test_default_24h`（无期限 → `wait_until == T0+24h`、`remind_at == T0+22h`）；`test_deadline_minus_2h_when_earlier`（期限 T0+10h → `wait_until == T0+8h`、`remind_at == T0+6h`）；`test_too_close_no_plan`（期限 T0+2h20m → `None`）；`test_remind_at_2h_before`（期限 T0+5h → `remind_at == T0+1h`）；`test_remind_moved_before_quiet_hours`（发起上海 12-01 14:00、期限上海 12-02 10:00 → `wait_until` 上海 12-02 08:00、`remind_at` 上海 12-01 21:45）；`test_no_wait_when_whole_wait_inside_quiet_hours`（发起上海 23:00、期限次日 07:30 → `None`）；`test_disabled_no_plan`；`test_none_for_tainted_external_answers_money`（四种各 `None`）；`test_hours_setting_1_to_168`（`hours=1` → `wait_until == T0+1h`；`hours=0`、`169` → `make_planner` 抛 `ValueError`）。
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_gate_table_v2.py -v`，预期 FAIL：`TypeError: TableGate.__init__() got an unexpected keyword argument 'table'`。
-- [ ] **Step 3:** 实现 `gate_v2.py` 与 `gate.py` 的委托。
-- [ ] **Step 4:** `uv run pytest tests/contracts/test_gate_table_v2.py tests/contracts/test_gate_table.py tests/server/governance/test_policy_v2.py tests/server/notify/test_delivery.py -v` PASS；`uv run pytest tests/contracts/silence_suite.py --collect-only -q` 收集 0 条；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：假闸门的第二版判定表，脚本化授权、久不回与「主人说的」假实现，第二版闸门与久不回契约`。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_gate_table_v2.py -v`，预期 FAIL：`TypeError: TableGate.__init__() got an unexpected keyword argument 'table'`。
+- [x] **Step 3:** 实现 `gate_v2.py` 与 `gate.py` 的委托。
+- [x] **Step 4:** `uv run pytest tests/contracts/test_gate_table_v2.py tests/contracts/test_gate_table.py tests/server/governance/test_policy_v2.py tests/server/notify/test_delivery.py -v` PASS；`uv run pytest tests/contracts/silence_suite.py --collect-only -q` 收集 0 条；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：假闸门的第二版判定表，脚本化授权、久不回与「主人说的」假实现，第二版闸门与久不回契约`。
 
 ### Task 13: 体验形状的加法
 
