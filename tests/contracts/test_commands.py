@@ -97,6 +97,14 @@ class RecordingGate:
     async def resolve(self, scope: Scope, decision_id: str, *, approved: bool) -> None:
         """第一版用不到。"""
 
+    async def settle(self, scope: Scope, decision_id: str, *, act: bool, reason: str) -> None:
+        """总线测试用不到；补上是为了符合 ``Gate`` 协议。"""
+        raise NotImplementedError("RecordingGate 不记久不回的结论")
+
+    async def withdraw(self, scope: Scope, decision_id: str, *, reason: str) -> None:
+        """总线测试用不到；补上是为了符合 ``Gate`` 协议。"""
+        raise NotImplementedError("RecordingGate 不收回判定")
+
 
 UNDO = UndoHandle("und_1", datetime(2026, 12, 31, tzinfo=UTC))
 """处理函数交回的撤回句柄：主人地盘里的改动成功后都要带。"""

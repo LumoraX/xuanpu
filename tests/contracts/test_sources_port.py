@@ -195,3 +195,14 @@ async def test_source_directory_primary_and_sources() -> None:
     assert caught.value.kind == "calendar"
     with pytest.raises(ValueError, match="为准"):
         directory.connect("own_a", "mail", FakeMail(clock=FakeClock(T0)), primary=True)
+
+
+def test_external_event_v2_fields_default_none() -> None:
+    """第二版加的 ``my_response``、``organizer`` 追加在末尾、缺省为 ``None``（契约稿第 7 节）。"""
+    from dataclasses import fields
+
+    from server.kernel.connectors.sources import ExternalEvent
+
+    event = ExternalEvent("s", "e", "会", T0, T0 + HOUR, False, (ME,), True)
+    assert (event.my_response, event.organizer) == (None, None)
+    assert [f.name for f in fields(ExternalEvent)][-2:] == ["my_response", "organizer"]

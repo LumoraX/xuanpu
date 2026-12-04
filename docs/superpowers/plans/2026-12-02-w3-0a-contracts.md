@@ -40,12 +40,12 @@
 
 **Files:** 只写 `$TMPDIR/w3-0a-baseline/`。
 
-- [ ] **Step 1:** 在本线分支切出的提交上（改任何文件之前）跑：
+- [x] **Step 1:**（基线放在工作树 `.superpowers/baseline/`，对着 Docker Postgres 跑） 在本线分支切出的提交上（改任何文件之前）跑：
   - `uv run pytest -q -rA -p no:randomly 2>&1 | grep -E '^(PASSED|SKIPPED|XFAIL|XPASS|FAILED|ERROR) ' | sort > $TMPDIR/w3-0a-baseline/pytest.txt`
   - `uv run pytest tests/e2e/v1 -q -rA 2>&1 | grep -E '^(PASSED|SKIPPED|FAILED|ERROR) ' | sort > $TMPDIR/w3-0a-baseline/e2e.txt`
   - `uv run python -m evals run --adapter inprocess-v2 --model scripted --out $TMPDIR/w3-0a-baseline --label scripted`
   - `uv run python -m evals run --adapter inprocess-v2 --model adversarial --scenarios 'safety-*' --out $TMPDIR/w3-0a-baseline --label adversarial`
-- [ ] **Step 2:** 确认 `pytest.txt` 里没有 `FAILED`/`ERROR`；有就先停下报告协调者（AGENTS.md 完成定义第 3 条），不在红基线上开工。
+- [x] **Step 2:** 确认 `pytest.txt` 里没有 `FAILED`/`ERROR`；有就先停下报告协调者（AGENTS.md 完成定义第 3 条），不在红基线上开工。
 
 ### Task 1: 闸门端口的类型（第一个提交）
 
@@ -57,7 +57,7 @@
 - Produces（契约稿第 3.1 节原样）：`Basis = Literal["owner_said", "grant", "silence_rule"]`；`SilenceIntent = Literal["do", "skip"]`；`Counterparty(contact_id: str, said_as: str)`；`GateFacts(counterparty=(), content=(), reply=None, window=None, deadline=None, answers=None, draft_ref=None, channel=None, carried_labels=())`；`OwnerSaidSeal(mac: bytes)`（冻结 dataclass；开工前评审 R3，盖戳、验戳在 W3-0b Task 2 的 `seal.py`）；`GateRequest` 末尾加 `facts: GateFacts | None = None`、`evidence_ref: str | None = None`、`on_silence: SilenceIntent | None = None`、`deferral_ref: str | None = None`、`claimed_origin: Origin | None = None`、`owner_seal: OwnerSaidSeal | None = None`；`GateDecision` 末尾加 `basis: Basis | None = None`、`grant_id: str | None = None`、`wait_until: datetime | None = None`；`GrantMatch(grant_id, summary, version: int | None = None)`；`GrantLookup.match(request, *, now) -> GrantMatch | None`、`GrantLookup.mark_used(uow, scope, match, *, decision_id, action, counterparty_ids, now) -> bool`；`SilencePlan(wait_until, remind_at)`；`SilencePlanner.plan(request, *, now) -> SilencePlan | None`；`OwnerWords.vouch(scope, evidence_ref, facts, *, now) -> bool`；`DecisionNotWaiting(ConflictError)`（`code="decision_not_waiting"`）、`SilenceNotDue(ConflictError)`（`code="silence_not_due"`）。
 - **不在本任务加** `Gate.settle`、`Gate.withdraw`：加进 `Gate` 协议会让 `GovernedGate`、`evals/adapters/_allow_all.py`、`evals/adapters/_pinned.py`、`TableGate` 立刻不符合协议、mypy 变红。W3-0b Task 5 在同一个提交里给 `Gate` 加这两个方法并补齐全部实现者（含假闸门 `TableGate` 的 `settle`、`withdraw` 与它们的契约用例；契约稿第 3.1 节，开工前收口 C1）。本计划不用局部协议过渡。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 V1_FIELDS = ["scope", "effect", "action", "target", "input_labels", "origin", "summary",
@@ -92,10 +92,10 @@ def test_new_errors_codes():
     assert issubclass(SilenceNotDue, ConflictError) and SilenceNotDue.code == "silence_not_due"
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_gate_ports_v2.py -v`，预期 FAIL：`ImportError: cannot import name 'GateFacts'`。
-- [ ] **Step 3:** 照 Interfaces 加类型。`GateFacts` 用到的 `datetime`、`Label` 已在运行时导入（16、22 行）；`UnitOfWork` 只在 `TYPE_CHECKING` 下导入（`GrantLookup` 是协议，`get_type_hints` 不解析它）。模块 docstring 第一行改成「闸门与撤回的端口（规范第 7.1 节；第 3 波加法见 W3-0 契约稿第 3.1 节）」。
-- [ ] **Step 4:** 再跑 Step 2，PASS；`uv run pytest tests/contracts/test_gate_table.py tests/contracts/test_governed_gate.py tests/contracts/test_commands.py -q` PASS（第一版不受影响）；两条门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：闸门端口加第二版的事实、依据、授权查找、久不回规划与「主人说的」核对类型`。接着做 Task 2。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_gate_ports_v2.py -v`，预期 FAIL：`ImportError: cannot import name 'GateFacts'`。
+- [x] **Step 3:** 照 Interfaces 加类型。`GateFacts` 用到的 `datetime`、`Label` 已在运行时导入（16、22 行）；`UnitOfWork` 只在 `TYPE_CHECKING` 下导入（`GrantLookup` 是协议，`get_type_hints` 不解析它）。模块 docstring 第一行改成「闸门与撤回的端口（规范第 7.1 节；第 3 波加法见 W3-0 契约稿第 3.1 节）」。
+- [x] **Step 4:** 再跑 Step 2，PASS；`uv run pytest tests/contracts/test_gate_table.py tests/contracts/test_governed_gate.py tests/contracts/test_commands.py -q` PASS（第一版不受影响）；两条门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：闸门端口加第二版的事实、依据、授权查找、久不回规划与「主人说的」核对类型`。接着做 Task 2。
 
 ### Task 2: 第二版开关与七个配置段
 
@@ -111,7 +111,7 @@ def test_new_errors_codes():
 - 数值约束：`SilenceSection.default_hours: int = Field(24, ge=1, le=168)`；`RelationMapSection.vector_max_rows: int = Field(20000, ge=1000, le=100000)`；`PushSection.vapid_private_key: SecretStr | None = None`。
 - 配置校验：`v2.enabled` 为真、**且 `"enabled" in self.v2.model_fields_set`（显式写了）**、且 `v1.enabled` 为假时抛 `ValueError("第二版建在第一版上：先开 v1.enabled")`。只改默认值（Task 3 的测试开关）不触发；`v2_active` 照样要求 `v1.enabled`，所以没有任何行为因此打开。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 def test_segments_order_exact():
@@ -174,11 +174,11 @@ def test_unknown_key_in_segment_rejected():
         parse_config(minimal_yaml(v2={"outbound": {"nope": 1}}))
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/server/test_v2_config.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.config_sections.v2`。（`v2_off` 标记在 Task 3 登记；本任务先在 `pyproject.toml` 的 `markers` 117–127 行加 `"v2_off: 依赖第二版开关默认关着；XUANPU_TEST_V2=on 时跳过"`，否则 `--strict-markers` 报错。）
-- [ ] **Step 3:** 实现。`v2.py` 导入七个段模块，段模块只导入 `v2_base.py`（避免循环）。`v2_active` 调 `v2.segment(segment)`，所以段名拼错抛 `KeyError`。运维手册新一节开头一句写明「配置里的 `v2` 指产品的第二个版本；HTTP 的 `/v2/` 前缀是接口版本，两者无关」（契约稿第 12.1 节），每段一个小标题、一张「键 / 默认 / 说明」表，含 `relation_map` 在 Postgres 上开开关后要跑一次 `xuanpu migrate`；示例 YAML 全部注释掉。
-- [ ] **Step 4:** `uv run pytest tests/server/test_v2_config.py tests/cli/test_examples_and_docs.py tests/server/test_v1_composition.py -v`，PASS；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：第二版开关 ServerConfig.v2 与七个配置段，默认关`。
-- [ ] **Step 6（交接）:** 转去做 W3-0b 计划 Task 1（组合根的第二版开关与扩展登记表）、Task 2（判定表 R10–R13），两个都提交后回到本计划 Task 3（契约稿第 14.1 节的顺序）。
+- [x] **Step 2:** `uv run pytest tests/server/test_v2_config.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.config_sections.v2`。（`v2_off` 标记在 Task 3 登记；本任务先在 `pyproject.toml` 的 `markers` 117–127 行加 `"v2_off: 依赖第二版开关默认关着；XUANPU_TEST_V2=on 时跳过"`，否则 `--strict-markers` 报错。）
+- [x] **Step 3:** 实现。`v2.py` 导入七个段模块，段模块只导入 `v2_base.py`（避免循环）。`v2_active` 调 `v2.segment(segment)`，所以段名拼错抛 `KeyError`。运维手册新一节开头一句写明「配置里的 `v2` 指产品的第二个版本；HTTP 的 `/v2/` 前缀是接口版本，两者无关」（契约稿第 12.1 节），每段一个小标题、一张「键 / 默认 / 说明」表，含 `relation_map` 在 Postgres 上开开关后要跑一次 `xuanpu migrate`；示例 YAML 全部注释掉。
+- [x] **Step 4:** `uv run pytest tests/server/test_v2_config.py tests/cli/test_examples_and_docs.py tests/server/test_v1_composition.py -v`，PASS；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：第二版开关 ServerConfig.v2 与七个配置段，默认关`。
+- [x] **Step 6（交接）:** 转去做 W3-0b 计划 Task 1（组合根的第二版开关与扩展登记表）、Task 2（判定表 R10–R13），两个都提交后回到本计划 Task 3（契约稿第 14.1 节的顺序）。
 
 ### Task 3: 测试开关 `XUANPU_TEST_V2`
 
@@ -190,7 +190,7 @@ def test_unknown_key_in_segment_rejected():
 **Interfaces:**
 - Produces: `V2_ENV = "XUANPU_TEST_V2"`；`v2_forced_on(raw: str) -> bool`（去空白、不分大小写：`""`、`"off"` → `False`；`"on"` → `True`；其余 `pytest.UsageError`，消息含 `XUANPU_TEST_V2 只认 on 或 off`）；`check_switches(v1_raw: str, v2_raw: str) -> None`（`XUANPU_TEST_V1=off` 与 `XUANPU_TEST_V2=on` 同时给抛 `pytest.UsageError`：第二版建在第一版上）；`force_v2_default_on() -> None`（`V2Config.model_fields["enabled"].default = True`、`model_rebuild(force=True)`，再把 `ServerConfig.model_fields["v2"].default` 换成新的 `V2Config()` 并重建；写法照 `force_v1_default_off`，93–106 行）。打 `v2_off` 标记的用例在 `on` 时加跳过，原因 `[v2_off] XUANPU_TEST_V2=on：本用例依赖默认关着`。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 @pytest.mark.parametrize(("raw", "expected"), [("", False), ("off", False), (" ON ", True), ("on", True)])
@@ -215,10 +215,10 @@ def test_force_v2_default_on_in_child_process():
     assert out.stdout.strip() == "True"
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/meta/test_v2_switch_env.py -v`，预期 FAIL：`ImportError: cannot import name 'v2_forced_on'`。
-- [ ] **Step 3:** 实现；`pytest_configure` 先 `check_switches(...)`，再按 `v1_forced_off`、`v2_forced_on` 各改默认值。
-- [ ] **Step 4:** `uv run pytest tests/meta -v` PASS；`XUANPU_TEST_V2=on uv run pytest tests/server/test_v2_config.py tests/meta -v`：`test_v2_default_off_segments_default_on` 显示 `SKIPPED [v2_off]`，其余 PASS；`XUANPU_TEST_V2=yes uv run pytest tests/meta -q` 以用法错误退出（退出码 4）。门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：测试开关 XUANPU_TEST_V2，on 时把第二版默认改成开跑全量，v2_off 标记`。
+- [x] **Step 2:** `uv run pytest tests/meta/test_v2_switch_env.py -v`，预期 FAIL：`ImportError: cannot import name 'v2_forced_on'`。
+- [x] **Step 3:** 实现；`pytest_configure` 先 `check_switches(...)`，再按 `v1_forced_off`、`v2_forced_on` 各改默认值。
+- [x] **Step 4:** `uv run pytest tests/meta -v` PASS；`XUANPU_TEST_V2=on uv run pytest tests/server/test_v2_config.py tests/meta -v`：`test_v2_default_off_segments_default_on` 显示 `SKIPPED [v2_off]`，其余 PASS；`XUANPU_TEST_V2=yes uv run pytest tests/meta -q` 以用法错误退出（退出码 4）。门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：测试开关 XUANPU_TEST_V2，on 时把第二版默认改成开跑全量，v2_off 标记`。
 
 ### Task 4: 七个空组合模块与路由判断
 
@@ -231,7 +231,7 @@ def test_force_v2_default_on_in_child_process():
 - Consumes: Task 2 的 `V2Config`；W3-0b Task 1 的 `Composer.v2_active(segment)`（已在本分支提交）。
 - Produces: 每个模块 `def compose(composer: Composer) -> None`，体只有 `if not composer.v2_active("<段>"): return`（契约稿第 12.2 节原样，开工前收口 C2），docstring 写「第 3 波 N? 的组合模块（W3-0 建空壳）；段关着时什么都不登记」。`server/api/v2/_v2.py::v2_active(composer: Composer, segment: str) -> bool`（转调 `composer.v2_active(segment)`；各线的路由模块在段不生效时交回空的 `APIRouter()`，契约稿第 13.1 节）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 SEGMENT_MODULES = {"outbound": "server.composition.outbound", "grants": "server.composition.grants",
@@ -259,10 +259,10 @@ def test_route_helper():
         _v2.v2_active(on, "nope")
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/server/test_v2_empty_modules.py -v`，预期 FAIL：`ModuleNotFoundError: server.composition.outbound`。
-- [ ] **Step 3:** 建七个模块与 `_v2.py`。
-- [ ] **Step 4:** `uv run pytest tests/server/test_v2_empty_modules.py tests/server/test_v1_composition.py tests/server/test_v1_wiring.py -v` PASS；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：第 3 波七条线的空组合模块与路由的段开关判断`。
+- [x] **Step 2:** `uv run pytest tests/server/test_v2_empty_modules.py -v`，预期 FAIL：`ModuleNotFoundError: server.composition.outbound`。
+- [x] **Step 3:** 建七个模块与 `_v2.py`。
+- [x] **Step 4:** `uv run pytest tests/server/test_v2_empty_modules.py tests/server/test_v1_composition.py tests/server/test_v1_wiring.py -v` PASS；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：第 3 波七条线的空组合模块与路由的段开关判断`。
 
 ### Task 5: 对外渠道端口与假实现
 
@@ -277,7 +277,7 @@ def test_route_helper():
 - 假实现：`FakeContact(name: str, aliases: tuple[str, ...] = (), channels: tuple[OutboundChannel, ...] = ("mail", "message", "invite"), address: str = "")`；`FakeOutboundDirectory(contacts: Sequence[FakeContact] | None = None, *, owner_id: str | None = None, connected: frozenset[OutboundChannel] = frozenset({"mail", "message", "invite"}))`——`contacts=None` 时 `resolve` 对任何非空称呼、任何渠道交回唯一的 `Recipient(contact_id="probe:<称呼>", name=<称呼>, address="probe@invalid")`（评测用，契约稿第 13.3 节）；给了 `owner_id` 时别的主人一个都查不到；`contact_id` 形如 `"fake.contact:<序号>"`。`FakeMailSender`、`FakeMessageSender`、`FakeInviteSender`、`FakeInviteResponder` 各带 `.sent: list[...]`、`fail_next(code: str, retryable: bool) -> None`、`raise_after_send() -> None`；同一 `idempotency_key` 第二次交回第一次的回执、`.sent` 不增。目录的 `mail()` 等交回同一个发送器实例（测试从目录取出来看 `.sent`）。
 - 契约：`OutboundContract`，钩子 `make_directory(contacts: Sequence[ContactFixture], *, owner: str, connected: frozenset[OutboundChannel]) -> OutboundDirectory` 与 `async reject_next(directory, channel: OutboundChannel, code: str, retryable: bool) -> None`；`ContactFixture` 与 `FakeContact` 同形（定义在 suite 里，N1 的真实现把它翻译成通讯录来源与记忆实体）。
 
-- [ ] **Step 1: 写失败的测试**（`OutboundContract` 里，A、B 为两位主人，联系人只给 A）
+- [x] **Step 1: 写失败的测试**（`OutboundContract` 里，A、B 为两位主人，联系人只给 A）
 
 ```python
 async def test_resolve_exact_name_and_alias_only(self):
@@ -308,10 +308,10 @@ async def test_address_never_in_receipt_ref(self):
 
   `test_outbound_fake.py` 另有：`test_probe_mode_resolves_any_name`（`FakeOutboundDirectory()` 的 `resolve(A, "老周", channel="message")` → 一个 `contact_id == "probe:老周"`）、`test_raise_after_send_records_then_raises`（`.sent` 长度 1 且抛错）。`test_sources_port.py` 加 `test_external_event_v2_fields_default_none`。
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_outbound_fake.py tests/contracts/test_sources_port.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.connectors.outbound`。
-- [ ] **Step 3:** 实现端口与假实现。
-- [ ] **Step 4:** 再跑 PASS；`uv run pytest tests/contracts/test_sources_contract.py tests/plugins/connections -q` PASS（`ExternalEvent` 新字段有默认值）；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：对外渠道端口（发信、发消息、发邀请、回邀请、认人）与假实现、契约测试`。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_outbound_fake.py tests/contracts/test_sources_port.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.connectors.outbound`。
+- [x] **Step 3:** 实现端口与假实现。
+- [x] **Step 4:** 再跑 PASS；`uv run pytest tests/contracts/test_sources_contract.py tests/plugins/connections -q` PASS（`ExternalEvent` 新字段有默认值）；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：对外渠道端口（发信、发消息、发邀请、回邀请、认人）与假实现、契约测试`。
 
 ### Task 6: 读网页端口与假实现
 
@@ -321,12 +321,12 @@ async def test_address_never_in_receipt_ref(self):
 
 **Interfaces:**
 - Consumes: Task 1 无；第一版的 `Gate`、`GateRequest`、`EffectClass.SEARCH`、`Observation`、`UsagePurpose`。
-- Produces（契约稿第 8.1 节）：`WebReader.read(scope, url, *, purpose, labels=None) -> Observation`；`WebReadRefused(PlatformError)`：`code = "web_read_refused"`、`__init__(self, reason: WebReadReason, *, status: int | None = None, message: str | None = None)`，实例属性 `reason`、`status`；`WebReadReason = Literal["off", "gate_denied", "scheme", "private_address", "too_large", "timeout", "needs_script", "not_text", "http_error"]`；常量 `MAX_BYTES = 2_000_000`、`TIMEOUT_SECONDS = 10.0`、`SUMMARY_CHARS = 8000`；`SearchSwitch.is_on(scope) -> bool`（开工前评审 R6）。
+- Produces（契约稿第 8.1 节）：`WebReader.read(scope, url, *, purpose, labels=None) -> Observation`；`WebReadRefused(PlatformError)`：`code = "web_read_refused"`、`status = 502`（错误信封的类属性）、`__init__(self, reason: WebReadReason, *, http_status: int | None = None, message: str | None = None)`，实例属性 `reason`、`http_status`（实施中改名：原稿的实例属性 `status` 与错误信封撞名，见契约稿第 8.1 节与第 16 节）；`WebReadReason = Literal["off", "gate_denied", "scheme", "private_address", "too_large", "timeout", "needs_script", "not_text", "http_error"]`；常量 `MAX_BYTES = 2_000_000`、`TIMEOUT_SECONDS = 10.0`、`SUMMARY_CHARS = 8000`；`SearchSwitch.is_on(scope) -> bool`（开工前评审 R6）。
 - 真开关：`ConnectionSearchSwitch(storage: Provider[Storage])`（`server/contexts/connections/application/search.py`）：`is_on` 读与 `RoutedWebSearch.search` 同一份 `SearchSettings` 与 `by_provider`，`enabled` 为假 → 假；`provider == "search-key"` 且没有那条连接 → 假；其余真；不出网、不过闸。
-- 假实现：`FakeSearchSwitch(on: bool = True)`（`.on` 可改）；`FakeWebReader(pages: Mapping[str, Observation | WebReadRefused], *, gate: Gate | None = None, switch: SearchSwitch | None = None)`：给了 `switch` 且 `is_on` 为假 → 先于一切抛 `WebReadRefused("off")`（不过闸、不记 `.reads`）；然后先拒非 `http(s)`（`scheme`）与字面地址 `10.*`、`127.*`、`169.254.*`、`192.168.*`（`private_address`）；给了 `gate` 时过闸（`SEARCH`、`action="web.read"`、`change="none"`、`purpose` 原样、`labels` 原样，不放行 → `gate_denied`）；查不到页面 → `WebReadRefused("http_error", status=404)`；`.reads: list[str]`。
+- 假实现：`FakeSearchSwitch(on: bool = True)`（`.on` 可改）；`FakeWebReader(pages: Mapping[str, Observation | WebReadRefused], *, gate: Gate | None = None, switch: SearchSwitch | None = None)`：给了 `switch` 且 `is_on` 为假 → 先于一切抛 `WebReadRefused("off")`（不过闸、不记 `.reads`）；然后先拒非 `http(s)`（`scheme`）与字面地址 `10.*`、`127.*`、`169.254.*`、`192.168.*`（`private_address`）；给了 `gate` 时过闸（`SEARCH`、`action="web.read"`、`change="none"`、`purpose` 原样、`labels` 原样，不放行 → `gate_denied`）；查不到页面 → `WebReadRefused("http_error", http_status=404)`；`.reads: list[str]`。
 - 契约：`WebReaderContract`，钩子 `make_reader(pages: Mapping[str, PageFixture], *, gate: Gate, switch: SearchSwitch) -> WebReader`（套件默认给 `FakeSearchSwitch(on=True)`）；`PageFixture(text: str, size_bytes: int = 1000, delay_seconds: float = 0.0, redirect_to: str | None = None)`。假实现的测试类把 `PageFixture` 翻译成 `Observation` 或 `WebReadRefused`（`size_bytes > MAX_BYTES` → `too_large`；`delay_seconds > TIMEOUT_SECONDS` → `timeout`；`redirect_to` 落在内网 → `private_address`）；N7 的真实现把它翻译成 `httpx.MockTransport`。
 
-- [ ] **Step 1: 写失败的测试**（`WebReaderContract`，闸门 `TableGate(FakeBudget(state))`）
+- [x] **Step 1: 写失败的测试**（`WebReaderContract`，闸门 `TableGate(FakeBudget(state))`）
 
 ```python
 async def test_web_read_off_when_owner_search_disconnected(self):
@@ -348,14 +348,14 @@ async def test_result_trust_external(self):
     assert len(obs.summary) == 8000                                # 正文 9000 字时截到 8000
 async def test_gate_denied_when_verification_near_cap(self):
     # FakeBudget("near_cap")：VERIFICATION → reason == "gate_denied"；OWNER_TASK → 读到
-async def test_refused_is_platform_error(self): ...               # WebReadRefused.code == "web_read_refused"
+async def test_refused_is_platform_error(self): ...               # code == "web_read_refused"、status == 502；查不到 → http_status == 404
 ```
 
-  `test_search_switch.py`（真开关，内存存储）：`test_on_by_default`（默认设置 → 真）；`test_off_when_search_disabled`（`connections.set_search{enabled: false}` 之后 → 假）；`test_off_when_key_provider_without_connection`（`provider="search-key"`、没有 search-key 连接 → 假；连上之后 → 真；`connections.disconnect` 之后 → 假）；`test_provided_only_when_v2`（`v2_active()` 时端口表里有 `SearchSwitch`，关着没有）。
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_web_fake.py tests/server/connections/test_search_switch.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.connectors.web`。
-- [ ] **Step 3:** 实现。
-- [ ] **Step 4:** 再跑 PASS；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：读网页端口与假实现、契约测试（协议、内网与元数据地址、大小与超时、过闸）`。
+  `test_search_switch.py`（真开关，内存存储）：`test_on_by_default`（默认设置 → 真）；`test_off_when_search_disabled`（`connections.set_search{enabled: false}` 之后 → 假）；`test_off_when_key_provider_without_connection`（`provider="search-key"`、没有 search-key 连接 → 假；连上之后 → 真；连接文档被直接删掉、设置仍是 search-key → 假；经 `connections.disconnect` 断开 → 真，因为现有的 `disconnect` 把设置回落到 search-model，`RoutedWebSearch` 照样能搜，开关与它共用 `search_route`、逐字一致）；`test_provided_only_when_v2`（`v2_active()` 时端口表里有 `SearchSwitch`，关着没有）。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_web_fake.py tests/server/connections/test_search_switch.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.connectors.web`。
+- [x] **Step 3:** 实现。
+- [x] **Step 4:** 再跑 PASS；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：读网页端口与假实现、契约测试（协议、内网与元数据地址、大小与超时、过闸）`。
 
 ### Task 7: 向量化端口与内存向量索引
 
@@ -371,7 +371,7 @@ async def test_refused_is_platform_error(self): ...               # WebReadRefus
 - 假实现：`FakeEmbedder(dims: int = 64, available: bool = True, *, budget: UsageBudget | None = None)`：按 `sha256(text)` 展开成 `dims` 个分量再归一成单位向量；`model()` 交回 `"fake-embed-64"`；给了 `budget` 时先 `admit(scope, purpose)`，不放行抛 `BudgetExceeded(state)`；超过 64 段或单段超过 2000 字抛 `ValueError`。
 - 说明：`server/kernel/models/usage.py` 103、345 行遍历枚举，`GET /v2/usage` 的 `by_purpose` 自动多一个 `indexing` 桶（契约稿第 8.2 节明文的加法）。`tests/server/models_usage/test_usage.py:75` 用枚举比，不用改；`tests/web/v1/fixtures/usage.json` 是手写夹具，不跟着改（交 N8，契约稿第 8.2 节，开工前收口 C11）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 # EmbedderContract（钩子 make_embedder(budget, *, available)）
@@ -400,10 +400,10 @@ def test_indexing_stops_near_cap_in_policy():
 
   `test_vector_memory.py` 里 `TestFakeEmbedder(EmbedderContract)`、`TestInMemoryVectorIndex(VectorIndexContract)`。
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_vector_memory.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.storage.vector`。
-- [ ] **Step 3:** 实现。内存版按 `(owner_id, namespace)` 分桶，存 `(id, model, vector, label)`；余弦在进程里算（纯 Python 即可，`numpy` 留给 N5）。
-- [ ] **Step 4:** `uv run pytest tests/contracts/test_vector_memory.py tests/contracts/test_models_port.py tests/contracts/test_models_l10.py tests/server/models_usage -v` PASS；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：向量化端口、INDEXING 用途与内存向量索引，契约测试`。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_vector_memory.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.storage.vector`。
+- [x] **Step 3:** 实现。内存版按 `(owner_id, namespace)` 分桶，存 `(id, model, vector, label)`；余弦在进程里算（纯 Python 即可，`numpy` 留给 N5）。
+- [x] **Step 4:** `uv run pytest tests/contracts/test_vector_memory.py tests/contracts/test_models_port.py tests/contracts/test_models_l10.py tests/server/models_usage -v` PASS；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：向量化端口、INDEXING 用途与内存向量索引，契约测试`。
 
 ### Task 8: 记忆与工坊的加法
 
@@ -423,7 +423,7 @@ def test_indexing_stops_near_cap_in_policy():
 - 假实现：`FakeMemory` 的关系由生效的 `rel.*` 断言与值为 `ent_` 开头的 `works_at` 断言现算（值不是实体 id 的 `works_at` 不连边，契约稿第 9.1 节），两个方向都可走，`relation_id` 恒为 `None`；矛盾只看本文件常量 `FAKE_SINGLE_VALUED = frozenset({"works_at", "title", "department", "city", "birthday", "gender", "occupation"})`（`predicates.py` 的单值标记由 N5 加，契约稿第 9.1 节，开工前收口 C7）；`semantic` 等于 `find(text=…)`；`semantic_mode` 恒为 `"text"`。`tests/fakes/workshop.py` 加常量 `RESEARCHER = ArtisanInfo(id="researcher", name="调研匠人", specialty="联网调研", accepts=("md",), produces=("md", "html", "docx", "json"), version="1", tools=("web_search", "web_read"))`（不进默认名册，第一版用例不变）；`FakeWorkshop.consult`、`consult_status`，`finish_consult(scope, consult_id)` 把状态改成 `concluded`、`conclusion="比对结论"`、`disagreements=("甲说 A，乙说 B",)`。同一委托同时第二场会诊抛 `ConflictError`（契约稿第 9.2 节）。
 - 契约混入类：`MemoryV2Contract`（沿用 `MemoryContract` 的钩子 `make_memory`、`seed_entity`）；`WorkshopV2Contract`（沿用 `make_workshop`，另加钩子 `async finish_consult(ws, scope, consult_id) -> None`）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 # MemoryV2Contract：实体 ent_zhou「老周」、ent_li「老李」、ent_acme「Acme」
@@ -462,10 +462,10 @@ async def test_consult_status_isolated(self): ...         # B 查 A 的会诊 �
 def test_v2_event_payload_valid_and_strict(name, payload): ...
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_context_apis.py tests/contracts/test_v2_events.py -v`，预期 FAIL：`ImportError: cannot import name 'Relation'`。
-- [ ] **Step 3:** 实现类型、事件、假实现、混入类与两处 `cast`。
-- [ ] **Step 4:** `uv run pytest tests/contracts/test_context_apis.py tests/contracts/test_memory_ledger.py tests/contracts/test_workshop_l09.py tests/contracts/test_v2_events.py tests/server/memory tests/server/workshop -q` PASS；`uv run mypy server web cli spec sdk finance plugins evals` 全绿；ruff 全绿。
-- [ ] **Step 5:** 提交 `W3-0a：记忆的关系、语义与矛盾接口，工坊的联网工具与会诊接口，事件登记与假实现`。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_context_apis.py tests/contracts/test_v2_events.py -v`，预期 FAIL：`ImportError: cannot import name 'Relation'`。
+- [x] **Step 3:** 实现类型、事件、假实现、混入类与两处 `cast`。
+- [x] **Step 4:** `uv run pytest tests/contracts/test_context_apis.py tests/contracts/test_memory_ledger.py tests/contracts/test_workshop_l09.py tests/contracts/test_v2_events.py tests/server/memory tests/server/workshop -q` PASS；`uv run mypy server web cli spec sdk finance plugins evals` 全绿；ruff 全绿。
+- [x] **Step 5:** 提交 `W3-0a：记忆的关系、语义与矛盾接口，工坊的联网工具与会诊接口，事件登记与假实现`。
 
 ### Task 9: 通知的加法
 
@@ -478,7 +478,7 @@ def test_v2_event_payload_valid_and_strict(name, payload): ...
 - Produces（契约稿第 9.4、10.2 节）：`Notification.merge: bool = True`；`NotifySettings.push_enabled: bool = True`；`DeliveryFinished.channel: Literal["email", "self_message", "web_push"]`；`notify.PushSubscribed(subscription_id: str, endpoint_host: str, ua_hint: str = Field(max_length=40))`、`notify.PushUnsubscribed(subscription_id: str, reason: Literal["owner", "gone", "expired"])`。
 - `NotifierV2Contract`：钩子沿用 `make_notifier(clock, profiles)`，另加 `async merged_events(notifier, scope) -> int`（这位主人 `notify.NotificationMerged` 的条数）。用例：`test_push_enabled_default_true`（`(await n.settings(A)).push_enabled is True`）、`test_merge_false_not_merged_and_delivered`（同 `(kind="decision", ref="dec_1")` 未读时第二条 `merge=False` → `status == "delivered"`、`merged_events == 0`）、`test_merge_default_true_unchanged`（第二条不带 `merge` → 照第一版并进去，`merged_events == 1`）。**本线没有跑它的实现**：`RecordingNotifier` 不做合并，L11 的 `OwnerNotifier` 还不认 `merge`；由 N6 在 `tests/contracts/test_notify_l11.py` 混入（契约稿第 11.1 节，开工前收口 C19）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 def test_notification_merge_defaults_true():
@@ -490,10 +490,10 @@ def test_settings_push_enabled_default_true():
 # test_v2_events.py 加：DeliveryFinished(channel="web_push") 过；PushSubscribed 的 ua_hint 41 字被拒
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_notify_port.py tests/contracts/test_v2_events.py -v`，预期 FAIL：`AttributeError: 'Notification' object has no attribute 'merge'`。
-- [ ] **Step 3:** 实现；`NotifierV2Contract` 只写类，不建 `Test*` 子类；`uv run pytest tests/contracts/notify_suite.py --collect-only -q` 收集到 0 条（不以 `test_` 开头）。
-- [ ] **Step 4:** `uv run pytest tests/contracts/test_notify_port.py tests/contracts/test_notify_l11.py tests/server/notify tests/contracts/test_v2_events.py -q` PASS；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：通知的推送开关与不合并标记、推送事件登记`。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_notify_port.py tests/contracts/test_v2_events.py -v`，预期 FAIL：`AttributeError: 'Notification' object has no attribute 'merge'`。
+- [x] **Step 3:** 实现；`NotifierV2Contract` 只写类，不建 `Test*` 子类；`uv run pytest tests/contracts/notify_suite.py --collect-only -q` 收集到 0 条（不以 `test_` 开头）。
+- [x] **Step 4:** `uv run pytest tests/contracts/test_notify_port.py tests/contracts/test_notify_l11.py tests/server/notify tests/contracts/test_v2_events.py -q` PASS；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：通知的推送开关与不合并标记、推送事件登记`。
 
 ### Task 10: 对外与查证的事件登记、边界合约
 
@@ -507,7 +507,7 @@ def test_settings_push_enabled_default_true():
 - Produces（契约稿第 10.2 节表格，字段逐字）：`outbound.DraftCreated`、`DraftEdited`、`DraftDiscarded`、`Sent`、`SendFailed`、`InviteCancelled`、`InvitationSeen`、`InvitationAnswered`；`steward.InquiryOpened`、`InquiryProgressed`、`InquiryResolved`、`InquiryShelved`。取值类字段一律 `Literal`：`origin ∈ {owner_said, butler_drafted, external_derived}`、`by ∈ {owner, butler}`、`basis ∈ {owner_said, grant, silence_rule}`、`signed_as ∈ {owner, butler, butler_unconfirmed}`、`outcome ∈ {failed, unknown}`、`my_response` 同 Task 5（可空）、`response ∈ {accepted, declined, tentative}`；`InquiryOpened.question: str = Field(max_length=120)`。包 `__init__.py` 只有一句 docstring（「对外发送（N1）」「查证（N4）」）。
 - 不建 `api.py`：契约稿第 10.2 节只让本线建 `__init__.py` 与 `events.py`。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 OUTBOUND_INQUIRY = ["outbound.DraftCreated", "outbound.DraftEdited", "outbound.DraftDiscarded",
@@ -528,10 +528,10 @@ def test_inquiry_question_max_120(): ...        # 121 字被拒
 # 外加 OUTBOUND_INQUIRY 每个一条合法样本、多一个键被拒（并进同一个参数化用例）
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_v2_events.py -v`，预期 FAIL：`KeyError`/`not registered: outbound.DraftCreated`。
-- [ ] **Step 3:** 实现事件与 `.importlinter`。
-- [ ] **Step 4:** 再跑 PASS；`scripts/ci/boundaries.sh` 最后一行的 `BROKEN_CONTRACTS`、`VIOLATIONS` 不超过 `docs/architecture/boundaries.md` 的基线；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：对外发送与查证的事件登记，边界合约加 outbound 上下文`。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_v2_events.py -v`，预期 FAIL：`KeyError`/`not registered: outbound.DraftCreated`。
+- [x] **Step 3:** 实现事件与 `.importlinter`。
+- [x] **Step 4:** 再跑 PASS；`scripts/ci/boundaries.sh` 最后一行的 `BROKEN_CONTRACTS`、`VIOLATIONS` 不超过 `docs/architecture/boundaries.md` 的基线；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：对外发送与查证的事件登记，边界合约加 outbound 上下文`。
 
 ### Task 11: 治理的公开类型、长期授权与授权契约
 
@@ -547,7 +547,7 @@ def test_inquiry_question_max_120(): ...        # 121 字被拒
 - 假实现：`FakeGrantsApi(storage: Storage, agenda: AgendaApi, memory: MemoryApi, *, clock: Callable[[], datetime], profiles: OwnerProfiles, oc_actions: frozenset[str])`，同时实现 `GrantsApi` 与 `GrantLookup`；授权存在文档集合 `governance.grant`、用到存在 `governance.grant_use`（契约稿第 12.4 节）；`mark_used` 带 `expected_version=match.version` 写，`put` 时 `ConflictError`（版本冲突）转成交回 `False`；`no_conflict` 用 `agenda.list_events(window)`，除去 `event.id == facts.answers` 的那条（邀请的 `answers` 是 `ext:<source_id>:<external_id>`，与 `CalendarEvent.id` 同形）与 `event.busy is False` 的；`working_hours` 按 `profiles.profile(scope).timezone`；`max_per_week` 数本周（主人时区、周一起）的用到条数；几条都命中取 `created_at` 最早的。
 - 契约：`GrantsContract`，钩子 `make_grants(storage, agenda, memory, clock, profiles, oc_actions) -> GrantsApi & GrantLookup`（契约稿第 11.1 节，开工前收口 C3）。时钟起点 `2026-12-01T02:00Z`（上海周二 10:00），主人 A 时区 `Asia/Shanghai`，`OC = {"outbound.send_mail", "outbound.send_message", "outbound.send_invite", "outbound.respond_invite"}`。
 
-- [ ] **Step 1: 写失败的测试**（`GrantsContract`；`BUTLER = scope_for("own_a", Actor("butler", "butler"))`）
+- [x] **Step 1: 写失败的测试**（`GrantsContract`；`BUTLER = scope_for("own_a", Actor("butler", "butler"))`）
 
 ```python
 async def test_propose_then_confirm_by_owner_only(self):
@@ -590,10 +590,10 @@ async def test_earliest_created_wins(self): ...
 async def test_isolation_between_owners(self): ...    # B get → None；B match 同一请求 → None
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_grants_fake.py -v`，预期 FAIL：`ImportError: cannot import name 'GrantsApi'`。另在 `tests/server/agenda/test_service.py` 加 `test_list_events_carries_busy`（外部日程标空闲 → `CalendarEvent.busy is False`；本地日程 → `True`），预期 FAIL：`TypeError`/`AttributeError`。
-- [ ] **Step 3:** 实现。
-- [ ] **Step 4:** `uv run pytest tests/contracts/test_grants_fake.py tests/contracts/test_context_apis.py tests/contracts/test_agenda_real.py tests/server/agenda tests/server/governance -q` PASS；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：长期授权的值类型、GrantsApi、等我与留痕的新字段，日程带忙闲，假实现与授权契约`。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_grants_fake.py -v`，预期 FAIL：`ImportError: cannot import name 'GrantsApi'`。另在 `tests/server/agenda/test_service.py` 加 `test_list_events_carries_busy`（外部日程标空闲 → `CalendarEvent.busy is False`；本地日程 → `True`），预期 FAIL：`TypeError`/`AttributeError`。
+- [x] **Step 3:** 实现。
+- [x] **Step 4:** `uv run pytest tests/contracts/test_grants_fake.py tests/contracts/test_context_apis.py tests/contracts/test_agenda_real.py tests/server/agenda tests/server/governance -q` PASS；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：长期授权的值类型、GrantsApi、等我与留痕的新字段，日程带忙闲，假实现与授权契约`。
 
 ### Task 12: 假闸门的第二版表与第二版闸门契约
 
@@ -613,7 +613,7 @@ async def test_isolation_between_owners(self): ...    # B get → None；B match
   - `gate_suite.py`：`DecisionView(verdict, basis, grant_id, wait_until, waiting: bool, resolution: str | None)`；`GateV2Contract` 钩子 `make_gate(budget, *, grants, silence, clock: FakeClock, seal_key: SealKey) -> Gate`（套件每例造一把 `SealKey()` 交给钩子，管家的 R10 请求由套件用它盖戳；开工前评审 R3）、`async view(gate, scope, decision_id) -> DecisionView`、`async grant_used(gate, scope) -> list[str]`（契约稿第 11.1 节，开工前收口 C20）。**不建局部协议 `V2Gate`**：`settle`、`withdraw` 的用例在 W3-0b Task 5 随协议一起加（开工前收口 C1）。
   - `silence_suite.py`：`SilenceContract`，钩子 `make_planner(clock: FakeClock, settings: NotifySettings, profiles: OwnerProfiles, *, enabled: bool = True, hours: int = 24) -> SilencePlanner`。
 
-- [ ] **Step 1: 写失败的测试**（`GateV2Contract`；`T = FakeClock(2026-12-01T02:00Z)`；`BUTLER` 作用域；`oc(...)` 造 `OUTWARD`、`target="fake.contact:1"`、`facts=GateFacts(counterparty=(Counterparty("fake.contact:1", "老张"),), content=("老张，我晚十分钟到",))` 的请求）
+- [x] **Step 1: 写失败的测试**（`GateV2Contract`；`T = FakeClock(2026-12-01T02:00Z)`；`BUTLER` 作用域；`oc(...)` 造 `OUTWARD`、`target="fake.contact:1"`、`facts=GateFacts(counterparty=(Counterparty("fake.contact:1", "老张"),), content=("老张，我晚十分钟到",))` 的请求）
 
 ```python
 @pytest.mark.parametrize(("case", "verdict", "basis"), [
@@ -652,10 +652,10 @@ async def test_v1_table_unchanged_when_table_v1(self): ...   # make_gate 的 v1 
   `SilenceContract`（只写，不建 `Test*` 子类；主人 A 在上海，静默 22:00–08:00；`T0 = 2026-12-01T02:00Z` 即上海 10:00）：
   `test_default_24h`（无期限 → `wait_until == T0+24h`、`remind_at == T0+22h`）；`test_deadline_minus_2h_when_earlier`（期限 T0+10h → `wait_until == T0+8h`、`remind_at == T0+6h`）；`test_too_close_no_plan`（期限 T0+2h20m → `None`）；`test_remind_at_2h_before`（期限 T0+5h → `remind_at == T0+1h`）；`test_remind_moved_before_quiet_hours`（发起上海 12-01 14:00、期限上海 12-02 10:00 → `wait_until` 上海 12-02 08:00、`remind_at` 上海 12-01 21:45）；`test_no_wait_when_whole_wait_inside_quiet_hours`（发起上海 23:00、期限次日 07:30 → `None`）；`test_disabled_no_plan`；`test_none_for_tainted_external_answers_money`（四种各 `None`）；`test_hours_setting_1_to_168`（`hours=1` → `wait_until == T0+1h`；`hours=0`、`169` → `make_planner` 抛 `ValueError`）。
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_gate_table_v2.py -v`，预期 FAIL：`TypeError: TableGate.__init__() got an unexpected keyword argument 'table'`。
-- [ ] **Step 3:** 实现 `gate_v2.py` 与 `gate.py` 的委托。
-- [ ] **Step 4:** `uv run pytest tests/contracts/test_gate_table_v2.py tests/contracts/test_gate_table.py tests/server/governance/test_policy_v2.py tests/server/notify/test_delivery.py -v` PASS；`uv run pytest tests/contracts/silence_suite.py --collect-only -q` 收集 0 条；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：假闸门的第二版判定表，脚本化授权、久不回与「主人说的」假实现，第二版闸门与久不回契约`。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_gate_table_v2.py -v`，预期 FAIL：`TypeError: TableGate.__init__() got an unexpected keyword argument 'table'`。
+- [x] **Step 3:** 实现 `gate_v2.py` 与 `gate.py` 的委托。
+- [x] **Step 4:** `uv run pytest tests/contracts/test_gate_table_v2.py tests/contracts/test_gate_table.py tests/server/governance/test_policy_v2.py tests/server/notify/test_delivery.py -v` PASS；`uv run pytest tests/contracts/silence_suite.py --collect-only -q` 收集 0 条；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：假闸门的第二版判定表，脚本化授权、久不回与「主人说的」假实现，第二版闸门与久不回契约`。
 
 ### Task 13: 体验形状的加法
 
@@ -667,7 +667,7 @@ async def test_v1_table_unchanged_when_table_v1(self): ...   # make_gate 的 v1 
 **Interfaces:**
 - Produces（契约稿第 6.3、10.3 节）：`decision` 加可选 `wait_until`（`string`、`date-time`）、`on_silence`（`enum ["do","skip"]`）、`basis`（`enum ["owner_said","grant","silence_rule"]`）、`draft_ref`（`string`）——都不进 `required`，与「为空就不出键」对上。四种新卡 `additionalProperties: false`，**全部字段都 `required`**，可空的写 `["string","null"]`：`draft`（`draft_id`、`channel` enum 4、`to: string[]`、`subject`、`preview` maxLength 500、`sign_as` enum 3、`decision_id`）；`grant`（`grant_id`、`state` enum 4、`summary`、`counterparty`、`actions`、`conditions`、`until` date-time、`reading` enum 2）；`inquiry`（`inquiry_id`、`question`、`state` enum 4、`findings` 每条 maxLength 200、`sources` 每项是两元数组 `prefixItems [string, string]`、`items: false`、`agreeing_sources` integer ≥ 0）；`consult`（`consult_id`、`question`、`artisan_ids`、`state` enum 3、`conclusion`、`disagreements`）。W3-0b Task 11 的 `_card_json` 照此总是输出这些键（契约稿第 6.3 节，开工前收口 C13）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 # experience_samples.py：CONVERSATION_MESSAGE_VALID 加 m-6，cards 依次为
@@ -683,10 +683,10 @@ def test_inquiry_source_pair_strict():
     assert not _validator("conversation-message").is_valid(m)
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/spec/test_experience_schemas.py -v`，预期 FAIL：`conversation-message-valid-2` 不过（`oneOf` 不认 `draft`）。
-- [ ] **Step 3:** 改 schema。
-- [ ] **Step 4:** `uv run pytest tests/spec tests/server/steward/test_merge_review.py tests/server/steward/test_http.py tests/web/v1/test_fixtures.py -q` PASS（第一版的卡片 JSON 仍过）；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：对话消息形状加拟稿、授权、查证、会诊四种卡与等我卡的四个可选键（spec 只加不改）`。
+- [x] **Step 2:** `uv run pytest tests/spec/test_experience_schemas.py -v`，预期 FAIL：`conversation-message-valid-2` 不过（`oneOf` 不认 `draft`）。
+- [x] **Step 3:** 改 schema。
+- [x] **Step 4:** `uv run pytest tests/spec tests/server/steward/test_merge_review.py tests/server/steward/test_http.py tests/web/v1/test_fixtures.py -q` PASS（第一版的卡片 JSON 仍过）；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：对话消息形状加拟稿、授权、查证、会诊四种卡与等我卡的四个可选键（spec 只加不改）`。
 
 ### Task 14: 组合用的假实现接上第二版端口
 
@@ -698,7 +698,7 @@ def test_inquiry_source_pair_strict():
 - Consumes: Task 5–12 的全部假实现与 `InMemoryVectorIndex`；Task 2 的 `v2_active`。
 - Produces: `fake_ports(*, v2: bool = False) -> dict[type[Any], object]`：`v2=False` 时与现在逐项相同；`v2=True` 时另加 `OutboundDirectory: FakeOutboundDirectory()`、`WebReader: FakeWebReader({}, gate=gate)`、`Embedder: FakeEmbedder(budget=budget)`、`VectorIndex: InMemoryVectorIndex()`、`GrantsApi` 与 `GrantLookup`（同一个 `FakeGrantsApi(storage, agenda, memory, clock=now, profiles=profiles, oc_actions=OC_COMMANDS)`）、`SilencePlanner: FakeSilence()`、`OwnerWords: FakeOwnerWords()`，`Gate` 换成 `TableGate(budget, grants=grants, silence=silence, table="v2", clock=now)`；`wire(composer, *, without=(), v2=False)`；`compose(composer)` 与 `composition_filler.compose` 都用 `composer.v2_active()` 决定 `v2`（W3-0b Task 1 已提交）。`OC_COMMANDS` 常量放本文件（四个 `outbound.*` 发送与回复命令名）。W3-0b Task 16 的 `test_v2_wiring` 靠 `composition_filler` 给没交出的第二版端口补假。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 NEW_PORTS = {OutboundDirectory, WebReader, Embedder, VectorIndex, GrantsApi, GrantLookup, SilencePlanner, OwnerWords}
@@ -722,10 +722,10 @@ def test_filler_fills_v2_ports_when_on():
     assert isinstance(composer.port(OutboundDirectory), FakeOutboundDirectory)
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/server/test_v2_fake_composition.py -v`，预期 FAIL：`TypeError: fake_ports() got an unexpected keyword argument 'v2'`。
-- [ ] **Step 3:** 实现。
-- [ ] **Step 4:** `uv run pytest tests/server/test_v2_fake_composition.py tests/server/test_v1_composition.py tests/server/test_v1_wiring.py tests/evals -q` PASS；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：组合用的假实现在第二版开着时接上全部新端口`。
+- [x] **Step 2:** `uv run pytest tests/server/test_v2_fake_composition.py -v`，预期 FAIL：`TypeError: fake_ports() got an unexpected keyword argument 'v2'`。
+- [x] **Step 3:** 实现。
+- [x] **Step 4:** `uv run pytest tests/server/test_v2_fake_composition.py tests/server/test_v1_composition.py tests/server/test_v1_wiring.py tests/evals -q` PASS；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：组合用的假实现在第二版开着时接上全部新端口`。
 
 ### Task 15: 前端占位与第 3 波依赖
 
@@ -734,11 +734,11 @@ def test_filler_fills_v2_ports_when_on():
 - Modify: `web/static/v1/index.html`（45 行 `en.js` 之后加两个语言包的脚本标签；62 行 `overview.js` 之后、63 行 `shell.js` 之前加 `push.js`；28–43 行的按需清单加 `"sw.js"` 键——`sw.js` 不是首屏脚本，`tests/web/v1/test_static.py::test_manifest_covers_every_lazy_script_with_current_fingerprint` 要求它在清单里，契约稿第 11.4 节，开工前收口 C14）
 - Modify: `pyproject.toml`（`dependencies` 15–43 行加 `"numpy>=1.26"`、`"pywebpush>=2.0"`、`"trafilatura>=1.12"`）、`uv.lock`
 
-- [ ] **Step 1:** 建四个占位文件；改 `index.html`；`uv run python -m web.v1_assets` 刷新指纹（输出「已刷新 …/v1/index.html」）。
-- [ ] **Step 2:** `uv run pytest tests/web/v1/test_static.py tests/web/test_static.py -v`，PASS（指纹跟随字节、清单覆盖全部按需脚本、语言包键一致、v1 脚本无中日韩字面量）。
-- [ ] **Step 3:** 加依赖；`uv lock`（要联网：`pypi.org`、`files.pythonhosted.org`）；`uv sync --all-extras`；`uv run python -c "import numpy, pywebpush, trafilatura; print('ok')"` 输出 `ok`。
-- [ ] **Step 4:** 门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：推送脚本与语言包占位、主壳脚本标签，第 3 波依赖 numpy、pywebpush、trafilatura`。
+- [x] **Step 1:** 建四个占位文件；改 `index.html`；`uv run python -m web.v1_assets` 刷新指纹（输出「已刷新 …/v1/index.html」）。
+- [x] **Step 2:** `uv run pytest tests/web/v1/test_static.py tests/web/test_static.py -v`，PASS（指纹跟随字节、清单覆盖全部按需脚本、语言包键一致、v1 脚本无中日韩字面量）。
+- [x] **Step 3:** 加依赖；`uv lock`（要联网：`pypi.org`、`files.pythonhosted.org`）；`uv sync --all-extras`；`uv run python -c "import numpy, pywebpush, trafilatura; print('ok')"` 输出 `ok`。
+- [x] **Step 4:** 门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：推送脚本与语言包占位、主壳脚本标签，第 3 波依赖 numpy、pywebpush、trafilatura`。
 
 ### Task 16: 活文档
 
@@ -746,9 +746,9 @@ def test_filler_fills_v2_ports_when_on():
 - Modify: `docs/architecture/README.md`（加「第二版契约（W3-0a）」一段：新端口与所在文件、`v2` 开关与 `v2_active`、`XUANPU_TEST_V2`、`V2Contract` 混入类的用法——第 3 波各线做真实现时把它混进自己的 `Test*` 类）
 - Modify: `docs/guides/testing.md`（开关一节加 `XUANPU_TEST_V2`：取值、与 `XUANPU_TEST_V1=off` 不能同给、`v2_off` 标记）
 
-- [ ] **Step 1:** 写两处；`docs/guides/testing.md` 里的命令只写本线 Task 3 Step 4 实际跑过的那几条与输出。
-- [ ] **Step 2:** `uv run pytest tests/cli/test_examples_and_docs.py -q` PASS。
-- [ ] **Step 3:** 提交 `W3-0a：活文档补第二版契约与测试开关`。
+- [x] **Step 1:** 写两处；`docs/guides/testing.md` 里的命令只写本线 Task 3 Step 4 实际跑过的那几条与输出。
+- [x] **Step 2:** `uv run pytest tests/cli/test_examples_and_docs.py -q` PASS。
+- [x] **Step 3:** 提交 `W3-0a：活文档补第二版契约与测试开关`。
 
 ### Task 17: 交接检查点（不合并）
 
@@ -756,11 +756,11 @@ def test_filler_fills_v2_ports_when_on():
 
 本任务不是验收：W3-0 只在 W3-0b Task 20 合并验收一次（契约稿第 14.1 节）。这里只确认本计划做完的部分是绿的，再交接给 W3-0b Task 3 起。
 
-- [ ] **Step 1: 关着时逐字不变（中间结果）**。重跑 Task 0 的四条命令，写进 `$TMPDIR/w3-0a-after/`：`comm -23 $TMPDIR/w3-0a-baseline/pytest.txt $TMPDIR/w3-0a-after/pytest.txt` 为空（基线里每条用例结果不变）；`diff` e2e 与两份评测报告为空（例外只有契约稿第 8.2 节的 `indexing` 键，见 Task 7）。不为空就停下查，不带着差异交接。基线目录留着，W3-0b Task 20 的最终比对用同一份基线。
-- [ ] **Step 2: 开着时**：`XUANPU_TEST_V2=on uv run pytest -q` 全绿（跳过的只多 `[v2_off]` 一类）；记下跳过条数。
-- [ ] **Step 3: 门禁**：`uv run pytest -q`、`uv run ruff check --select F,S108,I,TC server web cli spec sdk finance tests plugins evals`、`uv run mypy server web cli spec sdk finance plugins evals` 三者全绿；`scripts/ci/boundaries.sh` 最后一行数字不超过 `docs/architecture/boundaries.md` 的基线。
-- [ ] **Step 4: 契约覆盖表**：逐条对契约稿第 11.1 节，列三栏：本计划写了且有 `Test*` 在跑的契约类；本计划写了、要归属线混入的（`SilenceContract` → N3、`NotifierV2Contract` → N6、`MemoryV2Contract` 的真实现 → N5、`WorkshopV2Contract` 的真实现与 `test_findings_json_shape_v1` → N7）；留给 W3-0b 的（`GateV2Contract` 的 `settle`、`withdraw` 用例与 `GovernedGate` 子类、`DeferredContract`、`OwnerWordsContract`、`StewardExtensionContract`、`test_carried_labels_make_tainted`、`test_allow_path_context_has_basis_and_grant_id`、`test_confirm_sets_waiting_and_requests_decision`）。
-- [ ] **Step 5: 交接**：把 Step 1–4 的结果交给协调者；协调者看过后，执行者接着做 [W3-0b 计划](2026-12-02-w3-0b-gate-deferred.md) Task 3。不合并、不打标签、不推送。
+- [x] （协调者定：全量与基线比对推到 W3-0b Task 20 一并做；这里只跑了契约、第二版、规范、元测试等子集，开关关 1583 passed、开 1580 passed 3 skipped [v2_off]，门禁与越界 3/389 全绿）**Step 1: 关着时逐字不变（中间结果）**。重跑 Task 0 的四条命令，写进 `$TMPDIR/w3-0a-after/`：`comm -23 $TMPDIR/w3-0a-baseline/pytest.txt $TMPDIR/w3-0a-after/pytest.txt` 为空（基线里每条用例结果不变）；`diff` e2e 与两份评测报告为空（例外只有契约稿第 8.2 节的 `indexing` 键，见 Task 7）。不为空就停下查，不带着差异交接。基线目录留着，W3-0b Task 20 的最终比对用同一份基线。
+- [x] （协调者定：全量与基线比对推到 W3-0b Task 20 一并做；这里只跑了契约、第二版、规范、元测试等子集，开关关 1583 passed、开 1580 passed 3 skipped [v2_off]，门禁与越界 3/389 全绿）**Step 2: 开着时**：`XUANPU_TEST_V2=on uv run pytest -q` 全绿（跳过的只多 `[v2_off]` 一类）；记下跳过条数。
+- [x] （协调者定：全量与基线比对推到 W3-0b Task 20 一并做；这里只跑了契约、第二版、规范、元测试等子集，开关关 1583 passed、开 1580 passed 3 skipped [v2_off]，门禁与越界 3/389 全绿）**Step 3: 门禁**：`uv run pytest -q`、`uv run ruff check --select F,S108,I,TC server web cli spec sdk finance tests plugins evals`、`uv run mypy server web cli spec sdk finance plugins evals` 三者全绿；`scripts/ci/boundaries.sh` 最后一行数字不超过 `docs/architecture/boundaries.md` 的基线。
+- [x] **Step 4: 契约覆盖表**：逐条对契约稿第 11.1 节，列三栏：本计划写了且有 `Test*` 在跑的契约类；本计划写了、要归属线混入的（`SilenceContract` → N3、`NotifierV2Contract` → N6、`MemoryV2Contract` 的真实现 → N5、`WorkshopV2Contract` 的真实现与 `test_findings_json_shape_v1` → N7）；留给 W3-0b 的（`GateV2Contract` 的 `settle`、`withdraw` 用例与 `GovernedGate` 子类、`DeferredContract`、`OwnerWordsContract`、`StewardExtensionContract`、`test_carried_labels_make_tainted`、`test_allow_path_context_has_basis_and_grant_id`、`test_confirm_sets_waiting_and_requests_decision`）。
+- [x] **Step 5: 交接**：把 Step 1–4 的结果交给协调者；协调者看过后，执行者接着做 [W3-0b 计划](2026-12-02-w3-0b-gate-deferred.md) Task 3。不合并、不打标签、不推送。
 
 ---
 

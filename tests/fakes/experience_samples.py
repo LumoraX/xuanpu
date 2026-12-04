@@ -54,6 +54,26 @@ CONVERSATION_MESSAGE_VALID: list[dict[str, Any]] = [
          {"kind": "undo", "undo_id": "u-1", "summary": "已发出邮件",
           "expires_at": "2026-11-30T09:11:00Z"},
      ]},
+    # 第二版（契约稿第 6.3、10.3 节）：等我卡的四个可选键与四种新卡，第一版样例原样在前
+    {"id": "m-6", "role": "butler", "text": "这几件等你看", "at": "2026-12-01T02:00:00Z",
+     "attachments": [], "commission_ids": [],
+     "cards": [
+         {"kind": "decision", "decision_id": "d-2", "summary": "给老张回个信",
+          "wait_until": "2026-12-02T02:00:00Z", "on_silence": "do", "basis": "grant",
+          "draft_ref": "dr-1"},
+         {"kind": "draft", "draft_id": "dr-1", "channel": "mail", "to": ["老张"],
+          "subject": "晚到十分钟", "preview": "老张，我晚十分钟到", "sign_as": "owner",
+          "decision_id": None},
+         {"kind": "grant", "grant_id": "g-1", "state": "active", "summary": "老周约的会",
+          "counterparty": ["老周"], "actions": ["回会议邀请"], "conditions": ["只在工作日"],
+          "until": "2027-03-01T00:00:00Z", "reading": "grant"},
+         {"kind": "inquiry", "inquiry_id": "q-1", "question": "这家店周日开不开",
+          "state": "resolved", "findings": ["官网写周日 10 点开门"],
+          "sources": [["官网", "https://example.com/hours"]], "agreeing_sources": 2},
+         {"kind": "consult", "consult_id": "k-1", "question": "这份合同有没有坑",
+          "artisan_ids": ["a-law", "a-fin"], "state": "running", "conclusion": None,
+          "disagreements": []},
+     ]},
 ]
 CONVERSATION_MESSAGE_INVALID: list[dict[str, Any]] = [
     {"id": "m-3", "role": "system", "text": "x", "at": "2026-11-30T09:00:00Z",
@@ -72,4 +92,16 @@ INVALID_CARDS: list[dict[str, Any]] = [
     {"kind": "result", "title": "t", "artifact_ids": [], "decision_id": "d-1"},
     {"kind": "poll", "summary": "未知种类"},
     {"title": "t", "artifact_ids": []},
+    # 第二版卡片：枚举、长度、必填
+    {"kind": "draft", "draft_id": "dr-1", "channel": "fax", "to": ["老张"], "subject": None,
+     "preview": "p", "sign_as": "owner", "decision_id": None},
+    {"kind": "decision", "decision_id": "d-1", "summary": "s", "on_silence": "maybe"},
+    {"kind": "grant", "grant_id": "g-1", "state": "active", "summary": "s", "counterparty": [],
+     "actions": [], "conditions": [], "until": "2027-03-01T00:00:00Z", "reading": "x"},
+    {"kind": "inquiry", "inquiry_id": "q-1", "question": "q", "state": "open",
+     "findings": ["长" * 201], "sources": [], "agreeing_sources": 0},
+    {"kind": "draft", "draft_id": "dr-1", "channel": "mail", "to": ["老张"], "subject": None,
+     "preview": "长" * 501, "sign_as": "owner", "decision_id": None},
+    {"kind": "consult", "consult_id": "k-1", "question": "q", "artisan_ids": [],
+     "conclusion": None, "disagreements": []},
 ]

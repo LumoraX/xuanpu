@@ -38,6 +38,10 @@ events:
   - memory.AssertionRestored
   - memory.AssertionForgotten
   - memory.ImportCompleted
+  - memory.RelationLinked
+  - memory.RelationUnlinked
+  - memory.ContradictionFound
+  - memory.ContradictionResolved
 subscribes:
   - memory.AssertionForgotten
 collections:

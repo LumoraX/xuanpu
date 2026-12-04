@@ -10,6 +10,10 @@
 - ``WebSearch`` 不 ``require``：用到时才看组合根里有没有，没有就是「到外面不可用」（契约变更请求 3）。
 - 资料库（``VaultApi``）与工坊（``WorkshopApi``，L9）是必需端口（``require``，第 2 波 I1 起）：
   L9 已并进主干，组合根里没有它们就在 ``compose_all`` 收尾时报缺，不再等用到时才发现。
+- 第二版开着时（W3-0 契约稿第 6、12.2 节）：管家的允许清单并上 ``v2.butler_commands()``、派命令走
+  第二版的来源；交出 ``OwnerWords``（``StewardOwnerWords``）与 ``ScheduledTurns``；扩展登记表
+  ``StewardExtensions`` 在收尾时按 ``composer.extensions(StewardExtension)`` 造一次、各轮共用，
+  规划规则接上 ``planner_rules_v2`` 与各扩展的 ``rules()``。关着时一样都不做。
 - 别线的事件类型（如工坊 L9 的 ``workshop.JobAccepted``）还没登记时不订阅，记一条 WARNING——
   那条线没并进来就不会有这种事件；登记了就照常订阅。组合因此不会因别线未到而失败。
 """
@@ -17,7 +21,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from server.composition._clock import clock_of
 from server.contexts.agenda.api import AgendaApi
@@ -27,7 +31,11 @@ from server.contexts.steward import events as _events  # noqa: F401 —— 导�
 from server.contexts.steward.adapters.documents import StewardDocuments
 from server.contexts.steward.adapters.exportable import StewardExportable
 from server.contexts.steward.api import ConversationApi
-from server.contexts.steward.application.acting import ButlerActions, ToolCatalog
+from server.contexts.steward.application.acting import (
+    ButlerActions,
+    StewardOwnerWords,
+    ToolCatalog,
+)
 from server.contexts.steward.application.attention import StoredAttentionBudget
 from server.contexts.steward.application.brief import BriefService
 from server.contexts.steward.application.commissions import CommissionReports
@@ -35,17 +43,20 @@ from server.contexts.steward.application.conversation import ConversationService
 from server.contexts.steward.application.filing import Filing
 from server.contexts.steward.application.followups import FollowUps
 from server.contexts.steward.application.heartbeat import HeartbeatService
+from server.contexts.steward.application.planner import planner_rules_v2
 from server.contexts.steward.application.soul_service import SoulService
 from server.contexts.steward.application.turn import TurnRunner
 from server.contexts.steward.commission.api import CommissionApi
+from server.contexts.steward.extensions import ScheduledTurns, StewardExtension, StewardExtensions
 from server.contexts.steward.forms import command_specs, query_specs
 from server.contexts.vault.api import VaultApi
 from server.contexts.workshop.api import WorkshopApi
 from server.kernel.commands import CommandBus
+from server.kernel.connectors.outbound import OutboundDirectory
 from server.kernel.connectors.sources import SourceDirectory, WebSearch
 from server.kernel.events.ports import PresenceTracker
 from server.kernel.events.registry import UnknownEventType, registered
-from server.kernel.gate.ports import UndoRegistry
+from server.kernel.gate.ports import OwnerWords, UndoRegistry
 from server.kernel.models.ports import ModelGateway, UsageBudget
 from server.kernel.notify.ports import Notifier
 from server.kernel.owner.ports import OwnerProfiles
@@ -54,12 +65,12 @@ from server.kernel.storage.ports import OwnerInventory, Storage
 from server.kernel.workflow.ports import Scheduler
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Sequence
 
     from server.composition import Composer
     from server.kernel.config_sections.steward import StewardSection
     from server.kernel.events.envelope import EventEnvelope
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
 
 logger = logging.getLogger(__name__)
 
@@ -133,8 +144,14 @@ def compose(composer: Composer) -> None:
         docs, souls=souls, storage=storage, memory=composer.require(MemoryApi).get, model=model,
         scheduler=scheduler, notifier=notifier, profiles=profiles, issuer=issuer,
         section=section, clock=now, presence=_optional_presence(composer))
-    runner = _turn_runner(composer, section, docs=docs, souls=souls, attention=attention,
-                          followups=followups)
+    build = _turn_runner_factory(composer, section, docs=docs, souls=souls,
+                                 attention=attention, followups=followups)
+    runner: Callable[[], TurnRunner]
+    if composer.v2_active():
+        runner = _compose_v2_turns(composer, build, docs=docs).runner
+    else:
+        first = build()
+        runner = lambda: first  # noqa: E731
 
     async def on_first_message(scope: Scope) -> None:
         """主人第一条消息后排好晨报与管家心跳。"""
@@ -142,7 +159,7 @@ def compose(composer: Composer) -> None:
         await heartbeat.ensure_scheduled(scope)
 
     service = ConversationService(
-        docs, lambda: runner, blobs=storage, clock=now,
+        docs, runner, blobs=storage, clock=now,
         ack_window_seconds=section.ack_window_seconds, issuer=issuer,
         on_first_message=on_first_message)
     composer.provide(ConversationApi, service)
@@ -160,24 +177,105 @@ def compose(composer: Composer) -> None:
                    heartbeat=heartbeat)
 
 
-def _turn_runner(composer: Composer, section: StewardSection, *, docs: StewardDocuments,
-                 souls: SoulService, attention: StoredAttentionBudget,
-                 followups: FollowUps) -> TurnRunner:
-    """接好一轮管家：命令目录取组合根登记的命令，派命令经命令总线过闸。"""
+class _V2Turns:
+    """第二版：收尾时才造的一轮管家，同时交出 ``ScheduledTurns``（契约稿第 6.1、12.2 节）。
+
+    扩展登记表在组合根收尾时才定（各线 ``composer.extend`` 与组合模块的先后无关），所以登记表、
+    接在规划规则后面的几行与 ``TurnRunner`` 都在收尾回调里造一次。``StewardExtensions`` 实例没有
+    每轮可变的状态（本轮的工具表放在 ``TurnState`` 里），各轮共用一个是安全的。
+    """
+
+    def __init__(self) -> None:
+        """还没收尾：什么都没有。"""
+        self._runner: TurnRunner | None = None
+        self._extensions: StewardExtensions | None = None
+
+    def settle(self, runner: TurnRunner, extensions: StewardExtensions) -> None:
+        """收尾时交来造好的一轮管家与登记表。"""
+        self._runner = runner
+        self._extensions = extensions
+
+    def runner(self) -> TurnRunner:
+        """造好的一轮管家；收尾前取抛 ``RuntimeError``。"""
+        if self._runner is None:
+            raise RuntimeError("组合根还没收尾，一轮管家还没造好")
+        return self._runner
+
+    def extensions(self) -> StewardExtensions:
+        """各轮共用的扩展登记表；收尾前取抛 ``RuntimeError``。"""
+        if self._extensions is None:
+            raise RuntimeError("组合根还没收尾，扩展登记表还没定")
+        return self._extensions
+
+    async def run(self, scope: Scope, *, commission_id: str, brief: str, source: str,
+                  labels: Sequence[Label]) -> None:
+        """办一件到点的事：转 ``TurnRunner.run_scheduled``。"""
+        await self.runner().run_scheduled(scope, commission_id=commission_id, brief=brief,
+                                           source=source, labels=labels)
+
+
+def _turn_runner_factory(composer: Composer, section: StewardSection, *,
+                         docs: StewardDocuments, souls: SoulService,
+                         attention: StoredAttentionBudget,
+                         followups: FollowUps) -> Callable[..., TurnRunner]:
+    """接好一轮管家要的端口（组合时就 ``require``），交回造 ``TurnRunner`` 的函数。
+
+    命令目录取组合根登记的命令，派命令经命令总线过闸；第二版开着时允许清单并上
+    ``v2.butler_commands()``（目录仍只给 ``OWNER_DOMAIN``），管家派命令走第二版的来源。
+    交回的函数收第二版的三个关键字参数（``extensions``、``planner_rules``、``research``）；
+    不给时与第一版逐字相同。
+    """
+    v2 = composer.v2_active()
     bus = lambda: cast("CommandBus", composer.port(CommandBus))  # noqa: E731
-    catalog = ToolCatalog(composer.commands, allow=section.butler_commands)
-    actions = ButlerActions(bus, catalog)
+    allow = section.butler_commands + composer.v2.butler_commands() if v2 \
+        else section.butler_commands
+    catalog = ToolCatalog(composer.commands, allow=allow)
+    actions = ButlerActions(bus, catalog, v2=True) if v2 else ButlerActions(bus, catalog)
     memory = composer.require(MemoryApi).get
     filing = Filing(actions=actions, bus=bus, vault=composer.require(VaultApi).get,
                     memory=memory, storage=composer.require(Storage).get, docs=docs)
-    return TurnRunner(
-        docs=docs, souls=souls, filing=filing, actions=actions, catalog=catalog,
-        model=composer.require(ModelGateway).get,
-        commission=composer.require(CommissionApi).get,
-        workshop=composer.require(WorkshopApi).get, agenda=composer.require(AgendaApi).get,
-        memory=memory, web_search=_optional_web_search(composer), attention=attention,
-        followups=followups, profiles=composer.require(OwnerProfiles).get, section=section,
-        clock=clock_of(composer), sources=composer.require(SourceDirectory).get)
+    model = composer.require(ModelGateway).get
+    commission = composer.require(CommissionApi).get
+    workshop = composer.require(WorkshopApi).get
+    agenda = composer.require(AgendaApi).get
+    profiles = composer.require(OwnerProfiles).get
+    sources = composer.require(SourceDirectory).get
+
+    def build(**v2_kwargs: Any) -> TurnRunner:
+        """造一轮管家；``v2_kwargs`` 是第二版的可选参数。"""
+        return TurnRunner(
+            docs=docs, souls=souls, filing=filing, actions=actions, catalog=catalog,
+            model=model, commission=commission, workshop=workshop, agenda=agenda,
+            memory=memory, web_search=_optional_web_search(composer), attention=attention,
+            followups=followups, profiles=profiles, section=section,
+            clock=clock_of(composer), sources=sources, **v2_kwargs)
+
+    return build
+
+
+def _compose_v2_turns(composer: Composer, build: Callable[..., TurnRunner], *,
+                      docs: StewardDocuments) -> _V2Turns:
+    """第二版：交出「主人说的」核对与 ``ScheduledTurns``，收尾时造登记表与一轮管家。"""
+    turns = _V2Turns()
+
+    def directory() -> OutboundDirectory | None:
+        """认人用的通讯录；对外渠道没接（没人交出）时为 None，核对一律判不准。"""
+        return cast("OutboundDirectory | None", composer.ports().get(OutboundDirectory))
+
+    composer.provide(OwnerWords, StewardOwnerWords(docs=docs, directory=directory))
+    composer.provide(ScheduledTurns, turns)
+
+    def settle(c: Composer) -> None:
+        """收尾：按登记好的扩展造登记表（名字重复、不合形状在这里就报），拼规则，造一轮管家。"""
+        extensions = StewardExtensions(c.extensions(StewardExtension))
+        rules = "\n".join(r for r in (planner_rules_v2(outbound=c.v2_active("outbound")),
+                                       extensions.rules()) if r)
+        runner = build(extensions=lambda: extensions, planner_rules=rules,
+                       research=c.v2_active("research"))
+        turns.settle(runner, extensions)
+
+    composer.on_finish(settle)
+    return turns
 
 
 def _register(composer: Composer, *, docs: StewardDocuments, souls: SoulService,

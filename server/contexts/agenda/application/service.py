@@ -57,7 +57,7 @@ def _event(item: Mapping[str, Any]) -> CalendarEvent:
     return CalendarEvent(id=item["ref"], title=item["title"], start=start, end=end,
                          attendees=tuple(item["attendees"]),
                          source=item["source_id"] or item["source"],
-                         label=label_from_json(item["label"]))
+                         label=label_from_json(item["label"]), busy=item["busy"])
 
 
 def _reminder(item: Mapping[str, Any]) -> Reminder:

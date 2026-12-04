@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -36,7 +36,8 @@ class _Seeded(MemoryContract):
     def make_memory(self, clock: Callable[[], datetime]) -> MemoryApi:
         """在 ``self.storage`` 上造记忆服务。"""
         storage = self.storage
-        return MemoryService(storage=lambda: storage, clock=clock)
+        # N5 合入前真服务还没有第 3 波的方法（related 等），先 cast 过渡；N5 补齐后去掉
+        return cast("MemoryApi", MemoryService(storage=lambda: storage, clock=clock))
 
     async def seed_entity(self, memory: MemoryApi, scope: Scope, entity: Entity) -> None:
         """按给定 id、种类、名字、别名、标签建实体。"""

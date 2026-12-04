@@ -12,6 +12,11 @@
   （``domain.intent.verbatim_in``）才是 ``OWNER_SAID``，其余一律 ``BUTLER_DRAFTED``——模型推出来、
   整理出来的参数不冒充主人的话（合并评审 I1）。
 
+第二版（W3-0 契约稿第 3.4 节第 4 条）对对外与承诺（OC）命令另定：有外来标签且没有主人原话 →
+``EXTERNAL_DERIVED``；有主人原话（带那条消息的 id）、没有外来标签 → ``OWNER_SAID``，交给命令总线经
+``OwnerWords`` 核对，核不上由总线降级；其余 → ``BUTLER_DRAFTED``。``StewardOwnerWords`` 是管家这边
+对 ``OwnerWords`` 的实现（纯规则在 ``domain/owner_words.py``）。
+
 目录只给效应是 ``OWNER_DOMAIN`` 的命令：允许清单里混进别的效应（对外、钱、审批、承诺……），
 记 ERROR 并不给（宁可不给，合并评审 I2）；名字黑名单在配置段里校验。
 """
@@ -21,17 +26,25 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from server.contexts.steward.domain.intent import verbatim_in
+from server.contexts.steward.domain.intent import said_in, verbatim_in
+from server.contexts.steward.domain.owner_words import fresh, says
+from server.contexts.steward.domain.owner_words_text import name_in
 from server.kernel.commands import CommandNotFound
+from server.kernel.gate.policy import OC_EFFECTS
 from server.kernel.gate.ports import EffectClass, Origin
 from server.kernel.scope import Actor
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
+    from datetime import datetime
 
     from pydantic import BaseModel
 
+    from server.contexts.steward.adapters.documents import StewardDocuments
+    from server.contexts.steward.domain.messages import Message
     from server.kernel.commands import CommandBus, CommandResult, CommandSpec
+    from server.kernel.connectors.outbound import OutboundDirectory
+    from server.kernel.gate.ports import GateFacts, SilenceIntent
     from server.kernel.scope import Label, Scope
 
 _log = logging.getLogger(__name__)
@@ -50,16 +63,36 @@ def tool_name(command: str) -> str:
 
 
 def origin_for(effect: EffectClass, labels: Sequence[Label], payload: Mapping[str, Any], *,
-               owner_text: str | None) -> Origin:
+               owner_text: str | None, v2: bool = False,
+               evidence_ref: str | None = None) -> Origin:
     """定来源：外来值 → 拟的四类效应 → 入参逐字出自主人原话才 ``OWNER_SAID``，否则管家拟的。
 
-    ``owner_text`` 是引起这条命令的主人原话；管家自己起意（晨报、跟进）时为 None。
+    ``owner_text`` 是引起这条命令的主人原话；管家自己起意（晨报、跟进）时为 None。``v2`` 且是 OC
+    命令时按第二版定（``_origin_v2``）；其余与第一版逐字相同。
     """
+    if v2 and effect in OC_EFFECTS:
+        return _origin_v2(labels, owner_text=owner_text, evidence_ref=evidence_ref)
     if any(label.trust == "external" for label in labels):
         return Origin.EXTERNAL_DERIVED
     if effect in _DRAFTED_EFFECTS:
         return Origin.BUTLER_DRAFTED
     if owner_text is not None and verbatim_in(payload, owner_text):
+        return Origin.OWNER_SAID
+    return Origin.BUTLER_DRAFTED
+
+
+def _origin_v2(labels: Sequence[Label], *, owner_text: str | None,
+               evidence_ref: str | None) -> Origin:
+    """第二版 OC 命令的来源（契约稿第 3.4 节第 4 条）。
+
+    有外来标签且没有主人原话 → ``EXTERNAL_DERIVED``；有主人原话、带那条消息的 id、没有外来标签 →
+    ``OWNER_SAID``（总线再经 ``OwnerWords`` 核）；其余 → ``BUTLER_DRAFTED``。
+    没有消息 id 的原话拿不出证据，总线也会降级，这里直接记管家拟的。
+    """
+    external = any(label.trust == "external" for label in labels)
+    if external and owner_text is None:
+        return Origin.EXTERNAL_DERIVED
+    if owner_text is not None and evidence_ref and not external:
         return Origin.OWNER_SAID
     return Origin.BUTLER_DRAFTED
 
@@ -128,14 +161,17 @@ class ToolCatalog:
 class ButlerActions:
     """管家派命令的唯一入口：换执行者、如实带标签与来源，交给命令总线过闸。"""
 
-    def __init__(self, bus: Callable[[], CommandBus], catalog: ToolCatalog) -> None:
-        """注入取总线的函数与命令目录（查效应用）。"""
+    def __init__(self, bus: Callable[[], CommandBus], catalog: ToolCatalog, *,
+                 v2: bool = False) -> None:
+        """注入取总线的函数与命令目录（查效应用）；``v2`` 开第二版的来源与两个关键字参数。"""
         self._bus = bus
         self._catalog = catalog
+        self._v2 = v2
 
     async def run(self, scope: Scope, command: str, payload: Mapping[str, Any], *,
                   labels: Sequence[Label], owner_text: str | None,
-                  idempotency_key: str | None = None) -> CommandResult:
+                  idempotency_key: str | None = None, evidence_ref: str | None = None,
+                  on_silence: SilenceIntent | None = None) -> CommandResult:
         """以管家的身份派一条命令。
 
         Args:
@@ -146,6 +182,10 @@ class ButlerActions:
             owner_text: 引起这条命令的主人原话；管家自己起意时为 None。入参逐字出自它才记
                 ``OWNER_SAID``。
             idempotency_key: 幂等键。
+            evidence_ref: 本轮主人那条消息的 id（第二版交给总线核「主人说的」）。
+            on_silence: 久不回时打算怎么办（第二版交给总线）。
+
+        第二版关着时不把 ``evidence_ref``、``on_silence`` 传给总线（第一版的总线签名不变）。
 
         Raises:
             ValueError: ``labels`` 为空——调用方没如实给标签，是程序员的错。
@@ -154,7 +194,81 @@ class ButlerActions:
         if not labels:
             raise ValueError("管家派命令必须如实给 labels（主人原话至少有 OWNER_LABEL）")
         origin = origin_for(self._catalog.effect_of(command), labels, payload,
-                            owner_text=owner_text)
+                            owner_text=owner_text, v2=self._v2, evidence_ref=evidence_ref)
+        if not self._v2:
+            return await self._bus().dispatch(scope.as_actor(BUTLER), command, payload,
+                                              labels=tuple(labels), origin=origin,
+                                              idempotency_key=idempotency_key)
         return await self._bus().dispatch(scope.as_actor(BUTLER), command, payload,
                                           labels=tuple(labels), origin=origin,
-                                          idempotency_key=idempotency_key)
+                                          idempotency_key=idempotency_key,
+                                          evidence_ref=evidence_ref, on_silence=on_silence)
+
+
+_LATER_PAGE = 50
+"""往回翻对话时一页几条。"""
+
+
+class StewardOwnerWords:
+    """``OwnerWords`` 的管家实现：那条主人消息是否说清了这些事实（契约稿第 3.4 节第 3 条）。
+
+    七款全成立才交回真；判不准一律交回假、不抛错。这条之后主人又说过任何话的，也判不准
+    （主人可能改了主意）。认人的 ``OutboundDirectory.resolve`` 抛的错
+    照常往外抛（判定失败，不当成核过）；没接通讯录（``directory()`` 为 None）交回假。
+    """
+
+    def __init__(self, *, docs: StewardDocuments,
+                 directory: Callable[[], OutboundDirectory | None]) -> None:
+        """注入管家文档（读消息）与取认人目录的函数（组合时可能后装）。"""
+        self._docs = docs
+        self._directory = directory
+
+    async def vouch(self, scope: Scope, evidence_ref: str, facts: GateFacts, *,
+                    now: datetime) -> bool:
+        """核对：消息（第 1 款）→ 事实的形状（第 2 款）→ 原话（第 3–7 款）→ 认人（第 3 款）。"""
+        message = await self._docs.get_message(scope, evidence_ref)
+        if message is None or not _owner_message(message, now):
+            return False
+        if not facts.counterparty or not (facts.content or facts.reply):
+            return False
+        names = [c.said_as for c in facts.counterparty]
+        if not all(said_in(name, message.text) and name_in(message.text, name)
+                   for name in names):
+            return False
+        if not says(message.text, names=names, content=facts.content, reply=facts.reply):
+            return False
+        if await self._spoke_later(scope, message, now=now):
+            return False
+        return await self._resolved(scope, facts)
+
+    async def _spoke_later(self, scope: Scope, evidence: Message, *, now: datetime) -> bool:
+        """这条之后（到 ``now`` 为止）主人又说过任何话：拿前一条判不准（复评 C；主人可能改了主意，
+        比如「刚才那条别发了」不带称呼）。从最新一页往回翻，翻到这条（序号不大于它）为止。"""
+        before: str | None = None
+        while True:
+            page = await self._docs.page(scope, before=before, limit=_LATER_PAGE)
+            for m in reversed(page.items):
+                if m.n <= evidence.n:
+                    return False
+                if m.role == "owner" and m.at <= now:
+                    return True
+            if page.next_before is None:
+                return False
+            before = page.next_before
+
+    async def _resolved(self, scope: Scope, facts: GateFacts) -> bool:
+        """每个对方的称呼在通讯录里恰好认出一个人，且就是事实里的那个人。"""
+        directory = self._directory()
+        if directory is None:
+            return False
+        for party in facts.counterparty:
+            found = await directory.resolve(scope, party.said_as, channel=facts.channel)
+            if len(found) != 1 or found[0].contact_id != party.contact_id:
+                return False
+        return True
+
+
+def _owner_message(message: Message, now: datetime) -> bool:
+    """主人本人说的（角色与标签都是主人）、在 24 小时以内。"""
+    return (message.role == "owner" and message.label.trust == "owner"
+            and fresh(message.at, now))

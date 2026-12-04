@@ -2,6 +2,10 @@
 
 ``TableGate`` 是判定表的参考实现：按 R0 到 R9 的顺序取第一条命中的。R0 需要状态——每位主人
 记下「结果不明」的 ``idempotency_key``，直到主人对那次判定拍板（``resolve``）。
+
+``TableGate(table="v2")`` 开第二版判定表（W3-0 契约稿第 3.2 节）：判定交给 ``tests.fakes.gate_v2``
+的 ``V2Table``，与真闸门调同一份 ``policy.judge``；脚本化的 ``FakeGrants``、``FakeSilence``、
+``FakeOwnerWords`` 也在那个文件，本文件末尾转出。
 """
 
 from __future__ import annotations
@@ -13,7 +17,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ulid import ULID
 
+from server.kernel.errors import ConflictError, PermissionDeniedError
 from server.kernel.gate.ports import (
+    Basis,
     DecisionNotFound,
     EffectClass,
     GateDecision,
@@ -23,13 +29,26 @@ from server.kernel.gate.ports import (
     UndoNotFound,
 )
 
+# 第二版的判定与脚本化端口在 gate_v2.py（本文件加了会超 500 行）；后三个在这里转出，调用方照旧从本模块取
+from tests.fakes.gate_v2 import FakeGrants as FakeGrants
+from tests.fakes.gate_v2 import FakeOwnerWords as FakeOwnerWords
+from tests.fakes.gate_v2 import FakeSilence as FakeSilence
+from tests.fakes.gate_v2 import V2Table, settle_record, withdraw_record
+
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from server.kernel.commands import CommandBus, CommandResult
-    from server.kernel.gate.ports import GateRequest
+    from server.kernel.gate.ports import (
+        GateFacts,
+        GateRequest,
+        GrantLookup,
+        SilencePlanner,
+    )
+    from server.kernel.gate.seal import SealKey
     from server.kernel.models.ports import UsageBudget
     from server.kernel.scope import Scope
+    from server.kernel.storage.ports import Storage
     from tests.fakes.scheduler import FakeClock
 
 Verdict = Literal["allow", "confirm", "deny"]
@@ -59,6 +78,16 @@ class DecisionRecord:
     outcome: Outcome | None = None
     receipt_ref: str | None = None
     approved: bool | None = None
+    basis: Basis | None = None
+    grant_id: str | None = None
+    wait_until: datetime | None = None
+    resolution: str | None = None
+    """主人、久不回或收回的结论：``approved``、``rejected``、``silence_act``、``silence_skip``、
+    ``withdrawn``；没有为 None。"""
+    facts: GateFacts | None = None
+    settle_reason: str | None = None
+    waiting: Literal["none", "confirm", "unknown_outcome"] = "none"
+    """与真闸门判定文档的 ``waiting`` 同义：等主人确认、结果不明等主人看，或不在等。"""
 
 
 def _has_external(request: GateRequest) -> bool:
@@ -88,28 +117,70 @@ def _static_rule(request: GateRequest) -> tuple[str, Verdict, str] | None:
 
 
 class TableGate:
-    """按规范第 7.1 节判定表判定的闸门；第一版没有 ``confirm``。"""
+    """按规范第 7.1 节判定表判定的闸门；第一版没有 ``confirm``，``table="v2"`` 开第二版表。"""
 
-    def __init__(self, budget: UsageBudget) -> None:
-        """注入用量预算（R7 问它）。"""
+    def __init__(self, budget: UsageBudget, *, grants: GrantLookup | None = None,
+                 silence: SilencePlanner | None = None, table: Literal["v1", "v2"] = "v1",
+                 clock: Callable[[], datetime] | None = None,
+                 seal_key: SealKey | None = None, storage: Storage | None = None) -> None:
+        """注入用量预算（R7 问它）；第二版另注入授权、久不回、时钟与验戳钥匙。
+
+        ``storage`` 是第二版 R11 记授权用到时开事务的存储：组合时给授权所在的同一份
+        （``FakeGrantsApi.mark_used`` 读写事务里的 ``uow.documents``）；不给时用内部一份新的。
+
+        Raises:
+            ValueError: 第一版表却给了授权、久不回、钥匙或存储；第二版表没给时钟；不认识的表。
+        """
         self._budget = budget
         self._ids = count(1)
         self.decisions: dict[str, DecisionRecord] = {}
         self._unclear: dict[tuple[str, str], str] = {}
         """（主人，idempotency_key）→ 结果不明的那次判定号；主人拍板后清掉。"""
+        self.requests: list[GateRequest] = []
+        """收到的请求（原样，含戳），按先后。"""
+        self.grant_used: list[tuple[str, str]] = []
+        """（主人，判定号）：R11 放行时与记授权用到同一事务记下。"""
+        self._v2: V2Table | None = None
+        self._clock = clock
+        if table == "v1":
+            if grants is not None or silence is not None or seal_key is not None \
+                    or storage is not None:
+                raise ValueError("第一版判定表不收长期授权、久不回规划、验戳钥匙与存储")
+        elif table == "v2":
+            if clock is None:
+                raise ValueError("第二版判定表要注入时钟")
+            self._v2 = V2Table(budget, grants=grants, silence=silence, clock=clock,
+                               seal_key=seal_key, grant_used=self.grant_used, storage=storage)
+        else:
+            raise ValueError(f"不认识的判定表：{table!r}")
 
     async def decide(self, request: GateRequest) -> GateDecision:
-        """R0 到 R9 取第一条命中的，留痕后返回。"""
-        rule, verdict, reason = await self._judge(request)
+        """按开着的判定表取第一条命中的，留痕后返回。"""
+        self.requests.append(request)
         decision_id = f"dec_{next(self._ids)}_{ULID()}"
-        self.decisions[decision_id] = DecisionRecord(request.scope.owner_id, request, verdict,
-                                                     rule)
+        owner_id = request.scope.owner_id
+        if self._v2 is not None:
+            out = await self._v2.decide(request, pending_unknown=self._pending(request),
+                                        decision_id=decision_id)
+            v = out.verdict
+            self.decisions[decision_id] = DecisionRecord(
+                owner_id, out.request, v.verdict, v.rule, basis=v.basis, grant_id=v.grant_id,
+                wait_until=v.wait_until, facts=out.request.facts,
+                waiting="confirm" if v.verdict == "confirm" else "none")
+            return GateDecision(v.verdict, v.reason, decision_id, v.basis, v.grant_id,
+                                v.wait_until)
+        rule, verdict, reason = await self._judge(request)
+        self.decisions[decision_id] = DecisionRecord(owner_id, request, verdict, rule)
         return GateDecision(verdict, reason, decision_id)
+
+    def _pending(self, request: GateRequest) -> bool:
+        """R0：这位主人同一 key 上一次结果不明、还没拍板。"""
+        key = request.idempotency_key
+        return key is not None and (request.scope.owner_id, key) in self._unclear
 
     async def _judge(self, request: GateRequest) -> tuple[str, Verdict, str]:
         """判定：返回（规则，结论，理由）。"""
-        key = request.idempotency_key
-        if key is not None and (request.scope.owner_id, key) in self._unclear:
+        if self._pending(request):
             return "R0", "deny", R0_REASON
         static = _static_rule(request)
         if static is not None:
@@ -131,22 +202,77 @@ class TableGate:
 
     async def record(self, scope: Scope, decision_id: str, *, outcome: Outcome,
                      receipt_ref: str | None) -> None:
-        """记下放行之后动作的结果；结果不明时按 key 挂起，等主人看。"""
+        """记下放行（或主人批准了的 confirm）之后动作的结果；结果不明时按 key 挂起，等主人看。"""
         record = self._mine(scope, decision_id)
-        if record.verdict != "allow":
+        if record.outcome == "unknown" and outcome == "unknown":
+            # 与真闸门一致：重复记「结果不明」是空操作，先于「放行了没有」（记 unknown 已清掉拍板）
+            return
+        approved_confirm = record.verdict == "confirm" and record.resolution in (
+            "approved", "silence_act")
+        if record.verdict != "allow" and not approved_confirm:
             raise ValueError(f"判定 {decision_id} 没放行，不能记结果")
         record.outcome, record.receipt_ref = outcome, receipt_ref
+        if outcome == "unknown":
+            # 与真闸门一致：结果不明另起一轮等主人看，清掉旧结论（不再能 settle、withdraw）
+            record.waiting, record.resolution = "unknown_outcome", None
         key = record.request.idempotency_key
         if outcome == "unknown" and key is not None:
             self._unclear[(scope.owner_id, key)] = decision_id
 
     async def resolve(self, scope: Scope, decision_id: str, *, approved: bool) -> None:
-        """主人拍板：记下结论，并解除这次判定挂起的 key。"""
+        """主人拍板：记下结论，并解除这次判定挂起的 key。
+
+        第二版与真闸门对齐：只有主人本人能拍板；同样的结论是空操作，已有别的结论或不在等抛
+        ``ConflictError``；批准等确认的事记依据 ``owner_said``（主人确认过的话用主人的名义发，
+        契约稿第 3.3 节），结果不明那一轮的批准保留原依据。第一版表的行为不变（旧测试依赖它）。
+        """
         record = self._mine(scope, decision_id)
+        if self._v2 is not None and _v2_resolve_is_noop(scope, record, decision_id, approved):
+            return
+        if self._v2 is not None and approved and record.waiting == "confirm":
+            record.basis = "owner_said"
         record.approved = approved
+        record.resolution = "approved" if approved else "rejected"
         key = record.request.idempotency_key
         if key is not None and self._unclear.get((scope.owner_id, key)) == decision_id:
             del self._unclear[(scope.owner_id, key)]
+
+    async def settle(self, scope: Scope, decision_id: str, *, act: bool, reason: str) -> None:
+        """久不回到点后管家的结论；规则与真闸门同（契约稿第 3.5 节，见 ``gate_v2.settle_record``）。"""
+        _butler_only(scope, "久不回的结论只由管家记；主人拍板走 resolve")
+        settle_record(self._mine(scope, decision_id), decision_id, act=act, reason=reason,
+                      clock=self._clock)
+
+    async def withdraw(self, scope: Scope, decision_id: str, *, reason: str) -> None:
+        """收回一件还在等的事；主人本人不收回（用 ``resolve(approved=False)``）。"""
+        _butler_only(scope, "收回只由管家做；主人不要这件事用 resolve(approved=False)")
+        withdraw_record(self._mine(scope, decision_id), decision_id, reason=reason)
+
+
+def _butler_only(scope: Scope, message: str) -> None:
+    """执行者不是管家时抛 ``PermissionDeniedError``（开工前收口 C28）。"""
+    if scope.actor.kind != "butler":
+        raise PermissionDeniedError(message)
+
+
+def _v2_resolve_is_noop(scope: Scope, record: DecisionRecord, decision_id: str,
+                        approved: bool) -> bool:
+    """第二版 ``resolve`` 的检查，与真闸门同序；交回真表示同样的结论已记过。
+
+    Raises:
+        PermissionDeniedError: 拍板的不是主人本人。
+        ConflictError: 已有别的结论，或这件事没有在等主人定。
+    """
+    if not (scope.actor.kind == "owner" and scope.actor.id == scope.owner_id):
+        raise PermissionDeniedError("只有主人本人能拍板")
+    resolution = "approved" if approved else "rejected"
+    if record.resolution is not None:
+        if record.resolution == resolution:
+            return True
+        raise ConflictError(f"判定 {decision_id} 已拍过板：{record.resolution}")
+    if record.waiting == "none":
+        raise ConflictError(f"判定 {decision_id} 没有在等主人定")
+    return False
 
 
 UNDO_WINDOW = timedelta(days=30)
@@ -207,3 +333,4 @@ class FakeUndo:
             return False
         del self.entries[undo_id]
         return True
+

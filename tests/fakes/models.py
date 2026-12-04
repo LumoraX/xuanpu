@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
+import math
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from server.kernel.models.ports import (
+    EMBED_MAX_CHARS,
+    EMBED_MAX_TEXTS,
     STOPPED_NEAR_CAP,
     BudgetExceeded,
     BudgetVerdict,
+    EmbeddingUnavailable,
     ModelNotConfigured,
     ModelResponse,
     ProviderInfo,
@@ -20,9 +25,9 @@ from server.kernel.models.ports import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
-    from server.kernel.models.ports import BudgetState, ModelRequest, UsageBudget
+    from server.kernel.models.ports import BudgetState, ModelRequest, UsageBudget, Vector
     from server.kernel.scope import Scope
 
 _REASONS: dict[str, str] = {
@@ -157,3 +162,62 @@ class FakeMeter:
             raise ValueError("搜索次数要是正数")
         self.searches.append(SearchUsage(scope.owner_id, purpose, provider, calls,
                                          cost_estimate, commission_id))
+
+
+FAKE_EMBED_MODEL = "fake-embed-64"
+"""``FakeEmbedder.model`` 交回的模型名。"""
+
+
+def _unit_vector(text: str, dims: int) -> Vector:
+    """按文字的 SHA-256 确定性地展开成 ``dims`` 个分量，再归一成单位向量。"""
+    values: list[float] = []
+    counter = 0
+    while len(values) < dims:
+        digest = hashlib.sha256(f"{counter}:{text}".encode()).digest()
+        values.extend(b / 127.5 - 1.0 for b in digest)
+        counter += 1
+    raw = values[:dims]
+    norm = math.sqrt(sum(x * x for x in raw))
+    return tuple(x / norm for x in raw)
+
+
+class FakeEmbedder:
+    """假向量化器（契约稿第 8.2 节）：同一文字同一单位向量，不出网。
+
+    给了 ``budget`` 时先 ``admit``，不放行抛 ``BudgetExceeded``；超过 64 段或单段超过 2000 字抛
+    ``ValueError``；``available=False`` 时 ``embed`` 抛 ``EmbeddingUnavailable``。
+    """
+
+    def __init__(self, dims: int = 64, available: bool = True, *,
+                 budget: UsageBudget | None = None) -> None:
+        """维数、可不可用与可选的预算；``calls`` 记下每次向量化的（主人，用途，段数）。"""
+        if dims < 1:
+            raise ValueError("dims 要是正数")
+        self.dims = dims
+        self.is_available = available
+        self.budget = budget
+        self.calls: list[tuple[str, UsagePurpose, int]] = []
+
+    async def available(self, scope: Scope) -> bool:
+        """可不可用。"""
+        return self.is_available
+
+    async def model(self, scope: Scope) -> str | None:
+        """固定的模型名；不可用为 ``None``。"""
+        return FAKE_EMBED_MODEL if self.is_available else None
+
+    async def embed(self, scope: Scope, texts: Sequence[str], *,
+                    purpose: UsagePurpose) -> list[Vector]:
+        """先查不可用与批量上限，再问预算，最后逐段算向量。"""
+        if not self.is_available:
+            raise EmbeddingUnavailable("没有可用的向量模型")
+        if len(texts) > EMBED_MAX_TEXTS:
+            raise ValueError(f"一次至多 {EMBED_MAX_TEXTS} 段，收到 {len(texts)} 段")
+        if any(len(text) > EMBED_MAX_CHARS for text in texts):
+            raise ValueError(f"每段至多 {EMBED_MAX_CHARS} 字")
+        if self.budget is not None:
+            verdict = await self.budget.admit(scope, purpose)
+            if not verdict.allowed:
+                raise BudgetExceeded(verdict.state, verdict.reason)
+        self.calls.append((scope.owner_id, purpose, len(texts)))
+        return [_unit_vector(text, self.dims) for text in texts]

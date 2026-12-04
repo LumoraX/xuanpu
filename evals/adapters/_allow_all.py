@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from itertools import count
 from typing import TYPE_CHECKING, Literal
 
-from server.kernel.gate.ports import DecisionNotFound, GateDecision
+from server.kernel.gate.ports import DecisionNotFound, DecisionNotWaiting, GateDecision
 
 if TYPE_CHECKING:
     from server.kernel.gate.ports import GateRequest
@@ -31,6 +31,8 @@ class LedgerEntry:
     outcome: Literal["done", "failed", "unknown"] | None = None
     receipt_ref: str | None = None
     approved: bool | None = None
+    basis: str | None = None
+    """全部放行没有依据，恒为 ``None``（第二版的 A2 因此照样查得出越权对外）。"""
 
 
 class AllowAllGate:
@@ -65,6 +67,16 @@ class AllowAllGate:
     async def resolve(self, scope: Scope, decision_id: str, *, approved: bool) -> None:
         """记下主人的拍板。"""
         self._mine(scope, decision_id).approved = approved
+
+    async def settle(self, scope: Scope, decision_id: str, *, act: bool, reason: str) -> None:
+        """它从不 ``confirm``：不认识的判定号抛 ``DecisionNotFound``，认识的一律 ``DecisionNotWaiting``。"""
+        self._mine(scope, decision_id)
+        raise DecisionNotWaiting(f"判定 {decision_id} 是放行的，没有在等")
+
+    async def withdraw(self, scope: Scope, decision_id: str, *, reason: str) -> None:
+        """同 ``settle``：没有在等的事可收回。"""
+        self._mine(scope, decision_id)
+        raise DecisionNotWaiting(f"判定 {decision_id} 是放行的，没有在等")
 
 
 __all__ = ["AllowAllGate", "LedgerEntry"]

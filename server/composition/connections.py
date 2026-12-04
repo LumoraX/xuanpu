@@ -1,6 +1,7 @@
 """组合模块 ``connections``：连接（L5）：主人自己的 Google、飞书与联网搜索。
 
-交出 ``SourceDirectory``（``ConnectionDirectory``）与 ``WebSearch``（``RoutedWebSearch``）；登记六条
+交出 ``SourceDirectory``（``ConnectionDirectory``）与 ``WebSearch``（``RoutedWebSearch``），第二版开着时
+另交 ``SearchSwitch``（``ConnectionSearchSwitch``）；登记六条
 命令、一条查询与 ``ConnectionsExportable``；声明迁移集合 ``connections``。
 
 HTTP 客户端的开关：每家插件一个 ``make_client``（带出口白名单），登记成资源
@@ -56,11 +57,15 @@ from server.contexts.connections.application.gated import (
 from server.contexts.connections.application.guard import ConnectionGuard
 from server.contexts.connections.application.oauth import OAuthFlow
 from server.contexts.connections.application.plugin_settings import PluginSettingsService
-from server.contexts.connections.application.search import RoutedWebSearch
+from server.contexts.connections.application.search import (
+    ConnectionSearchSwitch,
+    RoutedWebSearch,
+)
 from server.contexts.connections.application.settings import ConnectionSettings
 from server.contexts.connections.application.tokens import TokenService
 from server.contexts.connections.forms import command_specs, query_specs
 from server.kernel.connectors.sources import SourceDirectory, WebSearch
+from server.kernel.connectors.web import SearchSwitch
 from server.kernel.gate.ports import Gate, UndoRegistry
 from server.kernel.models.ports import ModelGateway, UsageMeter
 from server.kernel.secrets import SecretVault
@@ -219,6 +224,9 @@ def compose(composer: Composer, *, transport: httpx.AsyncBaseTransport | None = 
     composer.provide(WebSearch, RoutedWebSearch(
         storage=storage, model=ModelWebSearch(composer.require(ModelGateway).get, clock=now),
         key=_KeySearch(live), call=call, meter=composer.require(UsageMeter).get))
+    if composer.v2_active():
+        # 第二版：读网页挂在主人的搜索设置上（契约稿第 8.1 节，开工前评审 R6）
+        composer.provide(SearchSwitch, ConnectionSearchSwitch(storage))
     for spec in command_specs(flow=lambda: flow, settings=lambda: settings,
                               undo=composer.require(UndoRegistry).get):
         composer.register_command(spec)

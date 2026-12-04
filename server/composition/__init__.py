@@ -29,6 +29,12 @@
 不启动，``/v2`` 下一律 404。测试用 ``modules=`` 指定要调的模块（如 ``tests.fakes.composition`` 把全部
 端口接上假实现）；``server`` 下的代码不 import ``tests``，所以假实现的接线不放在本包里。
 
+第二版（W3-0 契约稿第 12.2 节）：``Composer.v2`` 是第二版配置，``v2_active(段)`` 判断生效、
+``v2_section(段)`` 取配置段；``extend(种类, 扩展)`` / ``extensions(种类)`` 是扩展登记表，各线往里
+登记、用的一方按登记先后现取，收尾之后不再收。第二版开着时 ``Composer`` 造一把「主人说的」盖戳钥匙
+（``seal_key()``），只交给 ``_wire`` 造的命令总线与 ``server/composition/gate.py`` 造的真闸门，不进端口表；
+``_wire`` 造的总线是第二版的（带暂存 ``DeferredStore``、时钟、``OwnerWords`` 与这把钥匙）。
+
 ``compose_all(..., overrides={端口类型: 实现})`` 让测试与评测在任何模块组合之前先交出某些端口，之后
 模块对这些端口的 ``provide`` / ``provide_platform`` / ``add_resource(provides=...)`` 一律跳过（打一条
 DEBUG 日志），覆盖的实现始终胜出——真实现并进来之后也能强制用确定的假实现（如 ``ScriptedModel``）。
@@ -50,9 +56,13 @@ import anyio
 
 from server.composition._parts import Lazy, MissingPort, PortNotReady, Resource, _Resolver
 from server.composition._platform import PLATFORM_PORTS, platform_port_impls
+from server.kernel.clock import WallClock
 from server.kernel.commands import CommandBus, CommandSpec, InMemoryCommandBus, QuerySpec
+from server.kernel.commands_deferred import DeferredStore
+from server.kernel.config_sections.v2 import V2Config, v2_active
 from server.kernel.events.ports import EventHandlerRegistry
-from server.kernel.gate.ports import Gate
+from server.kernel.gate.ports import Gate, OwnerWords
+from server.kernel.gate.seal import SealKey
 from server.kernel.scope import ScopeIssuer
 from server.kernel.storage.migrations.runner import all_sets
 from server.kernel.storage.ports import Storage
@@ -108,13 +118,17 @@ class Composer(_Resolver):
     """
 
     def __init__(self, v1: V1Config, *, server: ServerConfig | None = None,
-                 overrides: Mapping[type[Any], object] | None = None) -> None:
+                 overrides: Mapping[type[Any], object] | None = None,
+                 v2: V2Config | None = None) -> None:
         """注入第一版配置；``server`` 是完整配置（线要用数据目录等时取），测试可不给。
 
         ``overrides`` 是先交出的端口：之后模块再交同一端口时跳过，覆盖的实现胜出（测试与评测用）。
+        ``v2`` 是第二版的配置；不给取 ``server.v2``，再没有就是缺省的 ``V2Config()``（关着）。
         """
         self.v1 = v1
+        self.v2 = v2 if v2 is not None else (server.v2 if server is not None else V2Config())
         self._server = server
+        self._extensions: dict[type[Any], list[Any]] = {}
         self._ports: dict[type[Any], object] = dict(overrides or {})
         self._overridden: frozenset[type[Any]] = frozenset(overrides or ())
         self._required: dict[type[Any], None] = {}
@@ -126,10 +140,13 @@ class Composer(_Resolver):
         self._workers: dict[str, Callable[[], Coroutine[Any, Any, None]]] = {}
         self._resources: list[Resource] = []
         self._ready: list[ReadyCallback] = []
+        self._finish_callbacks: list[Callable[[Composer], None]] = []
         self._migration_sets: list[str] = []
         self._finished = False
         self._wired = False
         self._running = False
+        # 「主人说的」的盖戳钥匙：只给命令总线与真闸门，不进端口表（开工前评审 R3）
+        self._seal_key: SealKey | None = SealKey() if self.v2_active() else None
 
     @property
     def enabled(self) -> bool:
@@ -238,6 +255,18 @@ class Composer(_Resolver):
             raise PortNotReady(f"端口 {port_type.__name__} 还没就绪：它由异步资源提供，"
                                "资源在应用启动时才打开、停机时关掉")
         return self._ports[port_type]
+
+    def provided(self, port_type: type[Any]) -> bool:
+        """这个端口有没有人交出：已交出的、资源打开时会交出的都算（平台端口还没交时也算会有）。
+
+        只在收尾时（``on_finish`` 的回调里）或之后问才有定论：组合模块按文件名顺序调用，问的时候
+        后面的模块可能还没交。
+        """
+        return port_type in self._ports or port_type in self.promised_ports()
+
+    def on_finish(self, callback: Callable[[Composer], None]) -> None:
+        """登记收尾回调：``finish`` 核对完端口之后同步调用（按登记顺序），可以用 ``provided`` 下定论。"""
+        self._finish_callbacks.append(callback)
 
     def ports(self) -> Mapping[type[Any], object]:
         """已接上的端口（只读视图）。"""
@@ -361,6 +390,46 @@ class Composer(_Resolver):
         """这条线的配置段（``v1.<name>``）；不认识的线名抛 ``KeyError``。"""
         return self.v1.section(name)
 
+    # ---- 第二版 ----
+
+    def v2_active(self, segment: str | None = None) -> bool:
+        """第二版（及某一段）生效没有：转 ``v2_active(self.v1, self.v2, segment)``。
+
+        Raises:
+            KeyError: 不认识的段名（开关关着也一样）。
+        """
+        return v2_active(self.v1, self.v2, segment)
+
+    def seal_key(self) -> SealKey:
+        """第二版的盖戳钥匙（``__init__`` 造的那一把）；只给命令总线与 ``gate.py`` 的真闸门。
+
+        Raises:
+            RuntimeError: 第二版没开。
+        """
+        if self._seal_key is None:
+            raise RuntimeError("第二版没开，没有「主人说的」盖戳钥匙")
+        return self._seal_key
+
+    def v2_section(self, name: str) -> LaneSection:
+        """第二版某一段的配置（``v2.<name>``）；不认识的段名抛 ``KeyError``。"""
+        return self.v2.segment(name)
+
+    def extend[T](self, kind: type[T], item: T) -> None:
+        """往扩展登记表里登记一项 ``kind`` 种类的扩展（如 ``StewardExtension``）。
+
+        用的一方按登记先后现取（``extensions``），与组合模块的文件名顺序无关。
+
+        Raises:
+            RuntimeError: 组合根已收尾，扩展不再收。
+        """
+        if self._finished:
+            raise RuntimeError(f"组合根已收尾，不能再登记 {kind.__name__} 的扩展")
+        self._extensions.setdefault(kind, []).append(item)
+
+    def extensions[T](self, kind: type[T]) -> tuple[T, ...]:
+        """按登记先后交回 ``kind`` 种类的全部扩展；没登记过交回空元组。"""
+        return tuple(self._extensions.get(kind, ()))
+
     # ---- 收尾 ----
 
     def _needs(self) -> None:
@@ -369,6 +438,10 @@ class Composer(_Resolver):
         has_bus = CommandBus in self._ports or CommandBus in promised
         if (self._commands or self._queries or self.enabled) and not has_bus:
             self.require(Gate)
+            if self.v2_active():
+                # 收尾时自己造第二版总线：要暂存与时钟（OwnerWords 可缺，缺了一律降级）
+                self.require(DeferredStore)
+                self.require(WallClock)
         if self._events:
             self.require(EventHandlerRegistry)
         if self.enabled:
@@ -387,6 +460,8 @@ class Composer(_Resolver):
         if missing:
             raise MissingPort(missing)
         self._finished = True
+        for callback in self._finish_callbacks:
+            callback(self)
         wiring: set[type[Any]] = set()
         if self._commands or self._queries or self.enabled:
             wiring.add(CommandBus if CommandBus in self._ports or CommandBus in promised else Gate)
@@ -401,7 +476,7 @@ class Composer(_Resolver):
         if Gate in self._ports or CommandBus in self._ports:
             bus = self._ports.get(CommandBus)
             if bus is None:
-                bus = InMemoryCommandBus(cast("Gate", self._ports[Gate]))
+                bus = self._make_bus()
                 self._ports[CommandBus] = bus
             for spec in self._commands.values():
                 cast("CommandBus", bus).register(spec)
@@ -411,6 +486,18 @@ class Composer(_Resolver):
             registry = cast("EventHandlerRegistry", self._ports[EventHandlerRegistry])
             for binding in self._events:
                 registry.on(binding.type, binding.handler, name=binding.name)
+
+
+    def _make_bus(self) -> InMemoryCommandBus:
+        """造命令总线：第二版开着时带暂存、「主人说的」核对、时钟与组合根的盖戳钥匙。"""
+        gate = cast("Gate", self._ports[Gate])
+        if not self.v2_active():
+            return InMemoryCommandBus(gate)
+        return InMemoryCommandBus(
+            gate, deferred=cast("DeferredStore", self._ports[DeferredStore]),
+            owner_words=cast("OwnerWords | None", self._ports.get(OwnerWords)),
+            clock=cast("WallClock", self._ports[WallClock]), seal_key=self.seal_key(), v2=True,
+            blobs=lambda: cast("Storage", self._ports[Storage]).blobs)
 
 
 def lane_modules() -> list[str]:
@@ -453,7 +540,7 @@ def declared_migration_sets(config: ServerConfig) -> tuple[str, ...]:
     ``xuanpu migrate`` 用它：迁移时各线的端口未必都接得齐（比如闸门那条线还没做），但表要先建好。
     组合模块的 ``compose`` 是同步的、不连任何东西，所以这里调一遍没有副作用。
     """
-    composer = Composer(config.v1, server=config)
+    composer = Composer(config.v1, server=config, v2=config.v2)
     _call_compose(composer, lane_modules())
     return composer.migration_sets()
 
@@ -471,7 +558,7 @@ def compose_all(config: ServerConfig, *, modules: Sequence[str] | None = None,
     Raises:
         MissingPort: 有端口被 ``require`` 了却没人实现。
     """
-    composer = Composer(config.v1, server=config, overrides=overrides)
+    composer = Composer(config.v1, server=config, overrides=overrides, v2=config.v2)
     if modules is None:
         modules = lane_modules() if config.v1.enabled else []
     if modules:

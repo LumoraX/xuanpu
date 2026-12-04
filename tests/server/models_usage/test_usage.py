@@ -59,21 +59,23 @@ def test_state_of_thresholds() -> None:
 
 
 async def test_by_purpose_sums_to_totals(ledger: UsageLedger, storage: MemoryStorage) -> None:
-    """五种用途各一次加一次搜索：分项之和等于合计，模型调用事件恰好五条。"""
+    """每种用途各一次加一次搜索：分项之和等于合计，模型调用事件条数等于用途数。"""
+    n = len(UsagePurpose)
     for purpose in UsagePurpose:
         await ledger.record_call(A, call("0.10", purpose=purpose))
     await ledger.record_search(A, purpose=UsagePurpose.OWNER_TASK, provider="tavily",
                                cost_estimate=Decimal("0.01"))
     data = await ledger.month(A)
     totals = data["totals"]
-    assert totals["calls"] == 5
-    assert totals["cost_estimate"] == "0.51"
+    assert totals["calls"] == n
+    assert Decimal(totals["cost_estimate"]) == Decimal("0.10") * n + Decimal("0.01")
     assert data["search"] == {"calls": 1, "cost_estimate": "0.01"}
     for key in ("input_tokens", "output_tokens", "calls"):
         assert sum(v[key] for v in data["by_purpose"].values()) == totals[key]
-    assert sum(Decimal(v["cost_estimate"]) for v in data["by_purpose"].values()) == Decimal("0.51")
+    assert sum(Decimal(v["cost_estimate"]) for v in data["by_purpose"].values()) == \
+        Decimal("0.10") * n + Decimal("0.01")
     assert set(data["by_purpose"]) == {p.value for p in UsagePurpose}
-    assert len(await storage.read(A, types=["usage.ModelCalled"])) == 5
+    assert len(await storage.read(A, types=["usage.ModelCalled"])) == n
     assert data["month"] == "2026-11" and data["timezone"] == "Asia/Shanghai"
     assert data["by_day"][0]["date"] == "2026-11-20" and data["priced"] is True
     assert data["cap"] is None and data["state"] == "normal"

@@ -80,6 +80,8 @@ class CalendarEvent:
     attendees: tuple[str, ...]
     source: str
     label: Label | None = None
+    busy: bool = True
+    """忙闲：外部日程取来源的（主人标为空闲的为 False），本地日程恒为 True（第 3 波加法，契约稿第 5 节）。"""
 
 
 @dataclass(frozen=True)

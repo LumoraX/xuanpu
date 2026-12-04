@@ -87,7 +87,8 @@ class OverviewService:
 
     async def _waiting(self, scope: Scope) -> list[dict[str, Any]]:
         """等我：待定决定，加卡住且要主人补信息的委托。"""
-        items = [_item("decision", d.decision_id, d.summary, d.created_at)
+        # 到点由管家按说好的办的，「等我」的期限是 wait_until；一直等的仍按提出的时刻
+        items = [_item("decision", d.decision_id, d.summary, d.wait_until or d.created_at)
                  for d in await self._governance().pending_decisions(scope)]
         for c in await self._commissions().open_commissions(scope):
             if c.state == "blocked" and c.blocker is not None and blocker_needs_owner(c.blocker):

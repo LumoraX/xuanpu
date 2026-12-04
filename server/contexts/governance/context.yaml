@@ -17,6 +17,18 @@ events:
   - governance.UndoRegistered
   - governance.UndoPerformed
   - governance.Forgotten
+  - governance.GrantProposed
+  - governance.GrantConfirmed
+  - governance.GrantExtended
+  - governance.GrantRevoked
+  - governance.GrantExpired
+  - governance.GrantScheduleDue
+  - governance.GrantUsed
+  - governance.SilenceScheduled
+  - governance.SilenceReminded
+  - governance.SilenceSettled
+  - governance.SilenceSettingsChanged
+  - governance.DecisionWithdrawn
 subscribes:
   - memory.AssertionForgotten
   - workflow.TimerFired

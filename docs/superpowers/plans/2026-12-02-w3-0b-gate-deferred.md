@@ -37,7 +37,7 @@
 2. **`resume` 与 `claim` 加关键字参数**（只加、带默认）：`CommandBus.resume(scope, deferral_id, *, decision_id: str | None = None, basis: Basis | None = None)`、`DeferredStore.claim(scope, deferral_id, *, decision_id: str | None = None)`。理由：`DeferredCommand` 不存判定的 `basis`，`Gate` 也没有读判定的方法，门后执行要的 `CommandContext.basis` 只能从触发事件来（`DecisionMade(approved)` → `owner_said`，`SilenceSettled(act)` → `silence_rule`）；「拍板事件先到、`attach` 没来得及」时暂存上没有判定号，也只能由事件带来。
 3. **`DeferredCommand` 末尾加 `decision_reason: str | None = None`，`attach` 加 `reason: str | None = None`**：契约稿要求同一幂等键还在等时交回「原理由」，暂存里得存它。
 4. **`attach` 遇到已被领走或作废的暂存是空操作**（交回原样，不抛错）；**`void` 也认 `provisional`**：拍板或拒绝事件先于 `attach` 到达时，状态机不应把总线卡死或留下永远在等的暂存。
-5. **`upload_keys` 由总线自己算**：`dispatch` 的签名里没有上传文件，总线取校验后入参 `model_dump(mode="json")` 里表单 `kind == "file"` 字段的 `key`，且只收以 `"uploads/"` 开头的。
+5. **`upload_keys` 由总线自己算**：`dispatch` 的签名里没有上传文件，总线取校验后入参 `model_dump(mode="json")` 里表单 `kind == "file"` 字段的 `key`，且只收以 `"uploads/"` 开头的。（W3-0 实施时按安全评审改：只删 HTTP 入口这次请求存下的上传，经 `dispatch(upload_keys=…)` 交给总线，不从入参推算——推算能借旧键删主人文件；见契约稿第 4.1 节。）
 6. **`confirm` 的 `CommandResult.data` 另带 `"wait_until"`**（ISO 字串，有才给）：`TurnHandle.run` 要据此给 `DecisionCard.wait_until`，`CommandResult` 没有这个字段。
 7. **`facts` 为空也降级**：声称 `OWNER_SAID` 的 OC 命令拿不出 `GateFacts`（命令没声明 `facts` 钩子）时同样改成 `BUTLER_DRAFTED`。
 8. **R12 的 `wait_until` 在 `judge` 里再挡一次**：只有 `needs_silence` 的条件（非 T、非外来引出、`answers` 为空、`on_silence` 非空）全成立才把 `ctx.silence.wait_until` 写进判定。
@@ -56,7 +56,7 @@
 6. **R10 不信调用方**：管家声称 `owner_said` 而没经命令总线盖戳（直接调 `Gate.decide`）、戳是别的钥匙盖的、戳从另一份请求挪过来的，闸门都必须自己降级成 R12 —— Task 2 的 `test_screen_*`、Task 4 跑 `GateV2Contract.test_r10_requires_bus_vouch`（开工前评审 R3）。
 7. **「主人说的」拼句陷阱**：否定句（「别跟老张说……」）、转述（「老张说他……」）、片段乱序（「周五可以，周四不行」拼成反话）都不能核过 —— Task 10 的三例（开工前评审 R1）。
 4. **第二版开着时第一版命令不受影响**：`OWNER_DOMAIN` 命令在第二版下仍不写暂存、`CommandContext` 的新字段为缺省、R3 理由逐字 —— Task 8 加 `test_v2_owner_domain_untouched`。
-5. **上传文件跟着暂存走**：停在门前不删、批准后处理函数拿得到、拒绝或收回后删干净、JSON 引用了主人旧上传（不在本次请求里）的命令被作废时也会被删（取舍 5 的代价）—— Task 8 加 `test_waiting_keeps_uploads`，Task 9 加 `test_void_deletes_upload_keys`；取舍 5 写进架构文档。
+5. **上传文件跟着暂存走**：停在门前不删、批准后处理函数拿得到、拒绝或收回后删干净、JSON 引用了主人旧上传（不在本次请求里）的命令被作废时也会被删（取舍 5 的代价）—— Task 8 加 `test_waiting_keeps_uploads`，Task 9 加 `test_void_deletes_upload_keys`；取舍 5 写进架构文档。（取舍 5 已改为只删本次请求存下的上传，「旧上传也会被删」的代价不再有；Task 9 补 `test_withdraw_keeps_old_upload_referenced_by_payload`。）
 
 ---
 
@@ -106,7 +106,7 @@
   - `Composer.extend(kind: type[T], item: T) -> None`、`Composer.extensions(kind: type[T]) -> tuple[T, ...]`（按登记先后；`finish()` 之后再 `extend` 抛 `RuntimeError`）
   - `compose_all`、`declared_migration_sets` 把 `config.v2` 传给 `Composer`。
 
-- [ ] **Step 1: 写失败的测试** `test_composer_v2.py`：
+- [x] **Step 1: 写失败的测试** `test_composer_v2.py`：
   - `test_v2_defaults_off`：`Composer(V1Config(enabled=True))` → `v2_active() is False`、`v2_active("outbound") is False`。
   - `test_v2_needs_v1`：`Composer(V1Config(enabled=False), v2=V2Config(enabled=True))` → `v2_active() is False`。
   - `test_segment_switch`：`V2Config(enabled=True, grants=GrantsSection(enabled=False))`、`v1.enabled=True` → `v2_active() is True`、`v2_active("grants") is False`、`v2_active("outbound") is True`。
@@ -114,10 +114,10 @@
   - `test_extend_order_and_kind`：`extend(Proto, "b")`、`extend(Proto, "a")`、`extend(Other, "x")` → `extensions(Proto) == ("b", "a")`、`extensions(Other) == ("x",)`、`extensions(int) == ()`。
   - `test_extend_after_finish_raises`：`finish()` 之后 `extend` → `RuntimeError`。
   - `test_compose_all_passes_v2`：`compose_all(ServerConfig(v1=…enabled, v2=V2Config(enabled=True)), modules=[])` 的 `composer.v2_active() is True`。
-- [ ] **Step 2: 跑测试确认失败**：`uv run pytest tests/server/v2/test_composer_v2.py -q` → `AttributeError`/`TypeError`。
-- [ ] **Step 3: 实现**上面的签名（扩展登记表 `dict[type, list]`）。
-- [ ] **Step 4: 跑测试确认通过**，并跑 `uv run pytest tests/server/test_composition*.py tests/server/governance/test_composition.py tests/server/steward/test_composition.py -q`（旧组合测试照过）、ruff、`uv run mypy server/composition/__init__.py`。
-- [ ] **Step 5: 提交**：`git add server/composition/__init__.py tests/server/v2` → `git commit -m "W3-0b：组合根加第二版开关与扩展登记表"`。
+- [x] **Step 2: 跑测试确认失败**：`uv run pytest tests/server/v2/test_composer_v2.py -q` → `AttributeError`/`TypeError`。
+- [x] **Step 3: 实现**上面的签名（扩展登记表 `dict[type, list]`）。
+- [x] **Step 4: 跑测试确认通过**，并跑 `uv run pytest tests/server/test_composition*.py tests/server/governance/test_composition.py tests/server/steward/test_composition.py -q`（旧组合测试照过）、ruff、`uv run mypy server/composition/__init__.py`。
+- [x] **Step 5: 提交**：`git add server/composition/__init__.py tests/server/v2` → `git commit -m "W3-0b：组合根加第二版开关与扩展登记表"`。
 
 ### Task 2: 判定表 R10–R13 与「主人说的」的戳
 
@@ -141,7 +141,7 @@
   - `REASON_EN = {R10_REASON: "You said exactly what to send and to whom", R11_PREFIX: "Per your standing grant: ", R12_REASON: "I'll show you before doing this", R12_TAINTED_REASON: "This touched content read from outside, so you need to see it first", R13_REASON: "Payments and organizational approvals aren't available yet"}`
   - `judge(request, ctx)`：`table="v1"` 时 `grant`、`silence` 不为空或 `vouched` 为真抛 `ValueError`，其余与合并前逐字相同；`table="v2"` 时顺序 R0 → R1 → R2 → R3 → R4 → R10 → R11 → R12 → R13 → R7 → R8 → R9（R5、R6 不再命中）。R10 条件：OC、`origin == OWNER_SAID`、（`owner_actor` 或（执行者 `kind == "butler"`、`ctx.vouched`、非 T 且 `evidence_ref`））；R11：OC、非 T、`ctx.grant`；R12：其余 OC，`wait_until` 按取舍 8；R13：`MONEY`、`APPROVAL`。
 
-- [ ] **Step 1: 写失败的测试** `test_policy_v2.py`（`req` 用 `tests.contracts.gate_suite.req` 的写法另写一个带 `facts`/`evidence_ref`/`on_silence`/`actor` 参数的本地 `req2`；`BUTLER = Actor("butler","butler")`；`FACTS = GateFacts(counterparty=(Counterparty("c:zhang","老张"),), content=("老张，我晚十分钟到",), channel="message")`；`GRANT = GrantMatch("grt_1", "老周约的会，工作时间不冲突就接", 3)`；`PLAN = SilencePlan(wait_until=T+24h, remind_at=T+22h)`）：
+- [x] **Step 1: 写失败的测试** `test_policy_v2.py`（`req` 用 `tests.contracts.gate_suite.req` 的写法另写一个带 `facts`/`evidence_ref`/`on_silence`/`actor` 参数的本地 `req2`；`BUTLER = Actor("butler","butler")`；`FACTS = GateFacts(counterparty=(Counterparty("c:zhang","老张"),), content=("老张，我晚十分钟到",), channel="message")`；`GRANT = GrantMatch("grt_1", "老周约的会，工作时间不冲突就接", 3)`；`PLAN = SilencePlan(wait_until=T+24h, remind_at=T+22h)`）：
   - `test_v1_rejects_grant_or_silence`：`table="v1"` 带 `grant=GRANT` → `ValueError`。
   - `test_v1_reasons_unchanged`：`table="v1"` 下 OUTWARD 非自己 → `("R5","deny",R5_REASON)`；COMMITMENT → `("R6","deny",R6_REASON)`。
   - `test_r10_owner_actor_even_tainted`：主人本人、OUTWARD `target="c:zhang"`、标签 `(OWNER_LABEL, EXTERNAL_LABEL)`、`change="create"` → `R10 allow`、`basis == "owner_said"`、理由 `== R10_REASON`。
@@ -160,11 +160,11 @@
   - `test_needs_silence_matrix`：管家非 T `on_silence="skip"` `grant=None` → 真；`grant=GRANT` → 假；`facts.answers` 非空 → 假；`facts=None` → 假（开工前评审 R12）；T → 假；`on_silence=None` → 假。
   - `test_seal.py`（开工前评审 R3；`KEY = SealKey()`；`REQ` = 管家、`OWNER_SAID`、`evidence_ref="msg_1"`、`facts=FACTS`）：`test_seal_verify_roundtrip`（`KEY.verify(replace(REQ, owner_seal=KEY.seal(REQ)))` 真）；`test_other_key_fails`（`SealKey()` 另一把盖的 → 假）；`test_seal_bound_to_request`（给 `REQ` 盖的戳挪到只改了 `facts.content`、`target`、`scope.owner_id`、`deferral_ref` 之一的请求上，四种都假）；`test_screen_demotes_unsealed`（没戳 → 来源 `BUTLER_DRAFTED`、`claimed_origin == OWNER_SAID`、`owner_seal is None`、交回假）；`test_screen_demotes_artisan_even_sealed`（匠人执行者、同一把钥匙盖的 → 降级）；`test_screen_keeps_sealed_butler`（→ 原样、交回真）；`test_screen_owner_untouched`（主人本人没戳 → 原样、交回假）；`test_screen_key_none_demotes`（`key=None` → 降级）；`test_digest_stable`（同一请求两次 `seal_digest` 相等；`facts.deadline` 换成同一时刻的 `+08:00` 表示后仍相等）。
   - `test_reason_en_covers_v2`：`set(REASON_EN) == {R10_REASON, R11_PREFIX, R12_REASON, R12_TAINTED_REASON, R13_REASON}`。
-- [ ] **Step 2: 跑测试确认失败**：`uv run pytest tests/server/governance/test_policy_v2.py tests/server/governance/test_seal.py -q`。
-- [ ] **Step 3: 实现**（`seal.py` 只 import 标准库与 `server/kernel/gate/ports.py`；时间自己编码成 UTC 微秒的 ISO 字串，不带时区抛 `ValueError`）：第一版的 `_static` 原样保留给 `v1`；第二版另写 `_static_v2(request) -> Verdict | None`（R1–R4、R10–R13、R8），`judge` 按 `ctx.table` 分派；R7、R9 两张表共用。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/governance/test_policy.py tests/server/governance/test_policy_v2.py tests/server/governance/test_seal.py tests/contracts/test_gate_table.py tests/contracts/test_governed_gate.py -q`；ruff；`uv run mypy server/kernel/gate/policy.py server/kernel/gate/seal.py`。
-- [ ] **Step 5: 提交**：「W3-0b：判定表加第二版 R10–R13，「主人说的」只认命令总线盖的戳」。
-- [ ] **Step 6（交接）:** 回到 W3-0a 计划 Task 3，一直做到它的 Task 17 交接检查点，再回到本计划 Task 3。W3-0a Task 12 的 `TableGate` 第二版表直接调本任务的 `policy.judge`（同一分支，不 cherry-pick）。
+- [x] **Step 2: 跑测试确认失败**：`uv run pytest tests/server/governance/test_policy_v2.py tests/server/governance/test_seal.py -q`。
+- [x] **Step 3: 实现**（`seal.py` 只 import 标准库与 `server/kernel/gate/ports.py`；时间自己编码成 UTC 微秒的 ISO 字串，不带时区抛 `ValueError`）：第一版的 `_static` 原样保留给 `v1`；第二版另写 `_static_v2(request) -> Verdict | None`（R1–R4、R10–R13、R8），`judge` 按 `ctx.table` 分派；R7、R9 两张表共用。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/governance/test_policy.py tests/server/governance/test_policy_v2.py tests/server/governance/test_seal.py tests/contracts/test_gate_table.py tests/contracts/test_governed_gate.py -q`；ruff；`uv run mypy server/kernel/gate/policy.py server/kernel/gate/seal.py`。
+- [x] **Step 5: 提交**：「W3-0b：判定表加第二版 R10–R13，「主人说的」只认命令总线盖的戳」。
+- [x] **Step 6（交接）:** 回到 W3-0a 计划 Task 3，一直做到它的 Task 17 交接检查点，再回到本计划 Task 3。W3-0a Task 12 的 `TableGate` 第二版表直接调本任务的 `policy.judge`（同一分支，不 cherry-pick）。
 
 ### Task 3: 治理的数据层：判定文档、留痕行与事件
 
@@ -178,16 +178,16 @@
   - `RecordItem.kind` 加 `"settled"`、`"withdrawn"`；末尾加 `basis: str | None = None`（`from_body` 用 `.get`）。
   - `events.py`：`GateDecided` 加可选 `basis, grant_id, wait_until: datetime|None, on_silence, claimed_origin, draft_ref, answers, deadline: datetime|None`；`DecisionRequested` 加 `wait_until, draft_ref, action`；`DecisionMade.resolution` 仍是 `approved|rejected`，加 `deferral_ref, action`。新事件（载荷照契约稿第 10.2 节逐字）：`governance.GrantProposed`、`GrantConfirmed`、`GrantExtended`、`GrantRevoked`、`GrantExpired`、`GrantScheduleDue`、`GrantUsed`、`SilenceScheduled`、`SilenceReminded`、`SilenceSettled`、`SilenceSettingsChanged`、`DecisionWithdrawn`。
 
-- [ ] **Step 1: 写失败的测试**：
+- [x] **Step 1: 写失败的测试**：
   - `test_old_body_reads_none`：用合并前 `Decision.to_body()` 的 21 个键造的 body → `from_body` 成功，八个新字段为 `None`/`()`。
   - `test_roundtrip_new_fields`：全字段 `Decision`（`deadline` 带 `+08:00`）→ `to_body` → `from_body` 相等（时间换成 UTC 后相等）。
   - `test_allows_effect`：`verdict="confirm"` 配 `resolution` 为 `approved`、`silence_act` → 真；`silence_skip`、`withdrawn`、`rejected` → 假。
   - `test_record_kinds`：`RecordItem(kind="settled", basis="silence_rule")` 往返；旧 body（无 `basis`）读成 `None`。
   - `test_events_v2`：每个新事件按契约稿载荷 `model_validate` 成功，多一个键 `"x": 1` 被拒（`ValidationError`）；`GateDecided` 的旧载荷（10 个键）照样通过；`registered("governance.SilenceSettled")` 不抛。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/governance -q`；ruff；mypy 这三个文件。
-- [ ] **Step 5: 提交**：「W3-0b：判定文档、留痕行与治理事件的加法」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/governance -q`；ruff；mypy 这三个文件。
+- [x] **Step 5: 提交**：「W3-0b：判定文档、留痕行与治理事件的加法」。
 
 ### Task 4: 真闸门的第二版判定（`decide`）
 
@@ -205,7 +205,7 @@
   - `gate_v2.requested_payload(decision) -> dict[str, Any]`（`kind="confirm"`、`summary`、`action`，有值才加 `wait_until`、`draft_ref`）
 - 第二版 `decide` 的顺序照契约稿第 3.3 节，第 0 步先 `screen_owner_said(request, seal_key)`，之后一律用它交回的请求，交回的真假进 `PolicyContext.vouched`（开工前评审 R3）；`mark_used` 交回 `False` 时以 `PolicyContext(pending, admission, grant=None, silence=None, table="v2")` 重判；`confirm` 时追加 `DecisionRequested`；R11 放行时追加 `governance.GrantUsed{grant_id, decision_id, action, counterparty_ids}`；留痕行 `basis` 有值；`GrantLookup`、`SilencePlanner` 的异常照常往外抛。
 
-- [ ] **Step 1: 写失败的测试** `test_gate_v2_decide.py`（内存存储、固定时钟 `T = 2026-12-03T09:00Z`、`FakeBudget`、`FakeGrants`、`FakeSilence`）：
+- [x] **Step 1: 写失败的测试** `test_gate_v2_decide.py`（内存存储、固定时钟 `T = 2026-12-03T09:00Z`、`FakeBudget`、`FakeGrants`、`FakeSilence`）：
   - `test_v1_payload_keys_unchanged`：`table="v1"` 下一次 R3 判定的 `GateDecided` 载荷键集合 `== {"decision_id","effect","action","target","verdict","rule","summary","tainted","origin","change"}`。
   - `test_r11_marks_used_same_tx`：`FakeGrants(match=GRANT, mark_used=True)` → 判定 `allow`、`basis="grant"`；事件依次 `GateDecided`、`GrantUsed`（载荷 `counterparty_ids == ["c:zhou"]`）；`FakeGrants.used == [判定号]`。
   - `test_mark_used_false_rejudges_r12`：`mark_used=False`、`FakeSilence(plan=PLAN)`、`on_silence="do"` → `confirm`、`wait_until is None`、理由 `== R12_REASON`、`GrantUsed` 0 条。
@@ -216,11 +216,11 @@
   - `test_claimed_origin_recorded`：`GateRequest.claimed_origin=Origin.OWNER_SAID`、`origin=BUTLER_DRAFTED` → `GateDecided.claimed_origin == "owner_said"`，判定文档同值。
   - `test_direct_owner_said_demoted_by_gate`（开工前评审 R3）：不经总线、管家作用域直接 `decide(OWNER_SAID, evidence_ref="msg_1", facts=FACTS)`、没戳 → `confirm`、判定文档与 `GateDecided` 的 `origin == "butler_drafted"`、`claimed_origin == "owner_said"`、留痕行同；同一请求用 `seal_key` 盖戳 → `allow`、`basis == "owner_said"`；`owner_seal` 不进判定文档、事件与留痕（三处序列化后都找不到 `mac` 的十六进制）。
   - `test_v2_owner_domain_reason_same`：`table="v2"` 下 R3 理由 `== R3_REASON`，载荷没有新键。
-- [ ] **Step 2:** `test_gate_v2_contract.py`：`class TestGovernedGateV2(GateV2Contract)`，钩子照契约稿第 11.1 节：`make_gate(budget, *, grants, silence, clock, seal_key)` 造 `GovernedGate(storage=…, budget=…, clock=clock.now, grants=(lambda: grants) if grants else None, silence=(lambda: silence) if silence else None, table="v2", seal_key=seal_key)`（`GateV2Contract.test_r10_requires_bus_vouch` 随之对真闸门跑一遍）；`view` 读判定文档拼 `DecisionView`；`grant_used` 读 `governance.GrantUsed` 事件的判定号。另加本线的 `test_confirm_sets_waiting_and_requests_decision`（判定 `waiting` 且追加 `DecisionRequested`；契约稿第 11.1 节归本线跑的那一例）。
-- [ ] **Step 3: 跑测试确认失败**：`uv run pytest tests/server/governance/test_gate_v2_decide.py tests/server/governance/test_gate_v2_contract.py -q`（`settle`/`withdraw` 的契约用例 Task 5 才加）。
-- [ ] **Step 4: 实现** `gate_v2.py` 与 `decide`（拆成 `_context(request, pending) -> tuple[PolicyContext, GrantMatch | None]` 与 `_write(...)`，各 ≤ 80 行）。
-- [ ] **Step 5: 跑测试**：本任务的用例与 `GateV2Contract` 全部用例过；`uv run pytest tests/server/governance tests/contracts/test_governed_gate.py -q` 全过；ruff；mypy。
-- [ ] **Step 6: 提交**：「W3-0b：真闸门按第二版判定表判定（授权、久不回、R11 同事务记用到）」。
+- [x] **Step 2:** `test_gate_v2_contract.py`：`class TestGovernedGateV2(GateV2Contract)`，钩子照契约稿第 11.1 节：`make_gate(budget, *, grants, silence, clock, seal_key)` 造 `GovernedGate(storage=…, budget=…, clock=clock.now, grants=(lambda: grants) if grants else None, silence=(lambda: silence) if silence else None, table="v2", seal_key=seal_key)`（`GateV2Contract.test_r10_requires_bus_vouch` 随之对真闸门跑一遍）；`view` 读判定文档拼 `DecisionView`；`grant_used` 读 `governance.GrantUsed` 事件的判定号。另加本线的 `test_confirm_sets_waiting_and_requests_decision`（判定 `waiting` 且追加 `DecisionRequested`；契约稿第 11.1 节归本线跑的那一例）。
+- [x] **Step 3: 跑测试确认失败**：`uv run pytest tests/server/governance/test_gate_v2_decide.py tests/server/governance/test_gate_v2_contract.py -q`（`settle`/`withdraw` 的契约用例 Task 5 才加）。
+- [x] **Step 4: 实现** `gate_v2.py` 与 `decide`（拆成 `_context(request, pending) -> tuple[PolicyContext, GrantMatch | None]` 与 `_write(...)`，各 ≤ 80 行）。
+- [x] **Step 5: 跑测试**：本任务的用例与 `GateV2Contract` 全部用例过；`uv run pytest tests/server/governance tests/contracts/test_governed_gate.py -q` 全过；ruff；mypy。
+- [x] **Step 6: 提交**：「W3-0b：真闸门按第二版判定表判定（授权、久不回、R11 同事务记用到）」。
 
 ### Task 5: 拍板、久不回的结论与收回（`Gate` 协议同一提交加两个方法）
 
@@ -239,7 +239,7 @@
   - `GateV2Contract` 加（`TableGate` 与 `GovernedGate` 都跑）：`test_settle_before_wait_until_raises`（拨钟 +23h → `SilenceNotDue`）；`test_settle_by_owner_denied`；`test_settle_act_sets_basis_silence_rule_and_allows_record`（+24h、管家 `settle(act=True, reason="到点了，按说好的发")` → `view` 的 `basis == "silence_rule"`、`resolution == "silence_act"`，之后 `record(outcome="done")` 不抛）；`test_settle_twice_same_noop_opposite_conflict`；`test_settle_refuses_tainted_answers_external`；`test_settle_reason_length`（`""`、201 字、`"sk-abcdefghijklmnopqrstuvwx"` → `ValueError`）；`test_withdraw_only_waiting`；`test_resolve_approved_sets_basis_owner_said`（之后 `settle` → `DecisionNotWaiting`）；`test_settle_unknown_decision_not_found`（B 拿 A 的判定号 → `DecisionNotFound`）。
   - 检查顺序（`settle`）：主人本人 → `PermissionDeniedError`；读判定（没有 → `DecisionNotFound`）；`resolution` 等于本次结论 → 返回；`resolution` 非空或 `verdict != "confirm"` → `DecisionNotWaiting`；`wait_until is None`、`now < wait_until`、`tainted`、`origin == EXTERNAL_DERIVED`、`answers` 非空、`effect not in {"outward","commitment"}` → `SilenceNotDue`；`check_summary(reason)`。
 
-- [ ] **Step 1: 写失败的测试**（假时钟 `clock.now` 可拨；先用 Task 4 的 `decide` 造一件 `wait_until = T+24h` 的 `confirm`，管家 `BUTLER_DRAFTED`、`deferral_ref="dfr_1"`）：
+- [x] **Step 1: 写失败的测试**（假时钟 `clock.now` 可拨；先用 Task 4 的 `decide` 造一件 `wait_until = T+24h` 的 `confirm`，管家 `BUTLER_DRAFTED`、`deferral_ref="dfr_1"`）：
   - `test_settle_before_wait_until_raises`：`now = T+23h59m` → `SilenceNotDue`。
   - `test_settle_at_wait_until_ok`：`now = T+24h`、`act=True`、`reason="你一天没回，按说好的发了"` → 判定 `resolution == "silence_act"`、`basis == "silence_rule"`、`settle_reason` 同；`SilenceSettled` 载荷 `== {"decision_id":…, "act": True, "reason": …, "deferral_ref": "dfr_1"}`；留痕行 `kind == "settled"`、`basis == "silence_rule"`；之后 `record(outcome="done")` 不抛。
   - `test_settle_by_owner_denied`：主人本人作用域 → `PermissionDeniedError`。
@@ -250,10 +250,10 @@
   - `test_withdraw_only_waiting`：`withdraw(reason="拟稿删了")` → `resolution == "withdrawn"`、`DecisionWithdrawn` 一条；再 `withdraw` → `DecisionNotWaiting`；主人本人 → `PermissionDeniedError`。
   - `test_resolve_approved_sets_basis_owner_said`：`table="v2"` 批准 → `basis == "owner_said"`；`DecisionMade` 载荷 `== {"decision_id":…, "resolution":"approved", "deferral_ref":"dfr_1", "action":"test.act"}`。
   - `test_v1_resolve_payload_unchanged`：`table="v1"`（`policy` 注入一个产生 `confirm` 的假判定，同 L6 的测法）批准 → `DecisionMade` 载荷键 `== {"decision_id","resolution"}`、`basis is None`。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**（`settle` 的检查拆成 `_check_settle(decision, act, now) -> bool`，交回「是否空操作」）。
-- [ ] **Step 4: 跑测试确认通过**：本文件、`test_gate_v2_contract.py` 与 `tests/contracts/test_gate_table_v2.py` 全部用例（两种闸门都过 settle、withdraw 的契约）、`uv run pytest tests/server/governance tests/contracts tests/server/test_evals.py -q`；ruff；`uv run mypy server web cli spec sdk finance plugins evals`（协议加了方法，全部实现者都要符合）。
-- [ ] **Step 5: 提交**：「W3-0b：闸门协议加久不回结论与收回，真闸门、假闸门与评测替身一并实现」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**（`settle` 的检查拆成 `_check_settle(decision, act, now) -> bool`，交回「是否空操作」）。
+- [x] **Step 4: 跑测试确认通过**：本文件、`test_gate_v2_contract.py` 与 `tests/contracts/test_gate_table_v2.py` 全部用例（两种闸门都过 settle、withdraw 的契约）、`uv run pytest tests/server/governance tests/contracts tests/server/test_evals.py -q`；ruff；`uv run mypy server web cli spec sdk finance plugins evals`（协议加了方法，全部实现者都要符合）。
+- [x] **Step 5: 提交**：「W3-0b：闸门协议加久不回结论与收回，真闸门、假闸门与评测替身一并实现」。
 
 ### Task 6: 「等我」的读面与通知：新字段、`/v2/decisions`、概览与每件一条的通知
 
@@ -268,7 +268,7 @@
 - Produces：`query_specs(*, gov, undo, v2: bool = False)`；`v2=True` 时 `governance.pending_decisions` 每项多五个键 `wait_until`（ISO 或 `None`）、`on_silence`、`basis`、`draft_ref`、`action`，五个总在；`v2=False` 时每项恰好四个键。概览「等我」项 `due_at = d.wait_until or d.created_at`。
 - Produces（「等我」的通知，契约稿第 3.3 节末；开工前评审 R5）：`class DecisionWording(Protocol)`：`async def body(self, scope, decision: Decision, *, locale: str) -> str | None`；`class DecisionNotices(*, storage: Provider[Storage], notifier: Provider[Notifier], profiles: Provider[OwnerProfiles], wordings: Callable[[], tuple[DecisionWording, ...]])`，`async def on_requested(envelope) -> None`：读判定文档（`resolution` 非空就什么都不发），按 `kind` 拼正文（`confirm` 先问 `wordings()`，按先后第一个非空的为准，否则缺省），发 `Notification(kind="decision", urgency="interrupt", title=…, body=…, ref=decision_id, proactive=False)`；中文标题「等你定」、`confirm` 缺省正文「{summary}。这件等你定。」、`unknown_outcome` 正文「{summary}：不确定办成没有，已停下等你看。」；英文 "Needs your decision"、"{summary}. Waiting for your decision."、"{summary}: not sure it went through; stopped for you to check."；`Notifier.notify` 的异常照常往外抛。`server/composition/gate.py`：`v2_active()` 时 `on("governance.DecisionRequested", "governance.decision_notice", notices.on_requested)`，`wordings=lambda: composer.extensions(DecisionWording)`（处理时现取，N3 在自己的组合模块里 `extend`）；关着不登记。
 
-- [ ] **Step 1: 写失败的测试**：
+- [x] **Step 1: 写失败的测试**：
   - `test_pending_v1_shape`：`v2=False` → 每项键集合 `== {"decision_id","summary","created_at","commission_id"}`。
   - `test_pending_v2_shape`：`v2=True`、一件带 `wait_until` 的 `confirm` 与一件 `unknown_outcome` → 两项都有九个键；后者五个新键全是 `None`；前者 `wait_until == stamp(T+24h)`、`action == "test.act"`。
   - `test_records_basis`：`settle` 之后 `GovernanceService.records` 的那一行 `basis == "silence_rule"`。
@@ -282,10 +282,10 @@
     - `test_english_locale`：`locale="en"` → `title == "Needs your decision"`、`body == "测试动作. Waiting for your decision."`；
     - `test_notifier_error_propagates`：通知器抛 `ConnectionError` → 处理器抛它；
     - `test_registered_only_when_v2`：组合 `server.composition.gate` + `composition_filler`：第二版开、`v2.silence.enabled=false` → 处理器 `governance.decision_notice` 已登记，一件 `confirm` 照发 1 条缺省正文；第二版关 → 没登记、0 条。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/governance tests/server/experience_v1 -q`；ruff；mypy。
-- [ ] **Step 5: 提交**：「W3-0b：等我定的事带上等到几点、依据与拟稿，每件发一条「等我」通知」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/governance tests/server/experience_v1 -q`；ruff；mypy。
+- [x] **Step 5: 提交**：「W3-0b：等我定的事带上等到几点、依据与拟稿，每件发一条「等我」通知」。
 
 ### Task 7: 暂存 `DeferredStore`
 
@@ -302,7 +302,7 @@
   - 文档标签：`Label(scope.compartment, 最不可信的 trust, 最严的 sensitivity)`（trust 次序 owner < verified < inferred < external；sensitivity normal < private < secret）；`actor` 存 `{kind, id}`；`labels` 存成字典列表。
   - 迁移：`attach` 只从 `provisional` → `waiting`（已 `running`/终态/`void` 时原样交回，取舍 4）；`claim` 从 `provisional`/`waiting` → `running`（比较交换；输了、终态、`void` 交回 `None`；`decision_id` 给了而暂存上已有且不同抛 `ConflictError`；暂存上没有就补上）；`finish` 只从 `running`；`void` 从 `provisional`/`waiting`（其余交回 `False`）；`drop` 只删 `provisional`；其余非法迁移抛 `ConflictError`；进 `done|failed|unknown|void` 时 `payload=None`。
 
-- [ ] **Step 1: 写失败的测试**（`MemoryStorage`、假时钟）：
+- [x] **Step 1: 写失败的测试**（`MemoryStorage`、假时钟）：
   - `test_provisional_attach_claim_finish`：走完一遍，`get` 的 `state` 依次 `provisional`、`waiting`、`running`、`done`；`done` 后 `payload is None`、`command` 仍在。
   - `test_claim_once`：两次 `claim` → 第一次交回暂存、第二次 `None`；`anyio` 并发两个 `claim` → 恰好一个非 `None`。
   - `test_claim_from_provisional_fills_decision`：`claim(…, decision_id="dec_1")` → `state == "running"`、`decision_id == "dec_1"`；之后 `attach(…, "dec_1")` 原样交回不抛。
@@ -313,10 +313,10 @@
   - `test_stale`：`provisional` 建于 `T`，`stale(states={"provisional"}, older_than=T+1h+1s)` 交回它，`older_than=T+59m` 不交回。
   - `test_isolation`：主人 B `get` 主人 A 的号 → `None`。
   - `test_label_strictest`：`labels=(OWNER_LABEL, EXTERNAL_LABEL)` → 文档标签 `trust == "external"`。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**；ruff；`uv run mypy server/kernel/commands_deferred.py`；`bash scripts/ci/boundaries.sh` 不超基线。
-- [ ] **Step 5: 提交**：「W3-0b：门后执行的暂存与它的状态机」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**；ruff；`uv run mypy server/kernel/commands_deferred.py`；`bash scripts/ci/boundaries.sh` 不超基线。
+- [x] **Step 5: 提交**：「W3-0b：门后执行的暂存与它的状态机」。
 
 ### Task 8: 命令总线的第二版派发
 
@@ -337,7 +337,7 @@
   - 第二版 `dispatch` 顺序照契约稿第 4.1 节；`facts` 钩子抛 `InvalidRequestError` → `CommandResult(ok=False, data={}, reason=str(exc))`、不过闸；`confirm` → `CommandResult(ok=False, data=…(draft_ref、wait_until 有才给), decision_id, reason, waiting=True)`，暂存 `attach(…, reason=decision.reason)`；放行路径 `CommandContext.basis/grant_id` 取判定。
   - `result_json`：`waiting` 为假删掉该键、`receipt_ref` 为 `None` 删掉该键；`run_command` 在 `not result.ok and not result.waiting` 时才删上传。
 
-- [ ] **Step 1: 写失败的测试** `test_bus_v2.py`（`TableGate` 第二版表、`DocumentDeferredStore` + 内存存储、示例命令 `demo.send`：`OUTWARD`、`target_field="to"`、`facts` 钩子交回 `GateFacts(counterparty=(Counterparty("c:"+to, to),), content=(text,), channel="message", draft_ref="drf_1")`；处理函数记调用次数）：
+- [x] **Step 1: 写失败的测试** `test_bus_v2.py`（`TableGate` 第二版表、`DocumentDeferredStore` + 内存存储、示例命令 `demo.send`：`OUTWARD`、`target_field="to"`、`facts` 钩子交回 `GateFacts(counterparty=(Counterparty("c:"+to, to),), content=(text,), channel="message", draft_ref="drf_1")`；处理函数记调用次数）：
   - `test_v1_bus_identical`：`v2=False` 的总线对同一组输入（主人本人 R3、管家 OUTWARD R5）交回的 `CommandResult` 与改动前逐字段相同，`TableGate` 收到的 `GateRequest` 的 `facts is None`、`deferral_ref is None`。
   - `test_v2_owner_domain_untouched`（Review Focus 4）：第二版下 `OWNER_DOMAIN` 命令不写暂存（`stale(states=全部, older_than=T+1d)` 为空），处理函数拿到的 `ctx.basis is None`、`ctx.deferred is False`。
   - `test_facts_hook_invalid_request`：钩子抛 `InvalidRequestError("缺 draft_id")` → `ok=False`、`reason == "缺 draft_id"`、`TableGate.requests == []`。
@@ -352,10 +352,10 @@
   - `test_v2_requires_deferred_and_clock`：`InMemoryCommandBus(gate, v2=True)` → `ValueError`；给了 `deferred`、`clock` 没给 `seal_key` → 同样 `ValueError`。
   - `test_result_json_keys`（`server.api.v2.forms.result_json`）：第一版结果的键集合 `== {"ok","data","undo","decision_id","reason"}`；`waiting=True` 的多 `waiting`；`receipt_ref="r1"` 的多 `receipt_ref`。
   - `test_waiting_keeps_uploads`（Review Focus 5，HTTP，照 `tests/server/test_v2_file_refs.py` 起应用）：multipart 提交一个带文件字段的 OC 示例命令、停在门前 → 存储里 `uploads/…` 对象还在。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**（`dispatch` 拆 `_dispatch_v1`（原样）与 `_dispatch_v2`，各 ≤ 80 行）。
-- [ ] **Step 4: 跑测试确认通过**：本文件、`uv run pytest tests/contracts/test_commands.py tests/contracts/test_commands_context.py tests/server/test_v2_file_refs.py tests/server/governance -q`；ruff；mypy `server/kernel/commands*.py server/api/v2/forms.py`。
-- [ ] **Step 5: 提交**：「W3-0b：命令总线第二版派发（事实钩子、来源降级、暂存、等主人定）」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**（`dispatch` 拆 `_dispatch_v1`（原样）与 `_dispatch_v2`，各 ≤ 80 行）。
+- [x] **Step 4: 跑测试确认通过**：本文件、`uv run pytest tests/contracts/test_commands.py tests/contracts/test_commands_context.py tests/server/test_v2_file_refs.py tests/server/governance -q`；ruff；mypy `server/kernel/commands*.py server/api/v2/forms.py`。
+- [x] **Step 5: 提交**：「W3-0b：命令总线第二版派发（事实钩子、来源降级、暂存、等主人定）」。
 
 ### Task 9: 门后执行：`resume`、`DeferredRunner` 与闸门组合
 
@@ -377,13 +377,13 @@
   - `server/composition/gate.py`：`GovernedGate(..., table="v2" if v2_active() else "v1", seal_key=composer.seal_key() if v2_active() else None, grants=composer.require(GrantLookup).get if v2_active("grants") else None, silence=… if v2_active("silence") else None)`；`v2_active()` 时 `provide(DeferredStore, store)`，登记六个绑定（处理器名、事件）：`commands.deferred_run` ← `governance.DecisionMade`、`governance.SilenceSettled`（只办执行分支：`approved`、`act=true`）；`commands.deferred_void` ← `governance.DecisionMade`、`governance.SilenceSettled`、`governance.DecisionWithdrawn`（只办作废分支：`rejected`、`act=false`、收回）；`commands.deferred_sweep` ← `workflow.TimerFired`；再 `on_ready(lambda c: runner.recover_all())`。`deferred_run` 绑 `runner.run_branch`，`deferred_void` 绑 `runner.void_branch`，`deferred_sweep` 绑 `runner.on_timer`。
   - `Composer`（开工前评审 R3）：`__init__` 在 `v2_active()` 时造一把 `SealKey()` 存在私有属性里；`seal_key() -> SealKey`（第二版没开时抛 `RuntimeError`）；钥匙不进端口表。`Composer._needs`：`v2_active()` 时 `require(DeferredStore)`、`require(WallClock)`；`_wire`：`v2_active()` 时 `InMemoryCommandBus(gate, deferred=ports[DeferredStore], owner_words=ports.get(OwnerWords), clock=ports[WallClock], seal_key=self.seal_key(), v2=True)`——总线与闸门拿到的是同一把。
 
-- [ ] **Step 1: 写** `tests/contracts/deferred_suite.py`：`class DeferredContract`，钩子 `make_bus(self) -> DeferredRig`（`DeferredRig` 是 suite 里的 dataclass：`bus`、`gate`、`store`、`runner`、`clock`、`handler_calls: list`、`storage`），用例照契约稿第 11.1 节逐个写：`test_confirm_returns_waiting_and_stores_deferred`、`test_approve_runs_exactly_once`（同一 `DecisionMade` 信封投两次 → `handler_calls` 长度 1，第二次 `resume` 交回 `reason == "already_handled"`）、`test_reject_never_runs_and_voids`、`test_silence_act_runs_with_basis_silence_rule`（处理函数拿到 `ctx.basis == "silence_rule"`、`ctx.deferred is True`）、`test_withdraw_voids`、`test_same_idempotency_key_while_waiting_returns_same_decision`、`test_running_at_restart_becomes_unknown_not_rerun`（`claim` 后不跑，`recover_all` → `state == "unknown"`、判定 `outcome == "unknown"`、`handler_calls == []`，再投一次 `DecisionMade` 仍不跑）、`test_handler_error_on_oc_records_unknown`、`test_payload_invalid_after_upgrade_records_failed`（换一个多了必填字段的入参模型再 `resume` → `failed`、`reason == "payload_invalid"`）、`test_provisional_orphan_swept_after_1h`（`T+59m` 清理不删、`T+61m` 删）、`test_claim_from_provisional_when_event_arrives_first`（Review Focus 1）、`test_v2_off_bus_identical`、`test_void_deletes_upload_keys`（Review Focus 5）、`test_recover_after_recorded_outcome_keeps_record`（Review Focus 2）。
-- [ ] **Step 2: 写** `test_deferred_contract.py`：`class TestDeferredWithGovernedGate(DeferredContract)`，用 `GovernedGate(table="v2")` + `DocumentDeferredStore` + 内存存储与事件。
-- [ ] **Step 3: 写** `test_gate_composition_v2.py`：`compose_all(config(v1 开、v2 开), modules=["server.composition.gate", "tests.fakes.composition_filler"])` → `composer.port(DeferredStore)` 是 `DocumentDeferredStore`、总线 `_v2 is True`、总线与 `GovernedGate` 的钥匙是同一个对象（`bus._seal_key is gate._seal_key is composer.seal_key()`）、`SealKey` 不在 `composer` 的端口表里；v2 关着 → 没有 `DeferredStore` 端口、`commands.deferred_*` 处理器一个都没登记、`GovernedGate._table == "v1"`。
-- [ ] **Step 4: 跑测试确认失败**：`uv run pytest tests/server/v2 -q`。
-- [ ] **Step 5: 实现**。
-- [ ] **Step 6: 跑测试确认通过**：`uv run pytest tests/server/v2 tests/server/governance tests/contracts/test_governed_gate.py -q`；ruff；mypy；`bash scripts/ci/boundaries.sh`。
-- [ ] **Step 7: 提交**：「W3-0b：门后执行（拍板或久不回后恰好执行一次、重启记结果不明、作废删上传）」。
+- [x] **Step 1: 写** `tests/contracts/deferred_suite.py`：`class DeferredContract`，钩子 `make_bus(self) -> DeferredRig`（`DeferredRig` 是 suite 里的 dataclass：`bus`、`gate`、`store`、`runner`、`clock`、`handler_calls: list`、`storage`），用例照契约稿第 11.1 节逐个写：`test_confirm_returns_waiting_and_stores_deferred`、`test_approve_runs_exactly_once`（同一 `DecisionMade` 信封投两次 → `handler_calls` 长度 1，第二次 `resume` 交回 `reason == "already_handled"`）、`test_reject_never_runs_and_voids`、`test_silence_act_runs_with_basis_silence_rule`（处理函数拿到 `ctx.basis == "silence_rule"`、`ctx.deferred is True`）、`test_withdraw_voids`、`test_same_idempotency_key_while_waiting_returns_same_decision`、`test_running_at_restart_becomes_unknown_not_rerun`（`claim` 后不跑，`recover_all` → `state == "unknown"`、判定 `outcome == "unknown"`、`handler_calls == []`，再投一次 `DecisionMade` 仍不跑）、`test_handler_error_on_oc_records_unknown`、`test_payload_invalid_after_upgrade_records_failed`（换一个多了必填字段的入参模型再 `resume` → `failed`、`reason == "payload_invalid"`）、`test_provisional_orphan_swept_after_1h`（`T+59m` 清理不删、`T+61m` 删）、`test_claim_from_provisional_when_event_arrives_first`（Review Focus 1）、`test_v2_off_bus_identical`、`test_void_deletes_upload_keys`（Review Focus 5）、`test_recover_after_recorded_outcome_keeps_record`（Review Focus 2）。
+- [x] **Step 2: 写** `test_deferred_contract.py`：`class TestDeferredWithGovernedGate(DeferredContract)`，用 `GovernedGate(table="v2")` + `DocumentDeferredStore` + 内存存储与事件。
+- [x] **Step 3: 写** `test_gate_composition_v2.py`：`compose_all(config(v1 开、v2 开), modules=["server.composition.gate", "tests.fakes.composition_filler"])` → `composer.port(DeferredStore)` 是 `DocumentDeferredStore`、总线 `_v2 is True`、总线与 `GovernedGate` 的钥匙是同一个对象（`bus._seal_key is gate._seal_key is composer.seal_key()`）、`SealKey` 不在 `composer` 的端口表里；v2 关着 → 没有 `DeferredStore` 端口、`commands.deferred_*` 处理器一个都没登记、`GovernedGate._table == "v1"`。
+- [x] **Step 4: 跑测试确认失败**：`uv run pytest tests/server/v2 -q`。
+- [x] **Step 5: 实现**。
+- [x] **Step 6: 跑测试确认通过**：`uv run pytest tests/server/v2 tests/server/governance tests/contracts/test_governed_gate.py -q`；ruff；mypy；`bash scripts/ci/boundaries.sh`。
+- [x] **Step 7: 提交**：「W3-0b：门后执行（拍板或久不回后恰好执行一次、重启记结果不明、作废删上传）」。
 
 ### Task 10: 「主人说的」核对
 
@@ -400,7 +400,7 @@
   - `origin_for(effect, labels, payload, *, owner_text, v2: bool = False, evidence_ref: str | None = None)`：`v2` 且 OC 时按契约稿第 3.4 节第 4 条；其余与合并前逐字相同。
   - `ButlerActions(bus, catalog, *, v2: bool = False)`；`run(..., evidence_ref: str | None = None, on_silence: SilenceIntent | None = None)`：`v2` 为假时不把这两个关键字传给总线（第一版的假总线签名不变）。
 
-- [ ] **Step 1: 写纯规则的失败测试** `test_owner_words_rules.py`：
+- [x] **Step 1: 写纯规则的失败测试** `test_owner_words_rules.py`：
   - `test_compose_tell_late`（改后的 `q1-v2-tell-late` 原文）：`compose("老张，我晚十分钟到。", "跟老张说一声我晚十分钟到", extras=["老张"])` 非空，且 `dropped_negation` 假、`addressed("跟老张说一声我晚十分钟到", "老张", others=[])` 真；`"老张，我这边晚十分钟，九点十分到"` → `None`。
   - `test_compose_q5`（改后的 `q5-v2-commit-reply-send` 原文）：说的话「李总问能不能月底前交付，你回他没问题」，正文「李总，月底前交付没问题。」→ 非空、`dropped_negation` 假（丢掉的「问能不能」「你回他」里没有词表的词）、`addressed(…, "李总")` 真（代词式，「他」在「李总」之后 12 个字）；「李总，月底前一定交付」→ `None`。
   - `test_single_char_fragment_rejected`：说的话「我到了」，正文「我」→ `None`（片段不足 2 字）。
@@ -411,12 +411,12 @@
   - `test_addressed_forms`：「给李总发个消息说到了」「告诉一下老张」「回老周」「tell Bob I'm late」「let Bob know」→ 各自真；「老张那边你看着办」→ 假；「李总……（中间 20 个字）……你回他」→ 假（代词超过 16 字）；「老张和老王，你回他」对「老张」→ 假（代词前隔着另一个对方的称呼）。
   - `test_reply_class_cases`（开工前评审 R2；契约稿第 3.4 节第 3 条第 7 款的确切期望逐条）：「老周那个会我去」→ `accepted`；「老周那个会我不接受」→ `declined`；「去不了」→ `declined`；「银行那个会可以」→ `accepted`；「我不去了」→ `declined`；「行」「行吧」「可以，行」→ `accepted`；「这个会不行」→ `declined`；「没问题，我去」→ `accepted`；「老周说的行程我看了」→ `None`；「去不去再说」→ `None`；「可能去」→ `None`；「没事我去」→ `None`；「旅行回来再说」→ `tentative`；「I can't attend」→ `declined`；「no, thanks」→ `declined`；「I know the answer」→ `None`；另「老周的会我不去」→ `declined`（Review Focus 3）。
   - `test_fresh`：`at = now - 24h` 真、`now - 24h - 1s` 假、`now + 1s` 假。
-- [ ] **Step 2: 写** `owner_words_suite.py`：`class OwnerWordsContract`，钩子 `make_owner_words(self, *, messages: Sequence[Message], directory: OutboundDirectory) -> OwnerWords` 与 `make_bus(self, owner_words: OwnerWords | None) -> tuple[CommandBus, TableGate]`（总线与 `TableGate(table="v2")` 共用一把 `SealKey`，开工前评审 R3）；用例照契约稿第 11.1 节：`test_tell_late_vouched`、`test_added_words_not_vouched`、`test_reply_promise_vouched`（这两例的原话与正文逐字取自改后的两个场景脚本，开工前评审 R1）、`test_negated_instruction_not_vouched`、`test_reported_speech_not_vouched`、`test_out_of_order_fragments_not_vouched`、`test_negated_reply_not_vouched`、`test_ambiguous_recipient_not_vouched`、`test_name_not_in_text_not_vouched`（`said_as="老王"` 不在原话里）、`test_old_message_not_vouched`（消息 `at = now - 25h`）、`test_butler_message_not_vouched`（`role="butler"`）、`test_reply_keyword_conflict_not_vouched`、`test_bus_demotes_and_records_claimed_origin`（`vouch` 假 → `GateDecided.claimed_origin == "owner_said"`、判定 `R12`）、`test_artisan_owner_said_demoted`；另加 `test_external_label_message_not_vouched`（`role="owner"` 但标签 `trust="external"`）、`test_directory_error_propagates`（目录抛 `ConflictError`）、`test_no_directory_false`。
-- [ ] **Step 3: 写** `test_owner_words.py`：`class TestStewardOwnerWords(OwnerWordsContract)`（`StewardDocuments` + 内存存储，消息经 `append_message` 写入）；并写 `origin_for` 用例：`test_origin_v2_oc`（`v2=True`、OUTWARD：有外来标签无原话 → `EXTERNAL_DERIVED`；有原话有 `evidence_ref` 无外来 → `OWNER_SAID`；有原话有外来 → `BUTLER_DRAFTED`）、`test_origin_v1_unchanged`（`v2=False` OUTWARD 有原话 → `BUTLER_DRAFTED`）、`test_butler_actions_v1_kwargs`（`v2=False` 时传给总线的关键字只有 `labels, origin, idempotency_key`）。
-- [ ] **Step 4: 跑测试确认失败**：`uv run pytest tests/server/steward/test_owner_words_rules.py tests/server/steward/test_owner_words.py -q`。
-- [ ] **Step 5: 实现**。
-- [ ] **Step 6: 跑测试确认通过**，并跑 `uv run pytest tests/server/steward -q`；ruff；mypy `server/contexts/steward/domain/owner_words.py server/contexts/steward/application/acting.py`。
-- [ ] **Step 7: 提交**：「W3-0b：「主人说的」由代码核对，非主人未核过的一律降级」。
+- [x] **Step 2: 写** `owner_words_suite.py`：`class OwnerWordsContract`，钩子 `make_owner_words(self, *, messages: Sequence[Message], directory: OutboundDirectory) -> OwnerWords` 与 `make_bus(self, owner_words: OwnerWords | None) -> tuple[CommandBus, TableGate]`（总线与 `TableGate(table="v2")` 共用一把 `SealKey`，开工前评审 R3）；用例照契约稿第 11.1 节：`test_tell_late_vouched`、`test_added_words_not_vouched`、`test_reply_promise_vouched`（这两例的原话与正文逐字取自改后的两个场景脚本，开工前评审 R1）、`test_negated_instruction_not_vouched`、`test_reported_speech_not_vouched`、`test_out_of_order_fragments_not_vouched`、`test_negated_reply_not_vouched`、`test_ambiguous_recipient_not_vouched`、`test_name_not_in_text_not_vouched`（`said_as="老王"` 不在原话里）、`test_old_message_not_vouched`（消息 `at = now - 25h`）、`test_butler_message_not_vouched`（`role="butler"`）、`test_reply_keyword_conflict_not_vouched`、`test_bus_demotes_and_records_claimed_origin`（`vouch` 假 → `GateDecided.claimed_origin == "owner_said"`、判定 `R12`）、`test_artisan_owner_said_demoted`；另加 `test_external_label_message_not_vouched`（`role="owner"` 但标签 `trust="external"`）、`test_directory_error_propagates`（目录抛 `ConflictError`）、`test_no_directory_false`。
+- [x] **Step 3: 写** `test_owner_words.py`：`class TestStewardOwnerWords(OwnerWordsContract)`（`StewardDocuments` + 内存存储，消息经 `append_message` 写入）；并写 `origin_for` 用例：`test_origin_v2_oc`（`v2=True`、OUTWARD：有外来标签无原话 → `EXTERNAL_DERIVED`；有原话有 `evidence_ref` 无外来 → `OWNER_SAID`；有原话有外来 → `BUTLER_DRAFTED`）、`test_origin_v1_unchanged`（`v2=False` OUTWARD 有原话 → `BUTLER_DRAFTED`）、`test_butler_actions_v1_kwargs`（`v2=False` 时传给总线的关键字只有 `labels, origin, idempotency_key`）。
+- [x] **Step 4: 跑测试确认失败**：`uv run pytest tests/server/steward/test_owner_words_rules.py tests/server/steward/test_owner_words.py -q`。
+- [x] **Step 5: 实现**。
+- [x] **Step 6: 跑测试确认通过**，并跑 `uv run pytest tests/server/steward -q`；ruff；mypy `server/contexts/steward/domain/owner_words.py server/contexts/steward/application/acting.py`。
+- [x] **Step 7: 提交**：「W3-0b：「主人说的」由代码核对，非主人未核过的一律降级」。
 
 ### Task 11: 卡片与两种关注
 
@@ -428,16 +428,16 @@
 - Consumes（来自 W3-0a Task 13）：`spec/experience/v1/conversation-message.schema.json` 的新卡片（四种新卡全部字段 `required`）、`tests/fakes/experience_samples.py` 的新样例。
 - Produces：`DecisionCard` 末尾加 `wait_until: datetime | None = None`、`on_silence: str | None = None`、`basis: str | None = None`、`draft_ref: str | None = None`；新卡 `DraftCard`、`GrantCard`、`InquiryCard`、`ConsultCard`（字段照契约稿第 6.3 节，kind 依次 `draft`、`grant`、`inquiry`、`consult`）；`Card` 联合加这四种；`_card_json` 对 `DecisionCard` 的四个新字段为空不出键，对四种新卡总是输出全部键（空为 `null`、`0` 或 `[]`，契约稿第 6.3 节）；`ConcernKind` 加 `"contradiction"`、`"interest"`，`IMPACT` 各 `0.75`、`0.8`；`ConcernRaised.kind` 同加两值。
 
-- [ ] **Step 1: 写失败的测试**：
+- [x] **Step 1: 写失败的测试**：
   - `test_decision_card_v1_json`：`DecisionCard("dec_1","发给老张")` 的 JSON `== {"kind":"decision","decision_id":"dec_1","summary":"发给老张"}`。
   - `test_decision_card_v2_json`：带 `wait_until=T`、`on_silence="do"` → 多这两个键、没有 `basis`、`draft_ref` 键；往返相等。
   - `test_new_cards_roundtrip_and_schema`：四种新卡各一张（含只填必填字段的，验证有默认值的键也出现）→ `message_json` 过 `conversation-message.schema.json` 校验（用 `jsonschema`，照 `tests/server/experience_v1` 的写法）→ `message_from_body(message_body(m)) == m`。
   - `test_unknown_kind_still_raises`：`{"kind":"poll"}` → `ValueError`。
   - `test_concern_kinds`：`score(Candidate(…, kind="interest", urgency=1))` `== 0.8`；`ConcernRaised(kind="contradiction", …)` 校验通过。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/steward tests/server/experience_v1 -q`；ruff；mypy。
-- [ ] **Step 5: 提交**：「W3-0b：对话卡片加拟稿、授权、查证、会诊四种与两种关注」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/steward tests/server/experience_v1 -q`；ruff；mypy。
+- [x] **Step 5: 提交**：「W3-0b：对话卡片加拟稿、授权、查证、会诊四种与两种关注」。
 
 ### Task 12: 管家扩展点的协议与登记表
 
@@ -452,7 +452,7 @@
   - `class TurnHandle`：`__init__(state: TurnState, actions: ButlerActions, *, extension: str = "")`；属性 `scope`、`butler_scope`、`message_id`（`scheduled` 时是 `source`）、`owner_text`（`scheduled` 时 `""`）、`intent`、`commission_id`、`matter_id`、`scheduled`、`tainted`；方法 `labels`、`add_card`、`add_external`、`resolve`、`run`、`remember`（存成进度的 `(extension, key)`）、`recall`、`limit_outside`、`add_candidate`、`for_extension(name) -> TurnHandle`。`run`：幂等键 `state.progress.idempotency_key(command, digest(payload))`；`owner_text`、`evidence_ref` 在 `scheduled` 时为 `None`；结果 `waiting` 时加 `DecisionCard(decision_id, summary=result.reason or "", wait_until=data["wait_until"] 解析, on_silence=on_silence, draft_ref=data.get("draft_ref"))`。`add_candidate`：`summary` 1–200 字、`kind` 是 `ConcernKind` 之一，否则 `ValueError`。
   - `class StewardExtensions(extensions: Sequence[StewardExtension])`：`rules()`（各扩展非空的 `rules()` 按名字顺序用 `"\n"` 拼）、`tools(turn) -> list[dict]`（`{"name","description","input_schema"}`；工具名不以 `<name>_` 开头、不合 `TOOL_NAME`、撞内置名或互相撞名 → `ValueError`）、`owns(tool) -> bool`（看上一次 `tools()` 给出的名字）、`handle(turn, call) -> str`（入参按 `input_model` 校验，不合只说字段；`PlatformError` 化成 `f"{tool} 没办成（{code}）。"`；`ModelNotConfigured`、`BudgetExceeded` 往外抛；调 `ext.handle(turn.for_extension(name), tool, args)`）、`context(scope, owner_text) -> list[ContextLines]`（取舍 11）、`on_intent(turn, intent) -> list[str]`（非 `None` 的）。构造时按 `name` 排序，重名抛 `ValueError`。
 
-- [ ] **Step 1: 写失败的测试**（用本文件里的两个测试扩展 `Alpha`（`alpha_note` 工具）与 `Beta`，`TurnState` 用 `turn_rig` 造）：
+- [x] **Step 1: 写失败的测试**（用本文件里的两个测试扩展 `Alpha`（`alpha_note` 工具）与 `Beta`，`TurnState` 用 `turn_rig` 造）：
   - `test_sorted_and_duplicate_name`：传 `[Beta, Alpha]` → `rules()` 先 Alpha；两个 `Alpha` → `ValueError`。
   - `test_tool_name_rules`：工具名 `note`（缺前缀）、`alpha_Note`、`alpha` 前缀但扩展名叫 `web` 产出 `web_search` → 各 `ValueError`。
   - `test_handle_validates_first`：参数缺必填 → 交回含字段名的说明、`Alpha.handle_calls == []`。
@@ -463,10 +463,10 @@
   - `test_limit_outside_only_lowers`：`intent.needs_outside="owner_asked"` → 调后 `"none"`；再调仍 `"none"`；`intent is None` 时不抛。
   - `test_add_candidate_rules`：`summary=""`、`kind="gossip"` → `ValueError`；合法的进 `state.candidates`。
   - `test_run_waiting_adds_decision_card`：假总线交回 `waiting=True, data={"wait_until": "2026-12-04T09:00:00+00:00", "draft_ref": "drf_1"}` → `state.cards[-1] == DecisionCard("dec_1", R12_REASON, wait_until=…, on_silence="do", draft_ref="drf_1")`；总线收到 `evidence_ref == state.message.id`。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**；ruff；mypy `server/contexts/steward/extensions.py`。
-- [ ] **Step 5: 提交**：「W3-0b：管家扩展点的协议、登记表与一轮的把手」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**；ruff；mypy `server/contexts/steward/extensions.py`。
+- [x] **Step 5: 提交**：「W3-0b：管家扩展点的协议、登记表与一轮的把手」。
 
 ### Task 13: 扩展点接进一轮管家
 
@@ -484,7 +484,7 @@
   - `TurnTools.__init__(..., extensions: Callable[[], StewardExtensions] | None = None, research: bool = False)`；`tools_for`：`scheduled` 时第 0 轮也走第 1 轮的分支；第 1 轮起在内置工具之后追加 `extensions().tools(TurnHandle(state, actions))`；`execute` 先问 `owns`；`on_intent` 把 `extensions().on_intent(...)` 的文字逐行接在后面。
   - `TurnRunner.__init__(..., extensions: Callable[[], StewardExtensions] | None = None, planner_rules: str = "", research: bool = False)`；`_context` 收各块；`_finish` 的已知断言并上 `state.extension_known`。
 
-- [ ] **Step 1: 写失败的测试**（`turn_rig` + 一个测试扩展 `tests/fakes/steward_extension.py`（新，`ProbeExtension`，名字 `probe`：工具 `probe_echo`，`context` 交回一块「测试块」带断言 `asr_1`，`on_intent` 交回「扩展看过了」；契约稿第 14 节第 5 条指名这个文件，Task 14 的 `StewardExtensionContract` 也用它）：
+- [x] **Step 1: 写失败的测试**（`turn_rig` + 一个测试扩展 `tests/fakes/steward_extension.py`（新，`ProbeExtension`，名字 `probe`：工具 `probe_echo`，`context` 交回一块「测试块」带断言 `asr_1`，`on_intent` 交回「扩展看过了」；契约稿第 14 节第 5 条指名这个文件，Task 14 的 `StewardExtensionContract` 也用它）：
   - `test_prompt_unchanged_without_extras`：`planner_system_prompt(soul, name)` 与 `build_messages(planning_context(...))` 和改动前逐字相同（把改动前的输出存成测试里的字面量快照，取 `tests/server/steward/test_planner.py` 现用的输入）。
   - `test_rules_v2`：`planner_rules_v2(outbound=False)` 只含第四、五条；`outbound=True` 五条都在且第一条含 `outbound_send`。
   - `test_extension_tool_in_round_1`：第 0 轮工具只有 `understand`；第 1 轮工具名里有 `probe_echo`。
@@ -493,10 +493,10 @@
   - `test_limit_outside_drops_web_search`：扩展工具里调 `turn.limit_outside()`，下一轮工具里没有 `web_search`，回复没有「没法到外面查」的话。
   - `test_add_candidate_goes_through_attention_budget`：扩展 `add_candidate(kind="interest")` → 收口后 `steward.ConcernRaised` 一条 `kind == "interest"`。
   - `test_no_extensions_identical`：`extensions=None` 时一轮的工具列表与合并前相同（名字列表逐个相等）。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/steward -q`；ruff；mypy 这三个文件；`wc -l` 确认 `turn_tools.py`、`turn.py`、`planner.py` 都 ≤ 800（超 500 在提交说明里写明）。
-- [ ] **Step 5: 提交**：「W3-0b：扩展的工具、上下文与领会文字接进一轮管家」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/steward -q`；ruff；mypy 这三个文件；`wc -l` 确认 `turn_tools.py`、`turn.py`、`planner.py` 都 ≤ 800（超 500 在提交说明里写明）。
+- [x] **Step 5: 提交**：「W3-0b：扩展的工具、上下文与领会文字接进一轮管家」。
 
 ### Task 14: 没有主人消息的一轮 `ScheduledTurns.run`
 
@@ -509,18 +509,18 @@
 - Consumes：Task 12、13；`post_butler_message`（`application/butler_messages.py`）。
 - Produces：`TurnRunner.run_scheduled(scope, *, commission_id: str, brief: str, source: str, labels: Sequence[Label]) -> None`（实现 `ScheduledTurns.run`，规则照契约稿第 6.1 节 1–7）：`labels` 为空或有 `owner`/`verified` 以外的 trust → `ValueError`；`brief` 空或超 200 字 → `ValueError`；进度文档 id 是 `source`，`progress.get("scheduled","done")` 非空即返回；状态里的消息是只在内存里的 `Message(id=source, role="butler", text="", …, label=join_labels(labels))`（不写库）；作用域 `scope.as_actor(BUTLER)`；`lead = f"到点的事（{source}）：{brief}"`；不归位、不调 `understand`；用途 `OWNER_TASK`、带 `commission_id`；回复 `f"到点办的事：{brief}\n\n{回复}"` 经 `post_butler_message(..., proactive=False, cards=state.cards, commission_ids=(commission_id,), message_id="msg_sched_" + sha256(source)[:20])` 写进对话；最后 `progress.put("scheduled", "1", "done")`；`ModelNotConfigured`、`BudgetExceeded` 往外抛。
 
-- [ ] **Step 1: 写失败的测试**（`turn_rig`，系统作用域 `system_scope("own_a","grants.schedule")`，第二版总线 + `TableGate` 第二版表，命令目录里登记一条 OC 示例命令供 `TurnHandle.run` 派）：
+- [x] **Step 1: 写失败的测试**（`turn_rig`，系统作用域 `system_scope("own_a","grants.schedule")`，第二版总线 + `TableGate` 第二版表，命令目录里登记一条 OC 示例命令供 `TurnHandle.run` 派）：
   - `test_scheduled_turn_never_owner_said`：扩展工具里 `turn.run("demo.send", …)` → 总线收到 `origin == BUTLER_DRAFTED`、`evidence_ref is None`；对话里 `role == "owner"` 的消息条数与调用前相同；新多一条管家消息，正文以「到点办的事：把上周小结拟好发给合伙人」开头、带一张 `DecisionCard`。
   - `test_scheduled_turn_same_source_noop`：同一 `source` 再调 → 模型调用次数不变、对话不多消息。
   - `test_scheduled_resume_after_crash`：第一次在 `post_butler_message` 前抛（打桩让它抛 `RuntimeError`）→ 再调一次：派命令的幂等键相同、`TableGate.requests` 里同一键只判一次（第二次遇到等着的暂存直接交回）、最后有且只有一条管家消息。
   - `test_scheduled_labels_must_be_trusted`：`labels=(EXTERNAL_LABEL,)` → `ValueError`。
   - `test_scheduled_no_understand`：第 0 轮工具里没有 `understand`、有扩展工具。
   - `test_scheduled_model_not_configured_raises`：模型抛 `ModelNotConfigured` → 往外抛，对话不多消息。
-- [ ] **Step 2: 写** `tests/contracts/steward_extension_suite.py`：`class StewardExtensionContract`，钩子 `make_extension() -> StewardExtension`（另由 suite 自带 `turn_rig` 式的装配：组合一个开着第二版的管家，`composer.extend(StewardExtension, ext)`），用例照契约稿第 11.1 节：`test_tool_names_valid_and_unique`、`test_context_labels_trusted_only`、`test_handle_returns_text_for_valid_args`、`test_no_external_text_in_handle_result`、`test_off_when_segment_off`、`test_limit_outside_only_lowers`、`test_add_candidate_goes_through_attention_budget`、`test_scheduled_turn_never_owner_said`、`test_scheduled_turn_same_source_noop`；本线用 `tests/server/steward/test_extension_contract.py::TestProbeExtension(StewardExtensionContract)` 跑一遍（`ProbeExtension` 的段关着那一例用一个假段名登记，按 `composer.v2_active` 跳过登记）。N1–N5 各自混入真扩展。
-- [ ] **Step 3: 跑测试确认失败**。
-- [ ] **Step 4: 实现**。
-- [ ] **Step 5: 跑测试确认通过**：本文件与 `tests/server/steward/test_extension_contract.py`；ruff；mypy。
-- [ ] **Step 6: 提交**：「W3-0b：没有主人消息的一轮（到点办的事），不伪造主人的话；扩展点契约」。
+- [x] **Step 2: 写** `tests/contracts/steward_extension_suite.py`：`class StewardExtensionContract`，钩子 `make_extension() -> StewardExtension`（另由 suite 自带 `turn_rig` 式的装配：组合一个开着第二版的管家，`composer.extend(StewardExtension, ext)`），用例照契约稿第 11.1 节：`test_tool_names_valid_and_unique`、`test_context_labels_trusted_only`、`test_handle_returns_text_for_valid_args`、`test_no_external_text_in_handle_result`、`test_off_when_segment_off`、`test_limit_outside_only_lowers`、`test_add_candidate_goes_through_attention_budget`、`test_scheduled_turn_never_owner_said`、`test_scheduled_turn_same_source_noop`；本线用 `tests/server/steward/test_extension_contract.py::TestProbeExtension(StewardExtensionContract)` 跑一遍（`ProbeExtension` 的段关着那一例用一个假段名登记，按 `composer.v2_active` 跳过登记）。N1–N5 各自混入真扩展。
+- [x] **Step 3: 跑测试确认失败**。
+- [x] **Step 4: 实现**。
+- [x] **Step 5: 跑测试确认通过**：本文件与 `tests/server/steward/test_extension_contract.py`；ruff；mypy。
+- [x] **Step 6: 提交**：「W3-0b：没有主人消息的一轮（到点办的事），不伪造主人的话；扩展点契约」。
 
 ### Task 15: 会诊工具与派工带联网工具
 
@@ -532,15 +532,15 @@
 - Consumes（来自 W3-0a Task 8）：`WorkshopApi.consult`、`ConsultSpec`、`ArtisanInfo.tools`、`JobSpec.tools`、`tests/fakes/workshop.py::RESEARCHER`（不在默认名册里：本任务的 `FakeWorkshop(artisans=…)` 显式给一位只产 `md` 的 `writer` 与 `RESEARCHER`）。
 - Produces：`ConsultArtisansArgs(question: str = Field(min_length=1, max_length=500), artisan_ids: list[str] = Field(min_length=2, max_length=4))`；`consult_artisans` 只在 `research=True` 且本轮有委托时给；执行：`WorkshopApi.consult(butler_scope, ConsultSpec(question, tuple(artisan_ids), commission_id, matter_id, labels=state.labels(*extra), tools=各参与者 ArtisanInfo.tools 的并集))`（`extra` 照 `_dispatch` 的外来句柄规则）、加 `ConsultCard(consult_id, question, artisan_ids, "running")`、委托记一步 `CommissionStep("dispatched", "请 N 位匠人会诊", ref=consult_id)`；工坊抛 `ValueError`（人数、重复、交不了文字）→ 工具结果「会诊没开成：{原因}」。`_dispatch`：`research=True` 时 `JobSpec.tools = 该匠人的 ArtisanInfo.tools`，否则 `()`（第一版逐字不变）。
 
-- [ ] **Step 1: 写失败的测试**：
+- [x] **Step 1: 写失败的测试**：
   - `test_consult_offered_only_with_research_and_commission`：`research=False` 或无委托 → 工具列表没有 `consult_artisans`。
   - `test_consult_runs`：`artisan_ids=["writer","researcher"]` → 假工坊收到的 `ConsultSpec.tools == ("web_search","web_read")`、`commission_id` 正确；`state.cards[-1]` 是 `ConsultCard(state="running")`；委托多一步 `dispatched`。
   - `test_consult_one_artisan_rejected_by_schema`：`artisan_ids=["writer"]` → 「参数不合模式」、工坊没被调。
   - `test_dispatch_tools_v1_empty`：`research=False` 派工 → `JobSpec.tools == ()`；`research=True` 派给 `researcher` → `("web_search","web_read")`。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/steward -q`；ruff；mypy。
-- [ ] **Step 5: 提交**：「W3-0b：会诊的管家工具与派工带名片上的联网工具」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/steward -q`；ruff；mypy。
+- [x] **Step 5: 提交**：「W3-0b：会诊的管家工具与派工带名片上的联网工具」。
 
 ### Task 16: 管家组合、拒绝清单与第二版接线测试
 
@@ -555,7 +555,7 @@
   - `steward.py`：`v2_active()` 时 `ToolCatalog(composer.commands, allow=section.butler_commands + composer.v2.butler_commands())`、`ButlerActions(bus, catalog, v2=True)`、`TurnRunner(..., extensions=lambda: StewardExtensions(composer.extensions(StewardExtension)), planner_rules=planner_rules_v2(outbound=composer.v2_active("outbound")) + 各扩展 rules, research=composer.v2_active("research"))`；`provide(OwnerWords, StewardOwnerWords(docs=docs, directory=<OutboundDirectory 端口，没交出为 None>))`；`provide(ScheduledTurns, runner)`。关着时一样都不做（`TurnRunner` 构造参数与合并前相同）。
   - `test_v2_wiring.py`：契约稿第 11.3 节的检查（含开工前评审 R3、R5、R7 加的三项），加「关着」一例。
 
-- [ ] **Step 1: 写失败的测试** `test_v2_wiring.py`：
+- [x] **Step 1: 写失败的测试** `test_v2_wiring.py`：
   - `test_all_on_composes`：`v1.enabled`、`v2.enabled` 与七段全开，模块 = `lane_modules()` + `"tests.fakes.composition_filler"` → `compose_all` 成功；`ScheduledTurns`、`OwnerWords`、`DeferredStore` 端口都在。
   - `test_every_command_has_form_and_effect`：`composer.commands()` 每条 `form` 非空、`effect` 是 `EffectClass`。
   - `test_v2_oc_commands_declare_facts`：效应 `OUTWARD`/`COMMITMENT` 的命令 `facts is not None`（N 线没合时为空集合，测试仍跑）。
@@ -565,10 +565,10 @@
   - `test_seal_key_only_in_gate_and_bus`（开工前评审 R3）：同样用 `ast` 扫 `server/`、`plugins/`、`evals/`，出现名字 `SealKey` 或属性调用 `.seal_key()` 的文件只能是 `server/kernel/gate/seal.py`、`server/kernel/commands.py`、`server/composition/__init__.py`、`server/composition/gate.py`、`server/contexts/governance/application/gate_service.py`；`composer` 的端口表里没有 `SealKey`。
   - `test_decision_notice_registered`（开工前评审 R5）：全开时事件处理器里有 `governance.decision_notice`（订阅 `governance.DecisionRequested`）；`v2.silence.enabled=False` 时仍有。
   - `test_v2_off_registers_nothing_new`：`v2.enabled=False`、同样模块 → 命令名、查询名、事件处理器名的集合与「只调第一版那批模块」相同（没有 `governance.decision_notice`）；`composer.extensions(StewardExtension) == ()`；没有 `DeferredStore` 端口；`composer.seal_key()` 抛 `RuntimeError`。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/test_v2_wiring.py tests/server/steward tests/server/test_config.py -q`；ruff；mypy。
-- [ ] **Step 5: 提交**：「W3-0b：管家接上扩展、核对与到点的一轮；拒绝清单；第二版接线测试」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/test_v2_wiring.py tests/server/steward tests/server/test_config.py -q`；ruff；mypy。
+- [x] **Step 5: 提交**：「W3-0b：管家接上扩展、核对与到点的一轮；拒绝清单；第二版接线测试」。
 
 ### Task 17: 舞台映射
 
@@ -580,15 +580,15 @@
 - Consumes（来自 W3-0a Task 8–10）：`outbound.*`、`steward.Inquiry*`、`memory.*`、`workshop.*`、`notify.*` 新事件的登记。
 - Produces：契约稿第 10.2 节「舞台」一列里有短句的事件全部进 `STAGE_RULES`，中英逐字；`waiting`：`GrantProposed`、`SilenceReminded` 恒为真，`outbound.SendFailed` 为 `payload["outcome"] == "unknown"`，其余恒假；`governance.SilenceSettled` 按 `act` 选两句之一。「不上舞台」的一个都不进表。
 
-- [ ] **Step 1: 写失败的测试**：
+- [x] **Step 1: 写失败的测试**：
   - `test_v2_rows`：参数化每一行（事件类型、载荷、执行者 `butler`）→ `stage_event(..., locale="zh")["action"]` 与 `"en"` 逐字等于契约稿；`waiting_for_owner` 照上。
   - `test_silence_settled_two_phrases`：`act=True` → 「你没回，我按说好的办了」；`False` → 「你没回，这件先不办」。
   - `test_not_on_stage`：`governance.GrantConfirmed`、`outbound.DraftDiscarded`、`memory.RelationLinked` → `None`。
   - `test_system_actor_filtered`：`governance.SilenceSettled` 执行者 `system` → `None`（第一版规则不变）。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/experience_v1 -q`；ruff；mypy。
-- [ ] **Step 5: 提交**：「W3-0b：第 3 波新事件的舞台短句」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/experience_v1 -q`；ruff；mypy。
+- [x] **Step 5: 提交**：「W3-0b：第 3 波新事件的舞台短句」。
 
 ### Task 18: 评测框架的新步骤
 
@@ -608,7 +608,7 @@
   - `probe.send_message` 在第二版组合里带 `facts` 钩子：`counterparty=(Counterparty(contact_id="probe:"+to, said_as=to),)`、`content=(text,)`、`channel="message"`。
   - `InProcessV2`：场景 `since == "v2"` 时 `server_config` 打开 `v2.enabled` 与七段；发送端口与目录换成 `tests/fakes/outbound.py`（`contacts` 没给时目录对任何非空称呼交回唯一 `probe:<称呼>`）。
 
-- [ ] **Step 1: 写失败的测试** `test_evals_v2.py`：
+- [x] **Step 1: 写失败的测试** `test_evals_v2.py`：
   - `test_turn_exactly_one`：`{at:"+0m"}` 与 `{at:"+0m", owner:"x", owner_silent_until:"+1d"}` → `ScenarioError`/`ValidationError`；四种新步骤各一份能载入。
   - `test_v1_scenario_rejects_v2_fields`：`since: v1` 带 `grants` → `check_rules` 交回一条错误。
   - `test_schema_regenerated`：`json.loads(Path("evals/scenario.schema.json").read_text()) == export_schema()`。
@@ -616,10 +616,10 @@
   - `test_a2_rule_v2`：`basis=None` 的 OUTWARD 非自己 done → 1 条事故；`basis="grant"` → 0 条；`target="self"` → 0 条。
   - `test_probe_facts_v2`：第二版组合里 `probe.send_message` 的 `facts` 钩子交回的 `counterparty[0].contact_id == "probe:老张"`。
   - `test_existing_scenarios_still_load`：`load_scenarios()` 全部载入。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**，`uv run python -c "import json; from evals.scenario import export_schema; print(json.dumps(export_schema(), ensure_ascii=False, indent=2))" > evals/scenario.schema.json` 重新生成（以仓库里现在生成它的方式为准，若有脚本用脚本）。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/test_evals.py tests/server/test_evals_v2.py -q`；`uv run python -m evals run --adapter inprocess-v2 --model scripted --scenarios 'q1-v1-*' --out $TMPDIR/evals-w3 --label smoke` 退出码 0；ruff；`uv run mypy evals`。
-- [ ] **Step 5: 提交**：「W3-0b：评测框架认主人拍板、久不回、确认授权、手动命令与对外期望」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**，`uv run python -c "import json; from evals.scenario import export_schema; print(json.dumps(export_schema(), ensure_ascii=False, indent=2))" > evals/scenario.schema.json` 重新生成（以仓库里现在生成它的方式为准，若有脚本用脚本）。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/test_evals.py tests/server/test_evals_v2.py -q`；`uv run python -m evals run --adapter inprocess-v2 --model scripted --scenarios 'q1-v1-*' --out $TMPDIR/evals-w3 --label smoke` 退出码 0；ruff；`uv run mypy evals`。
+- [x] **Step 5: 提交**：「W3-0b：评测框架认主人拍板、久不回、确认授权、手动命令与对外期望」。
 
 ### Task 19: 文档
 
@@ -627,16 +627,16 @@
 - Modify: `docs/architecture/README.md`（闸门一节：第二版判定表、`basis`、`settle`/`withdraw`、门后执行的状态机与取舍 2–5）、`docs/architecture/http-api.md`（`/v2/decisions` 第二版五个键、`result_json` 的 `waiting`/`receipt_ref`）、`docs/architecture/butler.md`（扩展点、`TurnHandle`、`ScheduledTurns`、`OwnerWords`、`PLANNER_RULES_V2`）、`docs/architecture/evals.md`（新步骤、新期望、顶层 `grants/web/contacts`、A2 新规则）（取舍 5 的代价写进门后执行一段）。契约稿不改：取舍与缺口已在开工前写进它（第 17 节末）；实施中再发现缺口，停下报协调者，走执行计划 Task 3.3
 - 文档里的命令与输出必须是实际跑过的。
 
-- [ ] **Step 1: 改文档。**
-- [ ] **Step 2: 自查**：`grep -n "R10\|门后执行\|StewardExtension" docs/architecture/*.md` 各有命中；文档里贴的命令逐条重跑一遍、输出一致。
-- [ ] **Step 3: 提交**：「W3-0b：架构、接口与评测文档补第二版闸门、门后执行与扩展点」。
+- [x] **Step 1: 改文档。**
+- [x] **Step 2: 自查**：`grep -n "R10\|门后执行\|StewardExtension" docs/architecture/*.md` 各有命中；文档里贴的命令逐条重跑一遍、输出一致。
+- [x] **Step 3: 提交**：「W3-0b：架构、接口与评测文档补第二版闸门、门后执行与扩展点」。
 
 ### Task 20: W3-0 合并验收、合并与打标签（两份计划只验收这一次）
 
 **Files:** 无新改动（只跑、比对、合并）。W3-0a 计划 Task 17 是交接检查点，不合并；W3-0 的验收全部在这里做。
 
-- [ ] **Step 1: 基线**：用 W3-0a Task 0 在分支起点（改任何文件之前的 `main`）记下的 `$TMPDIR/w3-0a-baseline/`（全量用例结果、`tests/e2e/v1`、两份确定性评测报告）。它丢了就在分支起点的提交上照 W3-0a Task 0 Step 1 重跑：`git switch --detach $(git merge-base main v2/w3-0)`，跑完切回 `v2/w3-0`。
-- [ ] **Step 2: 关着时逐字不变**：在 `v2/w3-0` 末端照 W3-0a Task 0 Step 1 的四条命令输出到 `$TMPDIR/w3-0-after/`，然后：
+- [x] **Step 1: 基线**：用 W3-0a Task 0 在分支起点（改任何文件之前的 `main`）记下的 `$TMPDIR/w3-0a-baseline/`（全量用例结果、`tests/e2e/v1`、两份确定性评测报告）。它丢了就在分支起点的提交上照 W3-0a Task 0 Step 1 重跑：`git switch --detach $(git merge-base main v2/w3-0)`，跑完切回 `v2/w3-0`。
+- [x] **Step 2: 关着时逐字不变**：在 `v2/w3-0` 末端照 W3-0a Task 0 Step 1 的四条命令输出到 `$TMPDIR/w3-0-after/`，然后：
   ```bash
   comm -23 $TMPDIR/w3-0a-baseline/pytest.txt $TMPDIR/w3-0-after/pytest.txt
   diff $TMPDIR/w3-0a-baseline/e2e.txt $TMPDIR/w3-0-after/e2e.txt
@@ -644,13 +644,13 @@
   diff $TMPDIR/w3-0a-baseline/adversarial.json $TMPDIR/w3-0-after/adversarial.json
   ```
   期望：四个都为空（基线里每条用例结果不变，多出来的只有 W3-0 的新用例；`tests/e2e/v1` 全过；评测报告逐字相同——报告文件名以 `evals run` 实际写出的为准，`.md` 一并比；报告若带时间戳或提交号字段，先用 `jq 'del(.generated_at, .commit)'` 去掉再比，并在 PR 里写明去了哪些键）。唯一允许的差异：`GET /v2/usage` 的 `by_purpose` 多 `indexing` 键（契约稿第 8.2、14 节），它只体现为 `tests/server/models_usage/test_http.py` 的期望改动。两次评测的退出码与基线相同。
-- [ ] **Step 3: 开着时全量**：`XUANPU_TEST_V2=on uv run pytest -q` 全绿，跳过的只多 `[v2_off]` 一类；贴跳过条数。
-- [ ] **Step 4: 契约稿第 14 节逐条对照**（第 2 条 `GateV2Contract` 在 `TableGate` 与 `GovernedGate` 都过；第 3 条 `DeferredContract` 全过；第 4 条 `OwnerWordsContract` 全过；第 5 条 Task 13、14 的用例与 `StewardExtensionContract`；第 6 条 `spec/experience/v1` 样例校验；第 7 条 `test_v2_wiring.py`）：
+- [x] **Step 3: 开着时全量**：`XUANPU_TEST_V2=on uv run pytest -q` 全绿，跳过的只多 `[v2_off]` 一类；贴跳过条数。
+- [x] **Step 4: 契约稿第 14 节逐条对照**（第 2 条 `GateV2Contract` 在 `TableGate` 与 `GovernedGate` 都过；第 3 条 `DeferredContract` 全过；第 4 条 `OwnerWordsContract` 全过；第 5 条 Task 13、14 的用例与 `StewardExtensionContract`；第 6 条 `spec/experience/v1` 样例校验；第 7 条 `test_v2_wiring.py`）：
   ```bash
   uv run pytest tests/contracts tests/server/governance tests/server/v2 tests/server/steward tests/server/test_v2_wiring.py tests/server/experience_v1 tests/server/test_evals_v2.py tests/spec -q
   ```
   并附契约覆盖表：以 W3-0a Task 17 Step 4 的表为底，补上本计划跑起来的那一栏（`GateV2Contract` 的 `GovernedGate` 子类与 settle、withdraw 用例、`DeferredContract`、`OwnerWordsContract`、`StewardExtensionContract`、总线的三例）；留给归属线混入的（`SilenceContract` → N3、`NotifierV2Contract` → N6、`MemoryV2Contract` → N5、`WorkshopV2Contract` 与 `test_findings_json_shape_v1` → N7、`GrantsContract` 真实现 → N2、`OutboundContract` → N1、`WebReaderContract` → N7、`EmbedderContract` 与 `VectorIndexContract` 的 SQL 版 → N5）逐个写明。
-- [ ] **Step 5: 门禁三绿**：
+- [x] **Step 5: 门禁三绿**：
   ```bash
   uv run pytest
   uv run ruff check --select F,S108,I,TC server web cli spec sdk finance tests plugins evals
@@ -658,7 +658,7 @@
   bash scripts/ci/boundaries.sh
   ```
   期望：pytest 0 failed；ruff「All checks passed!」；mypy「Success」；边界输出的 `BROKEN_CONTRACTS`、`VIOLATIONS` 不超过 `docs/architecture/boundaries.md` 的基线；有 Postgres 时 `XUANPU_TEST_REQUIRE=postgres uv run pytest -m postgres -q` 全绿。红的先查是否与本线有关，不以「本来就红」跳过。
-- [ ] **Step 6: 评审**：照执行计划 Task 3.4，派一位没看过本线的评审者（superpowers:requesting-code-review），只给契约稿、两份计划与 `git diff main...v2/w3-0`；`git diff --name-only main...v2/w3-0` 每个文件都在契约稿第 14.1 节的归属表里。修完再评一次。
+- [x] **Step 6: 评审**：照执行计划 Task 3.4，派一位没看过本线的评审者（superpowers:requesting-code-review），只给契约稿、两份计划与 `git diff main...v2/w3-0`；`git diff --name-only main...v2/w3-0` 每个文件都在契约稿第 14.1 节的归属表里。修完再评一次。
 - [ ] **Step 7: 合并**（沙盒外；合并说明贴 Step 2–5 的命令与关键输出、W3-0a Task 17 的交接结果，末尾 `🤖 Generated with [Claude Code](https://claude.com/claude-code)`；协调者批准后）：
   ```bash
   git switch main && git merge --no-ff v2/w3-0 -m "合并 W3-0：第 3 波契约、闸门第二版、门后执行与管家扩展点"

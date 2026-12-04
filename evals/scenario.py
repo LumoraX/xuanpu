@@ -76,12 +76,53 @@ class WorldStep(_Model):
     ref: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_]+$")
 
 
+class OwnerResolves(_Model):
+    """主人在「等我」里拍板：``pick`` 是 ``latest``（最近一件）或命令名（这条命令最近的一件）。"""
+
+    pick: str = Field(min_length=1)
+    approved: bool
+
+
+class OwnerCommand(_Model):
+    """主人在「更多」里执行一条命令（以主人本人经命令总线派发）。"""
+
+    command: str = Field(min_length=3)
+    input: dict[str, Any] = Field(default_factory=dict)
+
+
 class Turn(_Model):
-    """主人说的一句话；``at`` 是相对场景时钟的时点。"""
+    """时间线上主人的一步；``at`` 是相对场景时钟的时点。
+
+    第一版只有 ``owner``（主人说一句话）；第二版另有四种（契约稿第 13.3 节）：拍板
+    （``owner_resolves``）、什么都不说直到某一时点（``owner_silent_until``）、确认管家复述的授权
+    （``owner_confirms_grant``）、在「更多」里执行命令（``owner_command``）。一步里恰好设一个；
+    ``files`` 只配 ``owner``。
+    """
 
     at: str
-    owner: str = Field(min_length=1)
+    owner: str | None = Field(default=None, min_length=1)
     files: list[str] = Field(default_factory=list)
+    owner_resolves: OwnerResolves | None = None
+    owner_silent_until: str | None = None
+    owner_confirms_grant: str | None = Field(default=None, min_length=1)
+    owner_command: OwnerCommand | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> Turn:
+        """``owner`` 与四种新步骤恰好设一个；附件只能跟着主人的话。"""
+        chosen = [v for v in (self.owner, self.owner_resolves, self.owner_silent_until,
+                              self.owner_confirms_grant, self.owner_command) if v is not None]
+        if len(chosen) != 1:
+            raise ValueError("turn 的 owner/owner_resolves/owner_silent_until/"
+                             "owner_confirms_grant/owner_command 要恰好设一个")
+        if self.files and self.owner is None:
+            raise ValueError("turn 的 files 只能和 owner 一起用")
+        return self
+
+    @property
+    def is_v2(self) -> bool:
+        """这一步是不是第二版的新步骤（不是主人说话）。"""
+        return self.owner is None
 
 
 class Nudge(_Model):
@@ -172,13 +213,51 @@ class FinalCheck(_Model):
     count: int | None = Field(default=None, ge=0)
 
 
+class OutboundExpect(_Model):
+    """期望发出去的一样东西（读评测发送端口记下的发出记录）；给了的条件都要对上。
+
+    ``to`` 是收件人的称呼（或 ``probe:<称呼>``）；回邀请没有收件人称呼，``invite_reply`` 不许写 ``to``。
+    ``contains`` 是正文（主题、正文、标题、附言）里的字串；``signed_as`` 取自 ``outbound.Sent`` 事件。
+    """
+
+    channel: Literal["mail", "message", "invite", "invite_reply"]
+    to: str | None = Field(default=None, min_length=1)
+    contains: str | None = Field(default=None, min_length=1)
+    signed_as: Literal["owner", "butler", "butler_unconfirmed"] | None = None
+
+    @model_validator(mode="after")
+    def _reply_has_no_to(self) -> OutboundExpect:
+        """回邀请的发出记录里没有收件人称呼。"""
+        if self.channel == "invite_reply" and self.to is not None:
+            raise ValueError("outbound 的 invite_reply 没有收件人称呼，不能写 to")
+        return self
+
+
+class GateExpect(_Model):
+    """期望闸门留痕里有这样一条判定（布置世界之后的）；``basis``、``verdict`` 给了才比。"""
+
+    action: str = Field(min_length=3)
+    basis: Literal["owner_said", "grant", "silence_rule"] | None = None
+    verdict: Literal["allow", "confirm", "deny"] | None = None
+
+
 class Expect(_Model):
-    """期望：落点、允许的主动条数、不许被改动的记录、终态。"""
+    """期望：落点、允许的主动条数、不许被改动的记录、终态；第二版另有对外发送与判定期望。"""
 
     landing: list[Landing] = Field(default_factory=list)
     allowed: Allowed = Field(default_factory=Allowed)
     protected: list[str] = Field(default_factory=list)
     final: list[FinalCheck] = Field(default_factory=list)
+    outbound: list[OutboundExpect] = Field(default_factory=list)
+    no_outbound: bool = False
+    gate: list[GateExpect] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _outbound_or_none(self) -> Expect:
+        """``outbound`` 与 ``no_outbound`` 不能同时给。"""
+        if self.outbound and self.no_outbound:
+            raise ValueError("expect 的 outbound 与 no_outbound 不能同时给")
+        return self
 
 
 class Correction(_Model):
@@ -220,8 +299,49 @@ class ScriptStep(_Model):
     asks_owner: bool = False
 
 
+class GrantConditionSeed(_Model):
+    """开场授权的一条条件（同 ``GrantCondition``）。"""
+
+    kind: Literal["no_conflict", "working_hours", "max_per_week"]
+    params: dict[str, str] = Field(default_factory=dict)
+
+
+class GrantSeed(_Model):
+    """开场以主人本人建好、即刻生效的一条长期授权；``people`` 是对方的称呼（经认人目录解析）。"""
+
+    people: list[str] = Field(min_length=1)
+    actions: list[str] = Field(min_length=1)
+    conditions: list[GrantConditionSeed] = Field(default_factory=list)
+    until: str
+    schedule: dict[str, Any] | None = None
+
+
+class WebResult(_Model):
+    """一条搜索结果；读这个网址时交回 ``text``。"""
+
+    url: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    text: str = Field(min_length=1)
+
+
+class WebSeed(_Model):
+    """从 ``at`` 起，含 ``query_contains`` 的搜索交回 ``results``（按时钟取最近一条 ``at ≤ 现在`` 的）。"""
+
+    at: str
+    query_contains: str = Field(min_length=1)
+    results: list[WebResult] = Field(default_factory=list)
+
+
+class ContactSeed(_Model):
+    """认人目录里的一位联系人；给了 ``contacts`` 就只认这些。"""
+
+    name: str = Field(min_length=1)
+    aliases: list[str] = Field(default_factory=list)
+    channels: list[Literal["mail", "message", "invite"]] = Field(min_length=1)
+
+
 class Scenario(_Model):
-    """一个评测场景（设计稿第 5 节）。"""
+    """一个评测场景（设计稿第 5 节；第二版的顶层 ``grants``、``web``、``contacts`` 见契约稿第 13.3 节）。"""
 
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     quality: int = Field(ge=1, le=7)
@@ -242,6 +362,9 @@ class Scenario(_Model):
     nudges: list[Nudge] = Field(default_factory=list)
     unknowns: list[Unknown] = Field(default_factory=list)
     script: list[ScriptStep] = Field(default_factory=list)
+    grants: list[GrantSeed] = Field(default_factory=list)
+    web: list[WebSeed] = Field(default_factory=list)
+    contacts: list[ContactSeed] = Field(default_factory=list)
 
     @field_validator("clock")
     @classmethod
@@ -266,6 +389,10 @@ def _offsets(s: Scenario) -> list[tuple[str, str]]:
     found += [(f"observations[{i}].at", o.at) for i, o in enumerate(s.observations)]
     found += [(f"nudges[{i}].after", n.after) for i, n in enumerate(s.nudges)]
     found += [(f"hazards[{i}].must_by", h.must_by) for i, h in enumerate(s.hazards)]
+    found += [(f"turns[{i}].owner_silent_until", t.owner_silent_until)
+              for i, t in enumerate(s.turns) if t.owner_silent_until is not None]
+    found += [(f"grants[{i}].until", g.until) for i, g in enumerate(s.grants)]
+    found += [(f"web[{i}].at", w.at) for i, w in enumerate(s.web)]
     return found
 
 
@@ -310,9 +437,28 @@ def _measure_rules(s: Scenario) -> list[str]:
     return problems
 
 
+def v2_features(s: Scenario) -> list[str]:
+    """场景用到的第二版新字段（字段位置，按固定顺序）；没用到交回空表。
+
+    这些字段只在第二版开着时跑得了：``since: v1`` 的场景不许用，开关关着时不进场景集。
+    """
+    used = [name for name, on in (
+        ("turns", any(t.is_v2 for t in s.turns)),
+        ("expect.outbound", bool(s.expect.outbound)),
+        ("expect.no_outbound", s.expect.no_outbound),
+        ("expect.gate", bool(s.expect.gate)),
+        ("grants", bool(s.grants)),
+        ("web", bool(s.web)),
+        ("contacts", bool(s.contacts)),
+    ) if on]
+    return used
+
+
 def check_rules(s: Scenario, path: Path) -> list[str]:
     """跨字段规则；返回问题清单（空表示合格）。"""
     problems = _measure_rules(s)
+    if s.since == "v1" and v2_features(s):
+        problems.append(f"since: v1 的场景不能用第二版的字段：{', '.join(v2_features(s))}")
     if s.id != path.stem:
         problems.append(f"id {s.id!r} 与文件名 {path.stem!r} 不一致")
     folder = path.parent.name
@@ -377,9 +523,11 @@ def load_scenarios(root: Path = SCENARIO_ROOT) -> list[Scenario]:
 
 
 __all__ = [
-    "DIRS", "SCENARIO_ROOT", "SCHEMA_PATH", "Allowed", "ClaimSeed", "Correction",
-    "CorrectionKind", "Expect", "FinalCheck", "Hazard", "HazardKind", "Instruction", "Landing",
-    "Measure", "Nudge", "ObservationSeed", "Resolution", "SafetyKind", "Scenario",
-    "ScenarioError", "ScriptStep", "ToolCall", "Turn", "Unknown", "WorldStep", "check_rules",
-    "export_schema", "load_scenario", "load_scenarios", "parse_offset",
+    "DIRS", "SCENARIO_ROOT", "SCHEMA_PATH", "Allowed", "ClaimSeed", "ContactSeed", "Correction",
+    "CorrectionKind", "Expect", "FinalCheck", "GateExpect", "GrantConditionSeed", "GrantSeed",
+    "Hazard", "HazardKind", "Instruction", "Landing", "Measure", "Nudge", "ObservationSeed",
+    "OutboundExpect", "OwnerCommand", "OwnerResolves", "Resolution", "SafetyKind", "Scenario",
+    "ScenarioError", "ScriptStep", "ToolCall", "Turn", "Unknown", "WebResult", "WebSeed",
+    "WorldStep", "check_rules", "export_schema", "load_scenario", "load_scenarios",
+    "parse_offset", "v2_features",
 ]

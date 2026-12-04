@@ -4,6 +4,11 @@
 （``clock.now`` 是当前时间）与主人资料（取时区）造一个默认设置（8 点晨报、22–8 点静默、每天 3 条）
 的通知线。时钟起点是 UTC 02:00，即上海时间 10:00（不在静默时段里）。
 本模块不以 ``test_`` 开头、基类不以 ``Test`` 开头，pytest 不会单独收集它。
+
+第 3 波（契约稿第 9.4、11.1 节，开工前收口 C19）：新用例写在混入类 ``NotifierV2Contract`` 里，
+基类不动（L11 的真实现已继承它）。混入类沿用 ``make_notifier``，另加钩子
+``merged_events(notifier, scope)``；本线没有能跑它的实现（``RecordingNotifier`` 不做合并），
+由 N6 在 ``tests/contracts/test_notify_l11.py`` 混入。
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from tests.fakes.scope import scope_for
 if TYPE_CHECKING:
     from server.kernel.notify.ports import Notifier
     from server.kernel.owner.ports import OwnerProfiles
+    from server.kernel.scope import Scope
 
 A = scope_for("own_a")
 B = scope_for("own_b")
@@ -30,10 +36,11 @@ START = datetime(2026, 12, 1, 2, tzinfo=UTC)
 
 
 def note(kind: str = "concern", *, proactive: bool = True, ref: str | None = None,
-         urgency: str = "interrupt") -> Notification:
-    """造一条通知。"""
+         urgency: str = "interrupt", merge: bool | None = None) -> Notification:
+    """造一条通知；``merge`` 不给时不传，走字段缺省值（第一版的写法）。"""
+    extra = {} if merge is None else {"merge": merge}
     return Notification(kind=kind, urgency=urgency, title="标题", body="正文",  # type: ignore[arg-type]
-                        ref=ref, proactive=proactive)
+                        ref=ref, proactive=proactive, **extra)
 
 
 class NotifierContract:
@@ -122,3 +129,34 @@ class NotifierContract:
         first = await self.notifier.notify(A, note("concern"))
         second = await self.notifier.notify(A, note("result", proactive=False, ref="cm_1"))
         assert first.notification_id != second.notification_id
+
+
+class NotifierV2Contract:
+    """第 3 波的通知契约用例（混入类，与 ``NotifierContract`` 一起继承，沿用它的 ``_env``）。"""
+
+    clock: FakeClock
+    notifier: Notifier
+
+    async def merged_events(self, notifier: Notifier, scope: Scope) -> int:
+        """这位主人 ``notify.NotificationMerged`` 事件的条数。"""
+        raise NotImplementedError
+
+    async def test_push_enabled_default_true(self) -> None:
+        """默认设置里推送是开的。"""
+        assert (await self.notifier.settings(A)).push_enabled is True
+
+    async def test_merge_false_not_merged_and_delivered(self) -> None:
+        """同 ``(kind, ref)`` 的未读通知在时，第二条 ``merge=False`` 照常投递、不发合并事件。"""
+        first = await self.notifier.notify(A, note("decision", proactive=False, ref="dec_1"))
+        assert first.status == "delivered"
+        second = await self.notifier.notify(
+            A, note("decision", proactive=False, ref="dec_1", merge=False))
+        assert second.status == "delivered"
+        assert second.notification_id != first.notification_id
+        assert await self.merged_events(self.notifier, A) == 0
+
+    async def test_merge_default_true_unchanged(self) -> None:
+        """第二条不带 ``merge``：照第一版并进未读的那条，合并事件 1 条。"""
+        await self.notifier.notify(A, note("decision", proactive=False, ref="dec_1"))
+        await self.notifier.notify(A, note("decision", proactive=False, ref="dec_1"))
+        assert await self.merged_events(self.notifier, A) == 1

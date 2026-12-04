@@ -18,9 +18,9 @@ from server.kernel.scope import EXTERNAL_LABEL
 from tests.contracts.agenda_suite import AgendaContract
 from tests.contracts.commission_suite import CommissionContract
 from tests.contracts.governance_suite import BUTLER, T0, GovernanceContract
-from tests.contracts.memory_suite import MemoryContract, draft
+from tests.contracts.memory_suite import MemoryContract, MemoryV2Contract, draft
 from tests.contracts.vault_suite import VaultContract
-from tests.contracts.workshop_suite import ARTISAN, WorkshopContract
+from tests.contracts.workshop_suite import ARTISAN, WorkshopContract, WorkshopV2Contract
 from tests.fakes.agenda import FakeAgenda
 from tests.fakes.commission import FakeCommission
 from tests.fakes.governance import FakeGovernance
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from server.contexts.memory.api import MemoryApi
     from server.contexts.steward.commission.api import CommissionApi
     from server.contexts.vault.api import VaultApi
-    from server.contexts.workshop.api import ArtisanInfo, JobId, WorkshopApi
+    from server.contexts.workshop.api import ArtisanInfo, ConsultId, JobId, WorkshopApi
     from server.kernel.owner.ports import OwnerProfiles
     from server.kernel.scope import Label, Scope
 
@@ -140,7 +140,7 @@ class TestFakeVault(VaultContract):
         return FakeVault()
 
 
-class TestFakeMemory(MemoryContract):
+class TestFakeMemory(MemoryContract, MemoryV2Contract):
     """``FakeMemory`` 过记忆契约。"""
 
     def make_memory(self, clock: Callable[[], datetime]) -> MemoryApi:
@@ -153,7 +153,7 @@ class TestFakeMemory(MemoryContract):
         await memory.add_entity(scope, entity)
 
 
-class TestFakeWorkshop(WorkshopContract):
+class TestFakeWorkshop(WorkshopContract, WorkshopV2Contract):
     """``FakeWorkshop`` 过工坊契约。"""
 
     def make_workshop(self, artisans: Sequence[ArtisanInfo]) -> WorkshopApi:
@@ -164,6 +164,11 @@ class TestFakeWorkshop(WorkshopContract):
         """经测试入口推到 accepted。"""
         assert isinstance(ws, FakeWorkshop)
         await ws.set_state(scope, job_id, "accepted", artifact_ids=("art_x",))
+
+    async def finish_consult(self, ws: WorkshopApi, scope: Scope, consult_id: ConsultId) -> None:
+        """经测试入口把会诊推到 concluded。"""
+        assert isinstance(ws, FakeWorkshop)
+        await ws.finish_consult(scope, consult_id)
 
 
 async def test_fake_workshop_records_spec() -> None:

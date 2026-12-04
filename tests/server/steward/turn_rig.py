@@ -24,6 +24,7 @@ from server.contexts.steward.application.turn import TurnRunner
 from server.contexts.steward.commission import events as _commission_events  # noqa: F401
 from server.contexts.steward.domain.messages import Message
 from server.contexts.steward.forms import command_specs, query_specs
+from server.kernel.commands import CommandBus
 from server.kernel.config_sections.steward import StewardSection
 from server.kernel.gate.ports import UndoRegistry
 from server.kernel.scope import OWNER_LABEL, ScopeIssuer
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from server.contexts.steward.application.ports import TurnOutcome
+    from server.kernel.commands import InMemoryCommandBus
     from server.kernel.connectors.sources import WebSearch
     from server.kernel.events.envelope import EventEnvelope
     from server.kernel.models.ports import ModelResponse
@@ -72,9 +74,18 @@ class Rig:
     search: WebSearch | None = None
 
 
-def rig(*, section: StewardSection | None = None) -> Rig:
-    """造世界并接好一轮管家、跟进与匠人回报；搜索缺省不接（``r.search`` 可换）。"""
+def rig(*, section: StewardSection | None = None, bus: InMemoryCommandBus | None = None,
+        v2: bool = False, **runner: Any) -> Rig:
+    """造世界并接好一轮管家、跟进与匠人回报；搜索缺省不接（``r.search`` 可换）。
+
+    ``bus`` 换掉世界的命令总线（第二版的总线）；``v2`` 让管家派命令走第二版
+    （``ButlerActions(v2=True)``）。``runner`` 原样加给 ``TurnRunner``（扩展点、规划规则等第二版的
+    可选参数）。
+    """
     w = make_world()
+    if bus is not None:
+        w.bus = bus
+        w.ports[CommandBus] = bus
     register_agenda_commands(w)
     section = section or StewardSection()
     now = lambda: w.clock.now  # noqa: E731
@@ -87,7 +98,7 @@ def rig(*, section: StewardSection | None = None) -> Rig:
                          souls=lambda: souls):
         w.bus.register_query(q)
     catalog = ToolCatalog(lambda: w.bus._commands, allow=section.butler_commands)
-    actions = ButlerActions(lambda: w.bus, catalog)
+    actions = ButlerActions(lambda: w.bus, catalog, v2=v2)
     filing = Filing(actions=actions, bus=lambda: w.bus, vault=lambda: w.vault,
                     memory=lambda: w.memory, storage=lambda: w.storage, docs=docs)
     issuer: Any = w.ports[ScopeIssuer]
@@ -107,7 +118,7 @@ def rig(*, section: StewardSection | None = None) -> Rig:
         model=lambda: w.model, commission=lambda: w.commission, workshop=lambda: w.workshop,
         agenda=lambda: w.agenda, memory=lambda: w.memory, web_search=lambda: r.search,
         attention=attention, followups=followups, profiles=lambda: w.profiles,
-        section=section, clock=now, sources=lambda: w.directory)
+        section=section, clock=now, sources=lambda: w.directory, **runner)
     return r
 
 

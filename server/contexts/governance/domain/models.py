@@ -49,7 +49,8 @@ class Decision:
     outcome: Literal["done", "failed", "unknown"] | None = None
     receipt_ref: str | None = None
     waiting: Literal["none", "confirm", "unknown_outcome"] = "none"
-    resolution: Literal["approved", "rejected"] | None = None
+    resolution: Literal["approved", "rejected", "silence_act", "silence_skip",
+                        "withdrawn"] | None = None
     basis: Literal["owner_said", "grant", "silence_rule"] | None = None
     grant_id: str | None = None
     wait_until: datetime | None = None
@@ -58,6 +59,15 @@ class Decision:
     resolved_at: datetime | None = None
     idempotency_key: str | None = None
     commission_id: str | None = None
+    # 第二版加法（W3-0 契约稿第 3.3 节）：旧文档没有这些键，读成空
+    evidence_ref: str | None = None
+    draft_ref: str | None = None
+    answers: str | None = None
+    deferral_ref: str | None = None
+    claimed_origin: str | None = None
+    counterparty_ids: tuple[str, ...] = ()
+    deadline: datetime | None = None
+    settle_reason: str | None = None
 
     @property
     def is_waiting(self) -> bool:
@@ -66,9 +76,9 @@ class Decision:
 
     @property
     def allows_effect(self) -> bool:
-        """放行了：直接放行，或要确认且主人批准了；可以记动作的结果。"""
+        """放行了：直接放行，或要确认且主人批准了、或久不回按说好的办；可以记动作的结果。"""
         return self.verdict == "allow" or (
-            self.verdict == "confirm" and self.resolution == "approved")
+            self.verdict == "confirm" and self.resolution in ("approved", "silence_act"))
 
     @property
     def is_settled(self) -> bool:
@@ -92,11 +102,20 @@ class Decision:
             "resolved_at": _stamp_opt(self.resolved_at),
             "idempotency_key": self.idempotency_key,
             "commission_id": self.commission_id,
+            "evidence_ref": self.evidence_ref, "draft_ref": self.draft_ref,
+            "answers": self.answers, "deferral_ref": self.deferral_ref,
+            "claimed_origin": self.claimed_origin,
+            "counterparty_ids": list(self.counterparty_ids),
+            "deadline": _stamp_opt(self.deadline), "settle_reason": self.settle_reason,
         }
 
     @classmethod
     def from_body(cls, id: str, body: dict[str, Any]) -> Decision:
-        """从文档 body 还原；缺字段直接抛 ``KeyError``，不补默认。"""
+        """从文档 body 还原；第一版的键缺了直接抛 ``KeyError``，不补默认。
+
+        第二版加的键用 ``.get``：合并前写的文档没有它们，按「没记」读成空。
+        """
+        counterparties = body.get("counterparty_ids")
         return cls(
             id=id, effect=body["effect"], action=body["action"], target=body["target"],
             origin=Origin(body["origin"]), tainted=body["tainted"],
@@ -109,6 +128,12 @@ class Decision:
             resolved_at=_parse_opt(body["resolved_at"]),
             idempotency_key=body["idempotency_key"],
             commission_id=body["commission_id"],
+            evidence_ref=body.get("evidence_ref"), draft_ref=body.get("draft_ref"),
+            answers=body.get("answers"), deferral_ref=body.get("deferral_ref"),
+            claimed_origin=body.get("claimed_origin"),
+            counterparty_ids=() if counterparties is None else tuple(counterparties),
+            deadline=_parse_opt(body.get("deadline")),
+            settle_reason=body.get("settle_reason"),
         )
 
 
@@ -154,7 +179,7 @@ class RecordItem:
     at: datetime
     actor: Actor
     kind: Literal["decided", "outcome", "resolved", "undo_registered",
-                  "undo_performed", "forgotten"]
+                  "undo_performed", "forgotten", "settled", "withdrawn"]
     action: str
     summary: str
     effect: str | None = None
@@ -165,6 +190,7 @@ class RecordItem:
     target: str | None = None
     origin: str | None = None
     decision_id: str | None = None
+    basis: str | None = None
 
     def to_body(self) -> dict[str, Any]:
         """转成文档 body；另写 ``sort_key``（``stamp(at)|id``）供倒序翻页。"""
@@ -175,6 +201,7 @@ class RecordItem:
             "effect": self.effect, "verdict": self.verdict, "outcome": self.outcome,
             "ref": self.ref, "undo_id": self.undo_id,
             "target": self.target, "origin": self.origin, "decision_id": self.decision_id,
+            "basis": self.basis,
         }
 
     @classmethod
@@ -186,7 +213,7 @@ class RecordItem:
             kind=body["kind"], action=body["action"], summary=body["summary"],
             effect=body["effect"], verdict=body["verdict"], outcome=body["outcome"],
             ref=body["ref"], undo_id=body["undo_id"],
-            # target / origin / decision_id 是后加的字段：旧留痕行没有它们，按「没记」读成 None
+            # target / origin / decision_id / basis 是后加的字段：旧留痕行没有它们，按「没记」读成 None
             target=body.get("target"), origin=body.get("origin"),
-            decision_id=body.get("decision_id"),
+            decision_id=body.get("decision_id"), basis=body.get("basis"),
         )

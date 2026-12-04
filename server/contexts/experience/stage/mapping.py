@@ -1,6 +1,7 @@
 """舞台映射表：事件类型 → 中英两份短句与「是否等主人」。
 
-表是固定的，表外的类型、执行者不是管家或匠人的事件一律不上舞台（舞台不编造）。
+表是固定的，表外的类型、执行者不是管家或匠人的事件一律不上舞台（舞台不编造）。第 3 波新事件的
+短句照 W3-0 契约稿第 10.2 节；第二版关着时这些事件不会发生，表变长不影响第一版。
 payload 形状不对（步骤 kind 不在表里、缺 ``needs_owner`` 等）的那条也不上舞台：返回 None 并记一条
 WARNING（只含事件类型、seq 与异常类名，不含内容），不让一条坏事件卡住舞台查询或事件流。
 """
@@ -64,6 +65,48 @@ def _step_action(payload: Mapping[str, Any]) -> tuple[str, str]:
     return _STEP_ACTIONS[payload["kind"]]
 
 
+def _settled_action(payload: Mapping[str, Any]) -> tuple[str, str]:
+    """久不回的结论：按 ``act`` 选两句之一；``act`` 不是布尔就抛 ``TypeError``，不编造。"""
+    act = payload["act"]
+    if not isinstance(act, bool):
+        raise TypeError("act 不是布尔")
+    if act:
+        return ("你没回，我按说好的办了", "You didn't reply, so I went ahead")
+    return ("你没回，这件先不办", "You didn't reply, so I held off")
+
+
+def _send_unknown(payload: Mapping[str, Any]) -> bool:
+    """发送失败时结果不明（``outcome == "unknown"``）要主人看一眼。"""
+    return bool(payload["outcome"] == "unknown")
+
+
+_V2_RULES: Mapping[str, StageRule] = {
+    # 第 3 波新事件（W3-0 契约稿第 10.2 节）；「不上舞台」的不进表
+    "outbound.DraftCreated": StageRule(_fixed("拟了一份稿", "Drafted a message"), _never),
+    "outbound.DraftEdited": StageRule(_fixed("改了拟稿", "Revised the draft"), _never),
+    "outbound.Sent": StageRule(_fixed("发出去了", "Sent it"), _never),
+    "outbound.SendFailed": StageRule(_fixed("没发出去", "Couldn't send"), _send_unknown),
+    "outbound.InviteCancelled": StageRule(_fixed("撤回了邀请", "Withdrew the invite"), _never),
+    "outbound.InvitationAnswered": StageRule(_fixed("回了邀请", "Answered an invite"), _never),
+    "governance.GrantProposed": StageRule(
+        _fixed("复述了一条长期授权", "Proposed a standing grant"), _always),
+    "governance.GrantUsed": StageRule(
+        _fixed("按长期授权办了", "Acted on a standing grant"), _never),
+    "governance.SilenceReminded": StageRule(_fixed("提醒你还没回", "Reminded you"), _always),
+    "governance.SilenceSettled": StageRule(_settled_action, _never),
+    "governance.DecisionWithdrawn": StageRule(
+        _fixed("收回了一件等你定的事", "Withdrew a pending item"), _never),
+    "steward.InquiryOpened": StageRule(_fixed("去外面查证", "Went to check"), _never),
+    "steward.InquiryProgressed": StageRule(_fixed("查到一些", "Found something"), _never),
+    "steward.InquiryResolved": StageRule(_fixed("查证完了", "Finished checking"), _never),
+    "memory.ContradictionFound": StageRule(
+        _fixed("发现说法对不上", "Spotted a contradiction"), _never),
+    "workshop.ConsultStarted": StageRule(_fixed("请几位匠人会诊", "Called a consult"), _never),
+    "workshop.ConsultConcluded": StageRule(
+        _fixed("会诊有了结论", "The consult concluded"), _never),
+}
+
+
 STAGE_RULES: Mapping[str, StageRule] = {
     "steward.CommissionOpened": StageRule(_fixed("接下了一件委托", "Took on a commission"), _never),
     "steward.CommissionStepRecorded": StageRule(_step_action, _never),
@@ -79,6 +122,7 @@ STAGE_RULES: Mapping[str, StageRule] = {
     "workshop.JobCancelled": StageRule(_fixed("停下了", "Stopped"), _never),
     "governance.DecisionRequested": StageRule(
         _fixed("等你定", "Waiting for your call"), _always),
+    **_V2_RULES,
 }
 
 

@@ -76,7 +76,7 @@ async def test_gap_skipped_at_setup() -> None:
 def test_cli_defaults_to_real_butler() -> None:
     """命令行的进程内适配器缺省由真管家驱动；``--driver standin`` 才用替身。"""
     args = argparse.Namespace(adapter="inprocess-v2", model="scripted", gate="table",
-                              driver="steward")
+                              driver="steward", v2=False)
     factory, _, header = build_factory(args, EvalConfig())
     assert header["driver"].startswith("steward")
     assert isinstance(factory(load_scenario(BIRTHDAY)), RealButlerV2)

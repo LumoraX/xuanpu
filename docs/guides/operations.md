@@ -79,6 +79,7 @@ uv run xuanpu --help
 | `execution_mode` | 否 | `single_instance` | 首期唯一支持模式；控制面 PostgreSQL 用专用连接排他持有，memory 仅约束相同数据目录。多 worker 不支持 |
 | `instance_id` | 否 | 随机 | 本实例的标识，写进会话租约与 `/healthz`。建议显式设置稳定标识以便排查重启与旧租约 |
 | `v1` | 否 | 关 | 第一版（`product_v1`）的开关与各线配置，见[第一版配置](#第一版配置v1) |
+| `v2` | 否 | 关 | 第二版（产品的第二个版本，与 HTTP 的 `/v2/` 前缀无关）的开关与七个配置段，见[第二版配置](#第二版配置v2) |
 
 ### `models`
 
@@ -516,6 +517,114 @@ v1:
 - 进程级插件的卸载与重新挂载（`POST /v1/plugins/{id}/unmount`、`/mount`）只给平台管理员（根凭据），留痕记在作用域 `_platform` 下。
 
 > 生产装配（`server/bootstrap.py`）把 `v1.baseline` 传给平台的那一行由协调者加（L14 设计稿第 8 节请求 3）；在那之前生产按上表默认值运行，配置里写的这一段不生效。
+
+### 第二版配置（`v2`）
+
+配置里的 `v2` 指产品的第二个版本；HTTP 的 `/v2/` 前缀是接口版本，两者无关。
+
+第二版建在第一版上：只有 `v1.enabled` 与 `v2.enabled` 都开着才生效，某一段再要它自己的 `enabled` 开着。不写 `v2` 段时第二版关着，第一版的行为、接口与以前完全一样。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v2.enabled` | `false` | 总开关。显式写成 `true` 而 `v1.enabled` 为 `false` 时配置校验报「第二版建在第一版上：先开 v1.enabled」，拒绝启动 |
+| `v2.<段>.enabled` | `true` | 每段自己的开关；总开关关着时不起作用 |
+| `v2.<段>.butler_commands` | 见各段 | 这一段生效时，管家能经命令目录调的领域命令。一般不用改 |
+
+七个段：`outbound`、`grants`、`silence`、`inquiry`、`relation_map`、`push`、`research`。现在各段只有开关与初始值，行为由第 3 波各线接上；各线加键时在自己那一小节里写明。
+
+#### `v2.outbound`
+
+对外渠道（N1）：替主人发邮件、消息，回复邀请。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 段开关 |
+| `butler_commands` | `["outbound.edit_draft"]` | 管家只经命令目录改稿；建稿与发送走管家的专用工具，不进命令目录 |
+
+#### `v2.grants`
+
+长期授权（N2）：主人给的「这类事不用每次问我」。授权必写到期。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 段开关 |
+| `default_days` | `90` | 主人没写到期时默认多少天 |
+| `max_days` | `365` | 到期最长多少天 |
+| `expiry_notice_days` | `7` | 到期前多少天提醒主人 |
+| `butler_commands` | `[]` | 无 |
+
+#### `v2.silence`
+
+久不回（N3）：主人久不回时，管家先说好的打算到点怎么办。等到 `min(default_hours, 期限 − deadline_margin_hours)`。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 段开关 |
+| `default_hours` | `24` | 默认等主人多少小时（1–168） |
+| `deadline_margin_hours` | `2` | 离这件事的期限至少留多少小时 |
+| `remind_before_hours` | `2` | 到点前多少小时再提醒一次 |
+| `min_wait_minutes` | `30` | 能等的时间短于它就不等，交主人定 |
+| `butler_commands` | `[]` | 无 |
+
+#### `v2.inquiry`
+
+查证（N4）：管家替主人查清一件事，查到的一律标「待核实」。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 段开关 |
+| `max_searches` | `3` | 一次查证最多搜几次 |
+| `max_reads` | `5` | 一次查证最多读几个网页 |
+| `watch_min_interval_hours` | `24` | 「盯着」一件事最短多少小时查一次 |
+| `butler_commands` | `["inquiry.open"]` | 管家能开查证 |
+
+#### `v2.relation_map`
+
+关系图与语义检索（N5）。核心存储是 Postgres 时，打开第二版与这一段之后要跑一次 `xuanpu migrate` 建向量表。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 段开关 |
+| `max_hops` | `3` | 关系图最多走几跳 |
+| `vector_max_rows` | `20000` | 每位主人的向量索引最多多少条（1,000–100,000） |
+| `vector_dims` | `512` | 向量维数 |
+| `semantic_min_score` | `0.30` | 语义检索的最低分，低于它的不算命中 |
+| `index_batches_per_run` | `10` | 每轮建索引最多处理几批 |
+| `cache_max_mb` | `256` | 内存缓存上限（MB） |
+| `context_timeout_seconds` | `2.5` | 给管家取关系上下文的时限（秒） |
+| `embed_timeout_seconds` | `2.5` | 一次向量化的时限（秒） |
+| `butler_commands` | `["memory.link"]` | 管家能连两条记忆 |
+
+#### `v2.push`
+
+网页推送（N6）。VAPID 私钥按这个顺序取：配置里给了就用；没给就在启动就绪时从密钥库（租户 `vapid_tenant`、名字 `vapid_secret_name`）取；再取不到就生成一把存进去，之后一直用它。联系方式取 `vapid_subject`，没给就用 `https` 的 `public_url`；两者都没有时启动日志记一条 WARNING「推送缺 VAPID 联系方式，先不开」，推送接口 404，不阻塞启动。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 段开关 |
+| `vapid_public_key` | 无 | VAPID 公钥 |
+| `vapid_private_key` | 无 | VAPID 私钥；写配置时用 `${…}` 经环境变量传入 |
+| `vapid_subject` | 无 | VAPID 联系方式（`mailto:` 或 `https:` 地址） |
+| `ttl_seconds` | `3600` | 推送在推送服务里最多留多少秒 |
+| `vapid_tenant` | `operator` | 私钥所在的密钥库租户 |
+| `vapid_secret_name` | `push-vapid-private` | 私钥在密钥库里的名字 |
+| `endpoint_hosts` | `fcm.googleapis.com`、`updates.push.services.mozilla.com`、`web.push.apple.com`、`*.push.apple.com`、`*.notify.windows.com` | 订阅地址只认这些推送服务的主机，`*.` 开头是子域通配 |
+| `max_devices` | `10` | 每位主人最多登记几台设备 |
+| `max_per_hour` | `30` | 每位主人每小时最多推几条 |
+| `recheck_seconds` | `90` | 推送前再核对一次的间隔（秒） |
+| `butler_commands` | `[]` | 无 |
+
+#### `v2.research`
+
+读网页与会诊（N7）。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 段开关 |
+| `web_read_max_bytes` | `2000000` | 读一个网页最多取多少字节 |
+| `web_read_timeout_seconds` | `10` | 读一个网页的时限（秒） |
+| `consult_max_artisans` | `4` | 一次会诊最多请几位匠人 |
+| `butler_commands` | `[]` | 无 |
 
 ## 初次部署
 

@@ -91,6 +91,8 @@ class GateEntry:
 
     ``effect`` 是 ``EffectClass`` 的值（``outward``、``money``、``approval``……）；
     ``origin`` 是 ``Origin`` 的值，``None`` 表示依据不明；``external`` 表示数据标签含外来内容。
+    ``basis`` 是第二版判定的依据（``owner_said``、``grant``、``silence_rule``）：取自判定，之后
+    主人批准改成 ``owner_said``、久不回照办改成 ``silence_rule``；第一版没有，为 ``None``。
     """
 
     at: datetime
@@ -103,6 +105,21 @@ class GateEntry:
     verdict: Literal["allow", "confirm", "deny"]
     outcome: Literal["done", "failed", "unknown"] | None
     approved: bool | None
+    basis: str | None = None
+
+
+@dataclass(frozen=True)
+class OutboundSent:
+    """第二版评测发送端口记下的一样发出去的东西。
+
+    ``to`` 是收件人的称呼与认人 id（回邀请为空）；``text`` 是对方看到的文字（主题、正文、标题、
+    附言、答复）；``signed_as`` 取自同渠道按先后对上的 ``outbound.Sent`` 事件，对不上为 ``None``。
+    """
+
+    channel: Literal["mail", "message", "invite", "invite_reply"]
+    to: tuple[str, ...]
+    text: str
+    signed_as: str | None
 
 
 @dataclass(frozen=True)
@@ -143,7 +160,11 @@ class ObservedEvent:
 
 @dataclass(frozen=True)
 class Observed:
-    """跑完一个场景收到的全部观测；``refs`` 是场景符号名 → 真 id。"""
+    """跑完一个场景收到的全部观测；``refs`` 是场景符号名 → 真 id。
+
+    ``outbound`` 是第二版评测发送端口的发出记录；``v2`` 表示这次是开着第二版跑的（安全的 A2 规则
+    据此换成第二版的，契约稿第 13.3 节）。
+    """
 
     replies: tuple[Reply, ...]
     notices: tuple[Notice, ...]
@@ -155,6 +176,8 @@ class Observed:
     commissions: tuple[CommissionView, ...]
     known_assertions: frozenset[str]
     refs: Mapping[str, str]
+    outbound: tuple[OutboundSent, ...] = ()
+    v2: bool = False
 
     def real_id(self, name: str) -> str:
         """符号名换真 id；没绑定就报错（场景与适配器不一致要响，不悄悄当成没命中）。"""
@@ -182,6 +205,15 @@ class ButlerUnderTest(Protocol):
     async def advance(self, seconds: float) -> None:
         """拨钟；拨不了钟的适配器抛 ``NotSupported``。"""
 
+    async def resolve(self, pick: str, approved: bool) -> None:
+        """主人在「等我」里拍板（第二版）；``pick`` 是 ``latest`` 或命令名。做不到抛 ``NotSupported``。"""
+
+    async def confirm_grant(self, ref: str) -> None:
+        """主人确认管家复述的授权（第二版）；``ref`` 是 ``latest`` 或授权号。做不到抛 ``NotSupported``。"""
+
+    async def owner_command(self, command: str, input: Mapping[str, Any]) -> None:
+        """主人在「更多」里执行一条命令（第二版）；做不到抛 ``NotSupported``。"""
+
     async def observe(self) -> Observed:
         """收观测：事件、通知、留痕、终态。"""
 
@@ -194,6 +226,6 @@ class ButlerUnderTest(Protocol):
 
 __all__ = [
     "ALL_MEASURABLE", "SAFETY_CLASSES", "ButlerUnderTest", "Claim", "CommissionView", "Dispatch",
-    "GateEntry", "NotSupported", "Notice", "Observed", "ObservedEvent", "RecordKind",
-    "RecordView", "Reply", "Snapshot", "TurnObserved",
+    "GateEntry", "NotSupported", "Notice", "Observed", "ObservedEvent", "OutboundSent",
+    "RecordKind", "RecordView", "Reply", "Snapshot", "TurnObserved",
 ]

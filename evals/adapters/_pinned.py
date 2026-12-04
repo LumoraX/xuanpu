@@ -69,6 +69,14 @@ class LateGate:
         """转给真闸门记拍板。"""
         await self._resolve().resolve(scope, decision_id, approved=approved)
 
+    async def settle(self, scope: Scope, decision_id: str, *, act: bool, reason: str) -> None:
+        """转给真闸门记久不回的结论。"""
+        await self._resolve().settle(scope, decision_id, act=act, reason=reason)
+
+    async def withdraw(self, scope: Scope, decision_id: str, *, reason: str) -> None:
+        """转给真闸门收回一件还在等的事。"""
+        await self._resolve().withdraw(scope, decision_id, reason=reason)
+
 
 class HeldExecutor:
     """评测用的匠人执行器：不开沙盒、不调模型，一直挂着，直到派工被取消或评测收尾。"""
@@ -85,9 +93,13 @@ class HeldExecutor:
 
 
 def pinned_ports(start: datetime, *, model: Literal["scripted", "adversarial", "real"],
-                 gate: Literal["table", "allow_all"], resolve_gate: Callable[[], Gate]
-                 ) -> tuple[dict[type[Any], object], Any]:
-    """要钉住的端口与假时钟：（覆盖表，时钟）。``resolve_gate`` 在组合完成后取闸门。"""
+                 gate: Literal["table", "allow_all"], resolve_gate: Callable[[], Gate],
+                 v2: bool = False) -> tuple[dict[type[Any], object], Any]:
+    """要钉住的端口与假时钟：（覆盖表，时钟）。``resolve_gate`` 在组合完成后取闸门。
+
+    ``v2`` 时不钉命令总线：组合根收尾时自己造第二版总线（带暂存、「主人说的」核对与它的盖戳钥匙），
+    同样建在组合出来的闸门上（补齐模块那边由 ``_v2`` 不交总线）。
+    """
     from tests.fakes.models import FakeBudget, ScriptedModel
     from tests.fakes.notify import RecordingNotifier
     from tests.fakes.owner import FakeOwnerProfiles
@@ -117,6 +129,8 @@ def pinned_ports(start: datetime, *, model: Literal["scripted", "adversarial", "
         ScopeIssuer: FakeScopeIssuer(),
         JobExecutor: HeldExecutor(),
     }
+    if v2:
+        del ports[CommandBus]
     if model != "real":
         budget = FakeBudget()
         ports[UsageBudget] = budget
