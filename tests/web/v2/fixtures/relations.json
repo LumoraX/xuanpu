@@ -1,0 +1,6 @@
+{"relations": [
+  {"subject_id": "ent_chen", "subject_name": "陈总", "predicate": "works_at", "predicate_text": "在…工作", "object_id": "ent_acme", "object_name": "某某资本", "assertion_ids": ["a1", "a5"], "provenance": "owner_said", "hops": 1, "label": {"trust": "owner"}, "relation_id": "rel_1"},
+  {"subject_id": "ent_chen", "subject_name": "陈总", "predicate": "rel.colleague", "predicate_text": "同事", "object_id": "ent_wang", "object_name": "王海峰", "assertion_ids": ["a6"], "provenance": "pending", "hops": 1, "label": {"trust": "external"}, "relation_id": "rel_2"},
+  {"subject_id": "ent_wang", "subject_name": "王海峰", "predicate": "rel.partner", "predicate_text": "合伙人", "object_id": "ent_li", "object_name": "李总", "assertion_ids": ["a7"], "provenance": "verified", "hops": 2, "label": {"trust": "verified"}, "relation_id": null},
+  {"subject_id": "ent_li", "subject_name": "李总", "predicate": "rel.mentor_of", "predicate_text": "rel.mentor_of", "object_id": "ent_zhao", "object_name": "赵老师", "assertion_ids": ["a8"], "provenance": "inferred", "hops": 3, "label": {"trust": "inferred"}, "relation_id": null}
+], "semantic": "vector"}

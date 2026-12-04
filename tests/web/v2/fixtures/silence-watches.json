@@ -1,0 +1,5 @@
+{"data": {"watches": [
+  {"decision_id": "dec_1", "summary": "给老张、李总发邮件：周五的安排", "action": "outbound.send_mail", "state": "waiting", "on_silence": "do", "wait_until": "2026-12-08T12:00:00Z", "remind_at": "2026-12-08T10:00:00Z", "held_reason": null, "created_at": "2026-12-08T06:30:00Z"},
+  {"decision_id": "dec_2", "summary": "回复老周的会议邀请（12月11日 10:00–11:00）：接受", "action": "outbound.respond_invite", "state": "waiting", "on_silence": "skip", "wait_until": "2026-12-10T07:00:00Z", "remind_at": "2026-12-10T05:00:00Z", "held_reason": null, "created_at": "2026-12-08T06:40:00Z"},
+  {"decision_id": "dec_4", "summary": "把会议纪要发给团队", "action": "outbound.send_mail", "state": "held", "on_silence": "do", "wait_until": "2026-12-08T09:00:00Z", "remind_at": null, "held_reason": "主人在等我里点了到点别办", "created_at": "2026-12-08T05:40:00Z"}
+]}}

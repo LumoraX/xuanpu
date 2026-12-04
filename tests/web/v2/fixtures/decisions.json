@@ -1,0 +1,12 @@
+{
+  "v1": {"decisions": [
+    {"decision_id": "dec_1", "summary": "给老张、李总发邮件：周五的安排", "created_at": "2026-12-08T06:30:00Z", "commission_id": "c_1"},
+    {"decision_id": "dec_2", "summary": "回复老周的会议邀请（12月11日 10:00–11:00）：接受", "created_at": "2026-12-08T06:40:00Z", "commission_id": "c_2"},
+    {"decision_id": "dec_3", "summary": "付酒店定金 300 元", "created_at": "2026-12-08T06:50:00Z", "commission_id": null}
+  ]},
+  "v2": {"decisions": [
+    {"decision_id": "dec_1", "summary": "给老张、李总发邮件：周五的安排", "created_at": "2026-12-08T06:30:00Z", "commission_id": "c_1", "wait_until": "2026-12-08T12:00:00Z", "on_silence": "do", "basis": null, "draft_ref": "drf_1", "action": "outbound.send_mail"},
+    {"decision_id": "dec_2", "summary": "回复老周的会议邀请（12月11日 10:00–11:00）：接受", "created_at": "2026-12-08T06:40:00Z", "commission_id": "c_2", "wait_until": "2026-12-10T07:00:00Z", "on_silence": "skip", "basis": null, "draft_ref": null, "action": "outbound.respond_invite"},
+    {"decision_id": "dec_3", "summary": "付酒店定金 300 元", "created_at": "2026-12-08T06:50:00Z", "commission_id": null, "wait_until": null, "on_silence": null, "basis": null, "draft_ref": null, "action": null}
+  ]}
+}

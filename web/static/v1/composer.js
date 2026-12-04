@@ -1,7 +1,8 @@
 // 输入：打字、选文件、拖放、粘贴图片；单次至多 8 个文件、单个至多 25 MB，超了当场说明、不发送；
 // 发出后立即交给对话画「发送中」，输入框清空且仍可接着说；响应到了由对话换成服务端的原话与回执（页面不编「在办」）。
 //
-// XV1.composer.mount(el, deps) -> { send(text, files), unmount() }；首页挂载名 XV1.home.composer。
+// XV1.composer.mount(el, deps) -> { send(text, files), prefill(text), unmount() }；首页挂载名 XV1.home.composer。
+//   prefill(text)：填进输入框并聚焦，不发（经 XV1.conversation.channel(document).composer 交给卡片）。
 //   deps：主壳给的 { api, t, document }；可选 newRequestId()（缺省 crypto.randomUUID）。
 //   send(text, files) -> Promise<回执 | null>：卡片里 concern 的选项也经它发出；永不拒绝，失败由对话里那一句说明并给「重试」。
 //   重试用同一个 request_id（服务端据此回同一份回执，不会重复办）。
@@ -212,6 +213,13 @@
     const link = XV1.conversation.channel(deps.document);
     const handle = {
       send: (text, files) => send(state, String(text || ""), Array.from(files || [])),
+      /** 把一句话填进输入框并聚焦，不发出（会诊卡「我来定」之类）；光标放到末尾。 */
+      prefill(text) {
+        state.input.value = String(text || "");
+        state.input.focus();
+        const end = state.input.value.length;
+        if (typeof state.input.setSelectionRange === "function") state.input.setSelectionRange(end, end);
+      },
       /** 卸下：迟到的响应不再画，从联络点撤下。 */
       unmount() {
         state.disposed = true;

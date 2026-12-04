@@ -1,0 +1,4 @@
+{
+  "cns_1": {"consult_id": "cns_1", "question": "这家公司值不值得投？", "state": "concluded", "artisan_ids": ["researcher", "report", "sheet"], "conclusion": "几位匠人有 2 处分歧，要你来定。市场还在长，团队可靠，估值偏高。", "agreements": ["团队背景可靠。", "现金流为正。", "估值高于同行。"], "disagreements": ["市场规模：调研匠人估 30 亿，报告匠人估 12 亿。", "增长率：调研匠人估 40%，表格与图表匠人估 25%。"], "artifact_ids": ["art_cmp", "art_r1", "art_r2", "art_r3"]},
+  "cns_2": {"consult_id": "cns_2", "question": "这份合同有没有坑？", "state": "running", "artisan_ids": ["researcher", "report", "document"], "conclusion": null, "agreements": [], "disagreements": [], "artifact_ids": []}
+}
