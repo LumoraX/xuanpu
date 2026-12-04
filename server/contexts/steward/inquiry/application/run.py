@@ -87,12 +87,24 @@ class OnceRunner:
         if inq is None:
             return None
         sec = self._d.section
-        run = await self._checker.run(
-            scope, inq, policy, purpose=plan.purpose, commission_id=plan.commission_id,
-            labels=plan.labels, limits=CheckLimits(sec.max_searches, sec.max_reads, plan.timeout),
-            record=plan.record, on_page=plan.on_page)
+        try:
+            run = await self._checker.run(
+                scope, inq, policy, purpose=plan.purpose, commission_id=plan.commission_id,
+                labels=plan.labels,
+                limits=CheckLimits(sec.max_searches, sec.max_reads, plan.timeout),
+                record=plan.record, on_page=plan.on_page)
+        except Exception:
+            # 模型没配、用量到顶、闸门拒了……：先把这件记成失败（不让它永远停在 running），再照常往外抛
+            await self._fail(scope, inquiry_id)
+            raise
         done = await self._finish(scope, inquiry_id, run)
         return (done, run) if done is not None else None
+
+    async def _fail(self, scope: Scope, inquiry_id: str) -> None:
+        """跑到一半出错：还在跑的记成失败。"""
+        now = self._d.clock()
+        await store.update(self._d.storage(), scope, inquiry_id,
+                           lambda cur: m.fail(cur, now) if cur.state == "running" else None)
 
     async def _finish(self, scope: Scope, inquiry_id: str, run: CheckRun) -> m.Inquiry | None:
         """收尾：查到了或查过了 → resolved；搜索用不了且没查到 → shelved(search_unavailable)。"""

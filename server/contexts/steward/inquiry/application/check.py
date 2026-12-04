@@ -154,9 +154,9 @@ class Checker:
                     purpose: UsagePurpose, labels: Sequence[Label]) -> Observation | None:
         """读一页；没接读网页用搜索结果的摘要；被拒记原因、跳过。"""
         reader = self._reader()
+        run.reads += 1
         if reader is None:
             return hit
-        run.reads += 1
         try:
             return await reader.read(scope, url, purpose=purpose, labels=labels)
         except WebReadRefused as exc:

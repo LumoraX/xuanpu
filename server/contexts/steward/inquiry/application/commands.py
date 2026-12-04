@@ -117,11 +117,11 @@ class InquiryCommands:
         if is_tainted(ctx.labels):
             raise PermissionDeniedError("外来内容引出的查证不开")
         trigger = self._trigger(scope, payload)
-        permit = await self._permit(scope, payload, trigger)
+        permit = await self._permit(scope, payload, trigger, ctx)
         if payload.from_lead is not None:
-            return await self._revive(scope, payload, trigger)
+            return await self._revive(scope, payload, trigger, permit)
         inq = await self._draft(scope, payload, trigger, permit)
-        state, events = await self._initial(scope, inq, payload)
+        state, events = await self._initial(scope, inq, payload, permit)
         inq = replace(inq, **state)
         await store.create(self._d.storage(), scope, inq, events)
         if inq.kind == "watch":
@@ -137,8 +137,8 @@ class InquiryCommands:
             raise PermissionDeniedError("只有主人或管家能开查证")
         return payload.trigger or "gap"
 
-    async def _permit(self, scope: Scope, payload: OpenInput,
-                      trigger: m.Trigger) -> Permit | None:
+    async def _permit(self, scope: Scope, payload: OpenInput, trigger: m.Trigger,
+                      ctx: CommandContext) -> Permit | None:
         """管家要现在查一次（搜索接着）、或要盯着：凭本轮扩展写下的出网许可（安全评审 B1）。
 
         主人自己开的、记成线索的、搜索没接的不要许可（都不会出网）。
@@ -153,7 +153,8 @@ class InquiryCommands:
         if not watch and not (now_once and await self._d.search.connected(scope)):
             return None
         permit = await current(self._d.storage().documents, scope, self._d.clock())
-        if permit is None or (watch and not permit.watch):
+        if permit is None or not permit.same_turn(ctx.idempotency_key) \
+                or (watch and not permit.watch):
             raise InvalidRequestError(
                 "这一句不该到外面查：要查、要盯着的得是主人这句话里明说的（或明摆着要查的）")
         return permit
@@ -215,7 +216,8 @@ class InquiryCommands:
         return m.WatchState(rule=kind, threshold=threshold, until=until,
                             next_check_at=now + self._d.interval())
 
-    async def _initial(self, scope: Scope, inq: m.Inquiry, payload: OpenInput
+    async def _initial(self, scope: Scope, inq: m.Inquiry, payload: OpenInput,
+                       permit: Permit | None
                        ) -> tuple[dict[str, Any], list[tuple[str, dict[str, Any]]]]:
         """定初始状态与要发的事件。"""
         if inq.kind == "watch":
@@ -223,10 +225,10 @@ class InquiryCommands:
             return {}, [opened_event(inq)]
         if inq.urgency == "lead":
             return self._shelf(inq, "not_urgent")
-        if inq.trigger != "owner_form" and not payload.inline:
-            raise InvalidRequestError("管家要现在查一次的，当轮用 inquiry_check 查")
         if not await self._d.search.connected(scope):
             return self._shelf(inq, "no_outside")
+        if inq.trigger != "owner_form":
+            _require_inline(payload, permit)
         if inq.trigger == "gap" and await self._gaps_today(scope) >= self._d.section.max_gap_per_day:
             return self._shelf(inq, "budget")
         return {}, [opened_event(inq)]
@@ -252,25 +254,33 @@ class InquiryCommands:
         return sum(1 for i in found if i.opened_at >= start and i.urgency == "now"
                    and i.state != "shelved")
 
-    async def _revive(self, scope: Scope, payload: OpenInput,
-                      trigger: m.Trigger) -> CommandResult:
-        """线索被再次提起、现在要查：原线索转 open，不另开。"""
-        lead_id = payload.from_lead or ""
-        terms = tuple(payload.terms) if payload.inline \
-            else (await self._clean(scope, "", payload.terms))[0]
+    async def _revive(self, scope: Scope, payload: OpenInput, trigger: m.Trigger,
+                      permit: Permit | None) -> CommandResult:
+        """线索被再次提起、现在要查：原线索转 open（问题、对象、那一面换成这一轮的），不另开。
+
+        只有扩展当轮来跑（带对令牌）才能复活；明摆着要查的同样受每天上限管。
+        """
+        if trigger == "owner_form" or payload.kind != "once" or payload.urgency == "lead":
+            raise InvalidRequestError("from_lead：只能由管家当轮接着查")
+        _require_inline(payload, permit)
+        if trigger == "gap" and await self._gaps_today(scope) >= self._d.section.max_gap_per_day:
+            raise InvalidRequestError("今天明摆着要查的已经查够了")
         events: list[tuple[str, dict[str, Any]]] = []
 
         def change(cur: m.Inquiry) -> m.Inquiry:
             """复活；不是没查的线索抛冲突。"""
             try:
-                alive = m.revive(cur, terms=terms or cur.terms, trigger=trigger,
+                alive = m.revive(cur, terms=tuple(payload.terms) or cur.terms, trigger=trigger,
                                  purpose=cur.purpose, commission_id=cur.commission_id)
             except m.InvalidTransition as exc:
                 raise ConflictError(str(exc)) from exc
+            alive = replace(alive, question=payload.question,
+                            subject=payload.subject or alive.subject,
+                            aspect=payload.aspect or alive.aspect)
             events[:] = [opened_event(alive)]
             return alive
 
-        done = await store.update(self._d.storage(), scope, lead_id, change,
+        done = await store.update(self._d.storage(), scope, payload.from_lead or "", change,
                                   events=lambda _: events)
         if done is None:
             raise InquiryNotFound("没有这条线索")
@@ -332,6 +342,12 @@ class InquiryCommands:
     def query_specs(self) -> list[QuerySpec]:
         """一条查询。"""
         return [query(self.list_view)]
+
+
+def _require_inline(payload: OpenInput, permit: Permit | None) -> None:
+    """管家要现在查一次的只能由扩展当轮来跑：带对本轮许可里的令牌（模型经命令目录拿不到）。"""
+    if permit is None or not payload.inline or payload.inline != permit.token:
+        raise InvalidRequestError("管家要现在查一次的，当轮用 inquiry_check 查")
 
 
 def started(inq: m.Inquiry, *, purpose: m.Purpose, commission_id: str | None) -> m.Inquiry:

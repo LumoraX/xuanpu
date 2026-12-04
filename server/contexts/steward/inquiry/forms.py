@@ -5,8 +5,9 @@
 - 查询 ``inquiry.list``。
 
 ``inquiry.open`` 在契约的入参后面加了两个可选字段（开工后的加法，设计稿第 8 节末尾）：``trigger``（管家
-开的是主人要查还是明摆着要查；主人在「更多」里开的一律记 ``owner_form``）与 ``inline``（管家的
-``inquiry_check`` 在本轮里马上跑，处理函数只登记）。入参模型都 ``extra="forbid"``。
+开的是主人要查还是明摆着要查；主人在「更多」里开的一律记 ``owner_form``）与 ``inline``（本轮出网许可里的
+令牌：管家的 ``inquiry_check`` 在本轮里马上跑，处理函数只登记；模型经命令目录拿不到它）。``until`` 必须带
+时区。入参模型都 ``extra="forbid"``。
 """
 
 from __future__ import annotations
@@ -93,12 +94,14 @@ class OpenInput(BaseModel):
         None, json_schema_extra=_text("现在查还是先记成线索", "Now or note it"))
     watch_rule: WatchRuleInput | None = Field(
         None, json_schema_extra=_text("盯着的规则", "Watch rule"))
-    until: datetime | None = Field(None, json_schema_extra=_text("盯到什么时候", "Watch until"))
+    until: datetime | None = Field(None, json_schema_extra=_text("盯到什么时候（带时区）",
+                                                                      "Watch until"))
     from_lead: str | None = Field(None, max_length=64,
                                   json_schema_extra=_text("接着哪条线索", "From lead"))
     trigger: Literal["owner_asked", "gap"] | None = Field(
         None, json_schema_extra=_text("为什么查", "Why"))
-    inline: bool = Field(False, json_schema_extra=_text("当轮就查", "Check in this turn"))
+    inline: str | None = Field(None, max_length=64, json_schema_extra=_text(
+        "当轮就查（管家内部用，主人不用填）", "Internal: check in this turn"))
 
     @field_validator("terms", mode="before")
     @classmethod
@@ -106,6 +109,14 @@ class OpenInput(BaseModel):
         """「更多」的表单交回一段字：按换行、逗号、分号拆成几条，去掉空的。"""
         if isinstance(value, str):
             return [t.strip() for t in _SEPARATORS.split(value) if t.strip()]
+        return value
+
+    @field_validator("until")
+    @classmethod
+    def _aware(cls, value: datetime | None) -> datetime | None:
+        """``until`` 要带时区（不然按哪个时区算都会错）。"""
+        if value is not None and value.utcoffset() is None:
+            raise ValueError("until 必须带时区")
         return value
 
     @field_validator("watch_rule", mode="before")

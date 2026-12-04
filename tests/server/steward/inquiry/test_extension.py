@@ -274,6 +274,7 @@ async def test_watch_via_catalog_needs_this_turns_permit() -> None:
     """经命令目录开「盯着」要凭本轮代码判过的许可：主人说要盯着的那一轮行，闲聊一句之后不行（安全评审 B1）。"""
     import pytest
 
+    from server.contexts.steward.inquiry.adapters.permits import current
     from server.kernel.errors import InvalidRequestError
     from server.kernel.gate.ports import Origin
     from server.kernel.scope import Actor
@@ -283,12 +284,31 @@ async def test_watch_via_catalog_needs_this_turns_permit() -> None:
     watch = {"question": "机票", "kind": "watch", "terms": ["成都 机票 陈静"]}
     await add_person(b, "陈静")
     await turn(b.r, "月底回成都的机票帮我盯着点", [model_reply(understand()), answer("好")])
-    out = await b.r.w.bus.dispatch(butler, "inquiry.open", watch, labels=(OWNER_LABEL,),
-                                   origin=Origin.BUTLER_DRAFTED)
-    assert out.ok
+    permit = await current(b.r.w.storage.documents, A, b.r.w.clock.now)
+    assert permit is not None and permit.watch
+
+    async def open_watch(key: str) -> Any:
+        """像命令目录那样派（幂等键以那一轮的消息 id 开头）。"""
+        return await b.r.w.bus.dispatch(butler, "inquiry.open", watch, labels=(OWNER_LABEL,),
+                                        origin=Origin.BUTLER_DRAFTED, idempotency_key=key)
+
+    with pytest.raises(InvalidRequestError, match="不该到外面查"):
+        await open_watch("grant:sched_1:inquiry.open:x")  # 到点的一轮借不到
+    assert (await open_watch(f"{permit.message_id}:inquiry.open:x")).ok
     await turn(b.r, "今天天气不错，心情很好", [model_reply(understand()), answer("是啊。")])
     with pytest.raises(InvalidRequestError, match="不该到外面查"):
-        await b.r.w.bus.dispatch(butler, "inquiry.open", watch, labels=(OWNER_LABEL,),
-                                 origin=Origin.BUTLER_DRAFTED)
+        await open_watch(f"{permit.message_id}:inquiry.open:y")
     page = await b.r.w.storage.documents.query(A, "steward.inquiry")  # type: ignore[attr-defined]
     assert [d.body["terms"] for d in page.items] == [["成都 机票"]]
+
+
+async def test_model_failure_marks_failed_not_stuck() -> None:
+    """抽取时模型没配：照常往外抛（这一轮由管家照实说没配模型），这件记成 failed，不永远停在 running
+    （全分支评审 1）。"""
+    b = turn_world(results={"云帆科技": [U1]}, pages={U1: page(U1, "BOOM")})
+    out = await turn(b.r, YUNFAN, [
+        model_reply(understand()),
+        model_reply(tool_call(CHECK, question="q", subject="云帆科技", terms=["云帆科技"])),
+        answer("好")])
+    assert "模型" in out.reply.text
+    assert [r["state"] for r in await b.inquiries()] == ["failed"]

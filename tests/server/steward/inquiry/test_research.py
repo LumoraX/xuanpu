@@ -69,3 +69,18 @@ async def test_dispatch_refused_fails_quietly_with_message() -> None:
     assert await state(b) == "failed"
     assert "inquiry_check" in json.dumps([c.request.messages for c in b.r.w.model.calls],
                                          ensure_ascii=False, default=str)
+
+
+async def test_job_accepted_redelivered_records_once() -> None:
+    """同一个 JobAccepted 投两次：记忆只写一遍（全分支评审 5）。"""
+    b = turn_world()
+    job = await dispatched(b)
+    doc = {"version": 1, "question": "q", "not_found": [], "findings": [
+        {"statement": "注册资本一亿", "value_key": "1亿", "url": "https://a.com/1",
+         "host": "a.com", "title": "t", "fetched_at": "2026-12-04T10:00:00+08:00",
+         "trust": "external"}]}
+    aid = await b.artifacts.put(b.r, "findings.json", json.dumps(doc).encode())
+    for _ in range(2):
+        await emit(b.r, A, "workshop.JobAccepted", {"job_id": job, "artifact_ids": [aid],
+                                                    "checks_passed": []})
+    assert await state(b) == "resolved" and len(b.memory.records) == 1

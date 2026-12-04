@@ -24,7 +24,13 @@ from server.kernel.connectors.web import WebReader
 from server.kernel.events.ports import EventHandlerRegistry
 from server.kernel.forms import form_from_model
 from server.kernel.gate.ports import EffectClass, Origin
-from server.kernel.models.ports import ModelGateway, ModelResponse, UsageBudget, UsagePurpose
+from server.kernel.models.ports import (
+    ModelGateway,
+    ModelNotConfigured,
+    ModelResponse,
+    UsageBudget,
+    UsagePurpose,
+)
 from server.kernel.notify.ports import Notifier
 from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL, Actor
 from server.kernel.storage.ports import Storage
@@ -53,6 +59,10 @@ OTHER = scope_for("own_b")
 BUTLER = scope_for("own_a", Actor("butler", "butler"))
 NOW = datetime(2026, 12, 4, 2, 0, tzinfo=UTC)  # 北京时间 10:00
 MARKER = "@@EXT@@"
+TURN = "msg_turn"
+"""用例里「这一轮」的消息 id：许可记它，管家派命令的幂等键以它开头。"""
+TOKEN = "tok_inline"
+"""用例里本轮许可的令牌（``inline`` 要带对它）。"""
 
 
 class SpySearch:
@@ -97,6 +107,8 @@ class PageModel:
         """按页面正文给抽取结果。"""
         self.calls.append((request, purpose, commission_id))
         body = str(request.messages[-1]["content"]).split("<<<\n", 1)[1].rsplit("\n>>>", 1)[0]
+        if body == "BOOM":
+            raise ModelNotConfigured("还没配模型密钥")
         if body == "BAD":
             text = "不是 JSON"
         elif body == "-":
@@ -168,6 +180,7 @@ class World:
     pages: dict[str, Observation | WebReadRefused]
     model: PageModel
     memory: Memory
+    dispatched: int = 0
 
     @property
     def bus(self) -> CommandBus:
@@ -207,9 +220,13 @@ class World:
     async def open(self, payload: dict[str, Any], *, scope: Scope = OWNER,
                    labels: tuple[Label, ...] | None = None) -> CommandResult:
         """派 ``inquiry.open`` 并等分发完。"""
-        origin = None if scope.actor.kind == "owner" else Origin.BUTLER_DRAFTED
+        butler = scope.actor.kind != "owner"
+        self.dispatched += 1
+        key = f"{TURN}:inquiry.open:{self.dispatched}" if butler else None
         result = await self.bus.dispatch(scope, "inquiry.open", payload,
-                                         labels=labels or (OWNER_LABEL,), origin=origin)
+                                         labels=labels or (OWNER_LABEL,),
+                                         origin=Origin.BUTLER_DRAFTED if butler else None,
+                                         idempotency_key=key)
         await self.idle()
         return result
 
@@ -217,7 +234,8 @@ class World:
                      people: tuple[str, ...] = ()) -> None:
         """写一份本轮的出网许可（扩展判成现在要查时写的那份）。"""
         await grant(self.storage, OWNER, Permit(owner_text=owner_text, people=people,
-                                                watch=watch, expires_at=NOW + PERMIT_TTL))
+                                                watch=watch, expires_at=NOW + PERMIT_TTL,
+                                                message_id=TURN, token=TOKEN))
 
     async def events(self, type_: str, scope: Scope = OWNER) -> list[EventEnvelope]:
         """某主人某种事件。"""

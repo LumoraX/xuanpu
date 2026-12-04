@@ -10,7 +10,7 @@ from server.contexts.steward.inquiry.forms import TooManyWatches
 from server.kernel.errors import InvalidRequestError, NotFoundError, PermissionDeniedError
 from server.kernel.gate.ports import Origin
 from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL
-from tests.server.steward.inquiry.composed import BUTLER, NOW, OTHER, OWNER, composed
+from tests.server.steward.inquiry.composed import BUTLER, NOW, OTHER, OWNER, TOKEN, composed
 
 LEAD = {"question": "老周好像换工作了", "subject": "老周", "kind": "once", "urgency": "lead"}
 
@@ -30,7 +30,7 @@ async def test_butler_once_now_must_be_inline() -> None:
     """没有本轮的出网许可（代码判过该查才有）一律拒；有许可也只能由扩展当轮跑；只许查一次的许可开不了盯着。"""
     w = await composed()
     with pytest.raises(InvalidRequestError, match="不该到外面查"):
-        await w.open({"question": "云帆科技靠谱吗", "terms": ["云帆科技"], "inline": True},
+        await w.open({"question": "云帆科技靠谱吗", "terms": ["云帆科技"], "inline": TOKEN},
                      scope=BUTLER)
     await w.permit(watch=False)
     with pytest.raises(InvalidRequestError, match="inquiry_check"):
@@ -49,7 +49,7 @@ async def test_tainted_refused() -> None:
 async def test_no_outside_when_search_missing() -> None:
     """搜索没接：管家当轮要查的记成 shelved(no_outside)。"""
     w = await composed(search=False)
-    out = await w.open({"question": "云帆科技靠谱吗", "terms": ["云帆科技"], "inline": True,
+    out = await w.open({"question": "云帆科技靠谱吗", "terms": ["云帆科技"], "inline": TOKEN,
                         "trigger": "owner_asked"}, scope=BUTLER)
     assert out.data["state"] == "shelved"
     assert [e.payload["reason"] for e in await w.events("steward.InquiryShelved")] == \
@@ -62,7 +62,7 @@ async def test_sixth_gap_today_shelved_for_budget() -> None:
     await w.permit()
     states = []
     for i in range(6):
-        out = await w.open({"question": f"盛岳资本{i}", "terms": ["盛岳资本"], "inline": True,
+        out = await w.open({"question": f"盛岳资本{i}", "terms": ["盛岳资本"], "inline": TOKEN,
                             "trigger": "gap"}, scope=BUTLER)
         states.append(out.data["state"])
     assert states == ["open"] * 5 + ["shelved"]
@@ -137,7 +137,23 @@ async def test_revive_lead_does_not_open_new() -> None:
     w = await composed()
     await w.permit()
     lead = await w.open({**LEAD, "trigger": "gap"}, scope=BUTLER)
-    out = await w.open({"question": "老周在哪任职", "terms": ["老周 任职"], "inline": True,
+    out = await w.open({"question": "老周在哪任职", "terms": ["老周 任职"], "inline": TOKEN,
                         "trigger": "gap", "from_lead": lead.data["id"]}, scope=BUTLER)
     assert out.data["id"] == lead.data["id"] and out.data["state"] == "open"
     assert len((await w.bus.query(OWNER, "inquiry.list", {}))["inquiries"]) == 1
+
+
+async def test_catalog_cannot_fake_inline_or_revive() -> None:
+    """令牌不对的 inline、经目录接线索（不带令牌、或当成线索）一律拒；until 要带时区（全分支评审 2、6）。"""
+    w = await composed()
+    await w.permit()
+    with pytest.raises(InvalidRequestError, match="inquiry_check"):
+        await w.open({"question": "q", "terms": ["云帆科技"], "inline": "guess"}, scope=BUTLER)
+    lead = await w.open({**LEAD, "trigger": "gap"}, scope=BUTLER)
+    for extra in ({"urgency": "lead"}, {}):
+        with pytest.raises(InvalidRequestError):
+            await w.open({"question": "q", "terms": ["老周"], "from_lead": lead.data["id"],
+                          **extra}, scope=BUTLER)
+    naive = await w.open({"question": "机票", "kind": "watch", "until": "2026-12-30T00:00:00"},
+                         scope=BUTLER)
+    assert not naive.ok and "时区" in (naive.reason or "")

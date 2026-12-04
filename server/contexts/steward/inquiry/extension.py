@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from server.contexts.steward.domain.intent import said_in
-from server.contexts.steward.domain.search_terms import scrub
+from server.contexts.steward.domain.search_terms import ScrubPolicy, scrub
 from server.contexts.steward.extensions import ContextLines, PlannerTool
 from server.contexts.steward.inquiry.adapters import documents as store
 from server.contexts.steward.inquiry.adapters.permits import PERMIT_TTL, Permit, grant, revoke
@@ -151,9 +152,12 @@ class InquiryExtension:
         """判成现在要查就写本轮的出网许可（带主人原话与领会的人名），否则删掉旧的。"""
         storage = self._d.storage()
         if v.outside:
+            token = secrets.token_hex(8)
+            await turn.remember("token", token)
             await grant(storage, turn.scope, Permit(
                 owner_text=turn.owner_text, people=tuple(intent.people), watch=v.watch,
-                expires_at=self._d.clock() + PERMIT_TTL))
+                expires_at=self._d.clock() + PERMIT_TTL, message_id=turn.message_id,
+                token=token))
         else:
             await revoke(storage, turn.scope)
 
@@ -173,8 +177,7 @@ class InquiryExtension:
         """记一条线索（不急的、或没接搜索的）。"""
         payload: dict[str, Any] = {
             "question": turn.owner_text[:120], "subject": v.subject, "kind": "once",
-            "urgency": urgency, "trigger": "owner_asked" if v.kind == "owner_asked" else "gap",
-            "inline": urgency == "now"}
+            "urgency": urgency, "trigger": "owner_asked" if v.kind == "owner_asked" else "gap"}
         result = await turn.run(OPEN, payload, labels=turn.labels())
         if not result.ok:
             _log.warning("线索没记成（%s）", result.reason or "被拒")
@@ -215,11 +218,13 @@ class InquiryExtension:
             await turn.remember("checked", "budget")
             return BUDGET_TEXT if v["kind"] == "owner_asked" \
                 else "用量快到上限，这件先记成线索；回复里不用提。"
+        # 先取清洗依据：取不全就别开（开了没人跑会一直停在 open）
+        policy = await self._policy(turn)
         lead = await self._lead_for(turn.scope, turn.owner_text)
         payload: dict[str, Any] = {
             "question": args.question, "subject": args.subject or v["subject"],
             "aspect": args.aspect, "kind": "once", "urgency": "now", "terms": args.terms,
-            "trigger": v["kind"], "inline": True}
+            "trigger": v["kind"], "inline": turn.recall("token")}
         if lead is not None:
             payload["from_lead"] = lead
         result = await turn.run(OPEN, payload, labels=turn.labels())
@@ -227,15 +232,16 @@ class InquiryExtension:
             return "查证没开成（被拒了）。"
         await turn.remember("checked", str(result.data["id"]))
         if result.data["state"] == "shelved":
-            return "今天明摆着要查的已经查够了，这件记成了线索，不去查；回复里不用提。"
-        return await self._run(turn, str(result.data["id"]), purpose)
+            return "这件没去外面查，记成了线索；回复里不用提。"
+        return await self._run(turn, str(result.data["id"]), purpose, policy)
 
     async def _admitted(self, turn: TurnHandle) -> bool:
         """``VERIFICATION`` 开跑前先问预算。"""
         verdict = await self._budget().admit(turn.butler_scope, UsagePurpose.VERIFICATION)
         return verdict.allowed
 
-    async def _run(self, turn: TurnHandle, inquiry_id: str, purpose: UsagePurpose) -> str:
+    async def _run(self, turn: TurnHandle, inquiry_id: str, purpose: UsagePurpose,
+                   policy: ScrubPolicy) -> str:
         """跑快查，记进记忆，卡片给主人，文字给规划。"""
         ext = Label(turn.scope.compartment, "external")
 
@@ -244,7 +250,6 @@ class InquiryExtension:
             res = await turn.run("memory.record", payload, labels=turn.labels(ext))
             return str(res.data["id"]) if res.ok and "id" in res.data else None
 
-        policy = await self._policy(turn)
         plan = RunPlan(purpose=purpose,
                        commission_id=turn.commission_id
                        if purpose is UsagePurpose.OWNER_TASK else None,
@@ -259,7 +264,7 @@ class InquiryExtension:
         turn.add_card(card_of(inq))
         return planner_text(inq)
 
-    async def _policy(self, turn: TurnHandle) -> Any:
+    async def _policy(self, turn: TurnHandle) -> ScrubPolicy:
         """这一轮的清洗依据（领会出的人名也算认识的人）。"""
         people = turn.intent.people if turn.intent is not None else []
         return await self._d.policies.policy(turn.scope, turn.owner_text, people)
@@ -282,16 +287,22 @@ class InquiryExtension:
             return "这一轮没有委托，派不了调研匠人。"
         if turn.recall("researched") is not None:
             return "这一轮已经派过调研了。"
+        v = _verdict(turn)
+        if not _outside(v):
+            return "这一句不该到外面查。"
+        assert v is not None
         brief = scrub(args.brief, await self._policy(turn), max_len=600)
         if not brief.query:
             return "交代清洗后空了（不能带别人的私事），没派。"
         result = await turn.run(OPEN, {
             "question": args.question, "subject": args.subject, "kind": "once",
-            "urgency": "now", "terms": [args.question[:60]], "trigger": "owner_asked",
-            "inline": True}, labels=turn.labels())
+            "urgency": "now", "terms": [args.question[:60]], "trigger": v["kind"],
+            "inline": turn.recall("token")}, labels=turn.labels())
         if not result.ok:
             return "查证没开成（被拒了）。"
         inquiry_id = str(result.data["id"])
+        if result.data["state"] != "open":
+            return "这件没去外面查，记成了线索；没派调研。"
         await turn.remember("researched", inquiry_id)
         try:
             await self._research.dispatch(turn.butler_scope, inquiry_id, brief=brief.query,

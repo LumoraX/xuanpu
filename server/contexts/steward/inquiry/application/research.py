@@ -94,19 +94,22 @@ class Research:
             ValueError: 调研匠人的名片上没有联网工具（N7 之前的名册）。
             PlatformError: 工坊拒绝派工。
         """
+        def begin(cur: m.Inquiry) -> m.Inquiry | None:
+            """还开着的先转 running（派工前认领：别处已动过它就不派）。"""
+            if cur.state != "open":
+                return None
+            return replace(m.start(cur), depth="research", purpose="owner_task",
+                           commission_id=commission_id)
+
+        claimed = await store.update(self._d.storage(), scope, inquiry_id, begin)
+        if claimed is None:
+            return None
         job_id = await self._workshop().dispatch(scope, JobSpec(
             artisan_id=RESEARCHER, brief=brief, commission_id=commission_id,
             matter_id=matter_id, labels=tuple(labels), tools=TOOLS))
-
-        def change(cur: m.Inquiry) -> m.Inquiry | None:
-            """还开着的转 running，记派工。"""
-            if cur.state != "open":
-                return None
-            return replace(m.start(cur), depth="research", job_id=str(job_id),
-                           purpose="owner_task", commission_id=commission_id)
-
         return await store.update(
-            self._d.storage(), scope, inquiry_id, change,
+            self._d.storage(), scope, inquiry_id,
+            lambda cur: replace(cur, job_id=str(job_id)) if cur.state == "running" else None,
             events=lambda i: [("steward.InquiryProgressed",
                                {"inquiry_id": i.id, "step": "dispatched", "count": 1})])
 
@@ -132,7 +135,7 @@ class Research:
                         artifact_ids: list[str]) -> tuple[m.Finding, ...]:
         """读 ``findings.json`` 逐条记成待核实；没有（或版本不认识）只记一条调研报告。"""
         doc, report = await self._read(scope, artifact_ids)
-        record = bus_recorder(self._bus, scope)
+        record = bus_recorder(self._bus, scope, f"inquiry:{inq.id}:{inq.job_id}")
         if doc is None:
             name, ref = report if report is not None else ("调研报告", inq.job_id or "")
             aid = await record(record_payload(inq, ref, f"调研报告：{name}"))

@@ -31,6 +31,7 @@ from server.contexts.steward.inquiry.application.deps import (
 from server.contexts.steward.inquiry.application.search import ScrubIncomplete
 from server.contexts.steward.inquiry.domain import model as m
 from server.contexts.steward.inquiry.domain.sources import is_change, majority
+from server.kernel.errors import PlatformError
 from server.kernel.models.ports import UsagePurpose
 from server.kernel.scope import Label
 
@@ -84,7 +85,12 @@ class Watcher:
             return
         if claimed.state == "resolved":
             return  # 盯到期了，不出声
-        await self._check(scope, claimed)
+        try:
+            await self._check(scope, claimed)
+        except Exception:
+            # 出错也要排下一次（不然这条盯着就悄悄死了），再照常往外抛
+            await self._next(scope, claimed.id, lambda w: w, events=())
+            raise
 
     def _claim(self, cur: m.Inquiry, at: str, now: datetime) -> m.Inquiry | None:
         """认领这一次：还开着且时刻对得上 → running；过了期 → resolved；别的不理。"""
@@ -138,8 +144,11 @@ class Watcher:
             await self._next(scope, inq.id, advance, events=())
             return
         finding = next(f for f in run.findings if f.value_key == key)
-        await bus_recorder(self._bus, scope)(
-            record_payload(inq, finding.source.url, finding.text))
+        record = bus_recorder(self._bus, scope, f"inquiry:{inq.id}:{w.checks + 1}")
+        try:
+            await record(record_payload(inq, finding.source.url, finding.text))
+        except PlatformError as exc:
+            _log.warning("查证 %s 的变化没记进记忆（%s），照常回报", inq.id, exc.code)
         done = await self._next(scope, inq.id, advance, events=(
             ("steward.InquiryProgressed", {"inquiry_id": inq.id, "step": "read", "count": 1}),),
             findings=tuple(run.findings))
@@ -154,8 +163,7 @@ class Watcher:
         assert inq.watch is not None
         streak = inq.watch.unavailable_streak + 1
         if streak < UNAVAILABLE_DAYS:
-            await self._next(scope, inq.id,
-                             lambda w: replace(w, checks=w.checks + 1, unavailable_streak=streak),
+            await self._next(scope, inq.id, lambda w: replace(w, unavailable_streak=streak),
                              events=())
             return
 

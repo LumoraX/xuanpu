@@ -25,7 +25,7 @@ from server.kernel.notify.ports import Notification
 from server.kernel.scope import Label
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
     from server.contexts.steward.adapters.documents import StewardDocuments
     from server.contexts.steward.inquiry.application.deps import InquiryDeps
@@ -39,14 +39,20 @@ if TYPE_CHECKING:
 _log = logging.getLogger(__name__)
 
 
-def bus_recorder(bus: Callable[[], CommandBus], scope: Scope) -> Any:
-    """不在一轮里时记待核实：以管家作用域经命令总线派 ``memory.record``，标签外部。"""
+def bus_recorder(bus: Callable[[], CommandBus], scope: Scope,
+                 key: str) -> Callable[[dict[str, Any]], Awaitable[str | None]]:
+    """不在一轮里时记待核实：以管家作用域经命令总线派 ``memory.record``，标签外部。
+
+    幂等键是「``key``:第几条」：同一件事重投（调研成果、盯着的同一次检查）不会把记忆写两遍。
+    """
+    count = iter(range(1, 10_000))
 
     async def record(payload: dict[str, Any]) -> str | None:
         """记一条，交回断言号；被拒交回 None。"""
         result = await bus().dispatch(scope, "memory.record", payload,
                                       labels=(Label(scope.compartment, "external"),),
-                                      origin=Origin.BUTLER_DRAFTED)
+                                      origin=Origin.BUTLER_DRAFTED,
+                                      idempotency_key=f"{key}:{next(count)}")
         return str(result.data["id"]) if result.ok and "id" in result.data else None
 
     return record
@@ -104,12 +110,16 @@ class Background:
                                                    found.value.source_people)
         except ScrubIncomplete:
             _log.warning("查证 %s 的清洗依据取不全，不出网", inquiry_id)
-            await self._shelve(scope, inquiry_id, "search_unavailable")
+            done = await self._shelve(scope, inquiry_id, "search_unavailable")
+            if done is not None:
+                await self._reporter.report(
+                    scope, done, f"「{done.question[:60]}」：记忆太多，没法确认搜索词不带别人的"
+                    "私事，这次先没去外面查。")
             return
         plan = RunPlan(purpose=UsagePurpose.VERIFICATION, commission_id=None,
                        labels=(Label(scope.compartment, "owner"),),
                        timeout=self._d.section.background_timeout_seconds,
-                       record=bus_recorder(self._bus, scope))
+                       record=bus_recorder(self._bus, scope, f"inquiry:{inquiry_id}"))
         out = await self._runner.run(scope, inquiry_id, policy, plan)
         if out is not None:
             await self._reporter.report(scope, out[0], owner_text(out[0]))
