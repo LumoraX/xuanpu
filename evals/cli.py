@@ -54,8 +54,7 @@ def _inprocess(args: argparse.Namespace, config: EvalConfig
     from evals.adapters.real_butler import RealButlerV2
 
     gate: Literal["table", "allow_all"] = "allow_all" if args.gate == "allow-all" else "table"
-    # 别处（测试）自己拼的参数可以不带 v2：不带就是关着（第一版）
-    v2: bool = getattr(args, "v2", False)
+    v2: bool = args.v2
     adapter = InProcessV2 if args.driver == "standin" else RealButlerV2
 
     def factory(s: Scenario) -> InProcessV2:

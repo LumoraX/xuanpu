@@ -304,11 +304,14 @@ class StewardExtension(Protocol):
 
 
 def _check_block(name: str, block: ContextLines) -> None:
-    """一块上下文的规则：只许可信、非 secret，至多 12 行、每行至多 200 字。
+    """一块上下文的规则：至少带一个标签（出处），只许可信、非 secret，至多 12 行、每行至多 200 字。
 
     Raises:
         ValueError: 不合规则（扩展写错了）。
     """
+    if not block.labels:
+        # 没有出处就判不了可不可信：不当成可信放进系统提示
+        raise ValueError(f"扩展 {name} 的上下文要带出处标签")
     for label in block.labels:
         if label.trust not in _TRUSTED or label.sensitivity == "secret":
             raise ValueError(f"扩展 {name} 的上下文只许可信、非 secret 的数据")
@@ -421,10 +424,14 @@ def _check_tool(extension: str, name: str,
                 owned: Mapping[str, tuple[StewardExtension, PlannerTool]]) -> None:
     """扩展工具名的规则。
 
+    扩展工具名一律不许含 ``__``：命令目录的工具名是 ``<上下文>__<命令>``（``acting.tool_name``），
+    扩展名与上下文同名时（如 ``agenda``）就能造出 ``agenda__create_todo`` 抢在命令目录之前被扩展处理。
+    只看形状，不必在登记时拿到命令目录，也挡得住以后新加的命令。
+
     Raises:
-        ValueError: 缺前缀、不合形状、撞内置名或与已有的撞名。
+        ValueError: 缺前缀、不合形状、含 ``__``、撞内置名或与已有的撞名。
     """
-    if not name.startswith(f"{extension}_") or not TOOL_NAME.fullmatch(name):
+    if not name.startswith(f"{extension}_") or not TOOL_NAME.fullmatch(name) or "__" in name:
         raise ValueError(f"扩展 {extension} 的工具名不合规则：{name!r}")
     if name in BUILTIN_TOOLS or name in owned:
         raise ValueError(f"扩展工具名撞名：{name!r}")

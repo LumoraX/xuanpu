@@ -136,10 +136,12 @@ async def test_sorted_and_duplicate_name() -> None:
 
 
 async def test_tool_name_rules() -> None:
-    """缺前缀、大写、撞内置名都抛错。"""
+    """缺前缀、大写、撞内置名、含 ``__``（命令目录的 ``<上下文>__<命令>`` 形状）都抛错。"""
     turn = _handle(await _state())
     for ext in (Alpha(tool_names=("note",)), Alpha(tool_names=("alpha_Note",)),
-                Alpha(name="web", tool_names=("web_search",))):
+                Alpha(name="web", tool_names=("web_search",)),
+                Alpha(name="agenda", tool_names=("agenda__create_todo",)),
+                Alpha(tool_names=("alpha__x",))):
         with pytest.raises(ValueError):
             StewardExtensions([ext]).tools(turn)
     tools = StewardExtensions([Alpha()]).tools(turn)
@@ -173,11 +175,12 @@ async def test_handle_platform_error() -> None:
 
 
 async def test_context_labels_trusted_only() -> None:
-    """外来标签、secret、超行数都抛错。"""
+    """外来标签、secret、超行数、超字数、没带标签（出处）都抛错。"""
     bad = (ContextLines("t", ("a",), (EXTERNAL_LABEL,)),
            ContextLines("t", ("a",), (OWNER_SECRET,)),
            ContextLines("t", tuple("x" * 13), (OWNER_LABEL,)),
-           ContextLines("t", ("x" * 201,), (OWNER_LABEL,)))
+           ContextLines("t", ("x" * 201,), (OWNER_LABEL,)),
+           ContextLines("t", ("a",), ()))
     for block in bad:
         with pytest.raises(ValueError):
             await StewardExtensions([Alpha(block=block)]).context(A, "x")

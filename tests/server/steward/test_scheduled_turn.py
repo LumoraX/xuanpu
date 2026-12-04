@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from server.contexts.steward.application import turn as turn_module
+from server.contexts.steward.application.acting import ButlerActions
 from server.contexts.steward.application.planner import UNDERSTAND
 from server.contexts.steward.domain.messages import DecisionCard
 from server.kernel.gate.ports import Origin
@@ -164,3 +165,24 @@ async def test_scheduled_model_not_configured_raises() -> None:
     s.r.w.model.script = [answer("好。")]
     await s.run(cid)
     assert len(await s.messages()) == count + 1
+
+
+async def test_scheduled_catalog_command_has_no_owner_text(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """到点的一轮经命令目录派命令：主人原话是 ``None``（与 ``TurnHandle.run`` 一致），不是空串。"""
+    s = scheduled_rig()
+    cid = await s.open_commission()
+    seen: list[str | None] = []
+    real_run = ButlerActions.run
+
+    async def spy(self: ButlerActions, scope: Any, command: str, payload: Any,
+                  **kwargs: Any) -> Any:
+        """记下主人原话再转给真的。"""
+        seen.append(kwargs["owner_text"])
+        return await real_run(self, scope, command, payload, **kwargs)
+
+    monkeypatch.setattr(ButlerActions, "run", spy)
+    s.r.w.model.script = [model_reply(tool_call("agenda__create_todo", title="交周报")),
+                          answer("记下了。")]
+    await s.run(cid)
+    assert seen == [None]

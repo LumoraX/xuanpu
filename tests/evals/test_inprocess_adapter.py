@@ -239,7 +239,7 @@ async def test_dispatch_reaches_real_workshop() -> None:
 def test_standin_named_in_header() -> None:
     """报告头写明管家是评测替身。"""
     args = argparse.Namespace(adapter="inprocess-v2", model="scripted", gate="table",
-                              driver="standin")
+                              driver="standin", v2=False)
     _, _, header = build_factory(args, EvalConfig())
     assert "standin" in header["driver"]
 

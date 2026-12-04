@@ -360,7 +360,8 @@ class TurnTools:
         """命令目录里的命令：外来引用换成值、标签如实合并，以管家身份过闸。
 
         入参先按命令的模式校验（不合只说哪个字段错在哪）；处理函数抛的平台错误只交回错误码，
-        不交回原话。来源按入参是否逐字出自主人这句话定（``acting.origin_for``）。
+        不交回原话。来源按入参是否逐字出自主人这句话定（``acting.origin_for``）；到点的一轮没有
+        主人这句话，原话传 ``None``（与 ``TurnHandle.run`` 一致）。
         """
         command = self._catalog.command_of(call.name)
         if command is None:
@@ -374,7 +375,8 @@ class TurnTools:
         key = state.progress.idempotency_key(command, _digest(payload))
         try:
             result = await self._actions.run(state.scope, command, payload, labels=labels,
-                                             owner_text=state.message.text,
+                                             owner_text=None if state.scheduled
+                                             else state.message.text,
                                              idempotency_key=key)
         except (ModelNotConfigured, BudgetExceeded):
             raise
