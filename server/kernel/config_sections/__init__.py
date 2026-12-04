@@ -1,8 +1,11 @@
-"""第一版（``product_v1``）的配置：开关与按线分段（规范第 10 节）。
+"""第一版（``product_v1``）与第二版的配置：开关与按线分段（规范第 10 节；第二版见 W3-0 契约稿第 12.1 节）。
 
 ``ServerConfig.v1`` 是 ``V1Config``：``enabled`` 是总开关，``test_auth`` 只给测试用，其余每条有后端的
 线一个字段，各对应本包里同名模块的段落模型，都带默认值——所以没写 ``v1`` 段的旧配置照常加载。
 各线只改自己的那个模块，不改本文件与 ``server/kernel/config.py``。
+
+``ServerConfig.v2`` 是 ``V2Config``（``v2.py``）：第二版的总开关（默认关）与七个配置段
+（``v2_<段>.py``，各段继承 ``v2_base.V2Segment``）。是否生效一律用 ``v2_active`` 判断。
 """
 
 from __future__ import annotations
@@ -20,6 +23,8 @@ from server.kernel.config_sections.owner import OwnerSection
 from server.kernel.config_sections.selfhost import SelfhostSection
 from server.kernel.config_sections.steward import StewardSection
 from server.kernel.config_sections.usage import UsageSection
+from server.kernel.config_sections.v2 import V2_SEGMENTS, V2Config, v2_active
+from server.kernel.config_sections.v2_base import V2Segment
 from server.kernel.config_sections.workshop import WorkshopSection
 
 LANES: tuple[str, ...] = ("core", "owner", "selfhost", "events", "agenda", "connections", "gate",
@@ -63,4 +68,5 @@ class V1Config(LaneSection):
         return section
 
 
-__all__ = ["LANES", "CoreSection", "LaneSection", "V1Config"]
+__all__ = ["LANES", "V2_SEGMENTS", "CoreSection", "LaneSection", "V1Config", "V2Config", "V2Segment",
+           "v2_active"]

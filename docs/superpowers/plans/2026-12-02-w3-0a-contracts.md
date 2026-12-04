@@ -111,7 +111,7 @@ def test_new_errors_codes():
 - 数值约束：`SilenceSection.default_hours: int = Field(24, ge=1, le=168)`；`RelationMapSection.vector_max_rows: int = Field(20000, ge=1000, le=100000)`；`PushSection.vapid_private_key: SecretStr | None = None`。
 - 配置校验：`v2.enabled` 为真、**且 `"enabled" in self.v2.model_fields_set`（显式写了）**、且 `v1.enabled` 为假时抛 `ValueError("第二版建在第一版上：先开 v1.enabled")`。只改默认值（Task 3 的测试开关）不触发；`v2_active` 照样要求 `v1.enabled`，所以没有任何行为因此打开。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 def test_segments_order_exact():
@@ -174,10 +174,10 @@ def test_unknown_key_in_segment_rejected():
         parse_config(minimal_yaml(v2={"outbound": {"nope": 1}}))
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/server/test_v2_config.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.config_sections.v2`。（`v2_off` 标记在 Task 3 登记；本任务先在 `pyproject.toml` 的 `markers` 117–127 行加 `"v2_off: 依赖第二版开关默认关着；XUANPU_TEST_V2=on 时跳过"`，否则 `--strict-markers` 报错。）
-- [ ] **Step 3:** 实现。`v2.py` 导入七个段模块，段模块只导入 `v2_base.py`（避免循环）。`v2_active` 调 `v2.segment(segment)`，所以段名拼错抛 `KeyError`。运维手册新一节开头一句写明「配置里的 `v2` 指产品的第二个版本；HTTP 的 `/v2/` 前缀是接口版本，两者无关」（契约稿第 12.1 节），每段一个小标题、一张「键 / 默认 / 说明」表，含 `relation_map` 在 Postgres 上开开关后要跑一次 `xuanpu migrate`；示例 YAML 全部注释掉。
-- [ ] **Step 4:** `uv run pytest tests/server/test_v2_config.py tests/cli/test_examples_and_docs.py tests/server/test_v1_composition.py -v`，PASS；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：第二版开关 ServerConfig.v2 与七个配置段，默认关`。
+- [x] **Step 2:** `uv run pytest tests/server/test_v2_config.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.config_sections.v2`。（`v2_off` 标记在 Task 3 登记；本任务先在 `pyproject.toml` 的 `markers` 117–127 行加 `"v2_off: 依赖第二版开关默认关着；XUANPU_TEST_V2=on 时跳过"`，否则 `--strict-markers` 报错。）
+- [x] **Step 3:** 实现。`v2.py` 导入七个段模块，段模块只导入 `v2_base.py`（避免循环）。`v2_active` 调 `v2.segment(segment)`，所以段名拼错抛 `KeyError`。运维手册新一节开头一句写明「配置里的 `v2` 指产品的第二个版本；HTTP 的 `/v2/` 前缀是接口版本，两者无关」（契约稿第 12.1 节），每段一个小标题、一张「键 / 默认 / 说明」表，含 `relation_map` 在 Postgres 上开开关后要跑一次 `xuanpu migrate`；示例 YAML 全部注释掉。
+- [x] **Step 4:** `uv run pytest tests/server/test_v2_config.py tests/cli/test_examples_and_docs.py tests/server/test_v1_composition.py -v`，PASS；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：第二版开关 ServerConfig.v2 与七个配置段，默认关`。
 - [ ] **Step 6（交接）:** 转去做 W3-0b 计划 Task 1（组合根的第二版开关与扩展登记表）、Task 2（判定表 R10–R13），两个都提交后回到本计划 Task 3（契约稿第 14.1 节的顺序）。
 
 ### Task 3: 测试开关 `XUANPU_TEST_V2`

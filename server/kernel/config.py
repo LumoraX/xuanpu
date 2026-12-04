@@ -33,7 +33,7 @@ from server.contexts.organization.directory.config import OrganizationConfig
 from server.contexts.organization.shared_matters.models import SharedMatterConfig
 from server.contexts.steward.butler.config import ButlerConfig
 from server.contexts.workshop.capabilities.config import CapabilityDeliveryConfig
-from server.kernel.config_sections import V1Config
+from server.kernel.config_sections import V1Config, V2Config
 from server.kernel.errors import ConfigError
 from server.kernel.owner.identity.config import IdentityConfig, normalize_origin
 from server.kernel.plugins.marketplace.config import MarketplaceConfig
@@ -400,6 +400,7 @@ class ServerConfig(_Section):
     proactive_interval_seconds: float = Field(default=1800.0, ge=60)
     proactive_scan_seconds: float = Field(default=60.0, ge=1, le=300)
     v1: V1Config = V1Config()
+    v2: V2Config = V2Config()
 
     @field_validator("public_url")
     @classmethod
@@ -417,6 +418,7 @@ class ServerConfig(_Section):
         self.decoded_master_keys()
         self._check_models()
         self._check_test_auth()
+        self._check_v2()
         if self.butler.enabled:
             # 管家的派工预算与执行树依赖执行追踪：名单内租户必须同时开启追踪
             missing = [t for t in self.butler.tenants if not self.execution_trace.allows(t)]
@@ -446,6 +448,16 @@ class ServerConfig(_Section):
                 "v1.test_auth 只给测试用（认请求头 X-Test-Owner，不验凭据），只能在 listen.host "
                 f"为本机地址（{', '.join(sorted(LOOPBACK_HOSTS))}）时打开；"
                 f"现在是 {self.listen.host}")
+
+    def _check_v2(self) -> None:
+        """第二版建在第一版上：``v2.enabled`` 被显式写成真而 ``v1.enabled`` 为假时拒绝。
+
+        只看显式写的（``model_fields_set``）：测试开关只改默认值，不触发这条；``v2_active``
+        照样要求 ``v1.enabled``，所以不会有行为因此打开。
+        """
+        explicit = "enabled" in self.v2.model_fields_set
+        if explicit and self.v2.enabled and not self.v1.enabled:
+            raise ValueError("第二版建在第一版上：先开 v1.enabled")
 
     def decoded_master_keys(self) -> dict[str, bytes]:
         """主密钥的原始字节。配置里写的是 base64。"""
@@ -528,6 +540,7 @@ __all__ = [
     "StateConfig",
     "TierConfig",
     "V1Config",
+    "V2Config",
     "expand",
     "load_config",
     "parse_config",

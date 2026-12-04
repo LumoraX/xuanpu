@@ -387,3 +387,56 @@ approvals:
 #     legacy_backfill: off              # off | dry_run | apply
 #     export_retention_days: 7
 #     worker_interval_seconds: 30
+
+# 第二版（产品的第二个版本；与 HTTP 的 /v2/ 前缀无关）：默认关。显式写 enabled: true 时 v1.enabled 也必须开着。
+# 各段的开关默认开，总开关关着时不起作用；见运维手册「第二版配置」。
+# v2:
+#   enabled: false
+#   outbound:              # 对外渠道
+#     enabled: true
+#     butler_commands: [outbound.edit_draft]
+#   grants:                # 长期授权
+#     enabled: true
+#     default_days: 90
+#     max_days: 365
+#     expiry_notice_days: 7
+#   silence:               # 久不回
+#     enabled: true
+#     default_hours: 24              # 1–168
+#     deadline_margin_hours: 2
+#     remind_before_hours: 2
+#     min_wait_minutes: 30
+#   inquiry:               # 查证
+#     enabled: true
+#     max_searches: 3
+#     max_reads: 5
+#     watch_min_interval_hours: 24
+#     butler_commands: [inquiry.open]
+#   relation_map:          # 关系图与语义检索；Postgres 上打开后跑一次 xuanpu migrate
+#     enabled: true
+#     max_hops: 3
+#     vector_max_rows: 20000         # 1000–100000
+#     vector_dims: 512
+#     semantic_min_score: 0.30
+#     index_batches_per_run: 10
+#     cache_max_mb: 256
+#     context_timeout_seconds: 2.5
+#     embed_timeout_seconds: 2.5
+#     butler_commands: [memory.link]
+#   push:                  # 网页推送；不给密钥就从密钥库取，再没有就生成一把存进去
+#     enabled: true
+#     vapid_public_key: null
+#     vapid_private_key: ${XUANPU_VAPID_PRIVATE}
+#     vapid_subject: mailto:ops@xuanpu.example.com
+#     ttl_seconds: 3600
+#     vapid_tenant: operator
+#     vapid_secret_name: push-vapid-private
+#     endpoint_hosts: [fcm.googleapis.com, updates.push.services.mozilla.com, web.push.apple.com, "*.push.apple.com", "*.notify.windows.com"]
+#     max_devices: 10
+#     max_per_hour: 30
+#     recheck_seconds: 90
+#   research:              # 读网页与会诊
+#     enabled: true
+#     web_read_max_bytes: 2000000
+#     web_read_timeout_seconds: 10
+#     consult_max_artisans: 4
