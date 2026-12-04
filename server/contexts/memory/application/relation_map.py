@@ -179,6 +179,11 @@ class RelationReader:
         records = [await self._live(store, scope, i) for i in ids]
         if any(r is None for r in records):
             return None
+        for e in path:
+            for end in (e.subject_id, e.object_id):
+                # 名册里多出的名字（事务回滚了的实体）认出来的边：实体不在就不出
+                if end.startswith("ent_") and await self._entities.lookup(store, scope, end) is None:
+                    return None
         last = path[-1]
         prov = weakest(e.provenance for e in path)
         label = strictest([*(e.label for e in path),

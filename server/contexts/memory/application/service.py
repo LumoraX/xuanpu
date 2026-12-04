@@ -17,6 +17,8 @@ from server.contexts.memory.application.ledger import Ledger
 from server.contexts.memory.application.lifecycle import EntityLifecycle
 from server.contexts.memory.application.projection import MapProjection
 from server.contexts.memory.application.relation_map import RelationReader
+from server.contexts.memory.application.semantic import SemanticSearch
+from server.contexts.memory.application.vector_marks import AssertionVectors
 from server.contexts.memory.domain.model import to_api_entity
 from server.contexts.memory.domain.predicates import normalize_predicate
 
@@ -30,6 +32,7 @@ if TYPE_CHECKING:
         SubjectRef,
     )
     from server.contexts.memory.application import Clock, Provider
+    from server.contexts.memory.application.semantic import VectorDeps
     from server.contexts.vault.api import VaultApi
     from server.kernel.connectors.sources import SourceDirectory
     from server.kernel.scope import Scope
@@ -54,12 +57,14 @@ class MemoryService:
     def __init__(self, *, storage: Provider[Storage], clock: Clock,
                  limits: Limits | None = None, vault: Provider[VaultApi] | None = None,
                  sources: Provider[SourceDirectory] | None = None,
-                 relation_map: bool = False, max_hops: int = 3) -> None:
+                 relation_map: bool = False, max_hops: int = 3,
+                 vectors: VectorDeps | None = None) -> None:
         """注入存储（延迟取）、时钟、每位主人的上限（缺省设计稿 5.9 的上限）、资料库与来源目录。
 
         资料库与来源目录只有导入要用；没给时导入抛 ``RuntimeError`` 说明缺哪个。
         ``relation_map`` 为真（第二版 ``relation_map`` 段生效）时在账本事务里维护关系版图的投影；
-        为假时 ``related`` 现算、``contradictions`` 交回空，账本事务与第一版逐字相同。
+        为假时 ``related``、``contradictions`` 现算，账本事务与第一版逐字相同。``vectors`` 给了（且投影开着）
+        时维护语义索引的标记、``semantic`` 走混合检索；没给时 ``semantic`` 退回文字检索。
         """
         limits = limits if limits is not None else Limits()
         self.entities_svc = Entities(storage=storage, clock=clock, limits=limits)
@@ -79,6 +84,14 @@ class MemoryService:
             self.entities_svc.projection = self.projection
             self.ledger.projection = self.projection
             self.lifecycle.projection = self.projection
+        self.vector_hooks: AssertionVectors | None = None
+        self.semantic_search: SemanticSearch | None = None
+        if self.projection is not None and vectors is not None:
+            self.vector_hooks = AssertionVectors(index=vectors.index, entities=self.entities_svc,
+                                                 maps=self.projection.maps)
+            self.projection.vectors = self.vector_hooks
+            self.semantic_search = SemanticSearch(storage=storage, ledger=self.ledger,
+                                                  maps=self.projection.maps, deps=vectors)
         self.relations = RelationReader(storage=storage, clock=clock, entities=self.entities_svc,
                                         projection=self.projection, max_hops=max_hops)
 
@@ -132,12 +145,21 @@ class MemoryService:
                                             limit=limit)
 
     async def semantic(self, scope: Scope, text: str, *, limit: int = 20) -> list[Assertion]:
-        """按意思找断言；没有向量时等于 ``find(text=…)``。"""
-        return await self.find(scope, text=text, limit=limit)
+        """按意思找断言；没有语义索引时等于 ``find(text=…)``。"""
+        return (await self.semantic_with_mode(scope, text, limit=limit))[0]
+
+    async def semantic_with_mode(self, scope: Scope, text: str, *, limit: int = 20
+                                 ) -> tuple[list[Assertion], Literal["vector", "text"]]:
+        """按意思找断言，并交回这一次实际用的方式（HTTP 如实给）。"""
+        if self.semantic_search is None:
+            return await self.find(scope, text=text, limit=limit), "text"
+        return await self.semantic_search.search(scope, text, limit=limit)
 
     async def semantic_mode(self, scope: Scope) -> Literal["vector", "text"]:
         """语义检索现在用的是向量还是文字。"""
-        return "text"
+        if self.semantic_search is None:
+            return "text"
+        return await self.semantic_search.mode(scope)
 
     async def contradictions(self, scope: Scope, *, subject: str | None = None,
                              state: Literal["open", "resolved", "all"] = "open"

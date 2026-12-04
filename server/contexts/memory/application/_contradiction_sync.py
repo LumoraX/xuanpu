@@ -22,6 +22,7 @@ from server.contexts.memory.events import ContradictionFound, ContradictionResol
 if TYPE_CHECKING:
     from server.contexts.memory.adapters.map_docs import MapDocs
     from server.contexts.memory.application import Clock
+    from server.contexts.memory.application._name_book import NameBooks
     from server.contexts.memory.application.entities import Entities
     from server.contexts.memory.domain.model import AssertionRecord
     from server.kernel.scope import Scope
@@ -38,8 +39,10 @@ def new_contradiction_id() -> str:
 class ContradictionSync:
     """单值谓词一组断言的矛盾重算。"""
 
-    def __init__(self, *, clock: Clock, entities: Entities, maps: MapDocs) -> None:
-        """注入时钟、实体服务与投影文档。"""
+    def __init__(self, *, clock: Clock, entities: Entities, maps: MapDocs,
+                 books: NameBooks | None = None) -> None:
+        """注入时钟、实体服务、投影文档与可选的名册（有就不翻全部实体）。"""
+        self._books = books
         self._clock = clock
         self._entities = entities
         self._maps = maps
@@ -63,6 +66,8 @@ class ContradictionSync:
             if cur.value.startswith("ent_"):
                 found = await self._entities.lookup(store, scope, cur.value)
                 entity_id = None if found is None else found.id
+            elif self._books is not None:
+                entity_id = (await self._books.get(scope)).entity(cur.value)
             else:
                 exact = await self._entities.exact(store, scope, cur.value)
                 entity_id = exact[0].id if len(exact) == 1 else None

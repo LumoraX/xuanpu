@@ -16,7 +16,7 @@ from server.contexts.memory.adapters.documents import MemoryDocuments
 from server.contexts.memory.adapters.index import NS_ASSERTION, MemoryIndex
 from server.contexts.memory.adapters.map_docs import MapDocs
 from server.contexts.memory.application._contradiction_sync import ContradictionSync
-from server.contexts.memory.application.entities import names_of
+from server.contexts.memory.application._name_book import NameBooks
 from server.contexts.memory.domain.mentions import NameMatcher, eligible_name
 from server.contexts.memory.domain.model import SELF_ID
 from server.contexts.memory.domain.names import normalize
@@ -71,7 +71,9 @@ class MapProjection:
         self._entities = entities
         self._docs = MemoryDocuments()
         self.maps = MapDocs()
-        self.contradictions = ContradictionSync(clock=clock, entities=entities, maps=self.maps)
+        self.books = NameBooks(storage)
+        self.contradictions = ContradictionSync(clock=clock, entities=entities, maps=self.maps,
+                                                books=self.books)
         self.vectors = vectors
 
     # ---- 断言 ----
@@ -80,6 +82,8 @@ class MapProjection:
                                 old: AssertionRecord | None,
                                 new: AssertionRecord | None) -> None:
         """一条断言新记、改、证实、撤回、恢复、搬主语或忘掉之后：同步边、矛盾与向量标记。"""
+        if old is not None and old.current.predicate == "works_at":
+            self.books.invalidate(scope)  # 名字节点可能少了一个
         await self._sync_edges(uow, scope, old, new)
         groups = {(r.current.subject_id, r.current.predicate) for r in (old, new)
                   if r is not None and is_single_valued(r.current.predicate)}
@@ -122,8 +126,7 @@ class MapProjection:
         if is_relation(cur.predicate) or cur.predicate == "works_at":
             return await self._target(store, scope, cur.subject_id, cur.predicate, cur.value)
         if mention_source(cur.predicate):
-            matcher = await self.matcher(store, scope)
-            found = matcher.find(cur.value, exclude=(cur.subject_id, SELF_ID))
+            found = (await self.books.get(scope)).matcher.find(cur.value, exclude=(cur.subject_id, SELF_ID))
             return [(MENTIONS, node, "name" if node.startswith("nm_") else "entity")
                     for node in found]
         return []
@@ -138,32 +141,18 @@ class MapProjection:
             return [(predicate, target.id, "entity")]
         if predicate != "works_at" or not normalize(value):
             return []
-        orgs = await self._entities.exact(store, scope, value, kind="organization")
-        if orgs:
-            return [(predicate, orgs[0].id, "entity")]
+        org = (await self.books.get(scope)).entity(value, kind="organization")
+        if org is not None:
+            return [(predicate, org, "entity")]
         return [(predicate, name_node_id(scope.compartment, value), "name")]
 
     async def matcher(self, store: DocumentStore, scope: Scope) -> NameMatcher:
-        """本隔间认得的名字：没被合并的实体的名字与别名，加任职写成名字的名字节点。"""
-        names: list[tuple[str, str]] = []
-        taken: set[str] = set()
-        for e, _ in await self._docs.all_entities(store, scope, where={"merged_into": None}):
-            if e.id == SELF_ID or e.label.compartment != scope.compartment:
-                continue
-            names.extend((n, e.id) for n in (e.name, *e.aliases))
-            taken |= names_of(e)
-        for value in await self.name_values(store, scope):
-            if normalize(value) not in taken:
-                names.append((value, name_node_id(scope.compartment, value)))
-        return NameMatcher(names)
+        """本隔间认得的名字（名册里的匹配器）。"""
+        return (await self.books.get(scope)).matcher
 
     async def name_values(self, store: DocumentStore, scope: Scope) -> list[str]:
-        """在用的、值是名字（不是实体 id）的任职断言的值：名字节点的名字。"""
-        rows = await self._docs.all_assertions(store, scope, where={
-            "predicate": "works_at", "state": "active"})
-        return [a.current.value for a, _ in rows
-                if a.current.label.compartment == scope.compartment
-                and not a.current.value.startswith("ent_")]
+        """名字节点的名字（任职写成名字的值）。"""
+        return (await self.books.get(scope)).name_values
 
     async def _supports(self, store: DocumentStore, scope: Scope, ids: Iterable[str],
                         known: Mapping[str, AssertionRecord]) -> list[AssertionRecord]:
@@ -199,7 +188,8 @@ class MapProjection:
             object_id=object_id, assertion_id=a.id, by=by).model_dump(mode="json"),
             label=edge.label)
         if kind == "name" and predicate == "works_at":
-            # 新的名字节点：以前随手记里提到过这个名字的断言要补上提及边
+            # 新的名字节点：先进名册，再给以前随手记里提到过这个名字的断言补上提及边
+            await self.books.add(scope, [(a.current.value, object_id)], value=a.current.value)
             await self.reverse(uow, scope, [a.current.value])
 
     async def _drop_support(self, uow: UnitOfWork, scope: Scope, e: Edge,
@@ -235,6 +225,7 @@ class MapProjection:
     async def entity_named(self, uow: UnitOfWork, scope: Scope, e: EntityRecord) -> None:
         """实体新建、改名、加别名、拆出来之后：以前提到这些名字的断言补上提及边。"""
         if e.id != SELF_ID:
+            await self.books.add(scope, [(n, e.id) for n in (e.name, *e.aliases)], kind=e.kind)
             await self.reverse(uow, scope, [e.name, *e.aliases])
 
     async def reverse(self, uow: UnitOfWork, scope: Scope, names: Iterable[str]) -> None:
@@ -256,6 +247,7 @@ class MapProjection:
     async def entities_moved(self, uow: UnitOfWork, scope: Scope,
                              entity_ids: Sequence[str]) -> None:
         """合并、拆开、改名之后：指向这些实体的边按撑起它们的断言重算一遍。"""
+        self.books.invalidate(scope)
         for entity_id in entity_ids:
             for e in await self.maps.edges(uow.documents, scope, {"object_id": entity_id}):
                 for a in await self._supports(uow.documents, scope, e.assertion_ids, {}):
@@ -263,6 +255,7 @@ class MapProjection:
 
     async def entity_forgotten(self, uow: UnitOfWork, scope: Scope, entity_id: str) -> None:
         """忘掉实体：以它为主语或客体的边全删（含主人断开过的）。"""
+        self.books.invalidate(scope)
         for field in ("subject_id", "object_id"):
             for e in await self.maps.edges(uow.documents, scope, {field: entity_id}):
                 if await self.maps.delete_edge(uow, scope, e.id) and e.state == "active":
