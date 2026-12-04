@@ -1,0 +1,41 @@
+# 对外上下文的登记描述（目标架构第 3 节）：目前没有程序在运行时读它，
+# 它是给插件式登记准备的清单，与代码里的登记保持一致（tests/server/outbound/test_composition.py 核对）。
+name: outbound
+owner: N1
+depends_on:
+  - governance
+  - memory
+commands:
+  - outbound.create_draft
+  - outbound.edit_draft
+  - outbound.discard_draft
+  - outbound.send_mail
+  - outbound.send_message
+  - outbound.send_invite
+  - outbound.respond_invite
+  - outbound.cancel_invite
+queries:
+  - outbound.drafts
+  - outbound.invitations
+  - outbound.sent
+events:
+  - outbound.DraftCreated
+  - outbound.DraftEdited
+  - outbound.DraftDiscarded
+  - outbound.Sent
+  - outbound.SendFailed
+  - outbound.InviteCancelled
+  - outbound.InvitationSeen
+  - outbound.InvitationAnswered
+subscribes:
+  - governance.DecisionRequested
+  - governance.SilenceScheduled
+  - governance.DecisionMade
+  - governance.DecisionWithdrawn
+  - governance.SilenceSettled
+collections:
+  - outbound.draft
+  - outbound.invitation
+  - outbound.sent
+exportables:
+  - documents
