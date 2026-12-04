@@ -14,6 +14,7 @@ import server.kernel.events.registry as event_registry
 from server.composition import Composer, compose_all, import_event_modules
 from server.composition import outbound as outbound_module
 from server.contexts.memory.events import AssertionForgotten
+from server.contexts.outbound.adapters.directory import LedgerOutboundDirectory
 from server.contexts.outbound.api import OutboundApi, OutwardNameSource
 from server.contexts.outbound.application.ports import ProductDefaultOutwardName
 from server.contexts.outbound.application.views import OutboundReader
@@ -79,8 +80,8 @@ def test_on_registers_everything(caplog: pytest.LogCaptureFixture) -> None:
     assert not any("OutboundDirectory" in r.getMessage() for r in caplog.records)
 
 
-def test_missing_directory_warns(caplog: pytest.LogCaptureFixture) -> None:
-    """对外目录还没接上：收尾时记 WARNING（发送按渠道没连失败，不假装发了）。"""
+def test_missing_channel_senders_warns(caplog: pytest.LogCaptureFixture) -> None:
+    """交出真目录；连接侧发送器还没接上：收尾时记 WARNING（发送按渠道没连失败，不假装发了）。"""
     config = _config(v2=True)
     composer = Composer(config.v1, server=config, v2=config.v2)
     import_event_modules()
@@ -88,7 +89,8 @@ def test_missing_directory_warns(caplog: pytest.LogCaptureFixture) -> None:
     wire(composer, without={OutboundDirectory}, v2=True)
     with caplog.at_level(logging.WARNING, logger="server.composition.outbound"):
         composer.finish()
-    assert any("OutboundDirectory" in r.getMessage() for r in caplog.records)
+    assert any("ChannelSenders" in r.getMessage() for r in caplog.records)
+    assert isinstance(composer.port(OutboundDirectory), LedgerOutboundDirectory)
 
 
 def test_context_yaml_matches_registration() -> None:
