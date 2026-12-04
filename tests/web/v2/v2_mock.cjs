@@ -67,7 +67,10 @@ function draftCommand(lines, name, body) {
     if (draft.state !== "draft") return result(null, { ok: false, reason: "this draft cannot be sent now" });
     draft.state = "sent";
   } else if (name === "outbound.discard_draft") draft.state = "discarded";
-  else if (name === "outbound.cancel_invite") draft.state = "discarded";
+  else if (name === "outbound.cancel_invite") {
+    // 与 N1 一致：撤回邀请是再发一次取消，拟稿仍是 sent（视图里没有「已撤回」的标记）
+    if (draft.state !== "sent" || draft.channel !== "invite") return result(null, { ok: false, reason: "only a sent invite can be withdrawn" });
+  }
   return result({ draft_id: draft.id, state: draft.state });
 }
 

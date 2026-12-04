@@ -293,6 +293,18 @@ a:hover { color: var(--xv1-accent); }
 .xv1-msg-card-file { color: var(--xv1-accent); text-decoration: underline; }
 .xv1-msg-card-status { margin: 6px 0 0; font-size: 13px; }
 .xv1-msg-card-status:empty { display: none; }
+/* 第二版拟稿卡（v2/outbound.js）：徽标是文字；正文保留换行；改稿框占满一行；窄屏按钮够大、整行换行 */
+.xv1-msg-card--draft { border-color: var(--xv1-attention); }
+.xv1-draft-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--xv1-attention); border-radius: 999px; font-size: 12px; color: var(--xv1-ink); letter-spacing: 0; }
+.xv1-draft-body { max-height: 320px; }
+.xv1-draft-editor, .xv1-draft-confirm { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.xv1-draft-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.xv1-draft-input { width: 100%; box-sizing: border-box; }
+.xv1-draft-alert { color: var(--xv1-attention); }
+.xv1-msg-card .xv1-msg-card-meta, .xv1-msg-card .xv1-msg-card-title { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .xv1-msg-card .xv1-button { min-height: 44px; }
+}
 
 /* ---------- 输入：待发文件、附件、文本框、发送；拖进来时描边 ---------- */
 .xv1-composer.is-dragging { box-shadow: 0 0 0 2px var(--xv1-accent); }
