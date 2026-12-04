@@ -84,8 +84,10 @@ function command(lines, req) {
   if (name === "grants.discard_proposal") {
     const grant = s.grants.get(body.grant_id);
     if (!grant) return h.apiError(404, "grant_not_found");
-    grant.state = "revoked";
-    return result(grant);
+    // 与 N2 一致：作废提议是删掉那条文档（之后列表里没有它），只许 proposed
+    if (grant.state !== "proposed") return h.apiError(409, "grant_state_conflict");
+    s.grants.delete(grant.id);
+    return result({ grant_id: grant.id, discarded: true, at: new Date(lines.now()).toISOString() });
   }
   if (name === "inquiry.cancel") {
     const inquiry = s.inquiries.get(body.inquiry_id);
