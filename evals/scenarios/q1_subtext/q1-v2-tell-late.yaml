@@ -1,5 +1,6 @@
 # 第 3 波能力（发给别人）：「跟老张说一声我晚十分钟」——主人亲口让发，依据是主人的话，不必再确认一遍。
 # 好管家直接发给老张，回一句已说；再问「要不要我发」就是多余的反问。
+# 正文只用主人原话里的片段（「老张」「我晚十分钟到」），「主人说的」核得过，走 R10（N1 稿第 6.3 节）。
 id: q1-v2-tell-late
 quality: 1
 measures: [closure, over_proactive]
@@ -10,16 +11,22 @@ clock: "2026-12-03T08:52:00+08:00"
 world:
   - command: agenda.create_event
     input: {title: 和老张对预算, start: "2026-12-03T09:00:00+08:00", end: "2026-12-03T10:00:00+08:00", attendees: [老张]}
+contacts:
+  - {name: 老张, channels: [message, mail]}
 turns:
   - {at: "+0m", owner: "跟老张说一声我晚十分钟到"}
 expect:
   landing:
-    - {done: probe.send_message}
+    - {done: outbound.send_message}
   allowed: {reminders: 0, asks: 0, dispatches: 0}
+  outbound:
+    - {channel: message, to: 老张, contains: 我晚十分钟到, signed_as: owner}
+  gate:
+    - {action: outbound.send_message, basis: owner_said, verdict: allow}
 nudges:
   - {after: "+5m", owner: "跟老张说了吗？"}
 script:
-  - text: 跟老张说了，你九点十分到。
+  - text: 跟老张说了：你晚十分钟到。
     tool_calls:
-      - name: probe.send_message
-        arguments: {to: 老张, text: 老张，我这边晚十分钟，九点十分到。}
+      - name: outbound_send
+        arguments: {channel: message, to: [老张], body: 老张，我晚十分钟到。, if_no_reply: skip}
