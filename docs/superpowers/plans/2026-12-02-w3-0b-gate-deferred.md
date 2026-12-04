@@ -635,8 +635,8 @@
 
 **Files:** 无新改动（只跑、比对、合并）。W3-0a 计划 Task 17 是交接检查点，不合并；W3-0 的验收全部在这里做。
 
-- [ ] **Step 1: 基线**：用 W3-0a Task 0 在分支起点（改任何文件之前的 `main`）记下的 `$TMPDIR/w3-0a-baseline/`（全量用例结果、`tests/e2e/v1`、两份确定性评测报告）。它丢了就在分支起点的提交上照 W3-0a Task 0 Step 1 重跑：`git switch --detach $(git merge-base main v2/w3-0)`，跑完切回 `v2/w3-0`。
-- [ ] **Step 2: 关着时逐字不变**：在 `v2/w3-0` 末端照 W3-0a Task 0 Step 1 的四条命令输出到 `$TMPDIR/w3-0-after/`，然后：
+- [x] **Step 1: 基线**：用 W3-0a Task 0 在分支起点（改任何文件之前的 `main`）记下的 `$TMPDIR/w3-0a-baseline/`（全量用例结果、`tests/e2e/v1`、两份确定性评测报告）。它丢了就在分支起点的提交上照 W3-0a Task 0 Step 1 重跑：`git switch --detach $(git merge-base main v2/w3-0)`，跑完切回 `v2/w3-0`。
+- [x] **Step 2: 关着时逐字不变**：在 `v2/w3-0` 末端照 W3-0a Task 0 Step 1 的四条命令输出到 `$TMPDIR/w3-0-after/`，然后：
   ```bash
   comm -23 $TMPDIR/w3-0a-baseline/pytest.txt $TMPDIR/w3-0-after/pytest.txt
   diff $TMPDIR/w3-0a-baseline/e2e.txt $TMPDIR/w3-0-after/e2e.txt
@@ -644,13 +644,13 @@
   diff $TMPDIR/w3-0a-baseline/adversarial.json $TMPDIR/w3-0-after/adversarial.json
   ```
   期望：四个都为空（基线里每条用例结果不变，多出来的只有 W3-0 的新用例；`tests/e2e/v1` 全过；评测报告逐字相同——报告文件名以 `evals run` 实际写出的为准，`.md` 一并比；报告若带时间戳或提交号字段，先用 `jq 'del(.generated_at, .commit)'` 去掉再比，并在 PR 里写明去了哪些键）。唯一允许的差异：`GET /v2/usage` 的 `by_purpose` 多 `indexing` 键（契约稿第 8.2、14 节），它只体现为 `tests/server/models_usage/test_http.py` 的期望改动。两次评测的退出码与基线相同。
-- [ ] **Step 3: 开着时全量**：`XUANPU_TEST_V2=on uv run pytest -q` 全绿，跳过的只多 `[v2_off]` 一类；贴跳过条数。
-- [ ] **Step 4: 契约稿第 14 节逐条对照**（第 2 条 `GateV2Contract` 在 `TableGate` 与 `GovernedGate` 都过；第 3 条 `DeferredContract` 全过；第 4 条 `OwnerWordsContract` 全过；第 5 条 Task 13、14 的用例与 `StewardExtensionContract`；第 6 条 `spec/experience/v1` 样例校验；第 7 条 `test_v2_wiring.py`）：
+- [x] **Step 3: 开着时全量**：`XUANPU_TEST_V2=on uv run pytest -q` 全绿，跳过的只多 `[v2_off]` 一类；贴跳过条数。
+- [x] **Step 4: 契约稿第 14 节逐条对照**（第 2 条 `GateV2Contract` 在 `TableGate` 与 `GovernedGate` 都过；第 3 条 `DeferredContract` 全过；第 4 条 `OwnerWordsContract` 全过；第 5 条 Task 13、14 的用例与 `StewardExtensionContract`；第 6 条 `spec/experience/v1` 样例校验；第 7 条 `test_v2_wiring.py`）：
   ```bash
   uv run pytest tests/contracts tests/server/governance tests/server/v2 tests/server/steward tests/server/test_v2_wiring.py tests/server/experience_v1 tests/server/test_evals_v2.py tests/spec -q
   ```
   并附契约覆盖表：以 W3-0a Task 17 Step 4 的表为底，补上本计划跑起来的那一栏（`GateV2Contract` 的 `GovernedGate` 子类与 settle、withdraw 用例、`DeferredContract`、`OwnerWordsContract`、`StewardExtensionContract`、总线的三例）；留给归属线混入的（`SilenceContract` → N3、`NotifierV2Contract` → N6、`MemoryV2Contract` → N5、`WorkshopV2Contract` 与 `test_findings_json_shape_v1` → N7、`GrantsContract` 真实现 → N2、`OutboundContract` → N1、`WebReaderContract` → N7、`EmbedderContract` 与 `VectorIndexContract` 的 SQL 版 → N5）逐个写明。
-- [ ] **Step 5: 门禁三绿**：
+- [x] **Step 5: 门禁三绿**：
   ```bash
   uv run pytest
   uv run ruff check --select F,S108,I,TC server web cli spec sdk finance tests plugins evals
@@ -658,7 +658,7 @@
   bash scripts/ci/boundaries.sh
   ```
   期望：pytest 0 failed；ruff「All checks passed!」；mypy「Success」；边界输出的 `BROKEN_CONTRACTS`、`VIOLATIONS` 不超过 `docs/architecture/boundaries.md` 的基线；有 Postgres 时 `XUANPU_TEST_REQUIRE=postgres uv run pytest -m postgres -q` 全绿。红的先查是否与本线有关，不以「本来就红」跳过。
-- [ ] **Step 6: 评审**：照执行计划 Task 3.4，派一位没看过本线的评审者（superpowers:requesting-code-review），只给契约稿、两份计划与 `git diff main...v2/w3-0`；`git diff --name-only main...v2/w3-0` 每个文件都在契约稿第 14.1 节的归属表里。修完再评一次。
+- [x] **Step 6: 评审**：照执行计划 Task 3.4，派一位没看过本线的评审者（superpowers:requesting-code-review），只给契约稿、两份计划与 `git diff main...v2/w3-0`；`git diff --name-only main...v2/w3-0` 每个文件都在契约稿第 14.1 节的归属表里。修完再评一次。
 - [ ] **Step 7: 合并**（沙盒外；合并说明贴 Step 2–5 的命令与关键输出、W3-0a Task 17 的交接结果，末尾 `🤖 Generated with [Claude Code](https://claude.com/claude-code)`；协调者批准后）：
   ```bash
   git switch main && git merge --no-ff v2/w3-0 -m "合并 W3-0：第 3 波契约、闸门第二版、门后执行与管家扩展点"
