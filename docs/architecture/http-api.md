@@ -1535,3 +1535,16 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `GET /v2/inquiries/{id}` | 一件 `InquiryView`；没有或别的主人的 404 `inquiry_not_found` |
 
 开查证、取消走 `POST /v2/commands/inquiry.open`、`inquiry.cancel`（「更多 · 事项」一栏的表单；取消只许主人本人）。
+
+### 关系版图（N5）
+
+挂在 `server/api/v2/memory.py`，只在关系版图段生效时（`v1.enabled`、`v2.enabled`、`v2.relation_map.enabled` 都开）登记，否则一律 404。都经查询（`memory.related`、`memory.contradictions`、`memory.semantic_status`）；设计见[记忆账本](memory-ledger.md)的「关系版图（N5）」。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/memory/related?entity_id=\|q=&hops=2&limit=20` | `{"relations": [RelationView], "semantic": "vector"\|"text"}`；`entity_id` 与 `q` 恰好给一个，否则 400；`hops` 1–3、`limit` 1–100。`RelationView` 是 `{subject_id, subject_name, predicate, predicate_text, object_id, object_name, assertion_ids, provenance, hops, label: {trust}, relation_id}`，`relation_id` 只在一跳时给（`memory.unlink` 用），多跳为 `null`；按 `hops` 升序、断言数降序。`semantic` 是此刻语义检索用的方式 |
+| `GET /v2/memory/contradictions?subject=&state=open\|resolved\|all` | `{"contradictions": [ContradictionView]}`：`{id, subject_id, subject_name, predicate, predicate_text, assertion_ids, values, found_at, state, kept_assertion_id, label: {trust}, assertions: [{id, value, provenance, recorded_at}]}`；`subject` 是实体 id 或名字 |
+| `GET /v2/memory/semantic` | `{mode, reason, model, eligible, indexed, max_rows}`：`reason` 是 `ready`、`building`、`unavailable`（没配 OpenAI 或这把密钥用不了向量模型）、`budget`（快到月上限）、`full`（满了，退回文字检索）、`near_full`（合格断言到上限的九成）或 `off` |
+
+连上、断开、处理矛盾走 `POST /v2/commands/memory.link`、`memory.unlink`、`memory.resolve_contradiction`（「更多 · 人与关系」一栏的表单；断开与处理矛盾只许主人本人，别的主人的 id 404）。
+
