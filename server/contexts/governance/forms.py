@@ -17,6 +17,7 @@ from server.kernel.forms import form_from_model
 from server.kernel.gate.ports import EffectClass
 
 if TYPE_CHECKING:
+    from server.contexts.governance.api import PendingDecision
     from server.contexts.governance.application import Provider
     from server.contexts.governance.application.gate_service import GovernedGate
     from server.contexts.governance.application.governance_service import GovernanceService
@@ -93,9 +94,24 @@ def command_specs(*, gate: Provider[GovernedGate],
     ]
 
 
-def query_specs(*, gov: Provider[GovernanceService],
-                undo: Provider[GovernedUndo]) -> list[QuerySpec]:
-    """治理的三条查询：留痕翻页、等我定的事、还能撤的改动。"""
+def _pending_row(d: PendingDecision, *, v2: bool) -> dict[str, object]:
+    """「等我」的一项转 JSON：第一版恰好四个键；第二版另加五个键，总在（没有值为 None）。"""
+    row: dict[str, object] = {"decision_id": d.decision_id, "summary": d.summary,
+                              "created_at": stamp(d.created_at),
+                              "commission_id": d.commission_id}
+    if v2:
+        row |= {"wait_until": None if d.wait_until is None else stamp(d.wait_until),
+                "on_silence": d.on_silence, "basis": d.basis, "draft_ref": d.draft_ref,
+                "action": d.action}
+    return row
+
+
+def query_specs(*, gov: Provider[GovernanceService], undo: Provider[GovernedUndo],
+                v2: bool = False) -> list[QuerySpec]:
+    """治理的三条查询：留痕翻页、等我定的事、还能撤的改动。
+
+    ``v2`` 为真（第二版生效）时「等我」每项多五个键（契约稿第 10.3 节）；关着时形状逐字不变。
+    """
 
     async def records(scope: Scope, params: BaseModel) -> dict[str, object]:
         """留痕新的在前；满一页才给 ``next_after``。"""
@@ -112,9 +128,7 @@ def query_specs(*, gov: Provider[GovernanceService],
     async def pending(scope: Scope, params: BaseModel) -> dict[str, object]:
         """还在等主人定的事。"""
         rows = await gov().pending_decisions(scope)
-        return {"decisions": [{"decision_id": d.decision_id, "summary": d.summary,
-                               "created_at": stamp(d.created_at),
-                               "commission_id": d.commission_id} for d in rows]}
+        return {"decisions": [_pending_row(d, v2=v2) for d in rows]}
 
     async def undoables(scope: Scope, params: BaseModel) -> dict[str, object]:
         """还能撤的改动，新的在前。"""

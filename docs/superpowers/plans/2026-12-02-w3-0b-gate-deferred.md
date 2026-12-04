@@ -268,7 +268,7 @@
 - Produces：`query_specs(*, gov, undo, v2: bool = False)`；`v2=True` 时 `governance.pending_decisions` 每项多五个键 `wait_until`（ISO 或 `None`）、`on_silence`、`basis`、`draft_ref`、`action`，五个总在；`v2=False` 时每项恰好四个键。概览「等我」项 `due_at = d.wait_until or d.created_at`。
 - Produces（「等我」的通知，契约稿第 3.3 节末；开工前评审 R5）：`class DecisionWording(Protocol)`：`async def body(self, scope, decision: Decision, *, locale: str) -> str | None`；`class DecisionNotices(*, storage: Provider[Storage], notifier: Provider[Notifier], profiles: Provider[OwnerProfiles], wordings: Callable[[], tuple[DecisionWording, ...]])`，`async def on_requested(envelope) -> None`：读判定文档（`resolution` 非空就什么都不发），按 `kind` 拼正文（`confirm` 先问 `wordings()`，按先后第一个非空的为准，否则缺省），发 `Notification(kind="decision", urgency="interrupt", title=…, body=…, ref=decision_id, proactive=False)`；中文标题「等你定」、`confirm` 缺省正文「{summary}。这件等你定。」、`unknown_outcome` 正文「{summary}：不确定办成没有，已停下等你看。」；英文 "Needs your decision"、"{summary}. Waiting for your decision."、"{summary}: not sure it went through; stopped for you to check."；`Notifier.notify` 的异常照常往外抛。`server/composition/gate.py`：`v2_active()` 时 `on("governance.DecisionRequested", "governance.decision_notice", notices.on_requested)`，`wordings=lambda: composer.extensions(DecisionWording)`（处理时现取，N3 在自己的组合模块里 `extend`）；关着不登记。
 
-- [ ] **Step 1: 写失败的测试**：
+- [x] **Step 1: 写失败的测试**：
   - `test_pending_v1_shape`：`v2=False` → 每项键集合 `== {"decision_id","summary","created_at","commission_id"}`。
   - `test_pending_v2_shape`：`v2=True`、一件带 `wait_until` 的 `confirm` 与一件 `unknown_outcome` → 两项都有九个键；后者五个新键全是 `None`；前者 `wait_until == stamp(T+24h)`、`action == "test.act"`。
   - `test_records_basis`：`settle` 之后 `GovernanceService.records` 的那一行 `basis == "silence_rule"`。
@@ -282,10 +282,10 @@
     - `test_english_locale`：`locale="en"` → `title == "Needs your decision"`、`body == "测试动作. Waiting for your decision."`；
     - `test_notifier_error_propagates`：通知器抛 `ConnectionError` → 处理器抛它；
     - `test_registered_only_when_v2`：组合 `server.composition.gate` + `composition_filler`：第二版开、`v2.silence.enabled=false` → 处理器 `governance.decision_notice` 已登记，一件 `confirm` 照发 1 条缺省正文；第二版关 → 没登记、0 条。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/governance tests/server/experience_v1 -q`；ruff；mypy。
-- [ ] **Step 5: 提交**：「W3-0b：等我定的事带上等到几点、依据与拟稿，每件发一条「等我」通知」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/governance tests/server/experience_v1 -q`；ruff；mypy。
+- [x] **Step 5: 提交**：「W3-0b：等我定的事带上等到几点、依据与拟稿，每件发一条「等我」通知」。
 
 ### Task 7: 暂存 `DeferredStore`
 

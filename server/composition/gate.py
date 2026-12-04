@@ -13,6 +13,11 @@ from typing import TYPE_CHECKING, cast
 from server.composition._clock import clock_of
 from server.contexts.governance import events as _events  # noqa: F401 —— 导入即登记事件类型
 from server.contexts.governance.api import GovernanceApi
+from server.contexts.governance.application.decision_notify import (
+    HANDLER_NAME,
+    DecisionNotices,
+    DecisionWording,
+)
 from server.contexts.governance.application.gate_service import GovernedGate
 from server.contexts.governance.application.governance_service import GovernanceService
 from server.contexts.governance.application.handlers import ForgottenTrail, Sweeper
@@ -22,6 +27,7 @@ from server.kernel.commands import CommandBus
 from server.kernel.events.registry import UnknownEventType, registered
 from server.kernel.gate.ports import Gate, UndoRegistry
 from server.kernel.models.ports import UsageBudget
+from server.kernel.notify.ports import Notifier
 from server.kernel.owner.ports import OwnerProfiles
 from server.kernel.scope import ScopeIssuer
 from server.kernel.storage.ports import Storage
@@ -51,6 +57,19 @@ def _forgotten_event_known() -> bool:
     return True
 
 
+def _compose_decision_notices(composer: Composer) -> None:
+    """第二版：每个 ``DecisionRequested`` 发一条「等我」通知（契约稿第 3.3 节末；开工前评审 R5）。
+
+    措辞扩展处理时现取（N3 在自己的组合模块里 ``extend``，与模块先后无关）；第二版关着不登记。
+    """
+    notices = DecisionNotices(
+        storage=composer.require(Storage).get, notifier=composer.require(Notifier).get,
+        profiles=composer.require(OwnerProfiles).get,
+        wordings=lambda: composer.extensions(DecisionWording),
+        issuer=composer.require(ScopeIssuer).get)
+    composer.on_event("governance.DecisionRequested", notices.on_requested, HANDLER_NAME)
+
+
 def compose(composer: Composer) -> None:
     """把治理接进组合根。"""
     section = cast("GateSection", composer.config_section("gate"))
@@ -68,8 +87,10 @@ def compose(composer: Composer) -> None:
     composer.provide(GovernanceApi, gov)
     for spec in command_specs(gate=lambda: gate, undo=lambda: undo):
         composer.register_command(spec)
-    for query in query_specs(gov=lambda: gov, undo=lambda: undo):
+    for query in query_specs(gov=lambda: gov, undo=lambda: undo, v2=composer.v2_active()):
         composer.register_query(query)
+    if composer.v2_active():
+        _compose_decision_notices(composer)
     sweeper = Sweeper(storage=storage, issuer=issuer, scheduler=scheduler, profiles=profiles,
                       clock=now, hour=section.sweep_hour)
     if _forgotten_event_known():

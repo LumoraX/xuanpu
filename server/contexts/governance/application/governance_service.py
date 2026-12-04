@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from server.contexts.governance.adapters.documents import RECORDS, GovernanceDocuments
@@ -10,7 +11,7 @@ from server.kernel.errors import NotFoundError
 
 if TYPE_CHECKING:
     from server.contexts.governance.application import Provider
-    from server.contexts.governance.domain.models import RecordItem
+    from server.contexts.governance.domain.models import Decision, RecordItem
     from server.kernel.commands import CommandResult
     from server.kernel.gate.ports import UndoRegistry
     from server.kernel.scope import Scope
@@ -25,7 +26,20 @@ def _to_record(item: RecordItem) -> Record:
     return Record(id=item.id, at=item.at, actor=item.actor, action=item.action,
                   summary=item.summary, undo_id=item.undo_id, effect=item.effect,
                   target=item.target, origin=item.origin, outcome=item.outcome,
-                  decision_id=item.decision_id, verdict=item.verdict)
+                  decision_id=item.decision_id, verdict=item.verdict, basis=item.basis)
+
+
+def _to_pending(d: Decision) -> PendingDecision:
+    """在等的判定转成「等我」的一项。
+
+    第二版的五个字段只对等确认的判定填（结果不明的那件没有到点、拟稿可言，全为 None）。
+    """
+    base = PendingDecision(decision_id=d.id, summary=d.summary, created_at=d.created_at,
+                           commission_id=d.commission_id)
+    if d.waiting != "confirm":
+        return base
+    return replace(base, wait_until=d.wait_until, on_silence=d.on_silence, basis=d.basis,
+                   draft_ref=d.draft_ref, action=d.action)
 
 
 class GovernanceService:
@@ -40,9 +54,7 @@ class GovernanceService:
     async def pending_decisions(self, scope: Scope) -> list[PendingDecision]:
         """还在「等我」的判定，按创建时间升序。"""
         waiting = await self._docs.waiting(self._storage().documents, scope)
-        return [PendingDecision(decision_id=d.id, summary=d.summary,
-                                created_at=d.created_at, commission_id=d.commission_id)
-                for d in waiting]
+        return [_to_pending(d) for d in waiting]
 
     async def records(self, scope: Scope, *, after: str | None = None,
                       limit: int = 50) -> list[Record]:

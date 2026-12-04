@@ -96,6 +96,7 @@ async def _seed(composer: Composer) -> tuple[str, str]:
     return handle.undo_id, d.decision_id
 
 
+@pytest.mark.v2_off  # 第二版开着时「等我」每项多五个键；关着的形状另见 test_pending_v2.py
 async def test_shapes(client: httpx.AsyncClient) -> None:
     """四条接口的形状。"""
     undo_id, decision_id = await _seed(client.composer)  # type: ignore[attr-defined]
