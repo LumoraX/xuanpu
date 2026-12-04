@@ -239,13 +239,19 @@ class OwnerWordsContract:
         words = self.make_owner_words(messages=[first, later], directory=contacts(one_zhang=True))
         assert not await words.vouch(BUTLER, "msg_1", tell(ZHANG_1, "老张", TELL_TEXT), now=T)
 
-    async def test_later_message_about_others_still_vouched(self) -> None:
-        """之后的话没提到这个人、或是管家说的：不影响。"""
+    async def test_any_later_owner_message_not_vouched(self) -> None:
+        """之后主人只要还说过话（哪怕没提这个人，如「刚才那条别发了」）就判不准（复评 C）。"""
         first = said(TELL_SAID, id="msg_1", at=T - timedelta(hours=2))
-        other = said("晚饭吃面", id="msg_2", at=T - timedelta(hours=1))
-        butler = said("好的，我跟老张说", id="msg_3", role="butler",
+        other = said("刚才那条别发了", id="msg_2", at=T - timedelta(hours=1))
+        words = self.make_owner_words(messages=[first, other], directory=contacts(one_zhang=True))
+        assert not await words.vouch(BUTLER, "msg_1", tell(ZHANG_1, "老张", TELL_TEXT), now=T)
+
+    async def test_later_butler_message_still_vouched(self) -> None:
+        """之后只有管家说的话：不影响。"""
+        first = said(TELL_SAID, id="msg_1", at=T - timedelta(hours=2))
+        butler = said("好的，我跟老张说", id="msg_2", role="butler",
                       at=T - timedelta(minutes=30))
-        words = self.make_owner_words(messages=[first, other, butler],
+        words = self.make_owner_words(messages=[first, butler],
                                       directory=contacts(one_zhang=True))
         assert await words.vouch(BUTLER, "msg_1", tell(ZHANG_1, "老张", TELL_TEXT), now=T)
 

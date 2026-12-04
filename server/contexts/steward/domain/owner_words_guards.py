@@ -68,6 +68,10 @@ IRONY: tuple[str, ...] = ("as if", "yeah right")
 """反讽。"""
 CURSES: tuple[str, ...] = ("个鬼", "个屁", "你的", "你个")
 """骂词（「去你的」「可以个鬼」）。"""
+HEDGES: tuple[str, ...] = ("wish", "would", "i'd", "hope", "'d like")
+"""愿望与客气话（「I wish I could attend」「I'd like to attend」）：回复判不准（复评 B）。"""
+TRAILING_NEGATIONS: tuple[str, ...] = ("not", "no", "never", "不", "没")
+"""句尾独立的否定（「sure, NOT」「maybe not」）：回复判不准（复评 D）。"""
 LONE_WORDS = frozenset({"去", "行", "可以"})
 """要独立成分句才算数的单字回复。"""
 INVITE_WORDS: tuple[str, ...] = ("会", "饭局", "邀请", "约", "活动")
@@ -134,9 +138,23 @@ def message_unclear(said: str) -> bool:
 
 
 def reply_unclear(text: str) -> bool:
-    """回复邀请的整条消息（平文）有转折、反悔、反讽、骂词或感叹的「我去！」：判不准。"""
+    """回复邀请的整条消息（平文）有转折、反悔、反讽、骂词、条件、愿望或感叹的「我去！」：判不准。"""
     return (has_any(text, TURNS) or has_any(text, REGRETS) or has_any(text, IRONY)
-            or has_any(text, CURSES) or _WOW.search(text) is not None)
+            or has_any(text, CURSES) or has_any(text, CONDITIONS) or has_any(text, HEDGES)
+            or _WOW.search(text) is not None)
+
+
+def trailing_negation(text: str, taken: Sequence[bool]) -> bool:
+    """句尾（去掉标点与空白）是一个没被回复词用掉的否定词（复评 D）。"""
+    end = len(text)
+    while end > 0 and not text[end - 1].isalnum():
+        end -= 1
+    for word in TRAILING_NEGATIONS:
+        start = end - len(word)
+        if start >= 0 and at(text, start, word) and text[start:end] == word \
+                and not any(taken[start:end]) and start > 0:
+            return True
+    return False
 
 
 def _strip_end(text: str, words: Sequence[str]) -> str:

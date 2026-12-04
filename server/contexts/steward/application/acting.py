@@ -212,7 +212,7 @@ _LATER_PAGE = 50
 class StewardOwnerWords:
     """``OwnerWords`` 的管家实现：那条主人消息是否说清了这些事实（契约稿第 3.4 节第 3 条）。
 
-    七款全成立才交回真；判不准一律交回假、不抛错。这条之后主人又提到同一个人的，也判不准
+    七款全成立才交回真；判不准一律交回假、不抛错。这条之后主人又说过任何话的，也判不准
     （主人可能改了主意）。认人的 ``OutboundDirectory.resolve`` 抛的错
     照常往外抛（判定失败，不当成核过）；没接通讯录（``directory()`` 为 None）交回假。
     """
@@ -237,24 +237,20 @@ class StewardOwnerWords:
             return False
         if not says(message.text, names=names, content=facts.content, reply=facts.reply):
             return False
-        if await self._mentioned_later(scope, message, names, now=now):
+        if await self._spoke_later(scope, message, now=now):
             return False
         return await self._resolved(scope, facts)
 
-    async def _mentioned_later(self, scope: Scope, evidence: Message, names: Sequence[str], *,
-                               now: datetime) -> bool:
-        """这条之后（到 ``now`` 为止）主人又说过提到同一个人的话：拿前一条判不准（安全评审 12）。
-
-        从最新一页往回翻，翻到这条（序号不大于它）为止。
-        """
+    async def _spoke_later(self, scope: Scope, evidence: Message, *, now: datetime) -> bool:
+        """这条之后（到 ``now`` 为止）主人又说过任何话：拿前一条判不准（复评 C；主人可能改了主意，
+        比如「刚才那条别发了」不带称呼）。从最新一页往回翻，翻到这条（序号不大于它）为止。"""
         before: str | None = None
         while True:
             page = await self._docs.page(scope, before=before, limit=_LATER_PAGE)
             for m in reversed(page.items):
                 if m.n <= evidence.n:
                     return False
-                if m.role == "owner" and m.at <= now \
-                        and any(said_in(n, m.text) for n in names):
+                if m.role == "owner" and m.at <= now:
                     return True
             if page.next_before is None:
                 return False

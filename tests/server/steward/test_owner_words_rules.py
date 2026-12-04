@@ -370,8 +370,9 @@ def test_says_scenarios_still_vouched() -> None:
     assert says(Q5, names=["李总"], content=["李总，月底前交付没问题。"], reply=None)
     assert says("老周那个会我去", names=["老周"], content=[], reply="accepted")
     assert not says("老周那个会我去", names=["老周"], content=[], reply="declined")
-    assert says("跟老张说一声我晚十分钟到，三点见", names=["老张"],
-                content=["老张，我晚十分钟到"], reply=None)
+    # 白名单句形（复评 A）：逗号不切分句，正文要是交代句里的整段，这条落到 R12
+    assert not says("跟老张说一声我晚十分钟到，三点见", names=["老张"],
+                    content=["老张，我晚十分钟到"], reply=None)
 
 
 # ---- 安全评审后的收紧：条件、问句、已做、转述、反悔、转折、称呼边界一律判不准 ----
