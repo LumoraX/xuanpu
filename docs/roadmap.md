@@ -113,7 +113,7 @@
   - [N4 主动查证](superpowers/specs/2026-12-02-v2-n4-inquiry.md)
   - [N5 关系版图](superpowers/specs/2026-12-02-v2-n5-relation-map.md)
   - [N6 浏览器推送](superpowers/specs/2026-12-02-v2-n6-web-push.md)
-  - [N7 调研匠人与会诊](superpowers/specs/2026-12-02-v2-n7-research.md)
+  - [N7 调研匠人与会诊](superpowers/specs/2026-12-02-v2-n7-research.md)；实施计划：[N7 调研匠人与会诊实施计划](superpowers/plans/2026-12-04-v2-n7.md)
   - [N8 第二版界面](superpowers/specs/2026-12-02-v2-n8-web.md)
 
 ### 内容工作台计划
