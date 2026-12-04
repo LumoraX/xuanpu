@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime  # noqa: TC003 —— 运行时构造
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ulid import ULID
 
@@ -36,6 +36,7 @@ from server.contexts.workshop.domain.job import TERMINAL, Job
 from server.contexts.workshop.domain.labels import strictest
 from server.contexts.workshop.events import ConsultConcluded, ConsultStarted, JobFailed
 from server.kernel.errors import ConflictError, NotFoundError
+from server.kernel.scope import OwnerInactive
 from server.kernel.storage.ports import VersionConflict
 
 if TYPE_CHECKING:
@@ -140,6 +141,19 @@ async def consult_status(service: WorkshopService, scope: Scope,
     return consult.status(tuple(artifacts))
 
 
+async def consult_view(service: WorkshopService, scope: Scope, consult_id: str) -> dict[str, Any]:
+    """HTTP 视图：状态取 ``consult_status``，问题与参与匠人取会诊文档。"""
+    status = await consult_status(service, scope, ConsultId(consult_id))
+    found = await _CONSULTS.get(service.storage.documents, scope, consult_id)
+    assert found is not None  # consult_status 已确认存在
+    consult = found[0]
+    return {"consult_id": status.consult_id, "question": consult.question,
+            "state": status.state, "artisan_ids": list(consult.artisan_ids),
+            "conclusion": status.conclusion, "agreements": list(status.agreements),
+            "disagreements": list(status.disagreements),
+            "artifact_ids": list(status.artifact_ids)}
+
+
 class ConsultCoordinator:
     """按派工的终态推进会诊（状态驱动、比较交换、可重放）。"""
 
@@ -164,6 +178,14 @@ class ConsultCoordinator:
         if found is None or found[0].consult_id is None:
             return
         await self.advance(scope, ConsultId(found[0].consult_id))
+
+    async def reconcile_all(self) -> None:
+        """启动时：每位主人进行中的会诊各对一次账；不是 active 的主人跳过（记日志）。"""
+        async for owner_id in self._service.storage.owners():
+            try:
+                await self.reconcile(owner_id)
+            except OwnerInactive:
+                logger.warning("主人 %s 不是 active，跳过会诊对账", owner_id)
 
     async def reconcile(self, owner_id: OwnerId) -> None:
         """启动时对账：这位主人进行中的会诊各推进一次。"""

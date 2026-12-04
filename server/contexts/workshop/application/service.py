@@ -8,7 +8,11 @@ from ulid import ULID
 
 from server.contexts.workshop.adapters.jobs import JobDocuments
 from server.contexts.workshop.api import JobId
-from server.contexts.workshop.application.consult import consult_status, start_consult
+from server.contexts.workshop.application.consult import (
+    consult_status,
+    consult_view,
+    start_consult,
+)
 from server.contexts.workshop.domain.errors import WorkshopRequestError
 from server.contexts.workshop.domain.job import TERMINAL, Job, transition
 from server.contexts.workshop.domain.labels import strictest
@@ -165,6 +169,10 @@ class WorkshopService:
     async def consult_status(self, scope: Scope, consult_id: ConsultId) -> ConsultStatus:
         """查一场会诊；没有（或属于别的主人）抛 ``NotFoundError``。"""
         return await consult_status(self, scope, consult_id)
+
+    async def consult_view(self, scope: Scope, consult_id: str) -> dict[str, Any]:
+        """会诊的 HTTP 视图（``ConsultViews``）。"""
+        return await consult_view(self, scope, consult_id)
 
     async def status(self, scope: Scope, job_id: JobId) -> JobStatus:
         """查一件活的状态；别的主人的当作不存在。"""

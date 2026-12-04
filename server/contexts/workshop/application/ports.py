@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -58,6 +58,15 @@ class RunResult:
     """来源账本里真搜到或读到的网址 → 时间（第 3 波 N7）；``findings.json`` 按它验收。"""
     touched_external: bool = False
     """联网工具交回过外部内容：成果标签并上外部（契约稿第 9.2 节）。"""
+
+
+class ConsultViews(Protocol):
+    """会诊的 HTTP 视图（``GET /v2/workshop/consults/{id}``，契约稿第 13.1 节）。"""
+
+    async def consult_view(self, scope: Scope, consult_id: str) -> dict[str, Any]:
+        """``{consult_id, question, state, artisan_ids, conclusion, agreements, disagreements,
+        artifact_ids}``；没有（或不是本主人的）抛 ``NotFoundError``。"""
+        ...
 
 
 class WebPageReader(Protocol):
