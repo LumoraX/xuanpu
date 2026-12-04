@@ -108,7 +108,7 @@
 - 第 3 波第 0 步：[W3-0 第 3 波契约、开关与门后执行](superpowers/specs/2026-12-02-w3-0-contracts.md)（第 17 节是开工前裁定记录）；实施计划：[W3-0a 契约与假实现](superpowers/plans/2026-12-02-w3-0a-contracts.md)、[W3-0b 闸门、门后执行与管家扩展点](superpowers/plans/2026-12-02-w3-0b-gate-deferred.md)
 - 第 3 波各线（实施计划在各线开工时写，写好后链接在这里）：
   - [N1 对外发送与邀请](superpowers/specs/2026-12-02-v2-n1-outbound.md)
-  - [N2 长期授权](superpowers/specs/2026-12-02-v2-n2-grants.md)
+  - [N2 长期授权](superpowers/specs/2026-12-02-v2-n2-grants.md)；实施计划：[N2 长期授权实施计划](superpowers/plans/2026-12-04-v2-n2.md)
   - [N3 久不回时自己判断](superpowers/specs/2026-12-02-v2-n3-silence.md)
   - [N4 主动查证](superpowers/specs/2026-12-02-v2-n4-inquiry.md)
   - [N5 关系版图](superpowers/specs/2026-12-02-v2-n5-relation-map.md)
