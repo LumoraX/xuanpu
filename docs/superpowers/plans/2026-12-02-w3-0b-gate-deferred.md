@@ -509,18 +509,18 @@
 - Consumes：Task 12、13；`post_butler_message`（`application/butler_messages.py`）。
 - Produces：`TurnRunner.run_scheduled(scope, *, commission_id: str, brief: str, source: str, labels: Sequence[Label]) -> None`（实现 `ScheduledTurns.run`，规则照契约稿第 6.1 节 1–7）：`labels` 为空或有 `owner`/`verified` 以外的 trust → `ValueError`；`brief` 空或超 200 字 → `ValueError`；进度文档 id 是 `source`，`progress.get("scheduled","done")` 非空即返回；状态里的消息是只在内存里的 `Message(id=source, role="butler", text="", …, label=join_labels(labels))`（不写库）；作用域 `scope.as_actor(BUTLER)`；`lead = f"到点的事（{source}）：{brief}"`；不归位、不调 `understand`；用途 `OWNER_TASK`、带 `commission_id`；回复 `f"到点办的事：{brief}\n\n{回复}"` 经 `post_butler_message(..., proactive=False, cards=state.cards, commission_ids=(commission_id,), message_id="msg_sched_" + sha256(source)[:20])` 写进对话；最后 `progress.put("scheduled", "1", "done")`；`ModelNotConfigured`、`BudgetExceeded` 往外抛。
 
-- [ ] **Step 1: 写失败的测试**（`turn_rig`，系统作用域 `system_scope("own_a","grants.schedule")`，第二版总线 + `TableGate` 第二版表，命令目录里登记一条 OC 示例命令供 `TurnHandle.run` 派）：
+- [x] **Step 1: 写失败的测试**（`turn_rig`，系统作用域 `system_scope("own_a","grants.schedule")`，第二版总线 + `TableGate` 第二版表，命令目录里登记一条 OC 示例命令供 `TurnHandle.run` 派）：
   - `test_scheduled_turn_never_owner_said`：扩展工具里 `turn.run("demo.send", …)` → 总线收到 `origin == BUTLER_DRAFTED`、`evidence_ref is None`；对话里 `role == "owner"` 的消息条数与调用前相同；新多一条管家消息，正文以「到点办的事：把上周小结拟好发给合伙人」开头、带一张 `DecisionCard`。
   - `test_scheduled_turn_same_source_noop`：同一 `source` 再调 → 模型调用次数不变、对话不多消息。
   - `test_scheduled_resume_after_crash`：第一次在 `post_butler_message` 前抛（打桩让它抛 `RuntimeError`）→ 再调一次：派命令的幂等键相同、`TableGate.requests` 里同一键只判一次（第二次遇到等着的暂存直接交回）、最后有且只有一条管家消息。
   - `test_scheduled_labels_must_be_trusted`：`labels=(EXTERNAL_LABEL,)` → `ValueError`。
   - `test_scheduled_no_understand`：第 0 轮工具里没有 `understand`、有扩展工具。
   - `test_scheduled_model_not_configured_raises`：模型抛 `ModelNotConfigured` → 往外抛，对话不多消息。
-- [ ] **Step 2: 写** `tests/contracts/steward_extension_suite.py`：`class StewardExtensionContract`，钩子 `make_extension() -> StewardExtension`（另由 suite 自带 `turn_rig` 式的装配：组合一个开着第二版的管家，`composer.extend(StewardExtension, ext)`），用例照契约稿第 11.1 节：`test_tool_names_valid_and_unique`、`test_context_labels_trusted_only`、`test_handle_returns_text_for_valid_args`、`test_no_external_text_in_handle_result`、`test_off_when_segment_off`、`test_limit_outside_only_lowers`、`test_add_candidate_goes_through_attention_budget`、`test_scheduled_turn_never_owner_said`、`test_scheduled_turn_same_source_noop`；本线用 `tests/server/steward/test_extension_contract.py::TestProbeExtension(StewardExtensionContract)` 跑一遍（`ProbeExtension` 的段关着那一例用一个假段名登记，按 `composer.v2_active` 跳过登记）。N1–N5 各自混入真扩展。
-- [ ] **Step 3: 跑测试确认失败**。
-- [ ] **Step 4: 实现**。
-- [ ] **Step 5: 跑测试确认通过**：本文件与 `tests/server/steward/test_extension_contract.py`；ruff；mypy。
-- [ ] **Step 6: 提交**：「W3-0b：没有主人消息的一轮（到点办的事），不伪造主人的话；扩展点契约」。
+- [x] **Step 2: 写** `tests/contracts/steward_extension_suite.py`：`class StewardExtensionContract`，钩子 `make_extension() -> StewardExtension`（另由 suite 自带 `turn_rig` 式的装配：组合一个开着第二版的管家，`composer.extend(StewardExtension, ext)`），用例照契约稿第 11.1 节：`test_tool_names_valid_and_unique`、`test_context_labels_trusted_only`、`test_handle_returns_text_for_valid_args`、`test_no_external_text_in_handle_result`、`test_off_when_segment_off`、`test_limit_outside_only_lowers`、`test_add_candidate_goes_through_attention_budget`、`test_scheduled_turn_never_owner_said`、`test_scheduled_turn_same_source_noop`；本线用 `tests/server/steward/test_extension_contract.py::TestProbeExtension(StewardExtensionContract)` 跑一遍（`ProbeExtension` 的段关着那一例用一个假段名登记，按 `composer.v2_active` 跳过登记）。N1–N5 各自混入真扩展。
+- [x] **Step 3: 跑测试确认失败**。
+- [x] **Step 4: 实现**。
+- [x] **Step 5: 跑测试确认通过**：本文件与 `tests/server/steward/test_extension_contract.py`；ruff；mypy。
+- [x] **Step 6: 提交**：「W3-0b：没有主人消息的一轮（到点办的事），不伪造主人的话；扩展点契约」。
 
 ### Task 15: 会诊工具与派工带联网工具
 

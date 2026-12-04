@@ -15,15 +15,24 @@
 没配模型（任一轮 ``ModelNotConfigured``）：不再调模型，附件照样归位，回复 ``MODEL_NOT_CONFIGURED``。
 ``BudgetExceeded`` 按规定不会因 ``OWNER_TASK``/``ONBOARDING`` 发生；真发生了记 ERROR、照样归位、
 用一句确定性的话收尾，不让这一轮炸掉。异常与日志里不放主人的话（对话服务会把异常写进日志）。
+
+没有主人消息的一轮（``run_scheduled``，实现 ``ScheduledTurns``，契约稿第 6.1 节）：不伪造主人的话、
+不领会、不归位；规划上下文开头一行「到点的事（source）：brief」；回复以管家消息写进对话，开头
+「到点办的事：brief」；进度按 ``source`` 记，同一 ``source`` 办完再调是空操作。``ModelNotConfigured``、
+``BudgetExceeded`` 照常往外抛（调用方决定怎么告诉主人）。
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
+from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
+from server.contexts.steward.application.acting import BUTLER
+from server.contexts.steward.application.butler_messages import post_butler_message
 from server.contexts.steward.application.external import (
     ExternalParser,
     external_label,
@@ -43,6 +52,7 @@ from server.contexts.steward.application.turn_report import TurnReporter
 from server.contexts.steward.application.turn_tools import TurnState, TurnTools
 from server.contexts.steward.domain.claims import ButlerReply, verify_claims
 from server.contexts.steward.domain.labels import join_labels
+from server.contexts.steward.domain.messages import Message
 from server.contexts.steward.domain.onboarding import QUESTIONS, in_window
 from server.contexts.steward.domain.wording import (
     FILING_FAILED,
@@ -67,7 +77,6 @@ if TYPE_CHECKING:
     from server.contexts.steward.application.ports import AttentionBudget, FollowUpSource
     from server.contexts.steward.application.soul_service import SoulService
     from server.contexts.steward.commission.api import CommissionApi
-    from server.contexts.steward.domain.messages import Message
     from server.contexts.steward.domain.soul import ButlerProfile
     from server.contexts.steward.extensions import StewardExtensions
     from server.contexts.workshop.api import WorkshopApi
@@ -81,6 +90,28 @@ _log = logging.getLogger(__name__)
 
 _RECENT_LIMIT = 20
 """规划看最近几条对话（再按可信度过滤）。"""
+_TRUSTED = frozenset({"owner", "verified"})
+_MAX_BRIEF = 200
+"""到点的事的交代至多几个字。"""
+_SCHEDULED = "scheduled"
+"""到点的一轮在进度里的种类：（scheduled, done）记办完。"""
+
+
+def _check_scheduled(brief: str, labels: Sequence[Label]) -> None:
+    """到点的事的入参规则：交代 1–200 字；标签非空且只许可信（owner、verified）。
+
+    Raises:
+        ValueError: 不合规则（调用方写错了）。
+    """
+    if not 1 <= len(brief) <= _MAX_BRIEF:
+        raise ValueError(f"到点的事的交代须为 1–{_MAX_BRIEF} 字")
+    if not labels or any(label.trust not in _TRUSTED for label in labels):
+        raise ValueError("到点的事的标签必须给出，且只许 owner、verified")
+
+
+def scheduled_message_id(source: str) -> str:
+    """到点的一轮写进对话的管家消息 id：按 ``source`` 确定（重跑时认得出已经写过）。"""
+    return "msg_sched_" + hashlib.sha256(source.encode("utf-8")).hexdigest()[:20]
 
 
 def asked_onboarding(prior: Sequence[Message]) -> bool:
@@ -168,6 +199,55 @@ class TurnRunner:
             return await self._fallback(state, MODEL_UNAVAILABLE)
         return await self._finish(state, result, known={aid for aid, _ in ctx.trusted_memory})
 
+    async def run_scheduled(self, scope: Scope, *, commission_id: str, brief: str, source: str,
+                            labels: Sequence[Label]) -> None:
+        """办一件到点的事（实现 ``ScheduledTurns.run``）；同一 ``source`` 办完再调是空操作。
+
+        Raises:
+            ValueError: 交代或标签不合规则。
+            ModelNotConfigured, BudgetExceeded: 照常往外抛，不记办完。
+        """
+        _check_scheduled(brief, labels)
+        butler = scope.as_actor(BUTLER)
+        progress = await TurnProgress.load(self._docs, butler, source)
+        if progress.get(_SCHEDULED, "done") is not None:
+            return
+        # 只在内存里的「这一轮的消息」：不是主人的话、不写库；id 是来源，进度与幂等键都按它
+        message = Message(id=source, role="butler", text="", at=self._clock(), attachments=(),
+                          commission_ids=(commission_id,), cards=(),
+                          label=join_labels(labels), n=0)
+        state = TurnState(butler, message, progress, commission_id=commission_id, filed=True,
+                          scheduled=True)
+        prior = await self._docs.recent(butler, limit=_RECENT_LIMIT)
+        ctx = await self._context(state, prior, query=brief, owner_text="")
+        ctx = replace(ctx, lead=f"到点的事（{source}）：{brief}",
+                      labels=tuple(dict.fromkeys([*labels, *ctx.labels])))
+        state.ledger_baseline = state.ledger.count()
+        soul = await self._souls.soul(butler)
+        profile = await self._souls.profile(butler)
+        result = await self._loop.run(
+            butler, messages=build_messages(ctx, system_prompt=planner_system_prompt(
+                soul.text, profile.name, extra_rules=self._planner_rules)),
+            tools_for=partial(self._tools.tools_for, state),
+            execute=partial(self._tools.execute, state), purpose=UsagePurpose.OWNER_TASK,
+            commission_id=lambda: commission_id, input_labels=ctx.labels)
+        outcome = await self._finish(state, result, known={aid for aid, _ in ctx.trusted_memory})
+        await self._post_scheduled(butler, outcome, brief=brief, source=source,
+                                   commission_id=commission_id, labels=labels)
+        await progress.put(_SCHEDULED, "1", "done")
+
+    async def _post_scheduled(self, scope: Scope, outcome: TurnOutcome, *, brief: str,
+                              source: str, commission_id: str, labels: Sequence[Label]) -> None:
+        """到点的一轮的回复以管家消息写进主对话；上次已写过（写完、记办完之前退出）就不再写。"""
+        message_id = scheduled_message_id(source)
+        if await self._docs.get_message(scope, message_id) is not None:
+            return
+        await post_butler_message(
+            self._docs, scope, text=f"到点办的事：{brief}\n\n{outcome.reply.text}",
+            clock=self._clock, proactive=False, cards=outcome.cards,
+            commission_ids=(commission_id,), label=join_labels([outcome.label, *labels]),
+            message_id=message_id)
+
     def _purpose(self, profile: ButlerProfile, prior: Sequence[Message]) -> UsagePurpose:
         """头几天窗口内、上一条管家的话在认识主人时用 ``ONBOARDING``，否则 ``OWNER_TASK``。"""
         if in_window(profile.onboarding_started_at, self._clock(),
@@ -175,13 +255,19 @@ class TurnRunner:
             return UsagePurpose.ONBOARDING
         return UsagePurpose.OWNER_TASK
 
-    async def _context(self, state: TurnState, prior: Sequence[Message]) -> PlanningContext:
+    async def _context(self, state: TurnState, prior: Sequence[Message], *,
+                       query: str | None = None, owner_text: str | None = None
+                       ) -> PlanningContext:
         """规划上下文：可信的对话与记忆进上下文；外来的记忆进账本，只给句柄；secret 都不进。
 
+        ``query`` 是找记忆用的文字，``owner_text`` 是主人这句话（到点的一轮为 ``""``）；不给时
+        两者都是本轮那条主人消息的原话（普通一轮）。
         各扩展的块接在可信记忆之后，块里说到的断言记进 ``state.extension_known``。
         """
         scope = state.scope
-        found = await self._memory().find(scope, text=state.message.text)
+        query = state.message.text if query is None else query
+        owner_text = state.message.text if owner_text is None else owner_text
+        found = await self._memory().find(scope, text=query)
         found += await self._memory().preferences(scope)
         assertions = list({a.id: a for a in found}.values())
         handles: list[dict[str, str]] = []
@@ -190,11 +276,11 @@ class TurnRunner:
                     and a.label.sensitivity != "secret":
                 handles.append(state.ledger.descriptor(state.ledger.add(_memory_observation(a))))
         extra = [] if self._extensions is None \
-            else await self._extensions().context(scope, state.message.text)
+            else await self._extensions().context(scope, owner_text)
         for block in extra:
             state.extension_known.update(block.assertion_ids)
         zone = ZoneInfo(await self._checks.timezone(scope))
-        return planning_context(state.message.text, messages=prior, assertions=assertions,
+        return planning_context(owner_text, messages=prior, assertions=assertions,
                                 handles=handles,
                                 today=self._clock().astimezone(zone).date().isoformat(),
                                 extra=extra)
