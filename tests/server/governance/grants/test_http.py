@@ -8,17 +8,14 @@ import httpx
 import pytest
 
 from server.api import create_app
-from server.composition import Composer, gate, grants, import_event_modules
-from server.contexts.steward.extensions import ScheduledTurns
 from server.kernel.commands import CommandBus
 from server.kernel.gate.ports import Origin
 from server.kernel.scope import OWNER_LABEL, Actor
-from tests.fakes import composition_filler
 from tests.fakes.scope import scope_for
-from tests.server.governance.grants.rig import fake_oc_specs
-from tests.server.test_v2_wiring import config
+from tests.server.governance.grants.composed import composed
 
 if TYPE_CHECKING:
+    from server.composition import Composer
     from collections.abc import AsyncIterator
 
 A = {"X-Test-Owner": "own_a"}
@@ -28,28 +25,9 @@ VIEW_KEYS = {"id", "state", "summary", "effect", "actions", "counterparty", "con
              "schedule", "created_at", "confirmed_at", "revoked_at", "uses_count"}
 
 
-class _NoTurns:
-    """本例用不到到点的一轮。"""
-
-    async def run(self, scope: Any, *, commission_id: str, brief: str, source: str,
-                  labels: Any) -> None:
-        """不该被调。"""
-        raise AssertionError("HTTP 用例不该触发到点的一轮")
-
-
 def _composer(*, on: bool = True) -> Composer:
     """真闸门、真授权模块与补齐的假端口；``on`` 为假时授权段关着。"""
-    cfg = config(v2=True, grants=on)
-    composer = Composer(cfg.v1, server=cfg, v2=cfg.v2)
-    import_event_modules()
-    gate.compose(composer)
-    grants.compose(composer)
-    for spec in fake_oc_specs():
-        composer.register_command(spec)
-    composer.provide(ScheduledTurns, _NoTurns())  # 管家的组合模块不在本例里
-    composition_filler.compose(composer)
-    composer.finish()
-    return composer
+    return composed(on=on)
 
 
 async def _client(world: Any, composer: Composer) -> httpx.AsyncClient:
