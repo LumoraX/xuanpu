@@ -734,11 +734,11 @@ def test_filler_fills_v2_ports_when_on():
 - Modify: `web/static/v1/index.html`（45 行 `en.js` 之后加两个语言包的脚本标签；62 行 `overview.js` 之后、63 行 `shell.js` 之前加 `push.js`；28–43 行的按需清单加 `"sw.js"` 键——`sw.js` 不是首屏脚本，`tests/web/v1/test_static.py::test_manifest_covers_every_lazy_script_with_current_fingerprint` 要求它在清单里，契约稿第 11.4 节，开工前收口 C14）
 - Modify: `pyproject.toml`（`dependencies` 15–43 行加 `"numpy>=1.26"`、`"pywebpush>=2.0"`、`"trafilatura>=1.12"`）、`uv.lock`
 
-- [ ] **Step 1:** 建四个占位文件；改 `index.html`；`uv run python -m web.v1_assets` 刷新指纹（输出「已刷新 …/v1/index.html」）。
-- [ ] **Step 2:** `uv run pytest tests/web/v1/test_static.py tests/web/test_static.py -v`，PASS（指纹跟随字节、清单覆盖全部按需脚本、语言包键一致、v1 脚本无中日韩字面量）。
-- [ ] **Step 3:** 加依赖；`uv lock`（要联网：`pypi.org`、`files.pythonhosted.org`）；`uv sync --all-extras`；`uv run python -c "import numpy, pywebpush, trafilatura; print('ok')"` 输出 `ok`。
-- [ ] **Step 4:** 门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：推送脚本与语言包占位、主壳脚本标签，第 3 波依赖 numpy、pywebpush、trafilatura`。
+- [x] **Step 1:** 建四个占位文件；改 `index.html`；`uv run python -m web.v1_assets` 刷新指纹（输出「已刷新 …/v1/index.html」）。
+- [x] **Step 2:** `uv run pytest tests/web/v1/test_static.py tests/web/test_static.py -v`，PASS（指纹跟随字节、清单覆盖全部按需脚本、语言包键一致、v1 脚本无中日韩字面量）。
+- [x] **Step 3:** 加依赖；`uv lock`（要联网：`pypi.org`、`files.pythonhosted.org`）；`uv sync --all-extras`；`uv run python -c "import numpy, pywebpush, trafilatura; print('ok')"` 输出 `ok`。
+- [x] **Step 4:** 门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：推送脚本与语言包占位、主壳脚本标签，第 3 波依赖 numpy、pywebpush、trafilatura`。
 
 ### Task 16: 活文档
 
