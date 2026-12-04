@@ -1,0 +1,273 @@
+"""关系版图的投影钩子 ``MapProjection``（N5 设计稿 5.1–5.5、5.7）。
+
+账本、实体、合并与忘掉在自己的事务里调这里的钩子，投影（边、矛盾、向量标记）与断言同提交、同回滚。
+段关着时组合根不造它，账本里 ``projection is None``，第一版的每个事务逐字不变。
+
+边从断言算（``rel.*``、``works_at``、提及）；一条断言撑起的边主语都是它的主语，所以拿掉一条断言只要
+查它主语出发的边。提及只从随手记、最近在忙、职业这类自由文字里认，免得通讯录导入每条都翻一遍全部名字。
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+from server.contexts.memory.adapters.documents import MemoryDocuments
+from server.contexts.memory.adapters.index import NS_ASSERTION, MemoryIndex
+from server.contexts.memory.adapters.map_docs import MapDocs
+from server.contexts.memory.application._contradiction_sync import ContradictionSync
+from server.contexts.memory.application.entities import names_of
+from server.contexts.memory.domain.mentions import NameMatcher, eligible_name
+from server.contexts.memory.domain.model import SELF_ID
+from server.contexts.memory.domain.names import normalize
+from server.contexts.memory.domain.predicates import is_relation, is_single_valued
+from server.contexts.memory.domain.relations import (
+    MENTIONS,
+    Edge,
+    name_node_id,
+    relation_id,
+    strictest,
+    weakest,
+)
+from server.contexts.memory.events import RelationLinked, RelationUnlinked
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping, Sequence
+
+    from server.contexts.memory.application import Clock, Provider
+    from server.contexts.memory.application.entities import Entities
+    from server.contexts.memory.application.vector_marks import VectorMarks
+    from server.contexts.memory.domain.model import AssertionRecord, EntityRecord
+    from server.contexts.memory.domain.relations import EdgeBy, NodeKind
+    from server.kernel.scope import Scope
+    from server.kernel.storage.ports import DocumentStore, Storage, UnitOfWork
+
+__all__ = ["MapProjection", "Want", "mention_source"]
+
+_REVERSE_HITS = 200
+"""新名字出现时，按名字检索至多重算几条断言。"""
+
+type Want = tuple[str, str, NodeKind]
+"""一条断言想要的边：（谓词，客体 id，客体种类）。"""
+
+
+def mention_source(predicate: str) -> bool:
+    """这条断言的值里要不要认提及：随手记、最近在忙、职业。"""
+    return predicate.startswith("note.") or predicate in ("current_focus", "occupation")
+
+
+def _by(scope: Scope) -> EdgeBy:
+    """非推演边的来历：主人本人连的是 owner，其余是 butler。"""
+    return "owner" if scope.actor.kind == "owner" else "butler"
+
+
+class MapProjection:
+    """关系、矛盾、向量标记三样投影的钩子。"""
+
+    def __init__(self, *, storage: Provider[Storage], clock: Clock, entities: Entities,
+                 vectors: VectorMarks | None = None) -> None:
+        """注入存储（延迟取）、时钟、实体服务与可选的向量标记钩子。"""
+        self._storage = storage
+        self._entities = entities
+        self._docs = MemoryDocuments()
+        self.maps = MapDocs()
+        self.contradictions = ContradictionSync(clock=clock, entities=entities, maps=self.maps)
+        self.vectors = vectors
+
+    # ---- 断言 ----
+
+    async def assertion_changed(self, uow: UnitOfWork, scope: Scope,
+                                old: AssertionRecord | None,
+                                new: AssertionRecord | None) -> None:
+        """一条断言新记、改、证实、撤回、恢复、搬主语或忘掉之后：同步边、矛盾与向量标记。"""
+        await self._sync_edges(uow, scope, old, new)
+        groups = {(r.current.subject_id, r.current.predicate) for r in (old, new)
+                  if r is not None and is_single_valued(r.current.predicate)}
+        if new is None and old is not None and is_single_valued(old.current.predicate):
+            await self.contradictions.strip(uow, scope, old.current.subject_id,
+                                            old.current.predicate, old.id)
+        for subject_id, predicate in sorted(groups):
+            await self.contradictions.recheck(uow, scope, subject_id, predicate)
+        if self.vectors is not None:
+            await self.vectors.assertion_changed(uow, scope, old, new)
+
+    async def _sync_edges(self, uow: UnitOfWork, scope: Scope, old: AssertionRecord | None,
+                          new: AssertionRecord | None) -> None:
+        """按这条断言想要的边与它现在撑着的边做差。"""
+        rec = new if new is not None else old
+        if rec is None:
+            return
+        live = new if new is not None and new.state == "active" else None
+        wants = await self.wants(uow.documents, scope, live) if live is not None else []
+        want_ids = {relation_id(live.current.subject_id, p, o): (p, o, k)
+                    for p, o, k in wants} if live is not None else {}
+        subjects = {r.current.subject_id for r in (old, new) if r is not None}
+        held = [e for e in await self.maps.edges(uow.documents, scope,
+                                                 {"subject_id": {"$in": sorted(subjects)}})
+                if rec.id in e.assertion_ids]
+        for e in held:
+            if e.id not in want_ids:
+                await self._drop_support(uow, scope, e, rec.id)
+        held_ids = {e.id for e in held}
+        for edge_id, (predicate, object_id, kind) in want_ids.items():
+            if edge_id not in held_ids and live is not None:
+                await self._add_support(uow, scope, live, predicate, object_id, kind)
+            elif live is not None:
+                await self._refresh(uow, scope, edge_id, {live.id: live})
+
+    async def wants(self, store: DocumentStore, scope: Scope,
+                    a: AssertionRecord) -> list[Want]:
+        """一条在用断言想要的边。"""
+        cur = a.current
+        if is_relation(cur.predicate) or cur.predicate == "works_at":
+            return await self._target(store, scope, cur.subject_id, cur.predicate, cur.value)
+        if mention_source(cur.predicate):
+            matcher = await self.matcher(store, scope)
+            found = matcher.find(cur.value, exclude=(cur.subject_id, SELF_ID))
+            return [(MENTIONS, node, "name" if node.startswith("nm_") else "entity")
+                    for node in found]
+        return []
+
+    async def _target(self, store: DocumentStore, scope: Scope, subject_id: str,
+                      predicate: str, value: str) -> list[Want]:
+        """``rel.*`` 与 ``works_at`` 指向哪：实体 id；或任职的名字对到组织实体、否则名字节点。"""
+        if value.startswith("ent_"):
+            target = await self._entities.lookup(store, scope, value)
+            if target is None or target.id == subject_id:
+                return []
+            return [(predicate, target.id, "entity")]
+        if predicate != "works_at" or not normalize(value):
+            return []
+        orgs = await self._entities.exact(store, scope, value, kind="organization")
+        if orgs:
+            return [(predicate, orgs[0].id, "entity")]
+        return [(predicate, name_node_id(scope.compartment, value), "name")]
+
+    async def matcher(self, store: DocumentStore, scope: Scope) -> NameMatcher:
+        """本隔间认得的名字：没被合并的实体的名字与别名，加任职写成名字的名字节点。"""
+        names: list[tuple[str, str]] = []
+        taken: set[str] = set()
+        for e, _ in await self._docs.all_entities(store, scope, where={"merged_into": None}):
+            if e.id == SELF_ID or e.label.compartment != scope.compartment:
+                continue
+            names.extend((n, e.id) for n in (e.name, *e.aliases))
+            taken |= names_of(e)
+        for value in await self.name_values(store, scope):
+            if normalize(value) not in taken:
+                names.append((value, name_node_id(scope.compartment, value)))
+        return NameMatcher(names)
+
+    async def name_values(self, store: DocumentStore, scope: Scope) -> list[str]:
+        """在用的、值是名字（不是实体 id）的任职断言的值：名字节点的名字。"""
+        rows = await self._docs.all_assertions(store, scope, where={
+            "predicate": "works_at", "state": "active"})
+        return [a.current.value for a, _ in rows
+                if a.current.label.compartment == scope.compartment
+                and not a.current.value.startswith("ent_")]
+
+    async def _supports(self, store: DocumentStore, scope: Scope, ids: Iterable[str],
+                        known: Mapping[str, AssertionRecord]) -> list[AssertionRecord]:
+        """撑起一条边的断言（在用的）；手里有的不再读。"""
+        out: list[AssertionRecord] = []
+        for assertion_id in ids:
+            rec = known.get(assertion_id)
+            if rec is None:
+                found = await self._docs.assertion(store, scope, assertion_id)
+                rec = None if found is None else found[0]
+            if rec is not None and rec.state == "active":
+                out.append(rec)
+        return out
+
+    async def _add_support(self, uow: UnitOfWork, scope: Scope, a: AssertionRecord,
+                           predicate: str, object_id: str, kind: NodeKind) -> None:
+        """把断言加到边上；边还没有就建一条并发 ``RelationLinked``。"""
+        edge_id = relation_id(a.current.subject_id, predicate, object_id)
+        existing = await self.maps.edge(uow.documents, scope, edge_id)
+        if existing is not None:
+            ids = tuple(dict.fromkeys((*existing.assertion_ids, a.id)))
+            await self._refresh(uow, scope, edge_id, {a.id: a}, ids=ids)
+            return
+        derived = predicate == MENTIONS
+        by: EdgeBy = "derived" if derived else _by(scope)
+        edge = Edge(id=edge_id, subject_id=a.current.subject_id, predicate=predicate,
+                    object_id=object_id, object_kind=kind, assertion_ids=(a.id,), by=by,
+                    provenance="inferred" if derived else a.current.provenance,
+                    state="active", label=a.current.label)
+        await self.maps.put_edge(uow, scope, edge)
+        uow.events.append("memory.RelationLinked", RelationLinked(
+            relation_id=edge.id, subject_id=edge.subject_id, predicate=predicate,
+            object_id=object_id, assertion_id=a.id, by=by).model_dump(mode="json"),
+            label=edge.label)
+        if kind == "name" and predicate == "works_at":
+            # 新的名字节点：以前随手记里提到过这个名字的断言要补上提及边
+            await self.reverse(uow, scope, [a.current.value])
+
+    async def _drop_support(self, uow: UnitOfWork, scope: Scope, e: Edge,
+                            assertion_id: str) -> None:
+        """从边上拿掉一条断言；空了就删边（主人断开过的推演边留着，只是不再有断言）。"""
+        ids = tuple(i for i in e.assertion_ids if i != assertion_id)
+        if ids or e.state == "suppressed":
+            await self._refresh(uow, scope, e.id, {}, ids=ids, dropped=assertion_id)
+            return
+        await self.maps.delete_edge(uow, scope, e.id)
+        uow.events.append("memory.RelationUnlinked",
+                          RelationUnlinked(relation_id=e.id).model_dump(mode="json"),
+                          label=e.label)
+
+    async def _refresh(self, uow: UnitOfWork, scope: Scope, edge_id: str,
+                       known: Mapping[str, AssertionRecord], *, ids: Sequence[str] | None = None,
+                       dropped: str | None = None) -> None:
+        """按撑起的断言重算边的出处与标签后写回。"""
+        e = await self.maps.edge(uow.documents, scope, edge_id)
+        if e is None:
+            return
+        ids = tuple(ids if ids is not None else e.assertion_ids)
+        supports = [s for s in await self._supports(uow.documents, scope, ids, known)
+                    if s.id != dropped]
+        if supports:
+            prov = "inferred" if e.by == "derived" else weakest(
+                s.current.provenance for s in supports)
+            e = replace(e, provenance=prov, label=strictest(s.current.label for s in supports))
+        await self.maps.put_edge(uow, scope, replace(e, assertion_ids=ids))
+
+    # ---- 实体 ----
+
+    async def entity_named(self, uow: UnitOfWork, scope: Scope, e: EntityRecord) -> None:
+        """实体新建、改名、加别名、拆出来之后：以前提到这些名字的断言补上提及边。"""
+        if e.id != SELF_ID:
+            await self.reverse(uow, scope, [e.name, *e.aliases])
+
+    async def reverse(self, uow: UnitOfWork, scope: Scope, names: Iterable[str]) -> None:
+        """按名字检索断言，只重算提及来源的那些（检索只看已提交的，本事务的另由钩子算）。"""
+        index = MemoryIndex(self._storage().index)
+        done: set[str] = set()
+        for name in names:
+            if not eligible_name(name):
+                continue
+            for hit in await index.search(scope, NS_ASSERTION, normalize(name),
+                                          limit=_REVERSE_HITS):
+                if hit.id in done:
+                    continue
+                done.add(hit.id)
+                found = await self._docs.assertion(uow.documents, scope, hit.id)
+                if found is not None and mention_source(found[0].current.predicate):
+                    await self._sync_edges(uow, scope, found[0], found[0])
+
+    async def entities_moved(self, uow: UnitOfWork, scope: Scope,
+                             entity_ids: Sequence[str]) -> None:
+        """合并、拆开、改名之后：指向这些实体的边按撑起它们的断言重算一遍。"""
+        for entity_id in entity_ids:
+            for e in await self.maps.edges(uow.documents, scope, {"object_id": entity_id}):
+                for a in await self._supports(uow.documents, scope, e.assertion_ids, {}):
+                    await self._sync_edges(uow, scope, a, a)
+
+    async def entity_forgotten(self, uow: UnitOfWork, scope: Scope, entity_id: str) -> None:
+        """忘掉实体：以它为主语或客体的边全删（含主人断开过的）。"""
+        for field in ("subject_id", "object_id"):
+            for e in await self.maps.edges(uow.documents, scope, {field: entity_id}):
+                if await self.maps.delete_edge(uow, scope, e.id) and e.state == "active":
+                    uow.events.append(
+                        "memory.RelationUnlinked",
+                        RelationUnlinked(relation_id=e.id).model_dump(mode="json"),
+                        label=e.label)
+        await self.contradictions.entity_forgotten(uow, scope, entity_id)

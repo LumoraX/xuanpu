@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
     from server.contexts.memory.api import SubjectRef
     from server.contexts.memory.application import Clock, Limits, Provider
+    from server.contexts.memory.application.projection import MapProjection
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import DocumentStore, Storage, UnitOfWork
 
@@ -98,6 +99,8 @@ class Entities:
         self._clock = clock
         self._limits = limits
         self._docs = MemoryDocuments()
+        self.projection: MapProjection | None = None
+        """关系版图的投影钩子（N5）；段关着时为 None。"""
 
     def _index(self) -> MemoryIndex:
         """当前存储的检索（事务开着时写索引属于这个事务）。"""
@@ -142,6 +145,8 @@ class Entities:
         await self._docs.bump_quota(uow, scope, entities=1, limits=self._limits)
         await self._docs.put_entity(uow, scope, e, expected_version=None)
         await self._index().put_entity(scope, e)
+        if self.projection is not None:
+            await self.projection.entity_named(uow, scope, e)
         uow.events.append("memory.EntityCreated",
                           EntityCreated(entity_id=e.id, kind=e.kind).model_dump(mode="json"),
                           label=e.label)
@@ -171,6 +176,9 @@ class Entities:
             await self._index().put_entity(scope, new)
             if new.name != old.name:
                 await self.reindex_assertions_in(uow, scope, new)
+            if self.projection is not None and (new.name, new.aliases) != (old.name, old.aliases):
+                await self.projection.entity_named(uow, scope, new)
+                await self.projection.entities_moved(uow, scope, [new.id])
             return new
 
     async def reindex_assertions_in(self, uow: UnitOfWork, scope: Scope,
@@ -180,6 +188,9 @@ class Entities:
         for a, _ in await self._docs.all_assertions(
                 uow.documents, scope, where={"subject_id": e.id, "state": "active"}):
             await index.put_assertion(scope, a, e.name)
+            # 主语名进了向量的正文：改名、合并、拆开后这些断言的向量要重算
+            if self.projection is not None and self.projection.vectors is not None:
+                await self.projection.vectors.assertion_changed(uow, scope, a, a)
 
     # ---- 读 ----
 

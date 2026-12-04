@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from server.contexts.memory.application import Clock, Limits, Provider
     from server.contexts.memory.application.entities import Entities
     from server.contexts.memory.application.ledger import Ledger
+    from server.contexts.memory.application.projection import MapProjection
     from server.contexts.memory.domain.model import AssertionRecord, EntityRecord
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import DocumentStore, Storage, UnitOfWork
@@ -84,6 +85,8 @@ class EntityLifecycle:
         self._entities = entities
         self._ledger = ledger
         self._docs = MemoryDocuments()
+        self.projection: MapProjection | None = None
+        """关系版图的投影钩子（N5）；段关着时为 None。"""
 
     def _index(self) -> MemoryIndex:
         """当前存储的检索（事务开着时写索引属于这个事务）。"""
@@ -103,8 +106,17 @@ class EntityLifecycle:
         rev = replace(rec.current, id=new_revision_id(), subject_id=subject_id,
                       recorded_at=self._clock())
         await self._docs.put_revision(uow, scope, rev)
-        await self._docs.put_assertion(uow, scope, replace(rec, current=rev),
-                                       expected_version=version)
+        moved = replace(rec, current=rev)
+        await self._docs.put_assertion(uow, scope, moved, expected_version=version)
+        if self.projection is not None:
+            await self.projection.assertion_changed(uow, scope, rec, moved)
+
+    async def _names_changed(self, uow: UnitOfWork, scope: Scope, named: EntityRecord,
+                             *entity_ids: str) -> None:
+        """合并、拆开之后：新名字补提及边，指向这些实体的边重算。"""
+        if self.projection is not None:
+            await self.projection.entity_named(uow, scope, named)
+            await self.projection.entities_moved(uow, scope, list(entity_ids))
 
     # ---- 合并 ----
 
@@ -144,6 +156,7 @@ class EntityLifecycle:
             await self._index().put_entity(scope, keep)
             await self._index().remove(scope, NS_ENTITY, merged.id)
             await self._entities.reindex_assertions_in(uow, scope, keep)
+            await self._names_changed(uow, scope, keep, keep.id, merged.id)
             uow.events.append("memory.EntityMerged", payload(EntityMerged(
                 entity_id=keep.id, merged_id=merged.id)), label=_owner(scope))
         return keep
@@ -179,6 +192,7 @@ class EntityLifecycle:
             await self._index().put_entity(scope, keep)
             await self._index().put_entity(scope, merged)
             await self._entities.reindex_assertions_in(uow, scope, merged)
+            await self._names_changed(uow, scope, merged, keep.id, merged.id)
             uow.events.append("memory.EntityUnmerged", payload(EntityUnmerged(
                 entity_id=keep.id, merged_id=merged.id)), label=_owner(scope))
         return merged
@@ -261,6 +275,7 @@ class EntityLifecycle:
         await self._docs.put_entity(uow, scope, freed, expected_version=found[1])
         await self._index().put_entity(scope, freed)
         await self._entities.reindex_assertions_in(uow, scope, freed)
+        await self._names_changed(uow, scope, freed, freed.id, e.merged_into)
 
     async def _absorbed(self, store: DocumentStore, scope: Scope, root: EntityRecord, *,
                         stop: set[str] | None = None) -> list[EntityRecord]:
@@ -319,6 +334,8 @@ class EntityLifecycle:
         e, version = await self._entity(uow.documents, scope, entity_id)
         await self._docs.delete_entity(uow, scope, e.id, version=version)
         await self._index().remove(scope, NS_ENTITY, e.id)
+        if self.projection is not None:
+            await self.projection.entity_forgotten(uow, scope, e.id)
         uow.events.append("memory.EntityForgotten", payload(EntityForgotten(entity_id=e.id)),
                           label=_owner(scope))
         return e.undo_ids

@@ -8,18 +8,27 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from server.contexts.memory.application import Limits
 from server.contexts.memory.application.entities import Entities
 from server.contexts.memory.application.imports import Imports
 from server.contexts.memory.application.ledger import Ledger
 from server.contexts.memory.application.lifecycle import EntityLifecycle
+from server.contexts.memory.application.projection import MapProjection
+from server.contexts.memory.application.relation_map import RelationReader
 from server.contexts.memory.domain.model import to_api_entity
 from server.contexts.memory.domain.predicates import normalize_predicate
 
 if TYPE_CHECKING:
-    from server.contexts.memory.api import Assertion, AssertionDraft, Entity, SubjectRef
+    from server.contexts.memory.api import (
+        Assertion,
+        AssertionDraft,
+        Contradiction,
+        Entity,
+        Relation,
+        SubjectRef,
+    )
     from server.contexts.memory.application import Clock, Provider
     from server.contexts.vault.api import VaultApi
     from server.kernel.connectors.sources import SourceDirectory
@@ -44,10 +53,13 @@ class MemoryService:
 
     def __init__(self, *, storage: Provider[Storage], clock: Clock,
                  limits: Limits | None = None, vault: Provider[VaultApi] | None = None,
-                 sources: Provider[SourceDirectory] | None = None) -> None:
+                 sources: Provider[SourceDirectory] | None = None,
+                 relation_map: bool = False, max_hops: int = 3) -> None:
         """注入存储（延迟取）、时钟、每位主人的上限（缺省设计稿 5.9 的上限）、资料库与来源目录。
 
         资料库与来源目录只有导入要用；没给时导入抛 ``RuntimeError`` 说明缺哪个。
+        ``relation_map`` 为真（第二版 ``relation_map`` 段生效）时在账本事务里维护关系版图的投影；
+        为假时 ``related`` 现算、``contradictions`` 交回空，账本事务与第一版逐字相同。
         """
         limits = limits if limits is not None else Limits()
         self.entities_svc = Entities(storage=storage, clock=clock, limits=limits)
@@ -60,6 +72,15 @@ class MemoryService:
             ledger=self.ledger, lifecycle=self.lifecycle,
             vault=vault if vault is not None else _missing("资料库"),
             sources=sources if sources is not None else _missing("来源目录"))
+        self.projection: MapProjection | None = None
+        if relation_map:
+            self.projection = MapProjection(storage=storage, clock=clock,
+                                            entities=self.entities_svc)
+            self.entities_svc.projection = self.projection
+            self.ledger.projection = self.projection
+            self.lifecycle.projection = self.projection
+        self.relations = RelationReader(storage=storage, clock=clock, entities=self.entities_svc,
+                                        projection=self.projection, max_hops=max_hops)
 
     async def record(self, scope: Scope, draft: AssertionDraft) -> Assertion:
         """记下一条断言（出处规则见 ``domain/provenance.py``）。
@@ -101,3 +122,25 @@ class MemoryService:
         """按 id 取实体，顺着合并走到保留的那个。"""
         found = await self.entities_svc.get(scope, entity_id)
         return None if found is None else to_api_entity(found)
+
+    # ---- 第 3 波（契约稿第 9.1 节）----
+
+    async def related(self, scope: Scope, *, entity_id: str | None = None, text: str | None = None,
+                      hops: int = 2, limit: int = 20) -> list[Relation]:
+        """与一个实体（或一段文字里认出的人和事）相连的；见 ``RelationReader.related``。"""
+        return await self.relations.related(scope, entity_id=entity_id, text=text, hops=hops,
+                                            limit=limit)
+
+    async def semantic(self, scope: Scope, text: str, *, limit: int = 20) -> list[Assertion]:
+        """按意思找断言；没有向量时等于 ``find(text=…)``。"""
+        return await self.find(scope, text=text, limit=limit)
+
+    async def semantic_mode(self, scope: Scope) -> Literal["vector", "text"]:
+        """语义检索现在用的是向量还是文字。"""
+        return "text"
+
+    async def contradictions(self, scope: Scope, *, subject: str | None = None,
+                             state: Literal["open", "resolved", "all"] = "open"
+                             ) -> list[Contradiction]:
+        """说法对不上的地方（单值谓词）；段关着交回空。"""
+        return await self.relations.contradictions(scope, subject=subject, state=state)

@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from server.contexts.memory.api import Assertion, SubjectRef
     from server.contexts.memory.application import Clock, Limits, Provider
     from server.contexts.memory.application.entities import Entities
+    from server.contexts.memory.application.projection import MapProjection
     from server.contexts.memory.domain.model import DocState, EntityKind, EntityRecord, Revision
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import DocumentStore, Storage, UnitOfWork
@@ -54,6 +55,8 @@ class Ledger(Finder):
         super().__init__(storage=storage, entities=entities)
         self._clock = clock
         self._limits = limits
+        self.projection: MapProjection | None = None
+        """关系版图的投影钩子（N5）；段关着时为 None，事务与第一版逐字相同。"""
 
     def _index(self) -> MemoryIndex:
         """当前存储的检索（事务开着时写索引属于这个事务）。"""
@@ -144,6 +147,8 @@ class Ledger(Finder):
         await self._docs.put_revision(uow, scope, rev)
         await self._docs.put_assertion(uow, scope, rec, expected_version=None)
         await self._index().put_assertion(scope, rec, subject.name)
+        if self.projection is not None:
+            await self.projection.assertion_changed(uow, scope, None, rec)
         uow.events.append("memory.AssertionRecorded", payload(AssertionRecorded(
             assertion_id=rec.id, subject_id=subject.id, provenance=rev.provenance,
             is_preference=rec.is_preference)), label=rev.label)
@@ -179,6 +184,8 @@ class Ledger(Finder):
             await self._docs.put_revision(uow, scope, current)
         await self._docs.put_assertion(uow, scope, new, expected_version=version)
         await self._reindex_in(uow, scope, new)
+        if self.projection is not None:
+            await self.projection.assertion_changed(uow, scope, old, new)
         uow.events.append(event, change_payload(event, new), label=current.label)
         return new
 
@@ -318,6 +325,8 @@ class Ledger(Finder):
         await self._docs.delete_assertion(uow, scope, rec.id, version=version)
         await self._index().remove(scope, NS_ASSERTION, rec.id)
         await self._docs.bump_quota(uow, scope, assertions=-1, limits=self._limits)
+        if self.projection is not None:
+            await self.projection.assertion_changed(uow, scope, rec, None)
         return rec.undo_ids
 
     # ---- 偏好 ----
