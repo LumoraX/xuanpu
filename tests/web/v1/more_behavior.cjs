@@ -470,7 +470,12 @@ const REAL = process.argv[2];
 if (REAL) {
   test("the real server's forms: every form renders in its section with one control per field", async () => {
     const forms = JSON.parse(fs.readFileSync(REAL, "utf8"));
-    const more = await boot({ url: "/more/files", forms, routes: { "GET /v2/queries/:name": { data: { items: [] } } } });
+    const more = await boot({ url: "/more/files", forms, routes: {
+      "GET /v2/queries/:name": { data: { items: [] } },
+      // 第二版开着时真表单里有「人与关系」的两条查询，按需视图 more/people.js 会取这两条（N8）
+      "GET /v2/memory/semantic": () => h.apiError(404, "not_found"),
+      "GET /v2/memory/contradictions": { contradictions: [] },
+    } });
     const kinds = new Set(more.XV1.forms.KINDS);
     const sections = [...new Set(forms.forms.map(f => f.section))];
     for (const section of sections) {
