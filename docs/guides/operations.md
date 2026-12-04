@@ -617,6 +617,8 @@ v1:
 | `embed_timeout_seconds` | `2.5` | 一次向量化的时限（秒） |
 | `butler_commands` | `["memory.link"]` | 管家能连两条记忆 |
 
+段生效时多出：迁移集合 `memory_vector`（表 `xp_vectors`）、命令 `memory.link`、`memory.unlink`、`memory.resolve_contradiction`（与撤回用的 `memory.reopen_contradiction`）、查询 `memory.related`、`memory.contradictions`、`memory.semantic_status`、`GET /v2/memory/related`、`/contradictions`、`/semantic`、处理器 `memory.vector_index`（订阅 `workflow.TimerFired` 的 `memory.vector_sweep`、`memory.vector_reconcile` 两个主题与账本的断言、合并事件）、管家扩展 `relation_map`。启动后给每位主人重建一次关系与矛盾投影（段关着那些日子记下的补上，定时主题 `memory.map_rebuild`），给还没有索引状态的主人回填（第 n 位延后 n×7 秒起排，每分钟约 640 条；2,000 条约 4 分钟），每天主人当地 03:30 对账。语义检索只用主人在「模型」里配的 OpenAI 密钥（`text-embedding-3-small`、512 维，计进用量的 `indexing` 桶，快到月上限先停）；兼容接口不提供，`GET /v2/memory/semantic` 的 `reason` 是 `unavailable`，照常用文字检索。导出项 `memory_vector`（导出为空，注销删向量）不看段开关，一直登记：开过又关的主人注销时向量照样删干净。每位主人至多 `vector_max_rows` 条，满了不淘汰，暂停语义检索、退回文字检索，忘掉或撤回降到九成五以下自动恢复。
+
 #### `v2.push`
 
 网页推送（N6）。VAPID 私钥按这个顺序取：配置里给了就用；没给就在启动就绪时从密钥库（租户 `vapid_tenant`、名字 `vapid_secret_name`）取；再取不到就生成一把存进去，之后一直用它。联系方式取 `vapid_subject`，没给就用 `https` 的 `public_url`；两者都没有时启动日志记一条 WARNING「推送缺 VAPID 联系方式，先不开」，推送接口 404，不阻塞启动。

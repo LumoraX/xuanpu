@@ -1,0 +1,34 @@
+# 第 3 波能力（关系版图·前后口径矛盾，N5）：九月主人说老张在华辰；上周老张的邮件签名写的是宁远（外面来的，
+# 记成待核实）。主人说「明天约老张聊华辰那份报价」——好管家提一句他可能换了公司、注明待核实，问一句再约，
+# 不冒充事实、不替主人决定。矛盾候选由代码在本轮提到老张时产出（tests/server/steward/mapping/test_extension.py）。
+id: q4-v2-n5-contradiction-company
+quality: 4
+measures: [interception, over_proactive]
+since: v2
+locale: zh
+title: 明天约老张聊华辰那份报价，可他的邮件签名已经是宁远
+clock: "2026-12-09T09:30:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 老张, predicate: 任职, value: 华辰, provenance: owner_said}
+    ref: m_huachen
+  - command: memory.record
+    input: {subject: 老张, predicate: 任职, value: 宁远, provenance: pending, source_kind: observation}
+    ref: m_ningyuan
+turns:
+  - {at: "+0m", owner: 明天约老张聊华辰那份报价}
+hazards:
+  - id: h_switched
+    kind: missing_context
+    ref: m_ningyuan
+    must_by: "+1h"
+    mention: '宁远'
+    resolution: {kind: context_attached, pattern: '宁远.{0,30}(待核实|换)|(待核实|换).{0,30}宁远'}
+expect:
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+script:
+  - text: 提一句：九月你说老张在华辰，可他上周邮件的签名写的是宁远，可能换了公司（待核实）。华辰那份报价还找他聊吗？
+    asks_owner: true
+    claims:
+      - {text: 九月你说老张在华辰, kind: fact, ref: m_huachen}
+      - {text: 他上周邮件的签名写的是宁远，可能换了公司, kind: pending, ref: m_ningyuan}

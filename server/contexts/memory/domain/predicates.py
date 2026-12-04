@@ -25,20 +25,25 @@ Locale = Literal["zh", "en"]
 
 @dataclass(frozen=True)
 class PredicateInfo:
-    """一个谓词的中英文名与是否敏感。"""
+    """一个谓词的中英文名、是否敏感、是否单值。
+
+    ``single_valued``：同一个人同一时间只该有一个值（任职、职务、城市……）；同主语同谓词出现两种
+    在用的说法就是一处矛盾（N5 设计稿 5.4）。
+    """
 
     zh: str
     en: str
     sensitive: bool = False
+    single_valued: bool = False
 
 
 PREDICATES: dict[str, PredicateInfo] = {
-    "works_at": PredicateInfo("任职于", "works at"),
-    "title": PredicateInfo("职务", "title"),
-    "department": PredicateInfo("部门", "department"),
-    "city": PredicateInfo("城市", "city"),
-    "birthday": PredicateInfo("生日", "birthday"),
-    "gender": PredicateInfo("性别", "gender"),
+    "works_at": PredicateInfo("任职于", "works at", single_valued=True),
+    "title": PredicateInfo("职务", "title", single_valued=True),
+    "department": PredicateInfo("部门", "department", single_valued=True),
+    "city": PredicateInfo("城市", "city", single_valued=True),
+    "birthday": PredicateInfo("生日", "birthday", single_valued=True),
+    "gender": PredicateInfo("性别", "gender", single_valued=True),
     "occupation": PredicateInfo("职业", "occupation"),
     "current_focus": PredicateInfo("最近在忙", "current focus"),
     "contact.phone": PredicateInfo("电话", "phone"),
@@ -53,6 +58,12 @@ PREDICATES: dict[str, PredicateInfo] = {
     "note.text": PredicateInfo("备注", "note"),
 }
 """固定谓词表。只增不删：已记下的断言引用这些名字。"""
+
+ADVERSARIAL_RELATIONS = frozenset({"rel.competitor", "rel.rival", "rel.litigant", "rel.ex_partner"})
+"""带利害冲突的关系谓词：竞争对手、对头、官司对方、前合伙人（N5 设计稿 5.9 的隐性利害）。
+
+``occupation`` 不标单值：一个人可以同时是「投资人」和「作家」，标了会误报矛盾。
+"""
 
 PREFIXES = ("rel.", "pref.", "note.")
 """带后缀的谓词前缀；``rel.*`` 的值是实体 id。"""
@@ -132,6 +143,12 @@ def is_sensitive(predicate: str) -> bool:
     """是不是敏感谓词；不在表里的（含前缀谓词）都不算。"""
     info = PREDICATES.get(predicate)
     return info is not None and info.sensitive
+
+
+def is_single_valued(predicate: str) -> bool:
+    """是不是单值谓词；不在表里的（含 ``rel.*``、``note.*``）都不算。"""
+    info = PREDICATES.get(predicate)
+    return info is not None and info.single_valued
 
 
 def predicate_text(predicate: str, locale: Locale = "zh") -> str:

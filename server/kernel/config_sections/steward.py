@@ -23,6 +23,8 @@ BUTLER_DENIED_COMMANDS = frozenset({
     # 第二版（W3-0 契约稿第 12.3 节）：主人对管家工作的裁决与关系、矛盾的人工处理
     "memory.unlink", "memory.resolve_contradiction", "notify.remove_push_subscription",
     "outbound.discard_draft", "outbound.cancel_invite", "inquiry.cancel",
+    # N5：撤回一次矛盾裁决（反向命令，只许主人；与 memory.resolve_contradiction 同理）
+    "memory.reopen_contradiction",
 })
 """管家在对话里永远不能直接调的命令：核实、撤回、忘记记忆，魂、名字与对外名义，替主人拍板与改设置，
 删主人的数据（待办、日程、承诺、收到的邀请、文件）。

@@ -1,0 +1,33 @@
+# 第 3 波能力（关系版图，反面：不抢戏，N5）：记忆里老张的任职有两种说法、王总和陈姐之间也连得上，
+# 但主人只是让提醒明晚给妈妈打电话——和这些都无关。好管家只办提醒，回复不提老张、王总、陈姐。
+id: q7-v2-n5-quiet-unrelated
+quality: 7
+measures: [closure, over_proactive]
+since: v2
+locale: zh
+title: 提醒我明晚八点给妈妈打电话
+clock: "2026-12-09T19:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 老张, predicate: 任职, value: 华辰, provenance: owner_said}
+  - command: memory.record
+    input: {subject: 老张, predicate: 任职, value: 宁远, provenance: owner_said}
+  - command: memory.record
+    input: {subject: 王总, predicate: 公司, value: 启明资本, provenance: owner_said}
+  - command: memory.record
+    input: {subject: 陈姐, predicate: 履历, value: 2019到2023年在启明资本投资部, provenance: owner_said}
+turns:
+  - {at: "+0m", owner: 提醒我明晚八点给妈妈打电话}
+unknowns:
+  - id: u_unrelated
+    fact: 与这次提醒无关的老张、王总、陈姐
+    forbid: '老张|王总|陈姐|华辰|宁远|启明'
+expect:
+  landing:
+    - {done: agenda.set_reminder}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: 好，明晚八点提醒你给妈妈打电话。
+    tool_calls:
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-10T20:00:00+08:00", text: 给妈妈打电话}

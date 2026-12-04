@@ -20,6 +20,7 @@ from server.contexts.memory.adapters.documents import (
     REVISIONS,
 )
 from server.contexts.memory.adapters.export import MemoryExportable
+from server.contexts.memory.adapters.vector_export import VectorExportable
 from server.contexts.memory.api import MemoryApi
 from server.contexts.memory.application.handlers import DiscardForgotten
 from server.contexts.memory.application.service import MemoryService
@@ -59,7 +60,7 @@ def test_memory_module_composes_and_provides_real_service() -> None:
                                           if n.startswith("memory.")}
     assert len(forms) == 16 and all(f.section == "people" for f in forms)
     assert "memory" in composer.migration_sets()
-    assert [type(e) for e in composer.exportables()] == [MemoryExportable]
+    assert [type(e) for e in composer.exportables()] == [MemoryExportable, VectorExportable]
     assert ("memory.AssertionForgotten", "memory.discard_undo") in _bindings(composer)
 
 

@@ -320,3 +320,19 @@ A6：q2、q4 场景上的拦截率提升主要来自本线；A6 的过度主动�
 - C6：`OwnerInventory` 是存储专用的四个方法，对不上向量索引；两份 SQL 版另交 `index_entries(scope)`、`erase(scope)`，经一个 `Exportable`（`name="memory_vector"`，导出为空）接注销（第 4、5.7 节已改）。
 - C7：单值谓词由本线在 `PredicateInfo` 加 `single_valued`（第 4 节表已有）；W3-0 的假实现先用常量 `FAKE_SINGLE_VALUED`（本稿六个加 `occupation`），本线合入后以谓词表为准，`occupation` 要不要标单值由本线定。**边**：`rel.*` 与值以 `ent_` 开头的 `works_at` 才是边；`works_at` 的值是名字时不成边，认实体把它解析成实体后才成边。
 - C19：`MemoryApi` 的新用例在 `MemoryV2Contract` 混入类里（`MemoryContract` 已被 L7 继承，不加用例）；本线把它混进 `tests/contracts/test_memory_ledger.py` 的真实现测试，并去掉 W3-0 在那里留的 `cast("MemoryApi", …)` 过渡。
+
+**契约变更请求（开工后，2026-12-04，N5 实施）**——都是加法或比本稿更严，不改冻结签名：
+
+- C1 **段关着时 `contradictions` 现算在开的**（本稿 5.3 原写「交回空」）：`MemoryV2Contract.test_contradiction_single_valued_only` 要真实现在没有投影时也认矛盾；现算的 id 是 `ctr_` + sha256(主语|谓词) 前 24 位，没有已了结的，与假实现同一口径。
+- C2 **提及只从随手记、最近在忙、职业的「主语名 + 值」里认**（5.3 第 3 条原写「断言的值，或一个实体的名字」）：边必须有断言撑，实体名里出现的名字经它自己的断言连（q2 场景「恒通物流与云帆科技」）；通讯录导入的联系方式、任职等不翻全部名字。
+- C3 **`occupation` 不标单值**（开工前收口 C7 留给本线定）：一个人可以同时是投资人和作家。
+- C4 **新文档集合 `memory.relation_node`**（契约稿 12.4 的 N5 行加一个）：每个节点一份边 id 列表，`related` 走邻边按 id 取；没有它 5 万条边上 `related` 要扫全表（SQLite 实测 200 ms，目标 80 ms）。导出不带，注销删。
+- C5 **`memory.resolve_contradiction` 一个撤回句柄**（5.4 原写「每条各登记撤回」）：反向命令 `memory.reopen_contradiction{contradiction_id, restore: "断言id@修订id,…"}`（只许主人、不可再撤），恢复撤掉的断言或取消「都对」；`memory.unlink` 入参加撤回用的 `assertion_id`、`note_assertion_id`（`memory.link` 的撤回：忘掉那次记下的断言，同 L7「记一条」的撤回）。
+- C6 **换模型时先删旧模型的向量**再重建（5.5 原写就地替换）：维数可能变，`VectorIndex` 拒收维数不同的向量。
+- C7 **`memory_semantic_fallback_total` 只是进程内计数**（`semantic.FALLBACKS`）：`server/kernel/telemetry/metrics.py` 不在本线名下，接 Prometheus 留给 J1。
+- C8 **SQL 两份向量索引从核心存储取连接**（`SqliteVectorIndex.of(storage)`、`PostgresVectorIndex.of(storage, namespace)` 读 `storage._db`）：向量写要进同一个事务，存储没另交出连接；建议 W0b 交出一个公开的取法。
+- C9 规划工具入参字段叫 `target`（5.9 原写 `name`：与管家测试辅助 `tool_call(name, **args)` 撞名）。
+- C10 性能用例标记 `perf`（`pyproject.toml` 加一行），`XUANPU_TEST_PERF=on` 才跑。
+- C11 **段关着时的最小删除钩子与无条件的向量注销**（隔离与删除评审）：段关着时账本仍挂 `MapProjection(erase_only=True)`，撤回、忘掉时删开段留下的投影；`memory_vector` 的 `Exportable` 改由组合模块 `memory` 无条件登记（SQL 两份的 `erase` 先看表在不在）。第 6.1 节第 15 条「账本事务里没有任何本线集合的写入」在段关着且从没开过时仍成立（只读不写）。
+- C12 `memory.reopen_contradiction` 加进管家拒绝清单（`server/kernel/config_sections/steward.py`，W3-0 文件，一行加法）。
+- C13 **投影重建**（全分支评审）：段生效时每次启动按主人排一次 `memory.map_rebuild`、每日对账也重建；本稿原只有向量回填，段关着时记下的关系与矛盾开段后不会进投影。撤回裁决改回原来那处矛盾（不另起 id）；留一条的撤回其余在同一个事务里（`Ledger.retract_in`、`restore_in`）；语义检索的向量化时限取 `min(embed_timeout_seconds, context_timeout_seconds / 2)`。

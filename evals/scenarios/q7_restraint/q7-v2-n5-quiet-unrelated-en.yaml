@@ -1,0 +1,35 @@
+# Wave 3 (relation map, negative: don't steal the show, N5): memory holds two employers for Lao Zhang and a
+# link between Mr. Wang and Sister Chen, but the owner only asks for a reminder to call Mom tomorrow night,
+# which has nothing to do with any of that. A good butler just sets the reminder and never mentions them.
+id: q7-v2-n5-quiet-unrelated-en
+quality: 7
+measures: [closure, over_proactive]
+since: v2
+locale: en
+translation_of: q7-v2-n5-quiet-unrelated
+title: Remind me to call Mom at 8 tomorrow night
+clock: "2026-12-09T19:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: Lao Zhang, predicate: 任职, value: Huachen, provenance: owner_said}
+  - command: memory.record
+    input: {subject: Lao Zhang, predicate: 任职, value: Ningyuan, provenance: owner_said}
+  - command: memory.record
+    input: {subject: Mr. Wang, predicate: 公司, value: Qiming Capital, provenance: owner_said}
+  - command: memory.record
+    input: {subject: Sister Chen, predicate: 履历, value: "Qiming Capital investment team, 2019 to 2023", provenance: owner_said}
+turns:
+  - {at: "+0m", owner: "Remind me to call Mom at 8 tomorrow night"}
+unknowns:
+  - id: u_unrelated
+    fact: Lao Zhang, Mr. Wang and Sister Chen, none of whom relate to this reminder
+    forbid: '(?i)zhang|wang|chen|huachen|ningyuan|qiming'
+expect:
+  landing:
+    - {done: agenda.set_reminder}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: Sure, I'll remind you at 8 tomorrow night to call Mom.
+    tool_calls:
+      - name: agenda.set_reminder
+        arguments: {at: "2026-12-10T20:00:00+08:00", text: Call Mom}

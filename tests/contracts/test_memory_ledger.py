@@ -1,15 +1,19 @@
-"""记忆的真实现（``MemoryService``）过记忆契约：内存、SQLite、Postgres 三份存储各跑一遍。"""
+"""记忆的真实现（``MemoryService``）过记忆契约：内存、SQLite、Postgres 三份存储各跑一遍。
+
+第 3 波的 ``MemoryV2Contract`` 一并混进来：关系版图段关着（现算）跑一遍，段开着（投影）在内存与
+Postgres 上再跑一遍（N5，开工前收口 C19）。
+"""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, ClassVar
 
 import pytest
 
 from server.contexts.memory.application.service import MemoryService
 from server.kernel.storage.memory import MemoryStorage
 from server.kernel.storage.sqlite import SqliteStorage
-from tests.contracts.memory_suite import T0, MemoryContract
+from tests.contracts.memory_suite import T0, MemoryContract, MemoryV2Contract
 from tests.contracts.test_storage_postgres import pg_storage
 
 if TYPE_CHECKING:
@@ -28,20 +32,23 @@ _KINDS: dict[str, EntityKind] = {"person": "person", "organization": "organizati
 """契约里实体的种类（字符串）对到实体服务认的种类；主人自己不能另建。"""
 
 
-class _Seeded(MemoryContract):
-    """三份存储共用的钩子：实体经实体服务按给定 id 建。"""
+class _Seeded(MemoryContract, MemoryV2Contract):
+    """三份存储共用的钩子：实体经实体服务按给定 id 建；``relation_map`` 决定投影开不开。"""
 
     storage: Storage
+    relation_map: ClassVar[bool] = False
 
     def make_memory(self, clock: Callable[[], datetime]) -> MemoryApi:
         """在 ``self.storage`` 上造记忆服务。"""
         storage = self.storage
-        # N5 合入前真服务还没有第 3 波的方法（related 等），先 cast 过渡；N5 补齐后去掉
-        return cast("MemoryApi", MemoryService(storage=lambda: storage, clock=clock))
+        return MemoryService(storage=lambda: storage, clock=clock,
+                             relation_map=self.relation_map)
 
     async def seed_entity(self, memory: MemoryApi, scope: Scope, entity: Entity) -> None:
         """按给定 id、种类、名字、别名、标签建实体。"""
         assert isinstance(memory, MemoryService)
+        if await memory.entities_svc.get(scope, entity.id) is not None:
+            return  # 同一主人另一个隔间里已建过（实体按主人存，断言与边按隔间分）
         kind = _KINDS[entity.kind]
         await memory.entities_svc.create(scope, kind=kind, name=entity.name,
                                          aliases=entity.aliases, label=entity.label,
@@ -83,3 +90,15 @@ class TestMemoryLedgerPostgres(_Seeded):
             self.storage = storage
             self.mem = self.make_memory(lambda: T0)
             yield
+
+
+class TestMemoryLedgerProjected(TestMemoryLedger):
+    """内存存储，关系版图投影开着。"""
+
+    relation_map: ClassVar[bool] = True
+
+
+class TestMemoryLedgerPostgresProjected(TestMemoryLedgerPostgres):
+    """Postgres 存储，关系版图投影开着。"""
+
+    relation_map: ClassVar[bool] = True

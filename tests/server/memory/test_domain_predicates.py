@@ -92,3 +92,18 @@ def test_normalize_predicate_rejects(text: str) -> None:
     """空白、太长、含控制字符的落不成 note.，抛 UnknownPredicate。"""
     with pytest.raises(UnknownPredicate):
         normalize_predicate(text)
+
+
+def test_single_valued_and_adversarial() -> None:
+    """单值谓词恰是任职、职务、部门、城市、生日、性别；职业与前缀谓词不算（N5 设计稿 5.1）。"""
+    from server.contexts.memory.domain.predicates import (
+        ADVERSARIAL_RELATIONS,
+        PREDICATES,
+        is_single_valued,
+    )
+
+    assert {p for p in PREDICATES if is_single_valued(p)} == {
+        "works_at", "title", "department", "city", "birthday", "gender"}
+    assert not is_single_valued("occupation")
+    assert not is_single_valued("rel.colleague") and not is_single_valued("note.报价")
+    assert "rel.litigant" in ADVERSARIAL_RELATIONS and len(ADVERSARIAL_RELATIONS) == 4

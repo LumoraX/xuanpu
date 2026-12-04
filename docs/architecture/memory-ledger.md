@@ -216,6 +216,26 @@ HTTP 只是这些命令与查询的翻译：`GET /v2/memory`、`PATCH /v2/memory
 
 测试用旧服务造的数据验证每份草稿都过出处规则（`tests/server/memory/test_legacy.py`）。
 
+## 关系版图（N5）
+
+第二版 `relation_map` 段生效时（`v1.enabled`、`v2.enabled`、`v2.relation_map.enabled` 都开），账本在每个写事务里多维护三样投影，都从账本算、可以重建；段关着时 `MemoryService` 不造投影（`projection is None`），不写任何本线集合，`related`、`contradictions` 从在用的断言现算（与假实现同一口径），`semantic` 等于 `find(text=…)`——只挂一个最小删除钩子（`MapProjection(erase_only=True)`）：撤回、忘掉断言与忘掉实体时，把开段那些日子留下的边、矛盾里的 id、向量与标记删干净（没留下什么就只读不写）。删除路径不分隔间（忘掉实体会连带别的隔间里它的断言）。
+
+**代码**：纯规则 `domain/{mentions,contradictions,relations}.py`；投影钩子 `application/projection.py::MapProjection`（账本记、改、证实、撤回、恢复、忘，实体新建、改名、合并、拆开、忘掉时在同一个 `UnitOfWork` 里调）、矛盾同步 `_contradiction_sync.py`、名册缓存 `_name_book.py`；读 `relation_map.py`；语义检索 `semantic.py`、向量标记 `vector_marks.py`、建索引 `vector_sweep.py` 与处理器 `vector_handlers.py`；命令 `map_commands.py`、表单与查询 `forms_map.py`；四个集合的读写 `adapters/map_docs.py`；向量的导出项 `adapters/vector_export.py`。向量索引在内核：`server/kernel/storage/vector_{sqlite,postgres,cache}.py`，迁移集合 `memory_vector`；向量化 `server/kernel/models/embedding.py`。
+
+**边**（`memory.relation`，id `rln_` + sha256(主语|谓词|客体)）：`rel.*` 断言（值是实体 id）；`works_at`（值是实体 id 连实体，值是名字时对得上组织实体就连它，否则连同名的名字节点 `nm_` + sha256(隔间|规范化名字)）；提及（`mentions`，推演）——随手记、最近在忙、职业的「主语名 + 值」里出现了别的实体名、别名或名字节点名（中文至少 2 字、拉丁至少 3 字母，30 个常用称谓不算，每条至多 10 个）。一条断言撑起的边主语都是它的主语。断言撤回、改掉、忘掉时从边上拿掉，空了删边、发 `RelationUnlinked`；新边发 `RelationLinked`（只带 id 与谓词）。主人断开的推演边标 `suppressed`，不再推出来。每个节点另有一份 `memory.relation_node`（以它为一头的边 id），走邻边按 id 取、不扫全表。隔间不同的不相连。名字的名册在进程里缓存（钩子作废，60 秒有效期兜多进程）。
+
+**重建**（`application/map_rebuild.py`）：段生效时每次启动给每位主人排一次（定时主题 `memory.map_rebuild`，第 n 位延后 n×7 秒），每日对账也跑一遍：翻在用的断言按「想要的边」与现有的边做差（幂等），再重算单值谓词各组的矛盾——段关着那些日子记下的、开段前已有的记忆由此进投影。改名、加别名、合并、拆开时按本事务的数据现建一本名册重算指向它的边。
+
+**`related`**：种子是实体 id（顺着合并走）或文字里认出的实体与名字节点；按边双向逐跳，每跳前沿至多 200 个节点；每走到一个新节点产一条 `Relation`（主语是种子、谓词是最后一条边的、断言是整条路上的、出处取最弱、标签取最严），一跳时带 `relation_id`；交回前逐条复核断言在用、同隔间、实体还在。
+
+**矛盾**（`memory.contradiction`，id `ctr_` + ULID）：单值谓词（谓词表的 `single_valued`：任职、职务、部门、城市、生日、性别；职业不算）同主语的在用断言，规范化后相同、一个包含另一个（短的至少 2 字）、或对得上同一实体的算同一个值，有效期明确不交的不算冲突；剩两种以上就是一处矛盾，发 `ContradictionFound`。减到一种时了结（留剩下那条）、发 `ContradictionResolved`；主人裁决「都对」记下那组值的指纹，同样几种值不重开、出现新值再开。
+
+**语义索引**（命名空间 `memory.assertion`）：合格的断言（在用、不是外部、不是 secret、不是住址健康家庭财务、不是联系方式、不是偏好）在事务里标脏（`memory.vector_mark`，只放修订号、正文哈希、主语 id）；撤回、忘掉、变得不合格的同事务删向量与标记。定时工作 `memory.vector_sweep` 每轮至多 10 批、每批 64 条，用途 `INDEXING`；状态在 `memory.vector_state`（`building`、`ready`、`unavailable`、`budget`、`full`）。换模型时删旧模型的向量、全部重建；满了不淘汰、退回文字检索，降到上限的 95% 以下自动恢复。`semantic` 是混合检索：整句与至多 8 个关键词的文字检索，加（`semantic_mode == "vector"` 时）查询向量化后余弦不低于 0.30 的命中，倒数排名融合（k=60）后复核在用与隔间。某一次向量化超时或出错只用文字部分，记 WARNING、计进进程内计数 `semantic.FALLBACKS`。
+
+**命令与查询**（「更多 · 人与关系」）：`memory.link`（主人、管家；外来内容引出的拒；落成一条 `rel.*` 断言，可选备注落成 `note.关系`；撤回走 `memory.unlink` 带断言 id，忘掉那条）、`memory.unlink`（只许主人；推演边标断开，主人或管家连的边撤回撑起它的断言）、`memory.resolve_contradiction`（只许主人；留一条则撤回其余，不留则「都对」；一个撤回句柄，反向命令 `memory.reopen_contradiction` 恢复撤掉的断言或取消「都对」）；查询 `memory.related`、`memory.contradictions`、`memory.semantic_status`。HTTP 见 [HTTP 接口](http-api.md)「关系版图（N5）」。
+
+**导出与注销**：段开着时导出包多 `memory/relations.jsonl`（主人与管家连的边、主人断开过的推演边）与 `memory/contradictions.jsonl`；推演边、节点文档、向量、标记、状态不导出（都能由账本重建，向量离了模型也没用）。注销时 `memory` 的 `erase` 一并删五个投影集合（段关着也删），导出项 `memory_vector`（段关着也登记）调向量索引的 `erase`，库里还没有向量表时没什么可删。
+
 ## 已知限制
 
 1. **按名字精确匹配扫全表**：`Entities.exact` 读本主人全部未合并实体、在内存里比名字与别名（`find(text=)`、`entities(q=)`、按名字解析主语都走它）；实体多时要改成按规范化名字建索引字段。

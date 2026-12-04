@@ -11,8 +11,15 @@
 - ``memory/imports.jsonl``：每行一批导入（id、种类、文件 id 或来源 id、建了哪些实体、断言、笔记、
   建立时间）。
 
-撤回句柄、合并搬动清单、配额计数这些内部账不导出。``erase`` 删掉本线六个集合的全部文档与三个检索命名空间
-里对应的条目；先删索引再删文档，中途失败可以重跑。
+第二版 ``relation_map`` 段开着时另写两个文件（N5 设计稿 5.7）：
+
+- ``memory/relations.jsonl``：主人或管家连的边，与主人断开过的推演边（主人做过的决定）；
+- ``memory/contradictions.jsonl``：每处矛盾的 id、主语、谓词、断言 id、状态、留了哪条、发现与了结时间、标签。
+
+推演出来的边、向量、向量标记与索引状态不导出：都能由账本重建，向量离了所用的模型也没有用处。
+
+撤回句柄、合并搬动清单、配额计数这些内部账不导出。``erase`` 删掉本线六个集合（与关系版图的四个集合，段关着也删：开过又关的
+主人照样删干净）的全部文档与三个检索命名空间里对应的条目；先删索引再删文档，中途失败可以重跑。
 """
 
 from __future__ import annotations
@@ -29,6 +36,7 @@ from server.contexts.memory.adapters.documents import (
     MemoryDocuments,
 )
 from server.contexts.memory.adapters.index import NS_ASSERTION, NS_ENTITY, NS_NOTE
+from server.contexts.memory.adapters.map_docs import MAP_COLLECTIONS, MapDocs
 from server.contexts.memory.domain.model import revision_body, stamp
 from server.kernel.export import label_row
 
@@ -53,6 +61,7 @@ ERASE_ORDER: tuple[tuple[str, str | None], ...] = (
     (REVISIONS, None),
     (BATCHES, None),
     (QUOTA, None),
+    *((c, None) for c in MAP_COLLECTIONS),
 )
 """要删的集合与它对应的检索命名空间（没有索引的为 None）。"""
 
@@ -96,10 +105,11 @@ class MemoryExportable:
 
     name = "memory"
 
-    def __init__(self, *, storage: Provider[Storage]) -> None:
-        """注入存储（延迟取）。"""
+    def __init__(self, *, storage: Provider[Storage], relation_map: bool = False) -> None:
+        """注入存储（延迟取）；``relation_map`` 为真时导出关系与矛盾两个文件。"""
         self._storage = storage
         self._docs = MemoryDocuments()
+        self._relation_map = relation_map
 
     async def export(self, scope: Scope, sink: ExportSink) -> None:
         """写 ``memory/entities``、``memory/assertions``、``memory/notes``、``memory/imports`` 四个 JSONL。"""
@@ -114,6 +124,25 @@ class MemoryExportable:
                          [note_row(n) for n in await self._docs.all_notes(store, scope)])
         sink.write_jsonl(f"{self.name}/imports",
                          [batch_row(b) for b in await self._docs.all_batches(store, scope)])
+        if self._relation_map:
+            await self._export_map(scope, sink)
+
+    async def _export_map(self, scope: Scope, sink: ExportSink) -> None:
+        """关系（主人与管家连的、主人断开过的推演边）与矛盾。"""
+        maps, store = MapDocs(), self._storage().documents
+        edges = [e for e in await maps.edges(store, scope, {})
+                 if e.by != "derived" or e.state == "suppressed"]
+        sink.write_jsonl(f"{self.name}/relations", [{
+            "id": e.id, "subject_id": e.subject_id, "predicate": e.predicate,
+            "object_id": e.object_id, "object_kind": e.object_kind,
+            "assertion_ids": list(e.assertion_ids), "by": e.by, "provenance": e.provenance,
+            "state": e.state, "label": label_row(e.label)} for e in edges])
+        sink.write_jsonl(f"{self.name}/contradictions", [{
+            "id": c.id, "subject_id": c.subject_id, "predicate": c.predicate,
+            "assertion_ids": list(c.assertion_ids), "state": c.state,
+            "kept_assertion_id": c.kept_assertion_id, "found_at": stamp(c.found_at),
+            "resolved_at": None if c.resolved_at is None else stamp(c.resolved_at),
+            "label": label_row(c.label)} for c in await maps.contradictions(store, scope)])
 
     async def erase(self, scope: Scope) -> None:
         """删干净本线六个集合与三个检索命名空间；可以重跑。"""

@@ -57,4 +57,36 @@ index_namespaces:
   - memory.note
 exportables:
   - memory
+  - memory_vector   # 注销删向量（N5）；段关着也登记：开过又关的主人照样删干净
 migration_set: memory
+# 第二版 relation_map 段生效时另登记的（N5 关系版图；段关着时都不登记）
+v2:
+  segment: relation_map
+  commands:
+    - memory.link
+    - memory.unlink
+    - memory.resolve_contradiction
+    - memory.reopen_contradiction
+  queries:
+    - memory.related
+    - memory.contradictions
+    - memory.semantic_status
+  subscribes:
+    - workflow.TimerFired
+    - memory.AssertionRecorded
+    - memory.AssertionCorrected
+    - memory.AssertionVerified
+    - memory.AssertionRestored
+    - memory.AssertionRetracted
+    - memory.AssertionForgotten
+    - memory.EntityMerged
+    - memory.EntityUnmerged
+  collections:
+    - memory.relation
+    - memory.relation_node
+    - memory.contradiction
+    - memory.vector_mark
+    - memory.vector_state
+  vector_namespaces:
+    - memory.assertion
+  migration_set: memory_vector
