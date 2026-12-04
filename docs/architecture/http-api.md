@@ -1352,20 +1352,6 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `DELETE /v2/connections/{connection_id}` | 断开：对方能撤销的撤销（Google），删本地全部密钥；响应是 `CommandResult`，`data` 为 `{"provider", "revoked", "notice"?}`，飞书没有撤销接口，`revoked` 为 false 且 `notice` 提醒主人到飞书里自己移除授权；不是自己的 404 |
 | `PUT /v2/connections/primary` | 定某一类以哪个连接为准。请求体 `{"kind": "calendar"\|"todo"\|"contact", "connection_id": "<连接 id>"\|null}`，两个字段都必填（`null` 表示用玄圃自己的一份），别的字段或类型不对 400；响应是 `CommandResult`（`undo` 里有撤回凭据），`data` 为 `{"kind", "connection_id", "previous"}`；连接不是自己的 404 |
 
-### 对外发送与邀请（N1）
-
-实现在 `server/api/v2/outbound.py`，只在第二版对外段生效时（`v1.enabled`、`v2.enabled`、`v2.outbound.enabled` 都开）挂上，否则一律 404。改东西经命令总线 `dispatch`，列表经 `query`，单份拟稿经 `OutboundApi` 只读；视图里没有任何地址。设计见[对外发送与邀请](outbound.md)。
-
-| 方法与路径 | 说明 |
-| --- | --- |
-| `GET /v2/outbound/drafts?state=&limit=` | 拟稿列表（查询 `outbound.drafts`），新建的在前：`{"drafts": [DraftView]}`，`DraftView` 是 `{id, version, channel, to: [{contact_id, name}], cc, subject, body, state, decision_id, wait_until, on_silence, sign_as, created_at, updated_at, trust, edited_by}`。`state` 是 `draft`、`pending`、`sent`、`failed`、`discarded`、`all`（缺省），`limit` 1–200（缺省 50），不合法 400 |
-| `GET /v2/outbound/drafts/{id}` | 一份 `DraftView`；没有或别的主人的 404（`draft_not_found`） |
-| `PUT /v2/outbound/drafts/{id}` | 改稿，请求体 `{expected_version, to?, cc?, subject?, body?}`（`to`、`cc` 是联系人号列表；多余字段或类型不对 400），转命令 `outbound.edit_draft`，响应是 `CommandResult`（`data{draft_id, version, state}`，带撤回句柄）；版本不符、已发、已丢 409（`draft_conflict`），没有 404 |
-| `GET /v2/outbound/invitations?state=` | 收到的邀请（查询 `outbound.invitations`；距上次读主日历超过 `v2.outbound.invitation_refresh_minutes` 分钟先读一次），开始早的在前：`{"invitations": [{id, source_id, title, start, end, organizer: {contact_id, name}, my_response, decision_id, answered_basis}]}`；`state` 是 `needs_action`、`answered`、`all`（缺省）；`title` 是外来内容的 ≤ 200 字摘要，认不出的组织者 `contact_id` 为 `null` |
-| `GET /v2/outbound/sent?limit=` | 已发出的记录（查询 `outbound.sent`），新的在前：`{"sent": [{id, draft_id, channel, to: [名字], sent_at, basis, grant_id, signed_as, receipt_ref}]}`；只读，没有撤回入口 |
-
-发送、回邀请、撤回邀请、丢稿走 `POST /v2/commands/outbound.send_mail`、`outbound.send_message`、`outbound.send_invite`、`outbound.respond_invite`、`outbound.cancel_invite`、`outbound.discard_draft`（见下节）；对外与承诺的这几条先经 `facts` 钩子，拟稿或邀请不存在、不在可发可回的状态、管家不带拟稿号直接发、非主人撤回邀请都在过闸前化成 `ok=false` 与一句理由。
-
 ### 「更多」的手动兜底（命令总线）
 
 | 方法与路径 | 说明 |
@@ -1482,3 +1468,22 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `POST /v2/me/delete` | `{email_confirmation}` | `202 {"status":"erasing"}` 并清 `xp_session`；须 10 分钟内登录过、邮箱要对，否则 `400` |
 
 设置里的其余操作（改资料、改口令、摘登录方式、退出其他会话）走 `POST /v2/commands/owner.*`，查询走 `GET /v2/queries/owner.*`。真登录接上后，上面「认证」里的 `X-Test-Owner` 只在 `v1.test_auth` 开着时作为第二顺位凭据，`xp_session` 优先。
+
+
+## 第二版接口（第 3 波）
+
+第二版（`v2.enabled`）各线新加的路由；段不生效时一律 404，第一版的形状不受影响。
+
+### 对外发送与邀请（N1）
+
+实现在 `server/api/v2/outbound.py`，只在第二版对外段生效时（`v1.enabled`、`v2.enabled`、`v2.outbound.enabled` 都开）挂上，否则一律 404。改东西经命令总线 `dispatch`，列表经 `query`，单份拟稿经 `OutboundApi` 只读；视图里没有任何地址。设计见[对外发送与邀请](outbound.md)。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/outbound/drafts?state=&limit=` | 拟稿列表（查询 `outbound.drafts`），新建的在前：`{"drafts": [DraftView]}`，`DraftView` 是 `{id, version, channel, to: [{contact_id, name}], cc, subject, body, state, decision_id, wait_until, on_silence, sign_as, created_at, updated_at, trust, edited_by}`。`state` 是 `draft`、`pending`、`sent`、`failed`、`discarded`、`all`（缺省），`limit` 1–200（缺省 50），不合法 400 |
+| `GET /v2/outbound/drafts/{id}` | 一份 `DraftView`；没有或别的主人的 404（`draft_not_found`） |
+| `PUT /v2/outbound/drafts/{id}` | 改稿，请求体 `{expected_version, to?, cc?, subject?, body?}`（`to`、`cc` 是联系人号列表；多余字段或类型不对 400），转命令 `outbound.edit_draft`，响应是 `CommandResult`（`data{draft_id, version, state}`，带撤回句柄）；版本不符、已发、已丢 409（`draft_conflict`），没有 404 |
+| `GET /v2/outbound/invitations?state=` | 收到的邀请（查询 `outbound.invitations`；距上次读主日历超过 `v2.outbound.invitation_refresh_minutes` 分钟先读一次），开始早的在前：`{"invitations": [{id, source_id, title, start, end, organizer: {contact_id, name}, my_response, decision_id, answered_basis}]}`；`state` 是 `needs_action`、`answered`、`all`（缺省）；`title` 是外来内容的 ≤ 200 字摘要，认不出的组织者 `contact_id` 为 `null` |
+| `GET /v2/outbound/sent?limit=` | 已发出的记录（查询 `outbound.sent`），新的在前：`{"sent": [{id, draft_id, channel, to: [名字], sent_at, basis, grant_id, signed_as, receipt_ref}]}`；只读，没有撤回入口 |
+
+发送、回邀请、撤回邀请、丢稿走 `POST /v2/commands/outbound.send_mail`、`outbound.send_message`、`outbound.send_invite`、`outbound.respond_invite`、`outbound.cancel_invite`、`outbound.discard_draft`（见下节）；对外与承诺的这几条先经 `facts` 钩子，拟稿或邀请不存在、不在可发可回的状态、管家不带拟稿号直接发、非主人撤回邀请都在过闸前化成 `ok=false` 与一句理由。
