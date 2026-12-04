@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from server.contexts.governance import events as _events  # noqa: F401 —— 登记事件类型
 from server.contexts.governance.api import (
     CounterpartyRule,
@@ -17,6 +19,8 @@ from server.contexts.governance.api import (
 from server.contexts.governance.grants.application.factory import build_service
 from server.contexts.governance.grants.application.timers import GrantTimerHandler, GrantTimers
 from server.contexts.governance.grants.domain.model import GrantLimits
+from server.kernel.commands import CommandContext, CommandResult, CommandSpec
+from server.kernel.forms import form_from_model
 from server.kernel.gate.ports import Counterparty, EffectClass, GateFacts, GateRequest, Origin
 from server.kernel.scope import OWNER_LABEL, Actor
 from server.kernel.storage.memory import MemoryStorage
@@ -134,3 +138,40 @@ def make_rig(limits: GrantLimits | None = None) -> GrantsRig:
                                 notifier=lambda: notifier, profiles=lambda: profiles, clock=now)
     return GrantsRig(clock, storage, profiles, agenda, memory, scheduler, notifier, service,
                      handler)
+
+
+class _SendInput(BaseModel):
+    """假对外命令的入参：对方（contact_id）与可选的时间窗。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    to: str = Field(json_schema_extra={"label": {"zh": "对方", "en": "To"}})
+    start: datetime | None = Field(None, json_schema_extra={"label": {"zh": "起", "en": "Start"}})
+    end: datetime | None = Field(None, json_schema_extra={"label": {"zh": "止", "en": "End"}})
+
+
+def fake_oc_specs(sent: list[CommandContext] | None = None) -> list[CommandSpec]:
+    """N1 四条命令的同名假命令（设计稿第 3 节：测试里登记同名的假命令），带 ``facts`` 钩子。"""
+    log = sent if sent is not None else []
+
+    async def handler(scope: Scope, model: BaseModel, ctx: CommandContext) -> CommandResult:
+        """记下上下文，办成。"""
+        log.append(ctx)
+        return CommandResult(ok=True, data={"sent": True})
+
+    async def facts(scope: Scope, model: BaseModel) -> GateFacts:
+        """对方是 ``to``；有起止就是时间窗。"""
+        args = _SendInput.model_validate(model.model_dump())
+        window = (args.start, args.end) if args.start and args.end else None
+        return GateFacts(counterparty=(Counterparty(args.to, args.to),), window=window,
+                         reply="accepted", channel="invite")
+
+    def one(name: str, effect: EffectClass) -> CommandSpec:
+        """一条假命令。"""
+        return CommandSpec(name=name, input_model=_SendInput, handler=handler,
+                           form=form_from_model(_SendInput, section="connections"),
+                           effect=effect, title={"zh": name, "en": name}, change="create",
+                           target_field="to", facts=facts)
+
+    return [one(RESPOND, EffectClass.COMMITMENT), one(MAIL, EffectClass.OUTWARD),
+            one(MESSAGE, EffectClass.OUTWARD), one(INVITE, EffectClass.OUTWARD)]
