@@ -139,7 +139,8 @@ class InquiryCommands:
             if trigger == "owner_form" else ""
         if payload.inline and trigger != "owner_form":
             # 当轮由扩展跑：出网前按本轮主人原话清洗（``ScrubbedSearch``），这里没有原话可依
-            terms, scrubbed = tuple(payload.terms), ()
+            terms: tuple[str, ...] = tuple(payload.terms)
+            scrubbed: tuple[tuple[str, int], ...] = ()
         else:
             terms, scrubbed = await self._clean(scope, source_text, payload.terms)
         urgency = "now" if trigger == "owner_form" or payload.kind == "watch" \
