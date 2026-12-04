@@ -41,10 +41,12 @@ class UsagePurpose(StrEnum):
     """匠人干活。"""
     ONBOARDING = "onboarding"
     """初次见面的引导。"""
+    INDEXING = "indexing"
+    """给语义检索建索引、把查询文字向量化：快到上限先停，退回文本检索（契约稿第 8.2 节）。"""
 
 
 STOPPED_NEAR_CAP: frozenset[UsagePurpose] = frozenset(
-    {UsagePurpose.PROACTIVE, UsagePurpose.VERIFICATION})
+    {UsagePurpose.PROACTIVE, UsagePurpose.VERIFICATION, UsagePurpose.INDEXING})
 """从 ``near_cap`` 起不再放行的用途；其余用途永远放行。"""
 
 
@@ -137,7 +139,7 @@ class UsageBudget(Protocol):
     """用量预算：按用途决定放不放行。"""
 
     async def admit(self, scope: Scope, purpose: UsagePurpose) -> BudgetVerdict:
-        """``near_cap`` 起 ``PROACTIVE``、``VERIFICATION`` 不放行；其余用途永远放行。"""
+        """``near_cap`` 起 ``STOPPED_NEAR_CAP`` 里的用途不放行；其余用途永远放行。"""
         ...
 
     async def state(self, scope: Scope) -> BudgetState:
@@ -215,6 +217,13 @@ def refuse_secret_inputs(request: ModelRequest) -> None:
         raise SecretInputRefused("这次调用用到了标为 secret 的数据，不能发给模型")
 
 
+class EmbeddingUnavailable(ModelError):  # noqa: N818 —— 名字由契约稿第 8.2 节定
+    """没配模型，或这家服务商不提供向量接口。"""
+
+    code = "embedding_unavailable"
+    status = 409
+
+
 class BudgetExceeded(ModelError):  # noqa: N818 —— 名字由规范定
     """用量预算不放行。"""
 
@@ -225,3 +234,35 @@ class BudgetExceeded(ModelError):  # noqa: N818 —— 名字由规范定
         """记下预算状态。"""
         super().__init__(message or f"用量预算不放行（{state}）")
         self.state: BudgetState = state
+
+
+Vector = tuple[float, ...]
+"""一段文字的向量（契约稿第 8.2 节）。"""
+
+EMBED_MAX_TEXTS = 64
+"""``Embedder.embed`` 一次至多几段文字；超了是调用方的错，抛 ``ValueError``。"""
+
+EMBED_MAX_CHARS = 2000
+"""``Embedder.embed`` 每段至多几个字；超了是调用方的错，抛 ``ValueError``。"""
+
+
+class Embedder(Protocol):
+    """把文字变成向量（契约稿第 8.2 节，真实现归 N5）。
+
+    规则：输入带 secret 标签的文字调用方不传；过闸 ``MODEL_CALL``、``purpose``；一次至多
+    ``EMBED_MAX_TEXTS`` 段、每段至多 ``EMBED_MAX_CHARS`` 字，超了抛 ``ValueError``；
+    不可用时抛 ``EmbeddingUnavailable``；用量计进 ``UsageMeter``。
+    """
+
+    async def available(self, scope: Scope) -> bool:
+        """这位主人现在能不能向量化。"""
+        ...
+
+    async def model(self, scope: Scope) -> str | None:
+        """向量出自哪个模型；不可用为 ``None``。"""
+        ...
+
+    async def embed(self, scope: Scope, texts: Sequence[str], *,
+                    purpose: UsagePurpose) -> list[Vector]:
+        """把每段文字变成一个向量，顺序与输入相同。"""
+        ...

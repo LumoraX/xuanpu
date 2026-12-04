@@ -371,7 +371,7 @@ async def test_refused_is_platform_error(self): ...               # code == "web
 - 假实现：`FakeEmbedder(dims: int = 64, available: bool = True, *, budget: UsageBudget | None = None)`：按 `sha256(text)` 展开成 `dims` 个分量再归一成单位向量；`model()` 交回 `"fake-embed-64"`；给了 `budget` 时先 `admit(scope, purpose)`，不放行抛 `BudgetExceeded(state)`；超过 64 段或单段超过 2000 字抛 `ValueError`。
 - 说明：`server/kernel/models/usage.py` 103、345 行遍历枚举，`GET /v2/usage` 的 `by_purpose` 自动多一个 `indexing` 桶（契约稿第 8.2 节明文的加法）。`tests/server/models_usage/test_usage.py:75` 用枚举比，不用改；`tests/web/v1/fixtures/usage.json` 是手写夹具，不跟着改（交 N8，契约稿第 8.2 节，开工前收口 C11）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 # EmbedderContract（钩子 make_embedder(budget, *, available)）
@@ -400,10 +400,10 @@ def test_indexing_stops_near_cap_in_policy():
 
   `test_vector_memory.py` 里 `TestFakeEmbedder(EmbedderContract)`、`TestInMemoryVectorIndex(VectorIndexContract)`。
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_vector_memory.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.storage.vector`。
-- [ ] **Step 3:** 实现。内存版按 `(owner_id, namespace)` 分桶，存 `(id, model, vector, label)`；余弦在进程里算（纯 Python 即可，`numpy` 留给 N5）。
-- [ ] **Step 4:** `uv run pytest tests/contracts/test_vector_memory.py tests/contracts/test_models_port.py tests/contracts/test_models_l10.py tests/server/models_usage -v` PASS；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：向量化端口、INDEXING 用途与内存向量索引，契约测试`。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_vector_memory.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.storage.vector`。
+- [x] **Step 3:** 实现。内存版按 `(owner_id, namespace)` 分桶，存 `(id, model, vector, label)`；余弦在进程里算（纯 Python 即可，`numpy` 留给 N5）。
+- [x] **Step 4:** `uv run pytest tests/contracts/test_vector_memory.py tests/contracts/test_models_port.py tests/contracts/test_models_l10.py tests/server/models_usage -v` PASS；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：向量化端口、INDEXING 用途与内存向量索引，契约测试`。
 
 ### Task 8: 记忆与工坊的加法
 

@@ -95,7 +95,7 @@ async def test_usage_shape_and_cap(client: httpx.AsyncClient) -> None:
     assert set(usage) >= {"month", "timezone", "state", "cap", "totals", "by_purpose",
                           "search", "by_day", "priced"}
     assert set(usage["by_purpose"]) == {"owner_task", "proactive", "verification",
-                                        "artisan", "onboarding"}
+                                        "artisan", "onboarding", "indexing"}
     assert (await client.get("/v2/usage?month=2026-13", headers=OWNER)).status_code == 400
     extra = await client.put("/v2/usage/cap", headers=OWNER, json={"amount": 1, "bogus": 1})
     assert extra.status_code == 400
