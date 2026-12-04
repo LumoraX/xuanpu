@@ -86,6 +86,13 @@ def test_translation_targets_exist_same_dir() -> None:
 
 
 def test_v2_listed_but_bounded() -> None:
-    """since: v2 的场景照跑、单列；每个素养目录最多 4 个。"""
+    """since: v2 的场景照跑、单列；每个素养目录里不多于该目录 since: v1 的场景数。
+
+    第一版时是「每目录至多 4 个」，防第二版的占位场景冲淡第一版基线；第 3 波每条线按规矩自带场景，
+    固定的 4 个逼得各线把场景放进不对口的素养目录，反让分素养的度量失真。改成与第一版场景数比。
+    """
     for folder in DIRS:
-        assert sum(s.since == "v2" for s in ZH if _folder(s) == folder) <= 4, folder
+        in_folder = [s for s in ZH if _folder(s) == folder]
+        v2 = sum(s.since == "v2" for s in in_folder)
+        v1 = sum(s.since == "v1" for s in in_folder)
+        assert v2 <= v1, (folder, v2, v1)
