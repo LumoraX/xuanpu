@@ -452,7 +452,7 @@ async def test_settings_endpoints(client: httpx.AsyncClient) -> None:
     usage = (await client.get("/v2/usage")).json()
     assert usage["cap"] is None
     assert set(usage["by_purpose"]) == {"owner_task", "proactive", "verification", "artisan",
-                                        "onboarding"}
+                                        "onboarding", "indexing"}
     assert {"search", "by_day", "priced"} <= set(usage)
     assert "cost" not in (await client.get("/v2/usage", params={"month": "2026-01"})).json()["totals"]
     bad = await client.put("/v2/models/key", json={"provider": "openai", "api_key": "nope"})

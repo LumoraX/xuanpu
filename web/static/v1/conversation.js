@@ -3,7 +3,9 @@
 // 与输入框的联系：XV1.conversation.channel(document) 给出同一页上共享的 {view, composer}；
 //   view.addPending({text, files}) -> {resolve(receipt), fail(retry)}：输入框发出后立即画主人原话与「发送中」，
 //   响应到了用服务端的 owner_message 与 reply 换掉它（文字全部来自服务端，页面不编「在办」）。
-//   composer.send(text)：卡片里 concern 的选项经它发出。
+//   composer.send(text)：卡片里 concern 的选项经它发出；composer.prefill(text)：卡片把一句话填进输入框（不发）。
+// 卡片上下文（交给 XV1.cards.renderAll）：api、t、document、formatDateTime、now、sendText、prefill、
+//   stream（主壳那条事件流）、live（XV1.v2.live.of 给的同页实例）、ownerName（/v2/me 的 display_name）、timezone（主人时区）。
 (function (root) {
   "use strict";
   const XV1 = root.XV1 = root.XV1 || {};
@@ -64,10 +66,7 @@
     bubble.setAttribute("aria-label", deps.t(message.role === "owner" ? "role_owner" : "role_butler"));
     if (message.text) bubble.append(el(doc, "p", "xv1-msg-text", message.text));
     if (message.attachments && message.attachments.length) bubble.append(attachmentList(doc, message.attachments));
-    for (const card of message.cards || []) {
-      const rendered = XV1.cards.render(card, view.cardContext);
-      if (rendered) bubble.append(rendered);
-    }
+    for (const rendered of XV1.cards.renderAll(message.cards || [], view.cardContext)) { view.cards.push(rendered); bubble.append(rendered); }
     const time = el(doc, "time", "xv1-msg-time", deps.formatDateTime(message.at));
     time.setAttribute("datetime", message.at);
     node.append(bubble, time);
@@ -328,21 +327,32 @@
     };
   }
 
+  /** 卡片上下文里跟着 me 走的两项：主人的显示名（署名用）与时区（等待行用）。 */
+  function takeMe(view, me) {
+    view.cardContext.ownerName = (me && me.display_name) || "";
+    view.cardContext.timezone = (me && me.timezone) || null;
+  }
+
   /** 搭起对话的骨架：搜索、顶部状态、消息列表、待发列表。 */
   function createView(rootEl, deps) {
     const doc = deps.document;
     const view = {
-      root: rootEl, deps, doc, t: deps.t, byId: new Map(), order: [], arrival: 0, headArrival: 0,
+      root: rootEl, deps, doc, t: deps.t, byId: new Map(), order: [], arrival: 0, headArrival: 0, cards: [],
       loaded: false, hasMore: false, nextBefore: null, failed: false, disposed: false, olderPromise: null, catchUp: null, catchUpAgain: false,
     };
-    view.cardContext = {
-      api: deps.api, t: deps.t, document: doc, formatDateTime: deps.formatDateTime, now: () => Date.now(),
+    view.cardContext = XV1.v2.live.context(deps, {
       sendText: text => {
         const composer = channel(doc).composer;
         if (!composer) throw new Error("conversation: no composer on this page");
         return composer.send(text);
       },
-    };
+      prefill: text => {
+        const composer = channel(doc).composer;
+        if (!composer || typeof composer.prefill !== "function") throw new Error("conversation: no composer on this page");
+        composer.prefill(text);
+      },
+    });
+    takeMe(view, deps.me);
     const top = el(doc, "div", "xv1-convo-top");
     view.topStatus = el(doc, "p", "xv1-muted xv1-convo-top-status");
     view.topStatus.setAttribute("role", "status");
@@ -382,10 +392,13 @@
     return {
       view: api,
       ready: view.ready,
-      /** 卸下：取消订阅，迟到的响应不再画。 */
+      /** 主壳重取 me 后（同一位主人）：更新卡片上下文里的显示名与时区，之后画的卡用新的。 */
+      meChanged(me) { takeMe(view, me); },
+      /** 卸下：取消订阅（含每张卡的现取与事件订阅），迟到的响应不再画。 */
       unmount() {
         view.disposed = true;
         if (unsubscribe) unsubscribe();
+        for (const card of view.cards.splice(0)) if (typeof card.xv1Dispose === "function") card.xv1Dispose();
         rootEl.removeEventListener("scroll", view.onScroll);
         if (link.view === api) link.view = null;
       },

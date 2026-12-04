@@ -1,0 +1,9 @@
+{
+  "vector_ready": {"mode": "vector", "reason": "ready", "model": "text-embedding-3-small", "eligible": 1200, "indexed": 1200, "max_rows": 20000},
+  "vector_near_full": {"mode": "vector", "reason": "near_full", "model": "text-embedding-3-small", "eligible": 18200, "indexed": 18200, "max_rows": 20000},
+  "text_unavailable": {"mode": "text", "reason": "unavailable", "model": null, "eligible": 300, "indexed": 0, "max_rows": 20000},
+  "text_building": {"mode": "text", "reason": "building", "model": "text-embedding-3-small", "eligible": 2000, "indexed": 1200, "max_rows": 20000},
+  "text_budget": {"mode": "text", "reason": "budget", "model": "text-embedding-3-small", "eligible": 900, "indexed": 900, "max_rows": 20000},
+  "text_full": {"mode": "text", "reason": "full", "model": "text-embedding-3-small", "eligible": 20400, "indexed": 20000, "max_rows": 20000},
+  "text_off": {"mode": "text", "reason": "off", "model": null, "eligible": 500, "indexed": 0, "max_rows": 20000}
+}

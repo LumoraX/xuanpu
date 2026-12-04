@@ -76,6 +76,8 @@ function createTalk(opts = {}) {
     "GET /v2/stream": talk.sse,
     // 首页概览（Task 5 起首页挂概览）：四块都空；概览测试自己覆盖这条
     "GET /v2/overview": () => ({ today: [], waiting: [], in_progress: [], notifications: [] }),
+    // 概览每次重取并取的判定列表（第一版形状，空）；第二版测试经 v2_mock 覆盖这条
+    "GET /v2/decisions": () => ({ decisions: [] }),
     // 首页舞台（Task 6 起首页挂舞台）：没有事件；舞台测试自己覆盖这条
     "GET /v2/stage": () => ({ events: [], last_seq: 0 }),
   };

@@ -1,0 +1,13 @@
+{
+  "draft_mail": {"kind": "draft", "draft_id": "drf_1", "channel": "mail", "to": ["老张", "李总"], "subject": "周五的安排", "preview": "老张，我这边晚十分钟，九点十分到。", "sign_as": "butler_unconfirmed", "decision_id": "dec_1"},
+  "draft_invite_reply": {"kind": "draft", "draft_id": "drf_2", "channel": "invite_reply", "to": ["老周"], "subject": null, "preview": "接受：12月11日 10:00–11:00 的会", "sign_as": "owner", "decision_id": null},
+  "grant_proposed": {"kind": "grant", "grant_id": "g1", "state": "proposed", "summary": "老周约的会，工作日 9–18 点不冲突就直接接，到 3 月 2 日", "counterparty": ["老周"], "actions": ["回复会议邀请"], "conditions": ["工作日 09:00–18:00", "不和已有日程冲突"], "until": "2027-03-02T15:59:59Z", "reading": "grant"},
+  "grant_active": {"kind": "grant", "grant_id": "g2", "state": "active", "summary": "每周一把上周小结拟好发给合伙人", "counterparty": ["合伙人"], "actions": ["发邮件"], "conditions": [], "until": "2027-06-01T15:59:59Z", "reading": "grant"},
+  "inquiry_resolved": {"kind": "inquiry", "inquiry_id": "inq_1", "question": "王海峰是做什么的？", "state": "resolved", "findings": ["王海峰现任某某资本合伙人。", "2019 年前在某某证券。"], "sources": [["某某资本官网", "https://example.com/team"], ["新闻稿", "https://news.example.cn/a"]], "agreeing_sources": 2},
+  "inquiry_open": {"kind": "inquiry", "inquiry_id": "inq_2", "question": "这家店周日开不开？", "state": "open", "findings": [], "sources": [], "agreeing_sources": 0},
+  "consult_concluded": {"kind": "consult", "consult_id": "cns_1", "question": "这家公司值不值得投？", "artisan_ids": ["researcher", "report", "sheet"], "state": "concluded", "conclusion": "几位匠人有 2 处分歧，要你来定。市场还在长，团队可靠，估值偏高。", "disagreements": ["市场规模：调研匠人估 30 亿，报告匠人估 12 亿。", "增长率：调研匠人估 40%，表格与图表匠人估 25%。"]},
+  "consult_running": {"kind": "consult", "consult_id": "cns_2", "question": "这份合同有没有坑？", "artisan_ids": ["researcher", "report", "document"], "state": "running", "conclusion": null, "disagreements": []},
+  "decision_do": {"kind": "decision", "decision_id": "dec_1", "summary": "给老张、李总发邮件：周五的安排", "wait_until": "2026-12-08T12:00:00Z", "on_silence": "do", "basis": "owner_said", "draft_ref": "drf_1"},
+  "decision_skip": {"kind": "decision", "decision_id": "dec_2", "summary": "回复老周的会议邀请（12月11日 10:00–11:00）：接受", "wait_until": "2026-12-10T07:00:00Z", "on_silence": "skip", "basis": "silence_rule"},
+  "decision_nowait": {"kind": "decision", "decision_id": "dec_3", "summary": "付酒店定金 300 元", "basis": "owner_said"}
+}

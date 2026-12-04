@@ -1,0 +1,3 @@
+{"contradictions": [
+  {"id": "ctr_1", "subject_id": "ent_chen", "subject_name": "陈总", "predicate": "title", "predicate_text": "职务", "assertion_ids": ["a2", "a3"], "values": ["合伙人", "副总裁"], "found_at": "2026-12-08T05:00:00Z", "state": "open", "kept_assertion_id": null, "label": {"trust": "external"}, "assertions": [{"id": "a2", "value": "合伙人", "provenance": "owner_said", "recorded_at": "2026-12-01T05:00:00Z"}, {"id": "a3", "value": "副总裁", "provenance": "pending", "recorded_at": "2026-12-08T04:00:00Z"}]}
+]}

@@ -18,6 +18,7 @@ const HOME_ROUTES = {
   "GET /v2/conversation/messages": { items: [], next_before: null },
   "GET /v2/stream": () => h.text("", { headers: { "content-type": "text/event-stream" } }),
   "GET /v2/overview": { today: [], waiting: [], in_progress: [], notifications: [] },
+  "GET /v2/decisions": { decisions: [] },
   "GET /v2/stage": { events: [], last_seq: 0 },
 };
 

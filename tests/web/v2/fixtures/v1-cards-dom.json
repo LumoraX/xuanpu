@@ -1,0 +1,45 @@
+{
+ "cards": [
+  {
+   "kind": "result",
+   "title": "Trip plan",
+   "artifact_ids": [
+    "a1"
+   ]
+  },
+  {
+   "kind": "decision",
+   "decision_id": "d1",
+   "summary": "Pay the deposit of 300"
+  },
+  {
+   "kind": "concern",
+   "summary": "Which hotel?",
+   "options": [
+    "The quiet one",
+    "The cheap one"
+   ]
+  },
+  {
+   "kind": "undo",
+   "undo_id": "u1",
+   "summary": "Moved the meeting",
+   "expires_at": "2026-12-31T00:00:00Z"
+  },
+  {
+   "kind": "soul_proposal",
+   "summary": "Be brief",
+   "text": "Be brief."
+  },
+  {
+   "kind": "profile_proposal",
+   "summary": "Rename",
+   "name": "Ah Fu",
+   "outward_mode": "always_as_owner"
+  }
+ ],
+ "dom": {
+  "zh": "<div aria-label=\"管家\" class=\"xv1-msg-bubble\">\n  <div class=\"xv1-msg-card xv1-msg-card--result\" data-card=\"result\">\n    <p class=\"xv1-msg-card-label\">\n      \"成果\"\n    <p class=\"xv1-msg-card-title\">\n      \"Trip plan\"\n    <div class=\"xv1-msg-card-artifact\" data-artifact-id=\"a1\">\n      <button class=\"xv1-button xv1-button--quiet\" type=\"button\">\n        \"打开\"\n    <p class=\"xv1-msg-card-status\" role=\"status\">\n  <div class=\"xv1-msg-card xv1-msg-card--decision\" data-card=\"decision\">\n    <p class=\"xv1-msg-card-label\">\n      \"等你定\"\n    <p class=\"xv1-msg-card-title\">\n      \"Pay the deposit of 300\"\n    <div class=\"xv1-msg-card-actions\">\n      <button class=\"xv1-button xv1-button--primary\" data-action=\"approve\" type=\"button\">\n        \"同意\"\n      <button class=\"xv1-button\" data-action=\"decline\" type=\"button\">\n        \"不同意\"\n    <p class=\"xv1-msg-card-status\" role=\"status\">\n  <div class=\"xv1-msg-card xv1-msg-card--concern\" data-card=\"concern\">\n    <p class=\"xv1-msg-card-label\">\n      \"想和你确认\"\n    <p class=\"xv1-msg-card-title\">\n      \"Which hotel?\"\n    <div class=\"xv1-msg-card-actions\">\n      <button class=\"xv1-button\" type=\"button\">\n        \"The quiet one\"\n      <button class=\"xv1-button\" type=\"button\">\n        \"The cheap one\"\n    <p class=\"xv1-msg-card-status\" role=\"status\">\n  <div class=\"xv1-msg-card xv1-msg-card--undo\" data-card=\"undo\">\n    <p class=\"xv1-msg-card-label\">\n      \"可以撤回\"\n    <p class=\"xv1-msg-card-title\">\n      \"Moved the meeting\"\n    <p class=\"xv1-msg-card-meta\">\n      \"2026年12月31日 08:00 前可以撤回\"\n    <button class=\"xv1-button\" data-action=\"undo\" type=\"button\">\n      \"撤回\"\n    <p class=\"xv1-msg-card-status\" role=\"status\">\n  <div class=\"xv1-msg-card xv1-msg-card--soul_proposal\" data-card=\"soul_proposal\">\n    <p class=\"xv1-msg-card-label\">\n      \"改魂提议\"\n    <p class=\"xv1-msg-card-title\">\n      \"Be brief\"\n    <pre class=\"xv1-msg-card-quote\">\n      \"Be brief.\"\n    <div class=\"xv1-msg-card-actions\">\n      <button class=\"xv1-button xv1-button--primary\" data-action=\"apply\" type=\"button\">\n        \"照这样改\"\n      <button class=\"xv1-button\" data-action=\"dismiss\" type=\"button\">\n        \"不用了\"\n    <p class=\"xv1-msg-card-status\" role=\"status\">\n  <div class=\"xv1-msg-card xv1-msg-card--profile_proposal\" data-card=\"profile_proposal\">\n    <p class=\"xv1-msg-card-label\">\n      \"改名字提议\"\n    <p class=\"xv1-msg-card-title\">\n      \"Rename\"\n    <p class=\"xv1-msg-card-meta\">\n      \"名字改成：Ah Fu\"\n    <p class=\"xv1-msg-card-meta\">\n      \"对外名义：一律用你的名义\"\n    <div class=\"xv1-msg-card-actions\">\n      <button class=\"xv1-button xv1-button--primary\" data-action=\"apply\" type=\"button\">\n        \"照这样改\"\n      <button class=\"xv1-button\" data-action=\"dismiss\" type=\"button\">\n        \"不用了\"\n    <p class=\"xv1-msg-card-status\" role=\"status\">\n",
+  "en": "<div aria-label=\"Butler\" class=\"xv1-msg-bubble\">\n  <div class=\"xv1-msg-card xv1-msg-card--result\" data-card=\"result\">\n    <p class=\"xv1-msg-card-label\">\n      \"Result\"\n    <p class=\"xv1-msg-card-title\">\n      \"Trip plan\"\n    <div class=\"xv1-msg-card-artifact\" data-artifact-id=\"a1\">\n      <button class=\"xv1-button xv1-button--quiet\" type=\"button\">\n        \"Open\"\n    <p class=\"xv1-msg-card-status\" role=\"status\">\n  <div class=\"xv1-msg-card xv1-msg-card--decision\" data-card=\"decision\">\n    <p class=\"xv1-msg-card-label\">\n      \"Needs your decision\"\n    <p class=\"xv1-msg-card-title\">\n      \"Pay the deposit of 300\"\n    <div class=\"xv1-msg-card-actions\">\n      <button class=\"xv1-button xv1-button--primary\" data-action=\"approve\" type=\"button\">\n        \"Approve\"\n      <button class=\"xv1-button\" data-action=\"decline\" type=\"button\">\n        \"Decline\"\n    <p class=\"xv1-msg-card-status\" role=\"status\">\n  <div class=\"xv1-msg-card xv1-msg-card--concern\" data-card=\"concern\">\n    <p class=\"xv1-msg-card-label\">\n      \"Checking with you\"\n    <p class=\"xv1-msg-card-title\">\n      \"Which hotel?\"\n    <div class=\"xv1-msg-card-actions\">\n      <button class=\"xv1-button\" type=\"button\">\n        \"The quiet one\"\n      <button class=\"xv1-button\" type=\"button\">\n        \"The cheap one\"\n    <p class=\"xv1-msg-card-status\" role=\"status\">\n  <div class=\"xv1-msg-card xv1-msg-card--undo\" data-card=\"undo\">\n    <p class=\"xv1-msg-card-label\">\n      \"Can be undone\"\n    <p class=\"xv1-msg-card-title\">\n      \"Moved the meeting\"\n    <p class=\"xv1-msg-card-meta\">\n      \"You can undo this until Dec 31, 2026, 8:00 AM\"\n    <button class=\"xv1-button\" data-action=\"undo\" type=\"button\">\n      \"Undo\"\n    <p class=\"xv1-msg-card-status\" role=\"status\">\n  <div class=\"xv1-msg-card xv1-msg-card--soul_proposal\" data-card=\"soul_proposal\">\n    <p class=\"xv1-msg-card-label\">\n      \"Suggested soul change\"\n    <p class=\"xv1-msg-card-title\">\n      \"Be brief\"\n    <pre class=\"xv1-msg-card-quote\">\n      \"Be brief.\"\n    <div class=\"xv1-msg-card-actions\">\n      <button class=\"xv1-button xv1-button--primary\" data-action=\"apply\" type=\"button\">\n        \"Apply\"\n      <button class=\"xv1-button\" data-action=\"dismiss\" type=\"button\">\n        \"No thanks\"\n    <p class=\"xv1-msg-card-status\" role=\"status\">\n  <div class=\"xv1-msg-card xv1-msg-card--profile_proposal\" data-card=\"profile_proposal\">\n    <p class=\"xv1-msg-card-label\">\n      \"Suggested name change\"\n    <p class=\"xv1-msg-card-title\">\n      \"Rename\"\n    <p class=\"xv1-msg-card-meta\">\n      \"New name: Ah Fu\"\n    <p class=\"xv1-msg-card-meta\">\n      \"Speaks for you as: always you\"\n    <div class=\"xv1-msg-card-actions\">\n      <button class=\"xv1-button xv1-button--primary\" data-action=\"apply\" type=\"button\">\n        \"Apply\"\n      <button class=\"xv1-button\" data-action=\"dismiss\" type=\"button\">\n        \"No thanks\"\n    <p class=\"xv1-msg-card-status\" role=\"status\">\n"
+ }
+}

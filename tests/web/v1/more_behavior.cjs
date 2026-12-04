@@ -23,6 +23,7 @@ const HOME_ROUTES = {
   "GET /v2/conversation/messages": { items: [], next_before: null },
   "GET /v2/stream": () => h.text("", { headers: { "content-type": "text/event-stream" } }),
   "GET /v2/overview": { today: [], waiting: [], in_progress: [], notifications: [] },
+  "GET /v2/decisions": { decisions: [] },
   "GET /v2/stage": { events: [], last_seq: 0 },
 };
 const UNDO = { undo_id: "undo-77", expires_at: "2026-12-31T09:00:00Z" };
@@ -469,7 +470,12 @@ const REAL = process.argv[2];
 if (REAL) {
   test("the real server's forms: every form renders in its section with one control per field", async () => {
     const forms = JSON.parse(fs.readFileSync(REAL, "utf8"));
-    const more = await boot({ url: "/more/files", forms, routes: { "GET /v2/queries/:name": { data: { items: [] } } } });
+    const more = await boot({ url: "/more/files", forms, routes: {
+      "GET /v2/queries/:name": { data: { items: [] } },
+      // 第二版开着时真表单里有「人与关系」的两条查询，按需视图 more/people.js 会取这两条（N8）
+      "GET /v2/memory/semantic": () => h.apiError(404, "not_found"),
+      "GET /v2/memory/contradictions": { contradictions: [] },
+    } });
     const kinds = new Set(more.XV1.forms.KINDS);
     const sections = [...new Set(forms.forms.map(f => f.section))];
     for (const section of sections) {

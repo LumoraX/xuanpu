@@ -4,7 +4,17 @@
 // 提议卡点「不用了」只在本页收起按钮，不发任何请求，魂与名字都不变。
 //
 // XV1.cards.render(card, ctx) -> 元素（不认识的 kind 记一条错误并给 null）。
-//   ctx = { api, t, document, formatDateTime(iso), now() -> 毫秒, sendText(text), viewer? }
+// XV1.cards.renderAll(cards, ctx) -> 元素数组：一条消息的全部卡片；有订阅的卡（第二版）挂 xv1Dispose()，卸下页面时调用。同一判定的 draft 卡与 decision 卡
+//   （decision.draft_ref == draft.draft_id 或 draft.decision_id == decision.decision_id）合成一张：
+//   只调 draft 的渲染器 fn(draft, ctx, decision)，不再单独画那张 decision 卡；draft 没有登记渲染器时照旧逐张画。
+// XV1.cards.register(kind, fn, {replace}) 登记一种卡片的渲染器 fn(card, ctx, paired?)（第二版的 v2/*.js 加载时登记）；
+//   已有同名渲染器时抛错，除非 replace 为真。
+// XV1.cards.kit：给 v2/*.js 用的帮手 { el, button, frame, groupFrame, statusLine, watchDecision, settledText, openArtifact(ctx, id, slot, status) }。
+//   ctx = { api, t, document, formatDateTime(iso), now() -> 毫秒, sendText(text), viewer?,
+//           stream, live（XV1.v2.live 的实例）, prefill(text), ownerName, timezone }
+// decision 卡是第二版形状（带 wait_until / on_silence / basis / draft_ref 任一个键）时：外框 role=group 带 aria-labelledby，
+//   加等待行与依据行（XV1.v2.waiting），订阅 governance.DecisionMade / SilenceSettled / DecisionWithdrawn（载荷 decision_id），
+//   到了就收起按钮并写结果。第一版形状的 decision 卡与其余旧卡的 DOM 与以前逐字相同。
 //   viewer(container, artifact) -> bool：成果查看器的钩子。缺省依次看 XV1.cards.artifactViewer、
 //   旧插件宿主 XuanpuPluginHost.renderArtifact（第一版页上还没加载它）；都画不了时退回 /v2/files/{file_id} 的链接。
 (function (root) {
@@ -31,6 +41,17 @@
     const box = el(ctx.document, "div", "xv1-msg-card xv1-msg-card--" + kind);
     box.setAttribute("data-card", kind);
     box.append(el(ctx.document, "p", "xv1-msg-card-label", ctx.t(labelKey)));
+    return box;
+  }
+
+  let cardSeq = 0;
+  /** 第二版卡片外框：同 frame，另加 role=group，以小标题 aria-labelledby（小标题带一个全页唯一的 id）。 */
+  function groupFrame(ctx, kind, labelKey) {
+    const box = frame(ctx, kind, labelKey);
+    const id = "xv1-card-" + (++cardSeq);
+    box.firstChild.setAttribute("id", id);
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-labelledby", id);
     return box;
   }
 
@@ -122,18 +143,80 @@
     return ctx.t("decision_not_done", { reason });
   }
 
-  /** decision：摘要与「同意」「不同意」；POST /v2/decisions/{id} {approved}，定了之后按钮收起。 */
+  const DECISION_EVENTS = ["governance.DecisionMade", "governance.SilenceSettled", "governance.DecisionWithdrawn"];
+  // 判定收尾的五种结果与文案键
+  const SETTLED = {
+    approved: "decision_approved", declined: "decision_declined", settled_done: "v2_decision_settled_done",
+    settled_skipped: "v2_decision_settled_skipped", withdrawn: "v2_decision_withdrawn",
+  };
+
+  /** 一条收尾事件归成哪种结果。 */
+  function outcomeOf(envelope) {
+    const payload = envelope.payload || {};
+    if (envelope.type === "governance.DecisionMade") return payload.resolution === "approved" ? "approved" : "declined";
+    if (envelope.type === "governance.SilenceSettled") return payload.act ? "settled_done" : "settled_skipped";
+    return "withdrawn";
+  }
+
+  /** 收尾结果的说明文字。 */
+  function settledText(ctx, outcome) {
+    return ctx.t(SETTLED[outcome]);
+  }
+
+  /**
+   * 订阅一件判定的收尾事件（经 ctx.live.listen，没有时经 ctx.stream.subscribe）：本判定的到了就调 onSettled(outcome)，只调一次。
+   * 返回取消订阅的函数；两者都没有时什么也不订。
+   */
+  function watchDecision(ctx, decisionId, onSettled) {
+    const live = ctx.live && typeof ctx.live.listen === "function" ? ctx.live : null;
+    const stream = ctx.stream && typeof ctx.stream.subscribe === "function" ? ctx.stream : null;
+    if (!live && !stream) return () => {};
+    let offs = [];
+    const stop = () => { for (const off of offs) off(); offs = []; };
+    const onEvent = envelope => {
+      if (!envelope || !envelope.payload || envelope.payload.decision_id !== decisionId) return;
+      stop();
+      onSettled(outcomeOf(envelope));
+    };
+    offs = DECISION_EVENTS.map(type => (live ? live.listen(type, onEvent) : stream.subscribe(type, onEvent)));
+    return stop;
+  }
+
+  /** 第二版判定卡的等待行与依据行；返回等待行（收尾时拿掉），没有时 null。 */
+  function waitingLines(card, ctx, box) {
+    const waiting = XV1.v2.waiting;
+    const wait = waiting.line(ctx.document, card, { t: ctx.t, now: ctx.now, timezone: ctx.timezone });
+    if (wait) box.append(wait);
+    const basis = waiting.basisLine(ctx.document, card.basis, ctx.t);
+    if (basis) box.append(basis);
+    return wait;
+  }
+
+  /**
+   * decision：摘要与「同意」「不同意」；POST /v2/decisions/{id} {approved}，定了之后按钮收起。
+   * 第二版形状另有等待行、依据行与事件流收尾（见文件头）。
+   */
   function decisionCard(card, ctx) {
-    const box = frame(ctx, "decision", "card_decision_label");
+    const v2 = Boolean(XV1.v2 && XV1.v2.waiting && XV1.v2.waiting.isV2(card));
+    const box = v2 ? groupFrame(ctx, "decision", "card_decision_label") : frame(ctx, "decision", "card_decision_label");
     box.append(el(ctx.document, "p", "xv1-msg-card-title", card.summary));
+    const wait = v2 ? waitingLines(card, ctx, box) : null;
     const actions = el(ctx.document, "div", "xv1-msg-card-actions");
     const yes = button(ctx.document, ctx.t("decision_approve"), "xv1-button--primary");
     const no = button(ctx.document, ctx.t("decision_decline"));
     yes.setAttribute("data-action", "approve");
     no.setAttribute("data-action", "decline");
+    // 第二版：可读名带上对象（摘要）；第一版形状不加，DOM 与以前逐字相同
+    if (v2) for (const [b, key] of [[yes, "v2_decision_approve_named"], [no, "v2_decision_decline_named"]]) b.setAttribute("aria-label", XV1.v2.waiting.named(ctx.t, key, card.summary));
     actions.append(yes, no);
     box.append(actions);
     const status = statusLine(ctx, box);
+    const stop = v2 ? watchDecision(ctx, card.decision_id, outcome => {
+      actions.remove();
+      if (wait) wait.remove();
+      box.setAttribute("data-decided", outcome);
+      status.textContent = settledText(ctx, outcome);
+    }) : () => {};
     const decide = async approved => {
       yes.disabled = true;
       no.disabled = true;
@@ -148,11 +231,16 @@
         return;
       }
       status.textContent = decisionOutcome(ctx, result, approved);
-      if (result && result.ok) { actions.remove(); box.setAttribute("data-decided", approved ? "approved" : "declined"); }
-      else { yes.disabled = false; no.disabled = false; }
+      if (result && result.ok) {
+        stop();
+        actions.remove();
+        if (wait) wait.remove();
+        box.setAttribute("data-decided", approved ? "approved" : "declined");
+      } else { yes.disabled = false; no.disabled = false; }
     };
     yes.addEventListener("click", () => { decide(true); });
     no.addEventListener("click", () => { decide(false); });
+    if (v2) box.xv1Dispose = stop;
     return box;
   }
 
@@ -298,12 +386,51 @@
     soul_proposal: soulProposalCard, profile_proposal: profileProposalCard,
   };
 
+  /** 登记一种卡片的渲染器；同名已有时抛错（replace 为真时换掉）。 */
+  function register(kind, fn, opts) {
+    if (typeof kind !== "string" || !kind) throw new TypeError("cards: register needs a kind");
+    if (typeof fn !== "function") throw new TypeError("cards: register needs a function");
+    if (Object.prototype.hasOwnProperty.call(RENDERERS, kind) && !(opts && opts.replace)) throw new Error("cards: renderer already registered: " + kind);
+    RENDERERS[kind] = fn;
+  }
+
   /** 按 kind 画一张卡片；不认识的 kind 记一条错误、不画。 */
   function render(card, ctx) {
-    const fn = card && RENDERERS[card.kind];
+    const fn = card && Object.prototype.hasOwnProperty.call(RENDERERS, card.kind) ? RENDERERS[card.kind] : null;
     if (!fn) { root.console.error("xv1: unknown card kind", card); return null; }
     return fn(card, ctx);
   }
 
-  XV1.cards = { viewable, render, artifactViewer: null };
+  /** 一条消息里同一判定的拟稿卡与判定卡配对：返回 Map(拟稿卡下标 -> 判定卡下标)。 */
+  function pairDrafts(cards) {
+    const pairs = new Map();
+    const taken = new Set();
+    cards.forEach((card, i) => {
+      if (!card || card.kind !== "draft") return;
+      const j = cards.findIndex((other, k) => !taken.has(k) && other && other.kind === "decision"
+        && ((other.draft_ref && other.draft_ref === card.draft_id) || (card.decision_id && card.decision_id === other.decision_id)));
+      if (j >= 0) { pairs.set(i, j); taken.add(j); }
+    });
+    return pairs;
+  }
+
+  /** 画一条消息的全部卡片（合成规则见文件头）；返回画出来的元素（不含 null）。 */
+  function renderAll(cards, ctx) {
+    const list = Array.isArray(cards) ? cards : [];
+    const draftFn = Object.prototype.hasOwnProperty.call(RENDERERS, "draft") ? RENDERERS.draft : null;
+    const pairs = draftFn ? pairDrafts(list) : new Map();
+    const merged = new Set(pairs.values());
+    const out = [];
+    list.forEach((card, i) => {
+      if (merged.has(i)) return;
+      const node = pairs.has(i) ? draftFn(card, ctx, list[pairs.get(i)]) : render(card, ctx);
+      if (node) out.push(node);
+    });
+    return out;
+  }
+
+  XV1.cards = {
+    viewable, render, renderAll, register, artifactViewer: null,
+    kit: { el, button, frame, groupFrame, statusLine, watchDecision, settledText, openArtifact },
+  };
 })(globalThis);

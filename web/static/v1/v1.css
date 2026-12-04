@@ -286,12 +286,44 @@ a:hover { color: var(--xv1-accent); }
 .xv1-msg-card-label { margin: 0 0 4px; font-size: 12px; color: var(--xv1-ink-soft); letter-spacing: 0.04em; }
 .xv1-msg-card-title { margin: 0 0 8px; font-weight: 500; }
 .xv1-msg-card-meta { margin: 0 0 8px; font-size: 13px; color: var(--xv1-ink-soft); }
+.xv1-wait-line { margin: 0 0 8px; font-size: 13px; color: var(--xv1-ink); overflow-wrap: anywhere; }
 .xv1-msg-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .xv1-msg-card-quote { margin: 0 0 8px; padding: 8px 10px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; background: var(--xv1-surface-2); border-radius: var(--xv1-radius-sm); }
 .xv1-msg-card-artifact { margin-top: 6px; }
 .xv1-msg-card-file { color: var(--xv1-accent); text-decoration: underline; }
 .xv1-msg-card-status { margin: 6px 0 0; font-size: 13px; }
 .xv1-msg-card-status:empty { display: none; }
+/* 第二版拟稿卡（v2/outbound.js）：徽标是文字；正文保留换行；改稿框占满一行；窄屏按钮够大、整行换行 */
+.xv1-msg-card--draft { border-color: var(--xv1-attention); }
+.xv1-draft-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--xv1-attention); border-radius: 999px; font-size: 12px; color: var(--xv1-ink); letter-spacing: 0; }
+.xv1-draft-body { max-height: 320px; }
+.xv1-draft-editor, .xv1-draft-confirm { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.xv1-draft-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.xv1-draft-input { width: 100%; box-sizing: border-box; }
+.xv1-draft-alert { color: var(--xv1-attention); }
+.xv1-msg-card .xv1-msg-card-meta, .xv1-msg-card .xv1-msg-card-title { overflow-wrap: anywhere; }
+/* 第二版授权卡（v2/grants.js）：四行范围左标签右内容，窄屏时标签在上 */
+.xv1-grant-scope { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 6px 0; font-size: 13px; }
+.xv1-grant-scope-label { color: var(--xv1-ink-soft); }
+.xv1-grant-scope-value { margin: 0; grid-column: 2; overflow-wrap: anywhere; }
+.xv1-grant-uses { margin: 6px 0 0; padding-left: 18px; }
+@media (max-width: 600px) {
+  .xv1-grant-scope { grid-template-columns: 1fr; }
+  .xv1-grant-scope-value { grid-column: 1; }
+}
+/* 第二版查证与会诊卡（v2/findings.js）：「待核实」是文字徽标；外链与长出处可断行；读屏文字不占位 */
+.xv1-inquiry-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin: 0 0 6px; font-size: 13px; color: var(--xv1-ink-soft); }
+.xv1-inquiry-findings, .xv1-consult-disagreements { margin: 0 0 8px; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.xv1-consult-disagreements { padding-left: 20px; list-style: decimal; }
+.xv1-inquiry-badge { margin: 0 6px 0 0; }
+.xv1-inquiry-source, .xv1-consult-conclusion, .xv1-consult-item { overflow-wrap: anywhere; }
+.xv1-consult-conclusion { margin: 0 0 8px; white-space: pre-wrap; }
+.xv1-consult-item .xv1-button { margin-left: 8px; }
+.xv1-consult-agreements { margin: 0 0 8px; font-size: 13px; }
+.xv1-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+@media (max-width: 600px) {
+  .xv1-msg-card .xv1-button { min-height: 44px; }
+}
 
 /* ---------- 输入：待发文件、附件、文本框、发送；拖进来时描边 ---------- */
 .xv1-composer.is-dragging { box-shadow: 0 0 0 2px var(--xv1-accent); }
@@ -405,6 +437,10 @@ a:hover { color: var(--xv1-accent); }
 .xv1-ty-nodes { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .xv1-ty-node { padding: 3px 10px; border: 1px solid var(--xv1-accent); border-radius: 6px; font-size: 12.5px; background: var(--xv1-accent-soft); }
 .xv1-ty-node[data-kind="closed"] { border-style: dashed; }
+/* 天眼里的会诊组（N8 T8）：分支竖排，左边一道线表示并行，底下一句汇合 */
+.xv1-ty-consult { margin-top: 8px; padding: 6px 0 6px 12px; border-left: 2px solid var(--xv1-accent); }
+.xv1-ty-branches { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.xv1-ty-consult [data-role="consult-merge"] { margin: 0; font-size: 12.5px; }
 .xv1-ty-edges { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--xv1-ink-soft); }
 .xv1-ty-events { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 .xv1-ty-event { font-size: 12.5px; border-left: 2px solid var(--xv1-line); padding-left: 8px; }
@@ -442,6 +478,17 @@ a:hover { color: var(--xv1-accent); }
 .xv1-more-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .xv1-more-status { margin: 0; font-size: 13px; color: var(--xv1-ink-soft); overflow-wrap: anywhere; }
 .xv1-more-actions { display: flex; gap: 8px; }
+/* 「更多 · 人与关系」（N8）：关系搜索、按跳数分组、宽屏两圈小图、矛盾 */
+.xv1-more-people { display: flex; flex-direction: column; gap: 12px; }
+.xv1-more-people h3 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+.xv1-people-search { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.xv1-people-group h4 { margin: 8px 0 4px; font-size: 14px; font-weight: 600; }
+.xv1-people-relation { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.xv1-people-map { display: block; width: 240px; max-width: 100%; height: auto; margin: 4px auto 8px; }
+.xv1-people-ring { fill: none; stroke: var(--xv1-line); }
+.xv1-people-dot circle { fill: var(--xv1-accent); cursor: pointer; }
+.xv1-people-dot--center circle { fill: var(--xv1-ink); cursor: default; }
+.xv1-more-contradiction-title { margin: 0 0 4px; font-weight: 600; overflow-wrap: anywhere; }
 
 /* ---------- 「我」的八个页 ---------- */
 .xv1-me { display: flex; flex-direction: column; gap: 12px; }

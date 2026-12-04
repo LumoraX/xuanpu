@@ -6,7 +6,7 @@
   const XV1 = root.XV1 = root.XV1 || {};
   XV1.mePages = XV1.mePages || {};
   const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
-  const PURPOSES = ["owner_task", "proactive", "verification", "artisan", "onboarding"];
+  const PURPOSES = ["owner_task", "proactive", "verification", "artisan", "onboarding", "indexing"];
   const UNITS = ["usd", "tokens"];
 
   /** 前后挪一个月：YYYY-MM 加 step（±1）。 */

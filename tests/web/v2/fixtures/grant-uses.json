@@ -1,0 +1,4 @@
+{"uses": [
+  {"at": "2026-12-07T01:00:00Z", "decision_id": "dec_90", "action": "outbound.send_mail", "counterparty_ids": ["ct_partner"]},
+  {"at": "2026-11-30T01:00:00Z", "decision_id": "dec_80", "action": "outbound.send_mail", "counterparty_ids": ["ct_partner"]}
+]}

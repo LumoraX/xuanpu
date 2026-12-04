@@ -2,6 +2,7 @@
 // 到 ready 给下载链接 /v2/me/export/{id}?download=1；离开本页即停。
 // 注销：输入的邮箱（去空白、不分大小写）与自己的一致才可点，二次确认后 POST /v2/me/delete {email_confirmation}，202 后整页去 /login；
 // 400（如十分钟内没登录过）显示服务端的话。另有「退出登录」：POST /v2/auth/logout 后整页去 /login。
+// 退出与注销调接口之前，先让推送忘掉本机（N6 的 XV1.push.forgetDevice，N8 稿第 5.9 节请求 6）：没有就跳过，抛错记一条警告、照常往下走。
 (function (root) {
   "use strict";
   const XV1 = root.XV1 = root.XV1 || {};
@@ -57,11 +58,23 @@
     await poll(view, res.export_id);
   }
 
+  /** 让推送忘掉本机的订阅：没有 XV1.push 就跳过；失败只记警告，不挡退出。 */
+  async function forgetDevice() {
+    const push = XV1.push;
+    if (!push || typeof push.forgetDevice !== "function") return;
+    try {
+      await push.forgetDevice();
+    } catch (err) {
+      root.console.warn("xv1: could not forget this device's push subscription", err);
+    }
+  }
+
   /** 注销（确认之后）：202 整页去登录页；没办成显示服务端的话。 */
   async function deleteAccount(view) {
     const { ctx, kit } = view;
     view.deleteStatus.textContent = ctx.t("more_submitting");
     view.deleteBtn.disabled = true;
+    await forgetDevice();
     try {
       await ctx.api.post("/v2/me/delete", { email_confirmation: view.email.value.trim() });
     } catch (err) {
@@ -77,6 +90,7 @@
   /** 退出登录：整页去登录页。 */
   async function logout(view) {
     const { ctx, kit } = view;
+    await forgetDevice();
     try {
       await ctx.api.post("/v2/auth/logout");
     } catch (err) {
