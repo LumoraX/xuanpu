@@ -112,10 +112,10 @@ def test_schema_regenerated() -> None:
 
 
 def test_existing_scenarios_still_load() -> None:
-    """仓库里的场景全部照常载入，且都没用第二版的新字段。"""
+    """仓库里的场景全部照常载入；第一版场景都没用第二版的新字段（各线的 ``since: v2`` 场景可以用）。"""
     loaded = load_scenarios()
     assert loaded
-    assert all(v2_features(s) == [] for s in loaded)
+    assert all(v2_features(s) == [] for s in loaded if s.since != "v2")
 
 
 # ---- 观测与度量 ----
