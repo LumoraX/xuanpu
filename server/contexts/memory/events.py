@@ -21,11 +21,15 @@ __all__ = [
     "AssertionRestored",
     "AssertionRetracted",
     "AssertionVerified",
+    "ContradictionFound",
+    "ContradictionResolved",
     "EntityCreated",
     "EntityForgotten",
     "EntityMerged",
     "EntityUnmerged",
     "ImportCompleted",
+    "RelationLinked",
+    "RelationUnlinked",
 ]
 
 
@@ -135,3 +139,51 @@ class ImportCompleted(BaseModel):
     entities: int
     assertions: int
     notes: int
+
+
+# 第 3 波（契约稿第 10.2 节；发出者 N5）。关系事件只带 id 与谓词，不带值、名字。
+
+
+@event_type("memory.RelationLinked")
+class RelationLinked(BaseModel):
+    """两个实体之间连了一条边。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    relation_id: str
+    subject_id: str
+    predicate: str
+    object_id: str
+    assertion_id: str
+    by: Literal["owner", "butler", "derived"]
+
+
+@event_type("memory.RelationUnlinked")
+class RelationUnlinked(BaseModel):
+    """拆掉了一条边。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    relation_id: str
+
+
+@event_type("memory.ContradictionFound")
+class ContradictionFound(BaseModel):
+    """发现说法对不上：同主语、同单值谓词、都生效、值不同。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    contradiction_id: str
+    subject_id: str
+    predicate: str
+    assertion_ids: list[str]
+
+
+@event_type("memory.ContradictionResolved")
+class ContradictionResolved(BaseModel):
+    """对不上的说法解决了；``kept_assertion_id`` 是留下的那条，都不留为 ``None``。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    contradiction_id: str
+    kept_assertion_id: str | None

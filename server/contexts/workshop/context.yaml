@@ -13,6 +13,8 @@ events:
   - workshop.JobAccepted
   - workshop.JobFailed
   - workshop.JobCancelled
+  - workshop.ConsultStarted
+  - workshop.ConsultConcluded
 subscribes: []
 collections:
   - workshop.job

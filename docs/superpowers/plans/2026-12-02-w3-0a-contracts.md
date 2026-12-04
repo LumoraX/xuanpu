@@ -423,7 +423,7 @@ def test_indexing_stops_near_cap_in_policy():
 - 假实现：`FakeMemory` 的关系由生效的 `rel.*` 断言与值为 `ent_` 开头的 `works_at` 断言现算（值不是实体 id 的 `works_at` 不连边，契约稿第 9.1 节），两个方向都可走，`relation_id` 恒为 `None`；矛盾只看本文件常量 `FAKE_SINGLE_VALUED = frozenset({"works_at", "title", "department", "city", "birthday", "gender", "occupation"})`（`predicates.py` 的单值标记由 N5 加，契约稿第 9.1 节，开工前收口 C7）；`semantic` 等于 `find(text=…)`；`semantic_mode` 恒为 `"text"`。`tests/fakes/workshop.py` 加常量 `RESEARCHER = ArtisanInfo(id="researcher", name="调研匠人", specialty="联网调研", accepts=("md",), produces=("md", "html", "docx", "json"), version="1", tools=("web_search", "web_read"))`（不进默认名册，第一版用例不变）；`FakeWorkshop.consult`、`consult_status`，`finish_consult(scope, consult_id)` 把状态改成 `concluded`、`conclusion="比对结论"`、`disagreements=("甲说 A，乙说 B",)`。同一委托同时第二场会诊抛 `ConflictError`（契约稿第 9.2 节）。
 - 契约混入类：`MemoryV2Contract`（沿用 `MemoryContract` 的钩子 `make_memory`、`seed_entity`）；`WorkshopV2Contract`（沿用 `make_workshop`，另加钩子 `async finish_consult(ws, scope, consult_id) -> None`）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 # MemoryV2Contract：实体 ent_zhou「老周」、ent_li「老李」、ent_acme「Acme」
@@ -462,10 +462,10 @@ async def test_consult_status_isolated(self): ...         # B 查 A 的会诊 �
 def test_v2_event_payload_valid_and_strict(name, payload): ...
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_context_apis.py tests/contracts/test_v2_events.py -v`，预期 FAIL：`ImportError: cannot import name 'Relation'`。
-- [ ] **Step 3:** 实现类型、事件、假实现、混入类与两处 `cast`。
-- [ ] **Step 4:** `uv run pytest tests/contracts/test_context_apis.py tests/contracts/test_memory_ledger.py tests/contracts/test_workshop_l09.py tests/contracts/test_v2_events.py tests/server/memory tests/server/workshop -q` PASS；`uv run mypy server web cli spec sdk finance plugins evals` 全绿；ruff 全绿。
-- [ ] **Step 5:** 提交 `W3-0a：记忆的关系、语义与矛盾接口，工坊的联网工具与会诊接口，事件登记与假实现`。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_context_apis.py tests/contracts/test_v2_events.py -v`，预期 FAIL：`ImportError: cannot import name 'Relation'`。
+- [x] **Step 3:** 实现类型、事件、假实现、混入类与两处 `cast`。
+- [x] **Step 4:** `uv run pytest tests/contracts/test_context_apis.py tests/contracts/test_memory_ledger.py tests/contracts/test_workshop_l09.py tests/contracts/test_v2_events.py tests/server/memory tests/server/workshop -q` PASS；`uv run mypy server web cli spec sdk finance plugins evals` 全绿；ruff 全绿。
+- [x] **Step 5:** 提交 `W3-0a：记忆的关系、语义与矛盾接口，工坊的联网工具与会诊接口，事件登记与假实现`。
 
 ### Task 9: 通知的加法
 

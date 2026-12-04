@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from tests.contracts.workshop_suite import WorkshopContract
 from tests.server.workshop.support import ScriptedExecutor, deliver, idle, make_workshop, md
@@ -24,7 +24,8 @@ class TestWorkshopService(WorkshopContract):
         """造一个只有这些匠人的工坊；执行器总交一份 md。"""
         executor = ScriptedExecutor(deliver(("成果.md", "md", md("正文"))))
         self.env = make_workshop(artisans, executor)
-        return self.env.service
+        # N7 合入前真服务还没有第 3 波的方法（consult 等），先 cast 过渡；N7 补齐后去掉
+        return cast("WorkshopApi", self.env.service)
 
     async def finish_job(self, ws: WorkshopApi, scope: Scope, job_id: JobId) -> None:
         """让调度器把这位主人的活跑完。"""

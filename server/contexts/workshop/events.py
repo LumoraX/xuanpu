@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict
 
 from server.kernel.events.registry import event_type
@@ -59,3 +61,30 @@ class JobCancelled(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     job_id: str
+
+
+# 第 3 波（契约稿第 10.2 节；发出者 N7）。
+
+
+@event_type("workshop.ConsultStarted")
+class ConsultStarted(BaseModel):
+    """请几位匠人会诊。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    consult_id: str
+    artisan_ids: list[str]
+    job_ids: list[str]
+
+
+@event_type("workshop.ConsultConcluded")
+class ConsultConcluded(BaseModel):
+    """会诊有了结论（或失败）：只记一致与分歧的条数，不记内容。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    consult_id: str
+    state: Literal["concluded", "failed"]
+    agreements: int
+    disagreements: int
+    artifact_ids: list[str]
