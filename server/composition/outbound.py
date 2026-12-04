@@ -15,10 +15,12 @@
   收尾时没人交出就记一条 WARNING，发送一律按「渠道没连」失败（不假装发了）；
 - ``SourceDirectory``（认人读通讯录、主日历）、``MemoryApi``（认人读记忆）：``require``。
 
-另一个端口取用时才看组合根：
+管家侧（``steward/outbound/``）：
 
-- ``OutwardNameSource``（主人的对外名义）：由管家侧交出；收尾时还没有就记一条 WARNING 并交出
-  ``ProductDefaultOutwardName``——产品目标写明的默认名义。
+- 交出 ``OutwardNameSource`` 的真实现 ``StewardOutwardName``（读管家档案的 ``outward_mode``；之前的
+  模块已交出——测试的假实现——就不再交）；
+- 登记管家扩展 ``OutboundExtension``（``composer.extend(StewardExtension, …)``）：两个规划工具
+  ``outbound_send``、``outbound_reply_invite``。段关着时都不做，管家工具里就没有 ``outbound_*``。
 """
 
 from __future__ import annotations
@@ -47,10 +49,14 @@ from server.contexts.outbound.application.ports import (
     OrganizerLookup,
     OutboundPorts,
     OutwardNameSource,
-    ProductDefaultOutwardName,
 )
 from server.contexts.outbound.application.views import OutboundReader
 from server.contexts.outbound.forms import command_specs, query_specs
+from server.contexts.steward.adapters.documents import StewardDocuments
+from server.contexts.steward.application.soul_service import SoulService
+from server.contexts.steward.extensions import StewardExtension
+from server.contexts.steward.outbound.extension import OutboundExtension
+from server.contexts.steward.outbound.outward_name import StewardOutwardName
 from server.kernel.commands import CommandBus
 from server.kernel.connectors.outbound import OutboundDirectory
 from server.kernel.connectors.sources import SourceDirectory
@@ -68,13 +74,25 @@ logger = logging.getLogger(__name__)
 
 
 def _settle_ports(composer: Composer) -> None:
-    """收尾时下定论：连接侧发送器没接上就说一声；对外名义没人交出就说一声并交出产品默认。"""
+    """收尾时下定论：连接侧发送器没接上就说一声。"""
     if isinstance(composer.ports().get(OutboundDirectory), LedgerOutboundDirectory) \
             and not composer.provided(ChannelSenders):
         logger.warning("对外段开着但没有 ChannelSenders 实现：发送一律按渠道没连失败")
+
+
+def _compose_steward_side(composer: Composer, settings: OutboundSection,
+                          api: OutboundApi) -> None:
+    """管家侧：交出对外名义的真实现、登记管家扩展（N1 稿第 5.4、5.8 节）。"""
     if not composer.provided(OutwardNameSource):
-        logger.warning("对外段开着但管家侧没交出 OutwardNameSource：署名按产品默认的对外名义")
-        composer.provide(OutwardNameSource, ProductDefaultOutwardName())
+        now = clock_of(composer)
+        souls = SoulService(StewardDocuments(composer.require(Storage).get, clock=now),
+                            clock=now)
+        composer.provide(OutwardNameSource, StewardOutwardName(souls))
+    composer.extend(StewardExtension, OutboundExtension(
+        api=lambda: api,
+        directory=lambda: cast("OutboundDirectory | None",
+                               composer.ports().get(OutboundDirectory)),
+        profiles=composer.require(OwnerProfiles).get, preview_chars=settings.preview_chars))
 
 
 def _provide_directory(composer: Composer, settings: OutboundSection) -> None:
@@ -146,5 +164,7 @@ def compose(composer: Composer) -> None:
     decisions = DraftDecisions(ports)
     for event in EVENTS:
         composer.on_event(event, decisions.handle, HANDLER_NAME)
-    composer.provide(OutboundApi, OutboundReader(ports))
+    api = OutboundReader(ports)
+    composer.provide(OutboundApi, api)
+    _compose_steward_side(composer, settings, api)
     composer.on_finish(_settle_ports)

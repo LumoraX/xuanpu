@@ -16,8 +16,10 @@ from server.composition import outbound as outbound_module
 from server.contexts.memory.events import AssertionForgotten
 from server.contexts.outbound.adapters.directory import LedgerOutboundDirectory
 from server.contexts.outbound.api import OutboundApi, OutwardNameSource
-from server.contexts.outbound.application.ports import ProductDefaultOutwardName
 from server.contexts.outbound.application.views import OutboundReader
+from server.contexts.steward.extensions import StewardExtension
+from server.contexts.steward.outbound.extension import OutboundExtension
+from server.contexts.steward.outbound.outward_name import StewardOutwardName
 from server.kernel.commands import CommandBus
 from server.kernel.config import ServerConfig
 from server.kernel.connectors.outbound import OutboundDirectory
@@ -62,10 +64,12 @@ def test_off_registers_nothing(config: ServerConfig) -> None:
     assert [n for n in composer.queries() if n.startswith("outbound.")] == []
     assert _outbound_bindings(composer) == set()
     assert OutboundApi not in composer.ports()
+    assert composer.extensions(StewardExtension) == ()  # type: ignore[type-abstract]
 
 
 def test_on_registers_everything(caplog: pytest.LogCaptureFixture) -> None:
-    """开着：八条命令进「更多」、三条查询、九个订阅、交出 OutboundApi；管家侧没接名义时用产品默认并说一声。"""
+    """开着：八条命令进「更多」、三条查询、九个订阅、交出 OutboundApi；对外名义是读管家档案的真实现，
+    管家扩展登记了一个。"""
     with caplog.at_level(logging.WARNING, logger="server.composition.outbound"):
         composer = compose_all(_config(v2=True), modules=MODULES)
     bus = cast("CommandBus", composer.port(CommandBus))
@@ -75,8 +79,10 @@ def test_on_registers_everything(caplog: pytest.LogCaptureFixture) -> None:
         "outbound.drafts", "outbound.invitations", "outbound.sent"}
     assert len(_outbound_bindings(composer)) == 9
     assert isinstance(composer.port(OutboundApi), OutboundReader)
-    assert isinstance(composer.port(OutwardNameSource), ProductDefaultOutwardName)
-    assert any("OutwardNameSource" in r.getMessage() for r in caplog.records)
+    assert isinstance(composer.port(OutwardNameSource), StewardOutwardName)
+    assert not any("OutwardNameSource" in r.getMessage() for r in caplog.records)
+    [ext] = composer.extensions(StewardExtension)  # type: ignore[type-abstract]
+    assert isinstance(ext, OutboundExtension)
     assert not any("OutboundDirectory" in r.getMessage() for r in caplog.records)
 
 

@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from server.contexts.outbound.domain.draft import DraftLimits
-from server.contexts.outbound.domain.signature import DEFAULT_OUTWARD_MODE
 from server.kernel.connectors.outbound import ChannelNotConnected
 
 if TYPE_CHECKING:
@@ -80,18 +79,6 @@ class OutwardNameSource(Protocol):
         ...
 
 
-class ProductDefaultOutwardName:
-    """管家侧的对外名义还没接上时用的：一律交回产品目标的默认。
-
-    只在组合根收尾时发现没人交出 ``OutwardNameSource`` 才用，并在那时记一条 WARNING（不是悄悄兜底）：
-    默认就是产品目标写明的「主人确认过的用主人的名义，凭长期授权的署管家」，久不回的一律注明还没确认。
-    """
-
-    async def outward_mode(self, scope: Scope) -> OutwardMode:
-        """产品目标的默认对外名义。"""
-        return DEFAULT_OUTWARD_MODE
-
-
 @dataclass(frozen=True)
 class OutboundPorts:
     """处理函数、订阅与查询共用的端口包（都在第一次用时才取）。
@@ -136,5 +123,4 @@ __all__ = [
     "OrganizerLookup",
     "OutboundPorts",
     "OutwardNameSource",
-    "ProductDefaultOutwardName",
 ]
