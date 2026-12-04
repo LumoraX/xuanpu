@@ -242,6 +242,7 @@
     me_usage_purpose_verification: "Verification",
     me_usage_purpose_artisan: "Artisans",
     me_usage_purpose_onboarding: "Onboarding",
+    me_usage_purpose_indexing: "Indexing",
     me_usage_search: "Web search",
     me_usage_search_value: "{calls} searches · about {cost}",
     me_usage_unpriced: "Some models have no price; the cost is a partial estimate.",

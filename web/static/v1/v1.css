@@ -437,6 +437,10 @@ a:hover { color: var(--xv1-accent); }
 .xv1-ty-nodes { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .xv1-ty-node { padding: 3px 10px; border: 1px solid var(--xv1-accent); border-radius: 6px; font-size: 12.5px; background: var(--xv1-accent-soft); }
 .xv1-ty-node[data-kind="closed"] { border-style: dashed; }
+/* 天眼里的会诊组（N8 T8）：分支竖排，左边一道线表示并行，底下一句汇合 */
+.xv1-ty-consult { margin-top: 8px; padding: 6px 0 6px 12px; border-left: 2px solid var(--xv1-accent); }
+.xv1-ty-branches { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.xv1-ty-consult [data-role="consult-merge"] { margin: 0; font-size: 12.5px; }
 .xv1-ty-edges { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--xv1-ink-soft); }
 .xv1-ty-events { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 .xv1-ty-event { font-size: 12.5px; border-left: 2px solid var(--xv1-line); padding-left: 8px; }

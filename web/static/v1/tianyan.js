@@ -3,12 +3,17 @@
 //
 // - 步骤图节点：CommissionOpened、各 JobStarted、JobAccepted、CommissionClosed；边：开委托 → 首个 job，
 //   relay_from → 后一个 job，job → 它的 JobAccepted。用 DOM 盒子画，不引库。未知类型照样列进事件流，只是不进步骤图。
+// - 会诊（第二版，N8 稿第 3 节第 6 条）：workshop.ConsultStarted {consult_id, artisan_ids, job_ids} 是一个节点，
+//   每个 job_ids 一条分支（会诊 → 那个 job），workshop.ConsultConcluded {consult_id, state, agreements, disagreements} 汇合
+//   （各分支 → 汇合节点）；步骤图下另画一个「会诊」组（role=group）：分支列表与汇合一句。会诊排在委托之后第一个时，开委托连到会诊。
+//   只在天眼里画；普通视图没有它。
 // - 时间轴 <input type="range">：拖到某个 seq 时用 stageModel 从头重放到该 seq，交给舞台（opts.stage.replay → 皮肤 settle）；
 //   拖到最右回到实时（opts.stage.live）。
 // - 载荷的值只当文字；请求里没有任何主人参数（只读本人的流）。
 //
 // 接口：XV1.tianyan.open(container, {api, t, document, formatDateTime, stage: {replay(state), live()}}) -> {close()}；
-//   close 停流并清空容器（容器本身由舞台宿主移除）。XV1.tianyan.buildGraph(envelopes) 给出 {nodes, edges}（测试与绘制共用）。
+//   close 停流并清空容器（容器本身由舞台宿主移除）。XV1.tianyan.buildGraph(envelopes) 给出 {nodes, edges, consults}（测试与绘制共用；
+//   consults 每项 {id, jobs, state: null|"concluded"|"failed", agreements, disagreements}）。
 (function (root) {
   "use strict";
   const XV1 = root.XV1 = root.XV1 || {};
@@ -28,8 +33,9 @@
     const edges = [];
     const seen = new Set();
     const addNode = (id, kind, job) => { if (!seen.has(id)) { seen.add(id); nodes.push({ id, kind, job: job || null }); } };
+    const consults = new Map();
     let opened = null;
-    let firstJob = null;
+    let firstStep = null;
     for (const envelope of envelopes) {
       const payload = envelope.payload && typeof envelope.payload === "object" ? envelope.payload : {};
       const commission = envelope.commission_id || payload.commission_id;
@@ -41,7 +47,7 @@
         case "workshop.JobStarted":
           if (!payload.job_id) break;
           addNode("job:" + payload.job_id, "job", payload.job_id);
-          if (firstJob === null) firstJob = "job:" + payload.job_id;
+          if (firstStep === null) firstStep = "job:" + payload.job_id;
           if (payload.relay_from) edges.push({ from: "job:" + payload.relay_from, to: "job:" + payload.job_id });
           break;
         case "workshop.JobAccepted":
@@ -52,18 +58,73 @@
         case "steward.CommissionClosed":
           addNode("closed:" + commission, "closed");
           break;
+        case "workshop.ConsultStarted":
+          if (firstStep === null && payload.consult_id) firstStep = "consult:" + payload.consult_id;
+          consultStarted(payload, consults, addNode, edges);
+          break;
+        case "workshop.ConsultConcluded":
+          consultConcluded(payload, consults, addNode, edges);
+          break;
         default:
           break;
       }
     }
-    if (opened && firstJob) edges.unshift({ from: opened, to: firstJob });
-    return { nodes, edges };
+    if (opened && firstStep) edges.unshift({ from: opened, to: firstStep });
+    return { nodes, edges, consults: [...consults.values()] };
+  }
+
+  /** 会诊开始：会诊节点，每个派工一条分支（派工节点先立起来，开工前也看得到分支）。 */
+  function consultStarted(payload, consults, addNode, edges) {
+    if (!payload.consult_id) return;
+    const id = String(payload.consult_id);
+    const jobs = Array.isArray(payload.job_ids) ? payload.job_ids.filter(job => typeof job === "string" && job) : [];
+    consults.set(id, { id, jobs, state: null, agreements: 0, disagreements: 0 });
+    addNode("consult:" + id, "consult");
+    for (const job of jobs) {
+      addNode("job:" + job, "job", job);
+      edges.push({ from: "consult:" + id, to: "job:" + job });
+    }
+  }
+
+  /** 会诊有了结论：汇合节点，各分支连过去；记下一致与分歧的条数。 */
+  function consultConcluded(payload, consults, addNode, edges) {
+    const consult = consults.get(String(payload.consult_id));
+    if (!consult || consult.state) return;
+    consult.state = payload.state === "failed" ? "failed" : "concluded";
+    consult.agreements = payload.agreements;
+    consult.disagreements = payload.disagreements;
+    addNode("merged:" + consult.id, "merged");
+    for (const job of consult.jobs) edges.push({ from: "job:" + job, to: "merged:" + consult.id });
+  }
+
+  /** 「会诊」组：小标题、每个派工一条分支、汇合一句。 */
+  function consultGroup(view, consult) {
+    const { doc, t } = view;
+    const group = el(doc, "div", "xv1-ty-consult");
+    group.setAttribute("data-consult", consult.id);
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", t("v2_tianyan_consult_label", { id: consult.id, count: consult.jobs.length }));
+    const branches = el(doc, "ol", "xv1-ty-branches");
+    for (const job of consult.jobs) {
+      const item = el(doc, "li", "xv1-ty-node", t("tianyan_node_job", { job }));
+      item.setAttribute("data-branch", job);
+      branches.append(item);
+    }
+    const merge = consult.state === null ? t("v2_tianyan_consult_pending")
+      : consult.state === "failed" ? t("v2_tianyan_consult_failed")
+        : t("v2_tianyan_consult_concluded", { agreements: consult.agreements, disagreements: consult.disagreements });
+    const line = el(doc, "p", "xv1-muted", merge);
+    line.setAttribute("data-role", "consult-merge");
+    group.append(el(doc, "h5", "xv1-ty-sub", t("v2_tianyan_consult")), branches, line);
+    return group;
   }
 
   /** 节点上的文字。 */
   function nodeLabel(t, node) {
     if (node.kind === "job") return t("tianyan_node_job", { job: node.job });
     if (node.kind === "accepted") return t("tianyan_node_accepted", { job: node.job });
+    if (node.kind === "consult") return t("v2_tianyan_node_consult");
+    if (node.kind === "merged") return t("v2_tianyan_node_consult_merged");
     return t("tianyan_node_" + node.kind);
   }
 
@@ -92,6 +153,7 @@
       lines.append(item);
     }
     box.append(list, lines);
+    for (const consult of graph.consults) box.append(consultGroup(view, consult));
     return box;
   }
 

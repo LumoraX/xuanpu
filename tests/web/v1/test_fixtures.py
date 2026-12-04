@@ -213,7 +213,7 @@ def test_account_and_settings_shapes() -> None:
     assert set(usage) == {"month", "timezone", "state", "cap", "totals", "by_purpose", "search",
                           "by_day", "priced"}
     assert set(usage["by_purpose"]) == {"owner_task", "proactive", "verification", "artisan",
-                                        "onboarding"}
+                                        "onboarding", "indexing"}
     # 照真服务 ``server/kernel/models/usage.py`` 的 ``_totals_view``：金额字段叫 cost_estimate
     bucket_keys = {"input_tokens", "output_tokens", "calls", "cost_estimate"}
     assert set(usage["totals"]) == bucket_keys

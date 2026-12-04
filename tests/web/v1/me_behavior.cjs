@@ -24,6 +24,8 @@ const HOME_ROUTES = {
   "GET /v2/stream": () => h.text("", { headers: { "content-type": "text/event-stream" } }),
   "GET /v2/overview": { today: [], waiting: [], in_progress: [], notifications: [] },
   "GET /v2/decisions": { decisions: [] },
+  // 第二版的久不回设置（名字页取它定画不画第二版两块）：第一版没有这条，回 404
+  "GET /v2/silence/settings": () => h.apiError(404, "not_found"),
   "GET /v2/stage": { events: [], last_seq: 0 },
   "POST /v2/undo/:id": RESULT({}, null),
 };

@@ -242,6 +242,7 @@
     me_usage_purpose_verification: "核对",
     me_usage_purpose_artisan: "匠人",
     me_usage_purpose_onboarding: "初次认识",
+    me_usage_purpose_indexing: "建索引",
     me_usage_search: "联网搜索",
     me_usage_search_value: "{calls} 次 · 约 {cost}",
     me_usage_unpriced: "有的模型没有价格，费用只是估计的一部分。",
