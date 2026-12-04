@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
+    from datetime import datetime
 
-    from server.contexts.workshop.api import ArtisanInfo, JobId
+    from server.contexts.workshop.api import ArtisanInfo, JobId, WebTool
+    from server.kernel.connectors.sources import Observation
+    from server.kernel.models.ports import UsagePurpose
     from server.kernel.scope import Label, Scope
 
 
@@ -39,6 +42,8 @@ class RunRequest:
     input_labels: tuple[Label, ...]
     scope: Scope
     """匠人的作用域（执行者是这位匠人）。"""
+    tools: tuple[WebTool, ...] = ()
+    """这次能经内核代理用的联网工具（第 3 波 N7）；空 = 不联网。"""
 
 
 @dataclass(frozen=True)
@@ -49,6 +54,19 @@ class RunResult:
     files: Mapping[str, bytes]
     needs: str | None
     """非空表示卡住了，要主人补什么（一句话）。"""
+    sources: Mapping[str, datetime] = field(default_factory=dict)
+    """来源账本里真搜到或读到的网址 → 时间（第 3 波 N7）；``findings.json`` 按它验收。"""
+    touched_external: bool = False
+    """联网工具交回过外部内容：成果标签并上外部（契约稿第 9.2 节）。"""
+
+
+class WebPageReader(Protocol):
+    """读一个网页并交回页面里的链接（匠人联网代理用；``GatedWebReader`` 结构性满足）。"""
+
+    async def read_page(self, scope: Scope, url: str, *, purpose: UsagePurpose,
+                        labels: Sequence[Label] | None = None) -> tuple[Observation, tuple[str, ...]]:
+        """读 ``url``；交回观测与页面里的链接（绝对化的 http(s) 网址，至多 50 个）。"""
+        ...
 
 
 class JobExecutor(Protocol):

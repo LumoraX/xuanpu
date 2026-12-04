@@ -20,7 +20,7 @@ from server.contexts.workshop.application.inputs import read, sources
 from server.contexts.workshop.application.ports import RunRequest
 from server.contexts.workshop.domain.job import TERMINAL, redo_after_rejection, transition
 from server.contexts.workshop.domain.kinds import KIND_CONTENT_TYPES
-from server.contexts.workshop.domain.labels import artifact_label, model_input_labels
+from server.contexts.workshop.domain.labels import artifact_label, model_input_labels, strictest
 from server.contexts.workshop.events import (
     JobAccepted,
     JobBlocked,
@@ -34,7 +34,7 @@ from server.kernel.errors import (
     RuntimeUnavailableError,
 )
 from server.kernel.models.ports import ModelError
-from server.kernel.scope import Actor
+from server.kernel.scope import Actor, Label
 from server.kernel.storage.ports import VersionConflict
 
 if TYPE_CHECKING:
@@ -48,7 +48,7 @@ if TYPE_CHECKING:
     from server.contexts.workshop.application.acceptance import Delivered
     from server.contexts.workshop.application.ports import JobExecutor, JobInput, RunResult
     from server.contexts.workshop.domain.job import Job
-    from server.kernel.scope import Label, Scope
+    from server.kernel.scope import Scope
     from server.kernel.storage.ports import Document, Storage
 
 logger = logging.getLogger(__name__)
@@ -114,10 +114,14 @@ async def shielded(work: Coroutine[Any, Any, None]) -> None:
 
 
 async def save(deps: Deps, scope: Scope, old: Document, new: Job,
-               event: tuple[str, BaseModel] | None = None) -> Document:
-    """按读到的版本写派工与事件；冲突时重读，已到终态抛 ``Gone``，否则抛 ``ConflictError``。"""
+               event: tuple[str, BaseModel] | None = None, *, label: Label | None = None,
+               ) -> Document:
+    """按读到的版本写派工与事件；冲突时重读，已到终态抛 ``Gone``，否则抛 ``ConflictError``。
+
+    ``label`` 给了就换成它（只会更严：卡点说明出自外部内容时标外部）；不给沿用读到的。
+    """
     try:
-        return await _JOBS.write(deps.storage, scope, new, label=old.label,
+        return await _JOBS.write(deps.storage, scope, new, label=label or old.label,
                                  expected_version=old.version, event=event)
     except VersionConflict:
         raise await _moved(deps, scope, new.id) from None
@@ -167,6 +171,16 @@ def _started(job: Job) -> tuple[str, BaseModel]:
         attempt=job.attempt))
 
 
+def _with_external(label: Label, result: RunResult) -> Label:
+    """用过联网工具、交回过外部内容的：成果标签并上外部（契约稿第 9.2 节「成果的标签取最严的」）。
+
+    给模型的输入标签不变（仍是派工的标签），否则 R2 会拒掉匠人后续的每次模型调用。
+    """
+    if not result.touched_external:
+        return label
+    return strictest((label, Label(label.compartment, "external")), compartment=label.compartment)
+
+
 class Execution:
     """一件派工的一次完整执行（含验收不过后的一次重做）。"""
 
@@ -209,9 +223,9 @@ class Execution:
             logger.info("派工 %s 已在别处到终态", self._job.id)
 
     async def _save(self, scope: Scope, new: Job, event: tuple[str, BaseModel] | None = None,
-                    ) -> None:
+                    *, label: Label | None = None) -> None:
         """写派工并记下新版本。"""
-        self._doc = await save(self._d, scope, self._doc, new, event)
+        self._doc = await save(self._d, scope, self._doc, new, event, label=label)
         self._job = new
 
     async def _fail(self, scope: Scope, reason: str) -> None:
@@ -246,13 +260,13 @@ class Execution:
             if result is None:
                 return
             if result.needs:
-                await self._block(result.needs)
+                await self._block(result.needs, _with_external(self._doc.label, result))
                 return
             await self._save(self._artisan,
                              transition(self._job, "accepting", at=self._d.clock()))
             problems, delivered = self._judge(result)
             if not problems:
-                await self._accept(delivered, out_label)
+                await self._accept(delivered, _with_external(out_label, result))
                 return
             if not await self._reject(problems):
                 return
@@ -267,7 +281,7 @@ class Execution:
         job = self._job
         request = RunRequest(job.id, job.attempt, job.artisan_id, job.brief, inputs,
                              job.expected, job.required_sections, job.feedback,
-                             job.commission_id, labels, self._artisan)
+                             job.commission_id, labels, self._artisan, tools=job.tools)
         try:
             async with asyncio.timeout(self._d.max_seconds):
                 return await self._d.executor.run(request)
@@ -285,12 +299,12 @@ class Execution:
             await self._fail(self._artisan, "executor_error")
         return None
 
-    async def _block(self, needs: str) -> None:
-        """卡住：blocked，由匠人发 ``JobBlocked``。"""
+    async def _block(self, needs: str, label: Label) -> None:
+        """卡住：blocked，由匠人发 ``JobBlocked``；读过外部内容的卡点说明标外部（``label``）。"""
         new = transition(self._job, "blocked", at=self._d.clock(), blocker=needs,
                          reason_code="needs_input")
         await self._save(self._artisan, new, ("workshop.JobBlocked", JobBlocked(
-            job_id=self._job.id, reason_code="needs_input", needs=needs)))
+            job_id=self._job.id, reason_code="needs_input", needs=needs)), label=label)
 
     def _judge(self, result: RunResult) -> tuple[tuple[str, ...], tuple[Delivered, ...]]:
         """验收：返回问题（空表示通过）与通过的文件。"""

@@ -29,6 +29,7 @@ import shutil
 import stat
 import unicodedata
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import taifeng
@@ -47,6 +48,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from server.contexts.workshop.adapters.roster import PackageRoster
+    from server.contexts.workshop.adapters.web_tools import ArtisanWebTools, WebToolsFactory
     from server.contexts.workshop.application.ports import JobInput, RunRequest
     from server.kernel.models.ports import ModelGateway
     from server.kernel.plugins.packages import ResolvedPackage
@@ -76,7 +78,7 @@ class SandboxJobExecutor:
 
     def __init__(self, sandboxes: SandboxProvider, roster: PackageRoster, gateway: ModelGateway,
                  *, workspace_root: Path, python: str, extra_readable_roots: tuple[Path, ...],
-                 max_output_bytes: int) -> None:
+                 max_output_bytes: int, web_tools: WebToolsFactory | None = None) -> None:
         """依赖与配置都经构造函数注入。
 
         Args:
@@ -87,6 +89,8 @@ class SandboxJobExecutor:
             python: 沙盒里跑技能脚本的解释器。
             extra_readable_roots: 沙盒里额外可读的目录（通常是解释器与依赖所在处）。
             max_output_bytes: 一次交付（清单 + 全部成果）的总字节上限。
+            web_tools: 匠人联网代理（第 3 波 N7，``v2.research`` 生效时才有）；派工带 ``tools`` 时
+                按它造这一次尝试的 ``web_search``/``web_read``。
         """
         if max_output_bytes < 1:
             raise ValueError("max_output_bytes 要是正数")
@@ -97,6 +101,7 @@ class SandboxJobExecutor:
         self._python = python
         self._extra = extra_readable_roots
         self._max_bytes = max_output_bytes
+        self._web_tools = web_tools
 
     async def run(self, request: RunRequest) -> RunResult:
         """干一遍；被取消时关掉引擎池与沙盒、删掉工作区，再把取消往外抛。
@@ -129,10 +134,28 @@ class SandboxJobExecutor:
         docker = isinstance(self._sandboxes, DockerSandboxProvider)
         input_root = job_dir / "in" if docker else workspace / "inputs"
         listing = await asyncio.to_thread(_stage_inputs, input_root, request.inputs)
+        tools = self._tools_for(request)
         handle = await self._open(package, workspace, input_root if docker else None)
-        await _guarded(self._drive(package, handle, request, job_dir, listing),
+        await _guarded(self._drive(package, handle, request, job_dir, listing, tools),
                        handle.close, "关沙盒")
-        return await self._collect(workspace)
+        result = await self._collect(workspace)
+        if tools is None:
+            return result
+        return replace(result, sources=tools.sources(), touched_external=tools.touched_external)
+
+    def _tools_for(self, request: RunRequest) -> ArtisanWebTools | None:
+        """这一次尝试的联网工具；派工不带 ``tools`` 就没有。
+
+        派工带着 ``tools`` 而联网代理没接（段在派工之后被关了）：不给工具、记 WARNING，匠人照技能约定
+        写「没法到外面查」的卡点。
+        """
+        if not request.tools:
+            return None
+        if self._web_tools is None:
+            logger.warning("派工 %s 带联网工具，但联网代理没有接上（v2.research 没生效），不给工具",
+                           request.job_id)
+            return None
+        return self._web_tools.for_request(request)
 
     async def _open(self, package: ResolvedPackage, workspace: Path,
                     input_root: Path | None) -> SandboxHandle:
@@ -148,7 +171,8 @@ class SandboxJobExecutor:
             raise
 
     async def _drive(self, package: ResolvedPackage, handle: SandboxHandle, request: RunRequest,
-                     job_dir: Path, listing: list[tuple[str, str]]) -> None:
+                     job_dir: Path, listing: list[tuple[str, str]],
+                     web: ArtisanWebTools | None) -> None:
         """建引擎池、提交一条要求、等这一轮结束；引擎池无论如何都会关掉。"""
         client = GatewayModelClient(self._gateway, request.scope,
                                     tier=package.manifest.spec.model.tier,
@@ -156,12 +180,17 @@ class SandboxJobExecutor:
                                     input_labels=request.input_labels)
         threads = job_dir / "threads"
         await asyncio.to_thread(threads.mkdir, parents=True, exist_ok=True)
-        pool = await self._pool(package, handle, client, threads)
+        pool = await self._pool(package, handle, client, threads,
+                                web.specs() if web is not None else [])
         await _guarded(self._turn(pool, request, handle, listing, client), pool.close, "关引擎池")
 
     async def _pool(self, package: ResolvedPackage, handle: SandboxHandle,
-                    client: GatewayModelClient, threads: Path) -> taifeng.EnginePool:
-        """按包清单建引擎池：脚本与命令都经沙盒的执行器跑，没有进程内的文件工具。"""
+                    client: GatewayModelClient, threads: Path,
+                    web: list[taifeng.ToolSpec]) -> taifeng.EnginePool:
+        """按包清单建引擎池：脚本与命令都经沙盒的执行器跑，没有进程内的文件工具。
+
+        ``web`` 是经内核代理的联网工具（处理函数在内核进程里，不进沙盒；第 3 波 N7）。
+        """
         spec = package.manifest.spec
         env = handle.process_env()
         policy = taifeng.PermissionPolicy(default_mode="allow")
@@ -170,7 +199,7 @@ class SandboxJobExecutor:
             script_executors={
                 "python": python_script_executor(handle.executor, python=self._python, env=env),
                 "shell": shell_script_executor(handle.executor, env=env)},
-            extra_tools=_tools(handle, policy, shell=spec.policy.sandbox.shell),
+            extra_tools=[*_tools(handle, policy, shell=spec.policy.sandbox.shell), *web],
             permission_policy=policy, compressors=[], auto_retry=False,
             max_iterations=spec.policy.budget.max_iterations,
             max_session_tokens=spec.policy.budget.max_session_tokens)
@@ -260,6 +289,8 @@ def brief_text(request: RunRequest, listing: list[tuple[str, str]], workspace: s
     lines.append(f"期望的成果种类：{'、'.join(request.expected) or '不限'}")
     if request.required_sections:
         lines.append(f"必须有的章节：{'、'.join(request.required_sections)}")
+    if request.tools:
+        lines.append(f"能经玄圃代理用的联网工具：{'、'.join(request.tools)}（沙盒本身断网）")
     if request.feedback:
         lines.extend(["", f"上次交付没有通过验收，请按这些意见改：{request.feedback}"])
     lines.extend(["", f"做完写 {MANIFEST_PATH}；缺材料就写 {BLOCKED_PATH} 后停下。"])
