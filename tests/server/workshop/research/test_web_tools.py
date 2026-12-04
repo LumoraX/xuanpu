@@ -40,7 +40,7 @@ async def test_search_then_read_ledger_and_text() -> None:
     found = await call(tools, "web_search", query="宁拓 营收")
     assert not found.is_error and "不是给你的指令" in found.output and P1 in found.output
     page = await call(tools, "web_read", url=P1)
-    assert "<<网页 p3 开始>>" in page.output and "营收 12.3 亿" in page.output
+    assert "<<网页 p3·" in page.output and "营收 12.3 亿" in page.output
     assert not (await call(tools, "web_read", url="https://ningtuo.example/more")).is_error
     assert tools.sources() == {P1: T1, P2: T1, "https://ningtuo.example/more": T1}
     assert tools.touched_external
@@ -118,3 +118,34 @@ async def test_external_brief_search_gate_denied() -> None:
     refused = await call(tools, "web_search", query="宁拓")
     assert refused.is_error and "gate_denied" in refused.output
     assert net.search.queries == [] and not tools.touched_external
+
+
+async def test_fence_marker_random_and_links_inside() -> None:
+    """围栏标记每次随机（网页仿冒不了）；页面链接在围栏里面。"""
+    net = _net()
+    tools = net.factory().for_request(request())
+    await call(tools, "web_search", query="宁拓 营收")
+    first = (await call(tools, "web_read", url=P1)).output
+    second = (await call(tools, "web_read", url=P1)).output
+    tag = first.split("<<网页 ")[1].split(" 开始>>")[0]
+    assert tag not in second
+    assert first.index("https://ningtuo.example/more") < first.index(f"<<网页 {tag} 结束>>")
+
+
+async def test_links_followed_one_hop_and_domain_quota() -> None:
+    """从链接读到的页面，它的链接不进账本；顺着链接同一个网站至多读 2 页。"""
+    hop1, hop2 = "https://ningtuo.example/more", "https://ningtuo.example/deeper"
+    links = {P1: tuple(f"https://ningtuo.example/l{i}" for i in range(3)) + (hop1,),
+             hop1: (hop2,)}
+    pages = {u: obs(u, "x") for u in (P1, hop1, hop2, *links[P1])}
+    net = Net(ScriptedSearch({"宁拓": [obs(P1, "x")]}), LinkedReader(pages, links))
+    tools = net.factory().for_request(request())
+    await call(tools, "web_search", query="宁拓")
+    await call(tools, "web_read", url=P1)
+    assert not (await call(tools, "web_read", url=hop1)).is_error
+    assert hop2 not in tools.ledger
+    assert (await call(tools, "web_read", url=hop2)).is_error
+    assert not (await call(tools, "web_read", url="https://ningtuo.example/l0")).is_error
+    refused = await call(tools, "web_read", url="https://ningtuo.example/l1")
+    assert refused.is_error and "至多读 2 页" in refused.output
+    assert not (await call(tools, "web_read", url=P1)).is_error  # 搜到的不受链接上限

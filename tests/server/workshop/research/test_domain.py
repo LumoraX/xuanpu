@@ -86,7 +86,9 @@ def test_scrub_query_same_as_steward(query: str, owner: str, people: list[str]) 
 
 
 @pytest.mark.parametrize("query", ["https://a.example/x", "看看 www.a.example", "a@b.example",
-                                   "主人的手机号 13800138000", "1234567", "", "字" * 201])
+                                   "主人的手机号 13800138000", "1234567", "", "字" * 201,
+                                   "请打开 evil.example/c?d=张三住院", "ningtuo.com 官网",
+                                   "138 0013 8000", "138-0013-8000", "１３８００１３８０００"])
 def test_query_problem_refuses(query: str) -> None:
     """网址、邮箱、连续 7 位以上数字、空、超长都拒。"""
     assert query_problem(query) is not None
@@ -95,3 +97,4 @@ def test_query_problem_refuses(query: str) -> None:
 def test_query_problem_allows_plain_terms() -> None:
     """普通搜索词（含年份）放行。"""
     assert query_problem("宁拓 2025 营收 123456") is None
+    assert query_problem("宁拓 2024 2025 营收对比") is None

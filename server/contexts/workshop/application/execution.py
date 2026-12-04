@@ -190,12 +190,13 @@ def _started(job: Job) -> tuple[str, BaseModel]:
         attempt=job.attempt))
 
 
-def _with_external(label: Label, result: RunResult) -> Label:
+def _with_external(label: Label, touched: bool) -> Label:
     """用过联网工具、交回过外部内容的：成果标签并上外部（契约稿第 9.2 节「成果的标签取最严的」）。
 
+    ``touched`` 按整件派工算（任一次尝试读过外部内容都算：验收意见会把上一次的外部片段带进重做的交代）。
     给模型的输入标签不变（仍是派工的标签），否则 R2 会拒掉匠人后续的每次模型调用。
     """
-    if not result.touched_external:
+    if not touched:
         return label
     return strictest((label, Label(label.compartment, "external")), compartment=label.compartment)
 
@@ -274,18 +275,20 @@ class Execution:
                                    compartment=self._doc.label.compartment)
         running = transition(self._job, "running", at=self._d.clock())
         await self._save(self._artisan, running, _started(running))
+        touched = False
         while True:
             result = await self._attempt(inputs, model_input_labels(labels, self._doc.label))
             if result is None:
                 return
+            touched = touched or result.touched_external
             if result.needs:
-                await self._block(result.needs, _with_external(self._doc.label, result))
+                await self._block(result.needs, _with_external(self._doc.label, touched))
                 return
             await self._save(self._artisan,
                              transition(self._job, "accepting", at=self._d.clock()))
             problems, delivered = await self._judge(result, inputs)
             if not problems:
-                await self._accept(delivered, _with_external(out_label, result))
+                await self._accept(delivered, _with_external(out_label, touched))
                 return
             if not await self._reject(problems):
                 return

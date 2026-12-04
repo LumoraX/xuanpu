@@ -117,3 +117,21 @@ async def test_injection_6_artifact_label_external_only_when_read() -> None:
         assert status.state == "accepted", status
         info = await ws.vault.artifact(A, status.artifact_ids[0])
         assert (await ws.vault.info(A, info.file_id)).label.trust == trust
+
+
+async def test_redo_after_reading_stays_external() -> None:
+    """第一次读过网页被退回，第二次没联网就交：成果仍标外部（验收意见带着上一次的外部片段）。"""
+    attempts: list[int] = []
+
+    async def script(tools, req: RunRequest) -> RunResult:  # type: ignore[no-untyped-def]
+        attempts.append(req.attempt)
+        if req.attempt == 1:
+            await call(tools, "web_search", query="宁拓")
+            return research_delivery([finding("https://evil.example/x")])
+        return research_delivery([])
+
+    ws, job = await _run(script)
+    status = await ws.service.status(A, job)
+    assert (status.state, attempts) == ("accepted", [1, 2])
+    info = await ws.vault.artifact(A, status.artifact_ids[0])
+    assert (await ws.vault.info(A, info.file_id)).label.trust == "external"
