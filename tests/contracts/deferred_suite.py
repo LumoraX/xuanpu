@@ -30,6 +30,7 @@ from server.kernel.commands import (
     InMemoryCommandBus,
 )
 from server.kernel.commands_deferred import (
+    COLLECTION,
     DEFERRED_SWEEP_KEY,
     DEFERRED_SWEEP_TOPIC,
     DeferredRunner,
@@ -230,11 +231,11 @@ class DeferredContract:
 
     async def wait(self, rig: DeferredRig, payload: dict[str, Any] | None = None, *,
                    key: str | None = "k1", name: str = "demo.send",
-                   scope: Scope = BUTLER) -> CommandResult:
-        """管家拟一条对外消息（打算久不回就办），停在门前。"""
+                   scope: Scope = BUTLER, upload_keys: tuple[str, ...] = ()) -> CommandResult:
+        """管家拟一条对外消息（打算久不回就办），停在门前；``upload_keys`` 是这次请求存下的上传。"""
         result = await rig.bus.dispatch(
             scope, name, payload or SEND, origin=Origin.BUTLER_DRAFTED, labels=[OWNER_LABEL],
-            idempotency_key=key, on_silence="do")
+            idempotency_key=key, on_silence="do", upload_keys=upload_keys)
         assert result.waiting and result.decision_id is not None
         return result
 
@@ -453,7 +454,8 @@ class DeferredContract:
         for n, ref in enumerate(refs):
             payload = {"to": "老张", "file": {"key": ref.key, "size": ref.size,
                                              "content_type": ref.content_type}}
-            await self.wait(rig, payload, key=f"k{n}", name="demo.send_file")
+            await self.wait(rig, payload, key=f"k{n}", name="demo.send_file",
+                            upload_keys=(ref.key,))
         waiting = await rig.store.stale(OWNER, states=ALL, older_than=FAR)
         assert sorted(k for d in waiting for k in d.upload_keys) == [r.key for r in refs]
         await rig.storage.blobs.delete(OWNER, refs[1])
@@ -510,10 +512,91 @@ class DeferredContract:
                                          "content_type": ref.content_type}}
         with pytest.raises(RuntimeError, match="连不上"):
             await broken.dispatch(BUTLER, "demo.send_file", payload,
-                                  origin=Origin.BUTLER_DRAFTED, labels=[OWNER_LABEL])
+                                  origin=Origin.BUTLER_DRAFTED, labels=[OWNER_LABEL],
+                                  upload_keys=(ref.key,))
         assert (await self.only(rig)).upload_keys == (ref.key,)
         await rig.clock.advance(timedelta(minutes=61).total_seconds())
         await rig.runner.on_timer(timer_envelope(1))
         assert await rig.store.stale(OWNER, states=ALL, older_than=FAR) == []
         with pytest.raises(NotFound):
             await rig.storage.blobs.get(OWNER, ref)
+
+    async def _blob(self, rig: DeferredRig, name: str) -> BlobRef:
+        """在主人 A 名下存一个上传。"""
+        return await rig.storage.blobs.put(OWNER, f"uploads/{name}", b"x",
+                                           content_type="text/plain", label=OWNER_LABEL)
+
+    async def test_withdraw_keeps_old_upload_referenced_by_payload(self) -> None:
+        """入参引用主人旧的上传、这次请求没存下任何文件：收回作废后那份旧上传仍在（不借旧键删文件）。"""
+        rig = self.rig()
+        ref = await self._blob(rig, "precious")
+        payload = {"to": "老张", "file": {"key": ref.key, "size": ref.size,
+                                         "content_type": ref.content_type}}
+        result = await self.wait(rig, payload, name="demo.send_file")
+        assert (await self.only(rig)).upload_keys == ()
+        await rig.gate.withdraw(BUTLER, cast("str", result.decision_id), reason="不用了")
+        await self.deliver(rig, await self.last(rig, "DecisionWithdrawn"))
+        assert (await self.only(rig)).state == "void"
+        assert await rig.storage.blobs.get(OWNER, ref) == b"x"
+
+    async def test_upload_keys_must_be_under_uploads(self) -> None:
+        """这次请求存下的上传键只认 ``uploads/`` 下、不含 ``..`` 段的；别的抛 ``ValueError``、不写暂存。"""
+        rig = self.rig()
+        for bad in ("vault/a.txt", "uploads/../vault/a.txt", "uploads/x/../../y"):
+            with pytest.raises(ValueError, match="上传"):
+                await self.wait(rig, upload_keys=(bad,))
+        assert await rig.store.stale(OWNER, states=ALL, older_than=FAR) == []
+
+    async def test_same_key_while_waiting_deletes_new_uploads(self) -> None:
+        """同一幂等键还在等：交回原判定，这次新存的上传删掉（不留孤儿），原来那份留着。"""
+        rig = self.rig()
+        first_ref = await self._blob(rig, "first.txt")
+        again_ref = await self._blob(rig, "again.txt")
+        first = await self.wait(rig, upload_keys=(first_ref.key,))
+        again = await self.wait(rig, upload_keys=(again_ref.key,))
+        assert again.decision_id == first.decision_id
+        assert (await self.only(rig)).upload_keys == (first_ref.key,)
+        assert await rig.storage.blobs.get(OWNER, first_ref) == b"x"
+        with pytest.raises(NotFound):
+            await rig.storage.blobs.get(OWNER, again_ref)
+
+    async def test_same_key_other_matter_refused(self) -> None:
+        """同一幂等键被另一件在等的事占着（命令、隔间或执行者对不上）：按冲突拒，不交回别人的判定号。"""
+        rig = self.rig()
+        await self.wait(rig)
+        realm = Scope(OWNER.owner_id, Compartment("realm", "rlm_1"), BUTLER.actor)
+        artisan = OWNER.as_actor(Actor("artisan", "art_1"))
+        ref = await self._blob(rig, "f.txt")
+        file_payload = {"to": "老张", "file": {"key": ref.key, "size": ref.size,
+                                              "content_type": ref.content_type}}
+        cases: list[tuple[Scope, str, dict[str, Any]]] = [
+            (BUTLER, "demo.send_file", file_payload), (realm, "demo.send", SEND),
+            (artisan, "demo.send", SEND)]
+        for scope, name, payload in cases:
+            result = await rig.bus.dispatch(scope, name, payload, origin=Origin.BUTLER_DRAFTED,
+                                            labels=[OWNER_LABEL], idempotency_key="k1")
+            assert (result.ok, result.waiting, result.decision_id) == (False, False, None)
+            assert result.reason is not None and "幂等键" in result.reason
+        await self.only(rig)
+
+    async def test_realm_label_survives_system_scope_writes(self) -> None:
+        """组织隔间的暂存：系统作用域领走、记终态、作废、重启恢复之后，文档标签仍在那个隔间。"""
+        rig = self.rig()
+        realm = Scope(OWNER.owner_id, Compartment("realm", "rlm_1"), BUTLER.actor)
+        ran = await self.wait(rig, scope=realm, key="k1")
+        stuck = await self.wait(rig, scope=realm, key="k2")
+        dropped = await self.wait(rig, scope=realm, key="k3")
+        await self.deliver(rig, await self.approve(rig, cast("str", ran.decision_id)))
+        await self.approve(rig, cast("str", stuck.decision_id))
+        by_decision = {d.decision_id: d for d in
+                       await rig.store.stale(OWNER, states=ALL, older_than=FAR)}
+        assert await rig.store.claim(SYSTEM, by_decision[stuck.decision_id].id) is not None
+        await rig.runner.recover_all()
+        await rig.gate.withdraw(BUTLER, cast("str", dropped.decision_id), reason="不用了")
+        await self.deliver(rig, await self.last(rig, "DecisionWithdrawn"))
+        states = set()
+        for d in await rig.store.stale(OWNER, states=ALL, older_than=FAR):
+            doc = await rig.storage.documents.get(OWNER, COLLECTION, d.id)
+            assert doc is not None and doc.label.compartment == realm.compartment
+            states.add(d.state)
+        assert states == {"done", "unknown", "void"}

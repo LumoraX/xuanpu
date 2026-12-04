@@ -215,8 +215,11 @@ def _label_of(body: Mapping[str, Any]) -> Label:
     return Label(Compartment(c["kind"], c["realm_id"]), body["trust"], body["sensitivity"])
 
 
-def doc_label(scope: Scope, labels: Sequence[Label]) -> Label:
-    """暂存文档的标签：作用域的隔间，``labels`` 里最不可信的 trust、最严的 sensitivity。
+def doc_label(scope: Scope, labels: Sequence[Label], *,
+              compartment: Compartment | None = None) -> Label:
+    """暂存文档的标签：隔间（缺省取作用域的），``labels`` 里最不可信的 trust、最严的 sensitivity。
+
+    回写已有暂存时传暂存自己的 ``compartment``：系统作用域是私人隔间，不能把组织隔间的暂存改成私人。
 
     没有标签（主人本人、没用到任何数据）时就是主人自己的：``trust="owner"``、``normal``。
     """
@@ -225,7 +228,7 @@ def doc_label(scope: Scope, labels: Sequence[Label]) -> Label:
     trust = max((lb.trust for lb in labels), key=_TRUST_RANK.__getitem__, default=owner)
     sensitivity = max((lb.sensitivity for lb in labels), key=_SENSITIVITY_RANK.__getitem__,
                       default=normal)
-    return Label(scope.compartment, trust, sensitivity)
+    return Label(compartment or scope.compartment, trust, sensitivity)
 
 
 def _body(d: DeferredCommand) -> dict[str, Any]:
@@ -453,7 +456,8 @@ class DocumentDeferredStore:
                     if doc is not None and after is not None:
                         await uow.documents.put(
                             scope, COLLECTION, deferral_id, _body(after),
-                            label=doc_label(scope, after.labels), expected_version=doc.version)
+                            label=doc_label(scope, after.labels, compartment=after.compartment),
+                            expected_version=doc.version)
                 return before, after
             except VersionConflict:
                 # 比较交换输了：别人刚改过，重读后按新状态再判一次
@@ -507,6 +511,10 @@ class DeferredRunner:
     - **单进程假设**：``recover_all`` 把每位主人所有 ``running`` 的暂存一律记 ``unknown``——它假定
       启动时没有别的进程正在执行门后命令。同一个库上同时跑两个服务进程时，后起的那个会把前一个
       正在执行的记成结果不明（处理函数照样跑完，判定上已记的结果不动，只是暂存与「等我」多一件）。
+    - **挂判定失败**：总线过闸得到 ``confirm`` 后 ``attach`` 若抛错（库在这一刻出错），判定在等、暂存
+      却还是 ``provisional``；总线记 ERROR（含判定号与暂存号）并照常往外抛。这份暂存一小时后会被当
+      孤儿清掉（清扫看不到判定：内核不读治理的库），之后主人批准时领不到，处理器记 ERROR 说明
+      「批准了却没有暂存」，命令不会执行，要主人重新交代。
     - **新主人的清扫定时**：孤儿清扫的定时只在 ``recover_all``（启动时）给已有数据的主人补排；进程
       运行期间新来的主人要等下一次重启才有清扫定时，这之前他的孤儿 ``provisional`` 不会被删。
     """
@@ -545,7 +553,12 @@ class DeferredRunner:
             logger.error("暂存 %s 挂的判定与事件 %s 的判定 %s 对不上，不执行",
                          deferral_id, envelope.event_id, decision_id)
             return
-        await self._bus().resume(scope, deferral_id, decision_id=decision_id, basis=basis)
+        result = await self._bus().resume(scope, deferral_id, decision_id=decision_id,
+                                          basis=basis)
+        if result.reason == "already_handled" and current is None:
+            # 批准了却没有这份暂存（挂判定失败后被当孤儿清掉）：命令不会执行，说清楚
+            logger.error("判定 %s 已批准，暂存 %s 却不存在，命令不会执行", decision_id,
+                         deferral_id)
 
     async def void_branch(self, envelope: EventEnvelope) -> None:
         """拒绝、久不回不办、收回：作废暂存并删掉它的上传；别的事件什么都不做。"""

@@ -496,7 +496,8 @@ class Composer(_Resolver):
         return InMemoryCommandBus(
             gate, deferred=cast("DeferredStore", self._ports[DeferredStore]),
             owner_words=cast("OwnerWords | None", self._ports.get(OwnerWords)),
-            clock=cast("WallClock", self._ports[WallClock]), seal_key=self.seal_key(), v2=True)
+            clock=cast("WallClock", self._ports[WallClock]), seal_key=self.seal_key(), v2=True,
+            blobs=lambda: cast("Storage", self._ports[Storage]).blobs)
 
 
 def lane_modules() -> list[str]:

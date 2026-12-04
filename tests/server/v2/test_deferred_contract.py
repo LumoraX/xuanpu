@@ -64,7 +64,8 @@ class TestDeferredWithGovernedGate(DeferredContract):
         store = DocumentDeferredStore(lambda: storage, clock=now)
         issuer = FakeScopeIssuer()
         scheduler = FakeScheduler(clock, storage, issuer=issuer)
-        bus = InMemoryCommandBus(gate, deferred=store, clock=now, seal_key=key, v2=True)
+        bus = InMemoryCommandBus(gate, deferred=store, clock=now, seal_key=key, v2=True,
+                                 blobs=lambda: storage.blobs)
         runner = DeferredRunner(store=store, bus=lambda: bus, gate=lambda: gate,
                                 storage=lambda: storage, issuer=lambda: issuer,
                                 scheduler=lambda: scheduler, clock=now)

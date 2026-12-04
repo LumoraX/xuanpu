@@ -37,7 +37,7 @@
 2. **`resume` 与 `claim` 加关键字参数**（只加、带默认）：`CommandBus.resume(scope, deferral_id, *, decision_id: str | None = None, basis: Basis | None = None)`、`DeferredStore.claim(scope, deferral_id, *, decision_id: str | None = None)`。理由：`DeferredCommand` 不存判定的 `basis`，`Gate` 也没有读判定的方法，门后执行要的 `CommandContext.basis` 只能从触发事件来（`DecisionMade(approved)` → `owner_said`，`SilenceSettled(act)` → `silence_rule`）；「拍板事件先到、`attach` 没来得及」时暂存上没有判定号，也只能由事件带来。
 3. **`DeferredCommand` 末尾加 `decision_reason: str | None = None`，`attach` 加 `reason: str | None = None`**：契约稿要求同一幂等键还在等时交回「原理由」，暂存里得存它。
 4. **`attach` 遇到已被领走或作废的暂存是空操作**（交回原样，不抛错）；**`void` 也认 `provisional`**：拍板或拒绝事件先于 `attach` 到达时，状态机不应把总线卡死或留下永远在等的暂存。
-5. **`upload_keys` 由总线自己算**：`dispatch` 的签名里没有上传文件，总线取校验后入参 `model_dump(mode="json")` 里表单 `kind == "file"` 字段的 `key`，且只收以 `"uploads/"` 开头的。
+5. **`upload_keys` 由总线自己算**：`dispatch` 的签名里没有上传文件，总线取校验后入参 `model_dump(mode="json")` 里表单 `kind == "file"` 字段的 `key`，且只收以 `"uploads/"` 开头的。（W3-0 实施时按安全评审改：只删 HTTP 入口这次请求存下的上传，经 `dispatch(upload_keys=…)` 交给总线，不从入参推算——推算能借旧键删主人文件；见契约稿第 4.1 节。）
 6. **`confirm` 的 `CommandResult.data` 另带 `"wait_until"`**（ISO 字串，有才给）：`TurnHandle.run` 要据此给 `DecisionCard.wait_until`，`CommandResult` 没有这个字段。
 7. **`facts` 为空也降级**：声称 `OWNER_SAID` 的 OC 命令拿不出 `GateFacts`（命令没声明 `facts` 钩子）时同样改成 `BUTLER_DRAFTED`。
 8. **R12 的 `wait_until` 在 `judge` 里再挡一次**：只有 `needs_silence` 的条件（非 T、非外来引出、`answers` 为空、`on_silence` 非空）全成立才把 `ctx.silence.wait_until` 写进判定。
@@ -56,7 +56,7 @@
 6. **R10 不信调用方**：管家声称 `owner_said` 而没经命令总线盖戳（直接调 `Gate.decide`）、戳是别的钥匙盖的、戳从另一份请求挪过来的，闸门都必须自己降级成 R12 —— Task 2 的 `test_screen_*`、Task 4 跑 `GateV2Contract.test_r10_requires_bus_vouch`（开工前评审 R3）。
 7. **「主人说的」拼句陷阱**：否定句（「别跟老张说……」）、转述（「老张说他……」）、片段乱序（「周五可以，周四不行」拼成反话）都不能核过 —— Task 10 的三例（开工前评审 R1）。
 4. **第二版开着时第一版命令不受影响**：`OWNER_DOMAIN` 命令在第二版下仍不写暂存、`CommandContext` 的新字段为缺省、R3 理由逐字 —— Task 8 加 `test_v2_owner_domain_untouched`。
-5. **上传文件跟着暂存走**：停在门前不删、批准后处理函数拿得到、拒绝或收回后删干净、JSON 引用了主人旧上传（不在本次请求里）的命令被作废时也会被删（取舍 5 的代价）—— Task 8 加 `test_waiting_keeps_uploads`，Task 9 加 `test_void_deletes_upload_keys`；取舍 5 写进架构文档。
+5. **上传文件跟着暂存走**：停在门前不删、批准后处理函数拿得到、拒绝或收回后删干净、JSON 引用了主人旧上传（不在本次请求里）的命令被作废时也会被删（取舍 5 的代价）—— Task 8 加 `test_waiting_keeps_uploads`，Task 9 加 `test_void_deletes_upload_keys`；取舍 5 写进架构文档。（取舍 5 已改为只删本次请求存下的上传，「旧上传也会被删」的代价不再有；Task 9 补 `test_withdraw_keeps_old_upload_referenced_by_payload`。）
 
 ---
 

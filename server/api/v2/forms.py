@@ -92,8 +92,10 @@ def router(composer: Composer) -> APIRouter:
             else:
                 payload = await json_payload(request)
                 check_json_file_refs(payload, kinds)
+            # 只把这次请求真正存下的上传交给总线：停在门前时随暂存走，作废时只删它们
             result = await commands.dispatch(
-                scope, name, payload, idempotency_key=request.headers.get("Idempotency-Key"))
+                scope, name, payload, idempotency_key=request.headers.get("Idempotency-Key"),
+                upload_keys=tuple(ref.key for ref in stored))
         except BaseException:
             # 被取消时也要删干净：屏蔽取消删完再往上抛
             with anyio.CancelScope(shield=True):

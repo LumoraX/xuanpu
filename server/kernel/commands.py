@@ -32,6 +32,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Awaitable, Callable  # noqa: TC003 —— get_type_hints 运行时解析
 from dataclasses import dataclass, field, replace
@@ -62,6 +63,7 @@ from server.kernel.scope import (
     Label,  # noqa: TC001 —— get_type_hints 运行时解析
     Scope,  # noqa: TC001 —— get_type_hints 运行时解析
 )
+from server.kernel.storage.ports import BlobRef, NotFound
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -72,6 +74,9 @@ if TYPE_CHECKING:
     from server.kernel.forms import RenderedForm
     from server.kernel.gate.ports import Gate, GateDecision, OwnerWords
     from server.kernel.gate.seal import SealKey
+    from server.kernel.storage.ports import BlobStore
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "Change",
@@ -242,10 +247,13 @@ class CommandBus(Protocol):
                        origin: Origin | None = None,
                        idempotency_key: str | None = None,
                        evidence_ref: str | None = None,
-                       on_silence: SilenceIntent | None = None) -> CommandResult:
+                       on_silence: SilenceIntent | None = None,
+                       upload_keys: tuple[str, ...] = ()) -> CommandResult:
         """执行一条命令：校验、过闸、调处理函数、留痕。
 
         ``evidence_ref``（主人那条消息的 id）与 ``on_silence``（久不回时打算怎么办）只有第二版看。
+        ``upload_keys`` 是「更多」这次请求真正存下的上传（只有 HTTP 入口给；管家与对话路径一律空），
+        停在门前时随暂存走、作废时删掉；不从入参推算（入参可以引用主人旧的上传）。
         """
         ...
 
@@ -395,8 +403,11 @@ class InMemoryCommandBus:
     def __init__(self, gate: Gate, *, summary_locale: str = "zh",
                  deferred: DeferredStore | None = None, owner_words: OwnerWords | None = None,
                  clock: WallClock | None = None, seal_key: SealKey | None = None,
-                 v2: bool = False) -> None:
+                 v2: bool = False, blobs: Callable[[], BlobStore] | None = None) -> None:
         """注入闸门与摘要语言；第二版另注入暂存、「主人说的」核对、时钟与盖戳钥匙。
+
+        ``blobs`` 是上传所在的对象存储（取用时再解析）：同一幂等键还在等、这次请求又存了上传时，
+        总线删掉这些新存的（不留孤儿）；没注入而遇到这种情形抛 ``RuntimeError``。
 
         Raises:
             ValueError: ``v2=True`` 却缺暂存、时钟或钥匙。
@@ -412,6 +423,7 @@ class InMemoryCommandBus:
         self._owner_words = owner_words
         self._clock = clock
         self._seal_key = seal_key
+        self._blobs = blobs
 
     def register(self, spec: CommandSpec) -> None:
         """登记一条命令；没表单抛 ``FormMissing``，别的不合法或重名抛 ``ValueError``。"""
@@ -432,11 +444,17 @@ class InMemoryCommandBus:
                        origin: Origin | None = None,
                        idempotency_key: str | None = None,
                        evidence_ref: str | None = None,
-                       on_silence: SilenceIntent | None = None) -> CommandResult:
+                       on_silence: SilenceIntent | None = None,
+                       upload_keys: tuple[str, ...] = ()) -> CommandResult:
         """执行一条命令：找命令 → 来源与标签 → 校验入参 → 拼请求 → 过闸 → 放行才调处理函数。
 
-        第一版不看 ``evidence_ref``、``on_silence``（交给闸门的请求与合并前逐字相同）。
+        第一版不看 ``evidence_ref``、``on_silence``、``upload_keys``（交给闸门的请求与合并前逐字
+        相同）。
+
+        Raises:
+            ValueError: ``upload_keys`` 里有不在 ``uploads/`` 下或含 ``..`` 段的键。
         """
+        commands_v2.check_upload_keys(upload_keys)
         spec = self._commands.get(name)
         if spec is None:
             raise CommandNotFound(f"命令 {name} 没登记")
@@ -448,7 +466,8 @@ class InMemoryCommandBus:
             return CommandResult(ok=False, data={}, reason=_describe(exc))
         if self._v2:
             return await self._dispatch_v2(spec, scope, model, resolved_origin, resolved_labels,
-                                           idempotency_key, evidence_ref, on_silence)
+                                           idempotency_key, evidence_ref, on_silence,
+                                           upload_keys)
         return await self._dispatch_v1(spec, scope, model, resolved_origin, resolved_labels,
                                        idempotency_key)
 
@@ -487,7 +506,8 @@ class InMemoryCommandBus:
     async def _dispatch_v2(self, spec: CommandSpec, scope: Scope, model: BaseModel,
                            origin: Origin, labels: tuple[Label, ...],
                            idempotency_key: str | None, evidence_ref: str | None,
-                           on_silence: SilenceIntent | None) -> CommandResult:
+                           on_silence: SilenceIntent | None,
+                           upload_keys: tuple[str, ...]) -> CommandResult:
         """第二版：事实 → 并标签 → 降级 → （OC）幂等键在等就交回、写暂存、盖戳 → 过闸 → 收尾。"""
         facts: GateFacts | None = None
         if spec.facts is not None:
@@ -507,16 +527,13 @@ class InMemoryCommandBus:
         if is_oc:
             store = self._store()
             if idempotency_key is not None:
-                # 同一件事还在等主人定：交回原判定，不再进一次「等我」
-                pending = await store.waiting_for_key(scope, idempotency_key)
-                if pending is not None:
-                    return CommandResult(ok=False, data={}, decision_id=pending.decision_id,
-                                         reason=pending.decision_reason, waiting=True)
-            dumped = model.model_dump(mode="json")
+                same = await self._same_key(spec, scope, idempotency_key, upload_keys)
+                if same is not None:
+                    return same
             deferral = await store.put_provisional(
-                scope, command=spec.name, payload=dumped, labels=merged, origin=new_origin,
-                idempotency_key=idempotency_key, evidence_ref=evidence_ref,
-                upload_keys=commands_v2.upload_keys(spec, dumped))
+                scope, command=spec.name, payload=model.model_dump(mode="json"), labels=merged,
+                origin=new_origin, idempotency_key=idempotency_key, evidence_ref=evidence_ref,
+                upload_keys=upload_keys)
             request = replace(request, deferral_ref=deferral.id)
             if commands_v2.vouched(request):
                 # 核过的「主人说的」：请求拼齐之后最后一步盖戳（开工前评审 R3）
@@ -524,13 +541,50 @@ class InMemoryCommandBus:
         decision = await self._gate.decide(request)
         return await self._after_gate(spec, scope, model, request, decision, deferral)
 
+    async def _same_key(self, spec: CommandSpec, scope: Scope, idempotency_key: str,
+                        upload_keys: tuple[str, ...]) -> CommandResult | None:
+        """同一幂等键已有一件在等主人定：是同一件事就交回原判定，不是就按冲突拒；没有交回 ``None``。
+
+        同一件事 = 同一命令、同一隔间、同一执行者（不交回别人的判定号）。交回原判定时，这次请求新存
+        的上传删掉：暂存记着的是第一次的，这些没人引用。
+        """
+        pending = await self._store().waiting_for_key(scope, idempotency_key)
+        if pending is None:
+            return None
+        if (pending.command, pending.compartment, pending.actor) != (
+                spec.name, scope.compartment, scope.actor):
+            return CommandResult(ok=False, data={},
+                                 reason="幂等键已被另一件在等主人定的事占用，换一个幂等键再试")
+        if upload_keys:
+            await self._discard_uploads(scope, upload_keys)
+        # 同一件事还在等主人定：交回原判定，不再进一次「等我」
+        return CommandResult(ok=False, data={}, decision_id=pending.decision_id,
+                             reason=pending.decision_reason, waiting=True)
+
+    async def _discard_uploads(self, scope: Scope, keys: tuple[str, ...]) -> None:
+        """删掉这次请求新存、却没被任何暂存引用的上传；已经不在的记 WARNING 后继续。"""
+        if self._blobs is None:
+            raise RuntimeError("第二版命令总线没注入对象存储 blobs，删不了这次请求新存的上传")
+        blobs = self._blobs()
+        for key in keys:
+            try:
+                await blobs.delete(scope, BlobRef(key, 0, ""))
+            except NotFound:
+                logger.warning("这次请求新存的上传 %s 已不在", key)
+
     async def _after_gate(self, spec: CommandSpec, scope: Scope, model: BaseModel,
                           request: GateRequest, decision: GateDecision,
                           deferral: DeferredCommand | None) -> CommandResult:
         """第二版过闸之后：confirm 挂上暂存交回在等；其余删掉暂存，放行才调处理函数。"""
         if decision.verdict == "confirm" and deferral is not None:
-            await self._store().attach(scope, deferral.id, decision.decision_id,
-                                       reason=decision.reason)
+            try:
+                await self._store().attach(scope, deferral.id, decision.decision_id,
+                                           reason=decision.reason)
+            except Exception:
+                # 判定在等、暂存却没挂上：一小时后会被当孤儿清掉，主人批准时执行不了；说清两个号
+                logger.error("判定 %s 在等主人定，暂存 %s 却没挂上判定", decision.decision_id,
+                             deferral.id)
+                raise
             data: dict[str, Any] = {}
             if request.facts is not None and request.facts.draft_ref is not None:
                 data["draft_ref"] = request.facts.draft_ref

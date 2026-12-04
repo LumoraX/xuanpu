@@ -254,3 +254,18 @@ async def test_old_document_without_compartment_reads_private(
         await uow.documents.put(A, COLLECTION, old.id, body, label=doc.label,
                                 expected_version=doc.version)
     assert (await store.get(A, old.id)).compartment == Compartment.private()  # type: ignore[union-attr]
+
+
+async def test_realm_label_kept_by_private_scope_writes(
+        store: DocumentDeferredStore, storage: Storage) -> None:
+    """组织隔间的暂存经私人作用域挂判定、领走、记终态、作废：文档标签的隔间不变。"""
+    realm = Scope(OwnerId("own_a"), Compartment("realm", "rlm_1"), BUTLER)
+    first = await put(store, realm, key="k1")
+    second = await put(store, realm, key="k2")
+    await store.attach(A, first.id, "dec_1")
+    await store.claim(A, first.id)
+    await store.finish(A, first.id, state="done", reason=None)
+    await store.void(A, second.id, reason="withdrawn")
+    for d in (first, second):
+        doc = await storage.documents.get(A, COLLECTION, d.id)
+        assert doc is not None and doc.label.compartment == realm.compartment
