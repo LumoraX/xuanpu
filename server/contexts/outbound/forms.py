@@ -35,11 +35,14 @@ from server.kernel.forms import FormField, form_from_model
 from server.kernel.gate.ports import EffectClass
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from pydantic import BaseModel
 
     from server.contexts.outbound.application.ports import OutboundPorts
     from server.kernel.commands import Change, FactsHook
     from server.kernel.connectors.outbound import OutboundChannel
+    from server.kernel.scope import Scope
 
 RECIPIENT_FIELDS = {
     "to": FormField("to", "text", {"zh": "收件人（联系人号，逗号分隔）",
@@ -126,12 +129,13 @@ def command_specs(ports: OutboundPorts) -> list[CommandSpec]:
     return [*_draft_specs(ports), *_send_specs(ports), *_invite_specs(ports)]
 
 
-def query_specs(ports: OutboundPorts) -> list[QuerySpec]:
-    """三条查询。"""
+def query_specs(ports: OutboundPorts, *,
+                refresh: Callable[[Scope], Awaitable[None]] | None = None) -> list[QuerySpec]:
+    """三条查询；``refresh`` 是看邀请列表前读一次主日历（距上次够久时）。"""
     return [
         QuerySpec("outbound.drafts", DraftsParams, partial(views.drafts_query, ports)),
         QuerySpec("outbound.invitations", InvitationsParams,
-                  partial(views.invitations_query, ports)),
+                  partial(views.invitations_query, ports, refresh=refresh)),
         QuerySpec("outbound.sent", SentParams, partial(views.sent_query, ports)),
     ]
 

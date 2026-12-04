@@ -33,6 +33,10 @@ subscribes:
   - governance.DecisionMade
   - governance.DecisionWithdrawn
   - governance.SilenceSettled
+  - governance.GrantConfirmed
+  - governance.GrantExtended
+  - outbound.InvitationSeen
+  - workflow.TimerFired
 collections:
   - outbound.draft
   - outbound.invitation

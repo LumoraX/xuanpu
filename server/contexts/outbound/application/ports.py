@@ -31,6 +31,7 @@ if TYPE_CHECKING:
         MessageSender,
         OutboundChannel,
         OutboundDirectory,
+        Recipient,
     )
     from server.kernel.gate.ports import Gate, UndoRegistry
     from server.kernel.owner.ports import OwnerProfiles
@@ -60,6 +61,14 @@ class ChannelSenders(Protocol):
 
     async def invite_responder(self, scope: Scope, *, source_id: str) -> InviteResponder | None:
         """回邀请器：邀请来的那一家。"""
+        ...
+
+
+class OrganizerLookup(Protocol):
+    """按地址认人（给收到的邀请认组织者）：真实现是 ``LedgerOutboundDirectory.identify``。"""
+
+    async def identify(self, scope: Scope, address: str) -> Recipient | None:
+        """地址（邮箱或飞书 ``open_id``）是谁；认不出为 ``None``。地址不存、不记日志。"""
         ...
 
 
@@ -122,4 +131,10 @@ class OutboundPorts:
         return directory
 
 
-__all__ = ["ChannelSenders", "OutboundPorts", "OutwardNameSource", "ProductDefaultOutwardName"]
+__all__ = [
+    "ChannelSenders",
+    "OrganizerLookup",
+    "OutboundPorts",
+    "OutwardNameSource",
+    "ProductDefaultOutwardName",
+]

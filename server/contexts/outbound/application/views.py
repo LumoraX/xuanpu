@@ -16,6 +16,7 @@ from server.contexts.outbound.application.inputs import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
     from datetime import datetime
 
     from pydantic import BaseModel
@@ -75,10 +76,15 @@ async def drafts_query(ports: OutboundPorts, scope: Scope, params: BaseModel) ->
     return {"drafts": [draft_view(d) for d in items]}
 
 
-async def invitations_query(ports: OutboundPorts, scope: Scope,
-                            params: BaseModel) -> dict[str, Any]:
-    """查询 ``outbound.invitations``：``{invitations: [InvitationView]}``，开始早的在前。"""
+async def invitations_query(ports: OutboundPorts, scope: Scope, params: BaseModel, *,
+                            refresh: Callable[[Scope], Awaitable[None]] | None = None) -> dict[str, Any]:
+    """查询 ``outbound.invitations``：``{invitations: [InvitationView]}``，开始早的在前。
+
+    给了 ``refresh`` 先调它（距上次读主日历超过几分钟就再读一次，N1 稿第 5.5 节）。
+    """
     p = as_input(InvitationsParams, params)
+    if refresh is not None:
+        await refresh(scope)
     state = None if p.state == "all" else p.state
     items = await reader(ports).invitations(scope, state=state, limit=p.limit)
     return {"invitations": [invitation_view(i) for i in items]}

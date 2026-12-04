@@ -1,7 +1,12 @@
 """组合模块 ``outbound``：第 3 波 N1（对外发送与邀请）；段关着时什么都不登记。
 
 段开关是 ``v2.outbound.enabled``，生效还要第一版与第二版总开关都开着（``Composer.v2_active``）。
-开着时：登记八条命令、三条查询与闸门事件的订阅（``outbound.decisions``），交出 ``OutboundApi``。
+开着时：登记八条命令、三条查询与闸门事件的订阅（``outbound.decisions``），交出 ``OutboundApi``；
+收到的邀请（``application/invitations.py``）：``outbound.InvitationSeen`` → 按授权回复
+（``outbound.invitations``）、``workflow.TimerFired`` → 定时读主日历（``outbound.invitation_scan``）、
+授权确认或延期 → 补排定时（``outbound.invitation_scan_plan``），就绪时给有授权的主人补排；
+看邀请列表的查询先按 5 分钟刷新读一次。长期授权 ``GrantsApi`` 取用时才看组合根，收尾时没人交出
+就记 WARNING（不定时、不派）。
 
 交出对外目录 ``LedgerOutboundDirectory``（``OutboundDirectory``；之前的模块已交出——测试的假实现——
 就不再交）。它要的端口：
@@ -22,25 +27,38 @@ import logging
 from typing import TYPE_CHECKING, cast
 
 from server.composition._clock import clock_of
+from server.contexts.governance.api import GrantsApi
 from server.contexts.memory.api import MemoryApi
 from server.contexts.outbound import events as _events  # noqa: F401 —— 导入即登记事件类型
 from server.contexts.outbound.adapters.directory import LedgerOutboundDirectory
 from server.contexts.outbound.api import OutboundApi
 from server.contexts.outbound.application.decisions import EVENTS, HANDLER_NAME, DraftDecisions
+from server.contexts.outbound.application.invitations import (
+    GRANT_EVENTS,
+    PLAN_HANDLER,
+    SEEN_HANDLER,
+    TIMER_HANDLER,
+    InvitationAutoReply,
+    InvitationScanner,
+    InvitationTimer,
+)
 from server.contexts.outbound.application.ports import (
     ChannelSenders,
+    OrganizerLookup,
     OutboundPorts,
     OutwardNameSource,
     ProductDefaultOutwardName,
 )
 from server.contexts.outbound.application.views import OutboundReader
 from server.contexts.outbound.forms import command_specs, query_specs
+from server.kernel.commands import CommandBus
 from server.kernel.connectors.outbound import OutboundDirectory
 from server.kernel.connectors.sources import SourceDirectory
 from server.kernel.gate.ports import Gate, UndoRegistry
 from server.kernel.owner.ports import OwnerProfiles
 from server.kernel.scope import ScopeIssuer
 from server.kernel.storage.ports import Storage
+from server.kernel.workflow.ports import Scheduler
 
 if TYPE_CHECKING:
     from server.composition import Composer
@@ -70,6 +88,42 @@ def _provide_directory(composer: Composer, settings: OutboundSection) -> None:
         cache_seconds=settings.resolve_cache_seconds))
 
 
+def _lookup(composer: Composer) -> OrganizerLookup | None:
+    """认组织者的目录：只有真目录会按地址认人；别的（测试的假目录）交回 ``None``。"""
+    directory = composer.ports().get(OutboundDirectory)
+    return directory if isinstance(directory, LedgerOutboundDirectory) else None
+
+
+def _grants(composer: Composer) -> GrantsApi | None:
+    """长期授权（N2）；没交出交回 ``None``：不定时读、不按授权派回邀请。"""
+    return cast("GrantsApi | None", composer.ports().get(GrantsApi))
+
+
+def _warn_without_grants(composer: Composer) -> None:
+    """收尾时下定论：长期授权没人交出就说一声。"""
+    if not composer.provided(GrantsApi):
+        logger.warning("对外段开着但没有 GrantsApi 实现：不定时读邀请，也不按授权回邀请")
+
+
+def _compose_invitations(composer: Composer, ports: OutboundPorts) -> InvitationScanner:
+    """收到的邀请：扫描器、``InvitationSeen`` 的按授权回复、定时与它的补排（N1 稿第 5.5 节）。"""
+    scanner = InvitationScanner(ports, sources=composer.require(SourceDirectory).get,
+                                lookup=lambda: _lookup(composer))
+    auto = InvitationAutoReply(ports, grants=lambda: _grants(composer),
+                               bus=lambda: cast("CommandBus", composer.port(CommandBus)))
+    storage = composer.require(Storage).get
+    timer = InvitationTimer(ports, scanner, grants=lambda: _grants(composer),
+                            scheduler=composer.require(Scheduler).get,
+                            owners=lambda: storage().owners())
+    composer.on_event("outbound.InvitationSeen", auto.handle, SEEN_HANDLER)
+    composer.on_event("workflow.TimerFired", timer.on_timer, TIMER_HANDLER)
+    for event in GRANT_EVENTS:
+        composer.on_event(event, timer.on_grant, PLAN_HANDLER)
+    composer.on_ready(lambda c: timer.ensure_all())
+    composer.on_finish(_warn_without_grants)
+    return scanner
+
+
 def compose(composer: Composer) -> None:
     """第 3 波 N1 的组合模块；段关着时什么都不登记。"""
     if not composer.v2_active("outbound"):
@@ -86,7 +140,8 @@ def compose(composer: Composer) -> None:
         clock=clock_of(composer), settings=settings)
     for spec in command_specs(ports):
         composer.register_command(spec)
-    for query in query_specs(ports):
+    scanner = _compose_invitations(composer, ports)
+    for query in query_specs(ports, refresh=scanner.refresh_if_stale):
         composer.register_query(query)
     decisions = DraftDecisions(ports)
     for event in EVENTS:

@@ -65,7 +65,7 @@ def test_off_registers_nothing(config: ServerConfig) -> None:
 
 
 def test_on_registers_everything(caplog: pytest.LogCaptureFixture) -> None:
-    """开着：八条命令进「更多」、三条查询、五个订阅、交出 OutboundApi；管家侧没接名义时用产品默认并说一声。"""
+    """开着：八条命令进「更多」、三条查询、九个订阅、交出 OutboundApi；管家侧没接名义时用产品默认并说一声。"""
     with caplog.at_level(logging.WARNING, logger="server.composition.outbound"):
         composer = compose_all(_config(v2=True), modules=MODULES)
     bus = cast("CommandBus", composer.port(CommandBus))
@@ -73,7 +73,7 @@ def test_on_registers_everything(caplog: pytest.LogCaptureFixture) -> None:
     assert len(forms) == 8 and set(forms.values()) == {"connections", "calendar"}
     assert {n for n in composer.queries() if n.startswith("outbound.")} == {
         "outbound.drafts", "outbound.invitations", "outbound.sent"}
-    assert len(_outbound_bindings(composer)) == 5
+    assert len(_outbound_bindings(composer)) == 9
     assert isinstance(composer.port(OutboundApi), OutboundReader)
     assert isinstance(composer.port(OutwardNameSource), ProductDefaultOutwardName)
     assert any("OutwardNameSource" in r.getMessage() for r in caplog.records)
