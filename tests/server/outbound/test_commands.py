@@ -200,7 +200,8 @@ async def test_unknown_after_send_not_resent() -> None:
     assert await rig.outcomes() == ["unknown"]
     assert (await rig.stored_draft(draft_id)).state == "failed"
     other = await rig.draft("老张，再说一次。")
-    again = await rig.bus.dispatch(BUTLER, "outbound.send_message", {"draft_id": other},
+    again = await rig.bus.dispatch(BUTLER, "outbound.send_message",
+                                   {"draft_id": other, "draft_version": 1},
                                    labels=[OWNER_LABEL], origin=Origin.OWNER_SAID,
                                    evidence_ref="msg_1", idempotency_key="k-late")
     assert not again.ok and not again.waiting

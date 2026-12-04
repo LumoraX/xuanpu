@@ -244,6 +244,20 @@ def back_to_draft(d: OutboundDraft, *, now: datetime) -> OutboundDraft:
                  superseded=(*d.superseded, d.decision_id))
 
 
+def supersede(d: OutboundDraft, decision_id: str, *, now: datetime) -> OutboundDraft:
+    """作废一次判定：在等的正是它就回到 ``draft``；否则只记进 ``superseded``（晚到的请求不再拉回）。"""
+    if d.state == "pending" and d.decision_id == decision_id:
+        return back_to_draft(d, now=now)
+    if decision_id in d.superseded:
+        return d
+    return replace(d, updated_at=now, superseded=(*d.superseded, decision_id))
+
+
+def butler_edited_since(d: OutboundDraft, version: int) -> bool:
+    """过闸时是第 ``version`` 版，之后最后一次改稿是管家改的（主人没看过这一版）。"""
+    return d.version > version and d.edited_by == "butler"
+
+
 def discard(d: OutboundDraft, *, now: datetime) -> OutboundDraft:
     """丢稿（主人丢、主人拒绝）。"""
     return _move(d, "discarded", now=now)
@@ -296,6 +310,7 @@ __all__ = [
     "InviteSpec",
     "OutboundDraft",
     "back_to_draft",
+    "butler_edited_since",
     "check_draft",
     "discard",
     "edit",
@@ -306,4 +321,5 @@ __all__ = [
     "sent_record_id",
     "set_silence",
     "strictest",
+    "supersede",
 ]

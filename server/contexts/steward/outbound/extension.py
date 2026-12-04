@@ -1,7 +1,7 @@
 """管家的对外扩展 ``OutboundExtension``（N1 稿第 5.8 节；契约稿第 6 节）。
 
 - ``outbound_send``：逐个认人（0 个、多个都不建稿，回一句让模型问主人）→ ``TurnHandle.run`` 建稿 →
-  ``run(send_*, {draft_id}, on_silence=if_no_reply)``。停在门前时加一张 ``DraftCard``（等我卡由
+  ``run(send_*, {draft_id, draft_version}, on_silence=if_no_reply)``（版本绑定这次批准）。停在门前时加一张 ``DraftCard``（等我卡由
   ``TurnHandle.run`` 自动加）。``reply_to`` 是解析器抽出的值引用，经 ``TurnHandle.resolve`` 换成那封的
   消息号，进拟稿的 ``in_reply_to`` 与 ``answers``，外来标签随之进标签（外来内容引起的发送照样停在门前、
   不给久不回）。
@@ -188,7 +188,9 @@ class OutboundExtension:
         if not created.ok:
             return failed_text(_code(created))
         draft_id = str(created.data["draft_id"])
-        result = await turn.run(f"outbound.send_{args.channel}", {"draft_id": draft_id},
+        # 带上刚建的版本：批准绑定这一版，之后管家改过就不发（全分支评审 #1）
+        send = {"draft_id": draft_id, "draft_version": int(created.data["version"])}
+        result = await turn.run(f"outbound.send_{args.channel}", send,
                                 labels=labels, on_silence=args.if_no_reply)
         if result.ok:
             return sent_text(result.data.get("signed_as"))

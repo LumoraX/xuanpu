@@ -166,13 +166,18 @@ class Rig:
     async def butler_send(self, draft_id: str, *, channel: str = "message",
                           labels: tuple[Label, ...] = (OWNER_LABEL,),
                           origin: Origin = Origin.OWNER_SAID, on_silence: str | None = "do",
-                          key: str | None = None) -> CommandResult:
-        """管家发一份稿（带主人那条消息作证据），然后投递产生的事件。"""
+                          key: str | None = None, version: int | None = None,
+                          pump: bool = True) -> CommandResult:
+        """管家发一份稿（带主人那条消息作证据与拟稿版本，缺省取当前版本），然后投递产生的事件。"""
+        if version is None:
+            version = (await self.stored_draft(draft_id)).version
         result = await self.bus.dispatch(
-            BUTLER, f"outbound.send_{channel}", {"draft_id": draft_id}, labels=list(labels),
-            origin=origin, evidence_ref="msg_1", on_silence=on_silence,  # type: ignore[arg-type]
+            BUTLER, f"outbound.send_{channel}", {"draft_id": draft_id, "draft_version": version},
+            labels=list(labels), origin=origin, evidence_ref="msg_1",
+            on_silence=on_silence,  # type: ignore[arg-type]
             idempotency_key=key)
-        await self.pump()
+        if pump:
+            await self.pump()
         return result
 
     async def approve(self, decision_id: str, approved: bool = True) -> None:

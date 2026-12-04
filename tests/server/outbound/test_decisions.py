@@ -82,7 +82,8 @@ async def test_approval_before_request_event_still_sends_once() -> None:
     """拍板事件先于本上下文处理 ``DecisionRequested``（处理器游标各走各的）：照样发一次。"""
     rig = Rig(vouch=False)
     draft_id = await rig.draft(OWN_WORDS_PLUS)
-    result = await rig.bus.dispatch(BUTLER, "outbound.send_message", {"draft_id": draft_id},
+    result = await rig.bus.dispatch(BUTLER, "outbound.send_message",
+                                    {"draft_id": draft_id, "draft_version": 1},
                                     labels=[OWNER_LABEL], origin=Origin.OWNER_SAID,
                                     evidence_ref="msg_1")
     assert result.waiting and result.decision_id is not None

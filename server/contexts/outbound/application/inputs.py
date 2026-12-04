@@ -110,10 +110,16 @@ class CreateDraft(ContentFields):
 
 
 class SendInput(ContentFields):
-    """``outbound.send_*``：管家只带 ``draft_id``；主人可以不带拟稿、带整份内容（当场建稿）。"""
+    """``outbound.send_*``：管家带 ``draft_id`` 与 ``draft_version``；主人可以不带拟稿、带整份内容（当场建稿）。
+
+    ``draft_version`` 把这次过闸绑定到那一版：钩子按它算事实，门后执行时管家在此之后改过稿就不发
+    （主人改过的照发最新一版，稿第 5.2 节）。管家发送必带；主人不带就按当前版本。
+    """
 
     draft_id: str | None = Field(None, max_length=64, json_schema_extra=_label(
         "拟稿", "Draft", ref="outbound.draft"))
+    draft_version: int | None = Field(None, ge=1, json_schema_extra=_label(
+        "拟稿版本", "Draft version"))
     to: Recipients = Field(default_factory=list, max_length=20)
 
 

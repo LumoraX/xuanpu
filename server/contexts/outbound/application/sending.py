@@ -9,6 +9,10 @@
 - 别的异常（超时、5xx 等）：``SendFailed(outcome="unknown")``、拟稿 ``failed`` 后原样上抛，总线记
   ``unknown``，**从不重发**，同一幂等键再来被 R0 挡住。
 
+过闸绑定拟稿版本（全分支评审 #1）：管家发送必带 ``draft_version``，钩子按那一版算事实；门后执行时若
+之后最后一次改稿是管家改的（主人没看过的内容），作废这次判定、不发——即使订阅还没把拟稿记成在等、
+``edit_draft`` 没来得及收回。主人改过的照发最新一版（稿第 5.2 节）。
+
 主人不带 ``draft_id`` 直接发（「更多」里）：处理函数当场建稿再发（验收 #11）。发送端口不过闸，只在这里
 与 ``invites.py``（已放行的命令里）调。
 """
@@ -39,10 +43,12 @@ from server.contexts.outbound.application.inputs import SendInput
 from server.contexts.outbound.domain.draft import (
     DraftRecipient,
     OutboundDraft,
+    butler_edited_since,
     mark_failed,
     mark_sent,
     new_draft,
     sent_record_id,
+    supersede,
 )
 from server.contexts.outbound.domain.facts import check_sendable, draft_facts
 from server.contexts.outbound.domain.signature import sign_as, signature_text
@@ -76,6 +82,12 @@ if TYPE_CHECKING:
     )
     from server.kernel.gate.ports import GateFacts
     from server.kernel.scope import Scope
+
+MISSING_VERSION = "管家发送要带 draft_version（拟稿版本），批准才绑得住那一版"
+"""管家发送没带版本时的理由。"""
+
+BUTLER_EDITED = "这次批准之后管家又改过这份拟稿，主人没看过新的一版，不发"
+"""门后执行时发现管家改过稿的理由。"""
 
 FAILED_ERRORS = (SendRejected, RecipientUnknown, ChannelNotConnected)
 """明确没发出去的三种：拟稿 ``failed``，交回 ``ok=False``。"""
@@ -132,10 +144,22 @@ def send_facts(ports: OutboundPorts,
             draft = stored.value
         check_sendable(draft, channel, owner=is_owner(scope))
         if draft is not None:
+            problem = version_problem(draft, m.draft_version, owner=is_owner(scope))
+            if problem is not None:
+                raise InvalidRequestError(problem)
             return draft_facts(draft)
         return inline_facts(ports, m, channel)
 
     return hook
+
+
+def version_problem(draft: OutboundDraft, version: int | None, *, owner: bool) -> str | None:
+    """当场发送时带的版本对不对：管家必带；带了就要是当前版本。"""
+    if version is None:
+        return None if owner else MISSING_VERSION
+    if version != draft.version:
+        return f"拟稿已改过（现在是第 {draft.version} 版，不是第 {version} 版），按新版本再发"
+    return None
 
 
 def _matches(draft: OutboundDraft, ctx: CommandContext) -> bool:
@@ -189,6 +213,33 @@ async def _deliver(directory: OutboundDirectory, scope: Scope, draft: OutboundDr
                             attendees=to + cc, signature=signature, label=draft.label,
                             location=invite.location, notes=draft.body or None)
     return await (await directory.invites(scope)).send(scope, invitation, idempotency_key=key)
+
+
+async def _supersede(ports: OutboundPorts, scope: Scope, draft_id: str, decision_id: str) -> None:
+    """门后执行发现管家改过稿：作废这次判定（在等的回到 ``draft``，晚到的请求不再拉回）。"""
+    async with ports.storage().unit_of_work(scope) as uow:
+        docs = OutboundDocuments(uow.documents)
+        stored = await docs.draft(scope, draft_id)
+        if stored is None:
+            raise DraftNotFound(f"拟稿 {draft_id} 刚才还在，现在读不到")
+        new = supersede(stored.value, decision_id, now=ports.clock())
+        if new is not stored.value:
+            await docs.put_draft(scope, new, expected=stored.version)
+
+
+async def _bound_problem(ports: OutboundPorts, scope: Scope, draft: OutboundDraft,
+                         m: SendInput, ctx: CommandContext) -> str | None:
+    """这次发送绑定的版本还成不成立；门后执行时管家改过稿就作废判定并交回原因。"""
+    if m.draft_id is None:
+        return None
+    if not ctx.deferred:
+        return version_problem(draft, m.draft_version, owner=is_owner(scope))
+    if m.draft_version is None:
+        return None if is_owner(scope) else MISSING_VERSION
+    if butler_edited_since(draft, m.draft_version):
+        await _supersede(ports, scope, draft.id, ctx.decision_id)
+        return BUTLER_EDITED
+    return None
 
 
 async def _record_failure(ports: OutboundPorts, scope: Scope, draft: OutboundDraft,
@@ -287,7 +338,9 @@ def send_handler(ports: OutboundPorts, channel: OutboundChannel) -> Callable[
         draft = await _draft_for(ports, scope, m, channel, ctx)
         if isinstance(draft, CommandResult):
             return draft
-        problem = _not_ready(draft, channel, ctx)
+        problem = await _bound_problem(ports, scope, draft, m, ctx)
+        if problem is None:
+            problem = _not_ready(draft, channel, ctx)
         if problem is not None:
             return refused(problem, draft_id=draft.id)
         return await send_draft(ports, scope, draft, ctx)
@@ -296,11 +349,14 @@ def send_handler(ports: OutboundPorts, channel: OutboundChannel) -> Callable[
 
 
 __all__ = [
+    "BUTLER_EDITED",
     "FAILED_ERRORS",
+    "MISSING_VERSION",
     "error_code",
     "inline_facts",
     "send_draft",
     "send_facts",
     "send_handler",
     "signature_for",
+    "version_problem",
 ]

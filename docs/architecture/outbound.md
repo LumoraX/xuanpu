@@ -60,7 +60,7 @@ draft ──发，放行──▶ sent | failed
 | `outbound.create_draft` | `owner_domain` / `create` | 可撤回（反向丢稿） | `connections` | 主人、管家 |
 | `outbound.edit_draft` | `owner_domain` / `modify` | 可撤回（改回原样） | `connections` | 主人、管家 |
 | `outbound.discard_draft` | `owner_domain` / `delete` | 不可撤回 | `connections` | 只许主人（在等时以主人身份 `resolve(approved=False)`） |
-| `outbound.send_mail`、`send_message`、`send_invite` | `outward` / `create` | — | `connections` | 主人、管家（管家必带 `draft_id`） |
+| `outbound.send_mail`、`send_message`、`send_invite` | `outward` / `create` | — | `connections` | 主人、管家（管家必带 `draft_id` 与 `draft_version`） |
 | `outbound.respond_invite` | `commitment` / `create` | — | `calendar` | 主人、管家、系统 |
 | `outbound.cancel_invite` | `outward` / `delete` | — | `calendar` | 只许主人 |
 
@@ -74,7 +74,9 @@ draft ──发，放行──▶ sent | failed
 
 判定落在哪条规则由 W3-0 的第二版判定表定（R10 主人说的、R11 长期授权、R12 等主人定、R0 同键结果不明）；放行与门后执行都经 `CommandContext.basis`、`grant_id`、`decision_id`、`idempotency_key` 把依据交给处理函数。
 
-**发送的处理函数**（`sending.py`）：读拟稿（门后执行时还要求拟稿挂的判定就是这一次：拟稿记着判定号时要对上且在 `pending`；订阅还没把拟稿记成在等时，只要这次判定没被作废也算）→ 经目录取每个收件人的地址（取不到 `RecipientUnknown`）→ 按依据署名 → 取发送端口 → 以 `idempotency_key or decision_id` 为键发出。三种结局：
+**过闸绑定拟稿版本**：管家发送必带 `draft_version`（管家扩展填刚建的版本），钩子要它等于拟稿当前版本才算事实，所以一次判定对应确定的一版。门后执行时，若过闸之后最后一次改稿是管家改的（`version > draft_version` 且 `edited_by == "butler"`），这次判定作废（在等的回到 `draft`，否则记进 `superseded`，晚到的 `DecisionRequested` 不再拉回），交回「管家又改过，不发」——即使改稿发生在订阅把拟稿记成 `pending` 之前、`edit_draft` 没来得及收回。主人改过的照发最新一版（稿第 5.2 节）。
+
+**发送的处理函数**（`sending.py`）：读拟稿（门后执行时还要求拟稿挂的判定就是这一次：拟稿记着判定号时要对上且在 `pending`；订阅还没把拟稿记成在等时，只要这次判定没被作废也算；再按上一段核版本）→ 经目录取每个收件人的地址（取不到 `RecipientUnknown`）→ 按依据署名 → 取发送端口 → 以 `idempotency_key or decision_id` 为键发出。三种结局：
 
 | 结局 | 拟稿 | 事件 | 交回 |
 | --- | --- | --- | --- |
@@ -138,7 +140,7 @@ draft ──发，放行──▶ sent | failed
 
 `OutboundExtension`（`composer.extend(StewardExtension, …)`）给规划两个工具：
 
-- `outbound_send{channel, to: [称呼], cc?, subject?, body, invite?, deadline?, locale?, reply_to?, if_no_reply: do|skip}`：逐个称呼经目录认人（0 个回「通讯录与记忆里没有叫『X』的人」，多个回「对得上 N 个，请主人说全名」，都不建稿）→ `TurnHandle.run(outbound.create_draft)` → `run(outbound.send_<channel>, {draft_id}, on_silence=if_no_reply)`。`reply_to` 是解析器抽出的值引用 `ext:n.<字段>`（那封的消息号），经 `TurnHandle.resolve` 换值，那封的外来标签随之进标签；引用不认识交回「没发出去」。交给模型的文字只有三种：「已发出（以主人的名义）」或「以管家的名义」（按回执的 `signed_as`）、「先给主人看：<理由>；到 <时刻> 未回我会发/不发」（停在门前时另加一张 `DraftCard`，`DecisionCard` 由 `TurnHandle.run` 自动加）、「没发出去：<原因码>」。不回显正文以外的外来内容。
+- `outbound_send{channel, to: [称呼], cc?, subject?, body, invite?, deadline?, locale?, reply_to?, if_no_reply: do|skip}`：逐个称呼经目录认人（0 个回「通讯录与记忆里没有叫『X』的人」，多个回「对得上 N 个，请主人说全名」，都不建稿）→ `TurnHandle.run(outbound.create_draft)` → `run(outbound.send_<channel>, {draft_id, draft_version}, on_silence=if_no_reply)`。`reply_to` 是解析器抽出的值引用 `ext:n.<字段>`（那封的消息号），经 `TurnHandle.resolve` 换值，那封的外来标签随之进标签；引用不认识交回「没发出去」。交给模型的文字只有三种：「已发出（以主人的名义）」或「以管家的名义」（按回执的 `signed_as`）、「先给主人看：<理由>；到 <时刻> 未回我会发/不发」（停在门前时另加一张 `DraftCard`，`DecisionCard` 由 `TurnHandle.run` 自动加）、「没发出去：<原因码>」。不回显正文以外的外来内容。
 - `outbound_reply_invite{organizer, response, on?, note?}`：按组织者的叫法认人，在在等的邀请里按组织者与日期（主人时区）找，恰好一份才派 `respond_invite`；零份或多份只把个数与起止交给模型（邀请标题一个字都不出现）。停在门前时经 `note_reply_pending` 记判定号。
 - `rules()` 三句：发消息、邮件、邀请用 `outbound_send`；回邀请用 `outbound_reply_invite`；邮件和消息撤不回，不要说「可以撤回」。`context()`、`on_intent()` 交回 `None`：不往规划上下文里塞外来的邀请标题。
 - 管家能经命令目录调的只有 `outbound.edit_draft`（`v2.outbound.butler_commands`）；建稿与发送只经这两个工具。
