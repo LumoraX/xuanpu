@@ -106,7 +106,7 @@
   - `Composer.extend(kind: type[T], item: T) -> None`、`Composer.extensions(kind: type[T]) -> tuple[T, ...]`（按登记先后；`finish()` 之后再 `extend` 抛 `RuntimeError`）
   - `compose_all`、`declared_migration_sets` 把 `config.v2` 传给 `Composer`。
 
-- [ ] **Step 1: 写失败的测试** `test_composer_v2.py`：
+- [x] **Step 1: 写失败的测试** `test_composer_v2.py`：
   - `test_v2_defaults_off`：`Composer(V1Config(enabled=True))` → `v2_active() is False`、`v2_active("outbound") is False`。
   - `test_v2_needs_v1`：`Composer(V1Config(enabled=False), v2=V2Config(enabled=True))` → `v2_active() is False`。
   - `test_segment_switch`：`V2Config(enabled=True, grants=GrantsSection(enabled=False))`、`v1.enabled=True` → `v2_active() is True`、`v2_active("grants") is False`、`v2_active("outbound") is True`。
@@ -114,10 +114,10 @@
   - `test_extend_order_and_kind`：`extend(Proto, "b")`、`extend(Proto, "a")`、`extend(Other, "x")` → `extensions(Proto) == ("b", "a")`、`extensions(Other) == ("x",)`、`extensions(int) == ()`。
   - `test_extend_after_finish_raises`：`finish()` 之后 `extend` → `RuntimeError`。
   - `test_compose_all_passes_v2`：`compose_all(ServerConfig(v1=…enabled, v2=V2Config(enabled=True)), modules=[])` 的 `composer.v2_active() is True`。
-- [ ] **Step 2: 跑测试确认失败**：`uv run pytest tests/server/v2/test_composer_v2.py -q` → `AttributeError`/`TypeError`。
-- [ ] **Step 3: 实现**上面的签名（扩展登记表 `dict[type, list]`）。
-- [ ] **Step 4: 跑测试确认通过**，并跑 `uv run pytest tests/server/test_composition*.py tests/server/governance/test_composition.py tests/server/steward/test_composition.py -q`（旧组合测试照过）、ruff、`uv run mypy server/composition/__init__.py`。
-- [ ] **Step 5: 提交**：`git add server/composition/__init__.py tests/server/v2` → `git commit -m "W3-0b：组合根加第二版开关与扩展登记表"`。
+- [x] **Step 2: 跑测试确认失败**：`uv run pytest tests/server/v2/test_composer_v2.py -q` → `AttributeError`/`TypeError`。
+- [x] **Step 3: 实现**上面的签名（扩展登记表 `dict[type, list]`）。
+- [x] **Step 4: 跑测试确认通过**，并跑 `uv run pytest tests/server/test_composition*.py tests/server/governance/test_composition.py tests/server/steward/test_composition.py -q`（旧组合测试照过）、ruff、`uv run mypy server/composition/__init__.py`。
+- [x] **Step 5: 提交**：`git add server/composition/__init__.py tests/server/v2` → `git commit -m "W3-0b：组合根加第二版开关与扩展登记表"`。
 
 ### Task 2: 判定表 R10–R13 与「主人说的」的戳
 
