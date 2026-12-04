@@ -190,8 +190,11 @@ def make_workshop(artisans: Sequence[ArtisanInfo] = ARTISANS,
                   max_seconds: float = 5.0, max_bytes: int = 1_000_000,
                   artifacts: VaultArtifacts | None = None,
                   storage: MemoryStorage | None = None,
-                  clock: TickClock | None = None) -> Workshop:
-    """造整套工坊；``artifacts`` 只替换调度器用的成果入口（插钩子用）；可接在已有存储上。"""
+                  clock: TickClock | None = None, research: bool = False) -> Workshop:
+    """造整套工坊；``artifacts`` 只替换调度器用的成果入口（插钩子用）；可接在已有存储上。
+
+    ``research`` 是 ``v2.research`` 段是否生效（第 3 波 N7：联网工具与会诊）。
+    """
     clock = clock or TickClock()
     storage = storage or MemoryStorage(clock=clock)
     vault = VaultService(storage, clock=clock)
@@ -200,7 +203,8 @@ def make_workshop(artisans: Sequence[ArtisanInfo] = ARTISANS,
     limits: dict[str, Any] = {"max_parallel": max_parallel, "max_seconds": max_seconds,
                               "max_bytes": max_bytes}
     runner = JobRunner(storage, issuer, vault, artifacts or vault, executor, clock, **limits)
-    service = WorkshopService(storage, vault, vault, StaticRoster(artisans), runner, clock)
+    service = WorkshopService(storage, vault, vault, StaticRoster(artisans), runner, clock,
+                              research=research)
     return Workshop(storage, vault, issuer, executor, runner, service, clock, limits)
 
 

@@ -4,14 +4,17 @@
 校验），``artisan.yaml`` 是本线自己的名片（名字、专长、收什么、交什么、入口技能），不进规范。
 包是一方数据，不经发布与对象存储，所以 ``package`` 直接把目录包成 ``ResolvedPackage``，
 登记记录里的指纹是目录内容的 sha256。匠人一律断网，清单打开沙盒网络的算坏包。坏包一律抛 ``PackageInvalidError``，不跳过。
+
+第 3 波（N7）：名片加 ``tools``（经内核代理的联网工具）与 ``since``。``research=False``（``v2.research`` 段不生效）
+时跳过 ``since: v2`` 的包、名片的 ``tools`` 一律交回空——名册与第一版逐字相同。
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Any
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
@@ -49,6 +52,8 @@ class _Card(BaseModel):
     entry: _Token
     accepts: tuple[_Token, ...] = Field(min_length=1)
     produces: tuple[Kind, ...] = Field(min_length=1)
+    tools: tuple[Literal["web_search", "web_read"], ...] = ()
+    since: Literal["v1", "v2"] = "v1"
 
 
 @dataclass(frozen=True)
@@ -58,14 +63,16 @@ class _Loaded:
     info: ArtisanInfo
     entry: str
     package: ResolvedPackage
+    since: str
 
 
 class PackageRoster:
     """目录名册：实现 ``ArtisanRoster``，并给执行器解析可运行的包。"""
 
-    def __init__(self, root: Path) -> None:
-        """记下名册目录；读包推迟到第一次用，读成功后缓存。"""
+    def __init__(self, root: Path, *, research: bool = False) -> None:
+        """记下名册目录与 ``v2.research`` 段是否生效；读包推迟到第一次用，读成功后缓存。"""
         self._root = root
+        self._research = research
         self._cache: dict[str, _Loaded] | None = None
 
     def artisans(self) -> list[ArtisanInfo]:
@@ -98,7 +105,12 @@ class PackageRoster:
             # 包目录：不是隐藏或私有目录（``__pycache__``、``.DS_Store`` 之类）
             if not child.is_dir() or child.name.startswith((".", "_")):
                 continue
-            loaded[child.name] = _load_package(child)
+            package = _load_package(child)
+            if package.since == "v2" and not self._research:
+                continue  # 第二版的匠人：段不生效时名册里看不到
+            if not self._research and package.info.tools:
+                package = replace(package, info=replace(package.info, tools=()))
+            loaded[child.name] = package
         self._cache = loaded
         return loaded
 
@@ -121,9 +133,11 @@ def _load_package(directory: Path) -> _Loaded:
         raise PackageInvalidError(f"匠人包 {artisan_id!r} 的入口技能 {card.entry!r} 不在清单入口里")
     record = _record(directory, manifest)
     info = ArtisanInfo(id=artisan_id, name=card.name, specialty=card.specialty,
-                       accepts=card.accepts, produces=card.produces, version=manifest.version)
+                       accepts=card.accepts, produces=card.produces, version=manifest.version,
+                       tools=card.tools)
     return _Loaded(info=info, entry=card.entry,
-                   package=ResolvedPackage(record=record, manifest=manifest, root=directory))
+                   package=ResolvedPackage(record=record, manifest=manifest, root=directory),
+                   since=card.since)
 
 
 def _read_card(directory: Path) -> _Card:

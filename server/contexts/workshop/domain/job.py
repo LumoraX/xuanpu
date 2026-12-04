@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
-from server.contexts.workshop.api import JobId, JobState, JobStatus
+from server.contexts.workshop.api import JobId, JobState, JobStatus, WebTool
 from server.kernel.errors import ConflictError
 
 TERMINAL: frozenset[JobState] = frozenset({"accepted", "failed", "cancelled"})
@@ -19,6 +19,12 @@ _NEXT: dict[JobState, frozenset[JobState]] = {
     "blocked": frozenset(),
 }
 _ANY_LIVE: frozenset[JobState] = frozenset({"cancelled", "failed"})
+
+SCHEMA = 2
+"""派工文档的形状版本：第 3 波起写 2；没有 ``schema`` 键的是第一版的形状。"""
+
+ConsultRole = Literal["participant", "compare"]
+"""派工在会诊里的角色：参与者，或比对。"""
 
 
 @dataclass(frozen=True)
@@ -43,6 +49,9 @@ class Job:
     feedback: str | None
     created_at: datetime
     updated_at: datetime
+    tools: tuple[WebTool, ...] = ()
+    consult_id: str | None = None
+    consult_role: ConsultRole | None = None
 
     def to_body(self) -> dict[str, Any]:
         """转成可存的字典；时间用带时区的 ISO 字符串。"""
@@ -55,11 +64,18 @@ class Job:
             "artifacts": list(self.artifacts), "blocker": self.blocker,
             "reason_code": self.reason_code, "feedback": self.feedback,
             "created_at": self.created_at.isoformat(), "updated_at": self.updated_at.isoformat(),
+            "schema": SCHEMA, "tools": list(self.tools), "consult_id": self.consult_id,
+            "consult_role": self.consult_role,
         }
 
     @classmethod
     def from_body(cls, id: JobId, body: dict[str, Any]) -> Job:  # noqa: A002
-        """从存的字典还原；缺字段直接抛 KeyError，不静默补默认。"""
+        """从存的字典还原；缺字段直接抛 KeyError，不静默补默认。
+
+        按形状版本显式分支：没有 ``schema`` 键是第一版的形状（不联网、不在会诊里）；``2`` 读三个新键；
+        别的值抛 ``KeyError``。
+        """
+        extra = _v2_fields(body)
         return cls(
             id=id, artisan_id=body["artisan_id"], brief=body["brief"],
             inputs=tuple(body["inputs"]), relay_from=tuple(JobId(j) for j in body["relay_from"]),
@@ -70,6 +86,7 @@ class Job:
             reason_code=body["reason_code"], feedback=body["feedback"],
             created_at=datetime.fromisoformat(body["created_at"]),
             updated_at=datetime.fromisoformat(body["updated_at"]),
+            **extra,
         )
 
     def status(self) -> JobStatus:
@@ -78,6 +95,16 @@ class Job:
             job_id=self.id, state=self.state, attempt=self.attempt,
             artifact_ids=self.artifacts, blocker=self.blocker,
         )
+
+
+def _v2_fields(body: dict[str, Any]) -> dict[str, Any]:
+    """第 3 波的三个字段：第一版的形状交回空（不是吞缺字段，是按版本分支）。"""
+    if "schema" not in body:
+        return {}
+    if body["schema"] != SCHEMA:
+        raise KeyError(f"不认识的派工文档形状：schema={body['schema']!r}")
+    return {"tools": tuple(body["tools"]), "consult_id": body["consult_id"],
+            "consult_role": body["consult_role"]}
 
 
 def transition(job: Job, to: JobState, *, at: datetime, **changes: Any) -> Job:

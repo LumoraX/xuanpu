@@ -8,6 +8,7 @@ from ulid import ULID
 
 from server.contexts.workshop.adapters.jobs import JobDocuments
 from server.contexts.workshop.api import JobId
+from server.contexts.workshop.domain.errors import WorkshopRequestError
 from server.contexts.workshop.domain.job import TERMINAL, Job, transition
 from server.contexts.workshop.domain.labels import strictest
 from server.contexts.workshop.events import JobCancelled
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
     from server.contexts.workshop.api import ArtisanInfo, JobSpec, JobState, JobStatus
     from server.contexts.workshop.application.ports import ArtisanRoster
     from server.contexts.workshop.application.runner import JobRunner
+    from server.contexts.workshop.domain.job import ConsultRole
     from server.kernel.scope import Label, Scope
     from server.kernel.storage.ports import Storage
 
@@ -34,8 +36,15 @@ class WorkshopService:
 
     def __init__(self, storage: Storage, vault: VaultApi, artifacts: VaultArtifacts,
                  roster: ArtisanRoster, runner: JobRunner,
-                 clock: Callable[[], datetime]) -> None:
-        """注入存储、资料库、名册、调度器与时钟。"""
+                 clock: Callable[[], datetime], *, research: bool = False,
+                 consult_max: int = 4) -> None:
+        """注入存储、资料库、名册、调度器与时钟。
+
+        ``research`` 是 ``v2.research`` 段是否生效（联网工具与会诊只在生效时可用）；``consult_max``
+        是一次会诊至多几位匠人（配置 ``consult_max_artisans``）。
+        """
+        self._research = research
+        self._consult_max = consult_max
         self._storage = storage
         self._vault = vault
         self._artifacts = artifacts
@@ -48,13 +57,60 @@ class WorkshopService:
         return self._roster.artisans()
 
     async def dispatch(self, scope: Scope, spec: JobSpec) -> JobId:
-        """派一件活：校验匠人、成果种类、输入与上游，写 queued 第 1 次，排一次调度。不发事件。"""
-        artisan = next((a for a in self._roster.artisans() if a.id == spec.artisan_id), None)
-        if artisan is None:
-            raise NotFoundError(f"没有匠人 {spec.artisan_id}")
+        """派一件活：校验匠人、成果种类、联网工具、输入与上游，写 queued 第 1 次，排一次调度。不发事件。
+
+        Raises:
+            WorkshopRequestError: 带了联网工具而 ``v2.research`` 段没生效，或不是名片 ``tools`` 的子集。
+        """
+        artisan = self.card(spec.artisan_id)
         unknown = [k for k in spec.expected if k not in artisan.produces]
         if unknown:
             raise InvalidRequestError(f"匠人 {artisan.id} 不产出：{'、'.join(unknown)}")
+        self.check_tools(artisan, spec.tools)
+        job, label = await self.new_job(scope, spec)
+        await _JOBS.write(self._storage, scope, job, label=label, expected_version=None)
+        self._runner.kick(scope.owner_id)
+        return job.id
+
+    @property
+    def research(self) -> bool:
+        """``v2.research`` 段是否生效。"""
+        return self._research
+
+    @property
+    def consult_max(self) -> int:
+        """一次会诊至多几位匠人。"""
+        return self._consult_max
+
+    @property
+    def storage(self) -> Storage:
+        """工坊用的存储（会诊协调者与本服务写同一个库）。"""
+        return self._storage
+
+    def kick(self, scope: Scope) -> None:
+        """排一次这位主人的调度（会诊在自己的事务里写完派工之后调）。"""
+        self._runner.kick(scope.owner_id)
+
+    def card(self, artisan_id: str) -> ArtisanInfo:
+        """一位匠人的名片；不在名册里抛 ``NotFoundError``。"""
+        artisan = next((a for a in self._roster.artisans() if a.id == artisan_id), None)
+        if artisan is None:
+            raise NotFoundError(f"没有匠人 {artisan_id}")
+        return artisan
+
+    def check_tools(self, artisan: ArtisanInfo, tools: tuple[str, ...]) -> None:
+        """联网工具：段不生效时一件都不给；生效时只能是名片 ``tools`` 的子集。"""
+        if not tools:
+            return
+        if not self._research:
+            raise WorkshopRequestError("联网工具没有打开（v2.research）")
+        extra = [t for t in tools if t not in artisan.tools]
+        if extra:
+            raise WorkshopRequestError(f"匠人 {artisan.id} 的名片上没有：{'、'.join(extra)}")
+
+    async def new_job(self, scope: Scope, spec: JobSpec, *, consult_id: str | None = None,
+                      consult_role: ConsultRole | None = None) -> tuple[Job, Label]:
+        """按交代造一件 queued 第 1 次的派工与它的标签（校验输入与上游）；不写库。"""
         labels = await self._input_labels(scope, spec)
         now = self._clock()
         job = Job(
@@ -63,11 +119,8 @@ class WorkshopService:
             matter_id=spec.matter_id, expected=spec.expected,
             required_sections=spec.required_sections, state="queued", attempt=1, rejections=0,
             artifacts=(), blocker=None, reason_code=None, feedback=None, created_at=now,
-            updated_at=now)
-        label = strictest(labels, compartment=scope.compartment)
-        await _JOBS.write(self._storage, scope, job, label=label, expected_version=None)
-        self._runner.kick(scope.owner_id)
-        return job.id
+            updated_at=now, tools=spec.tools, consult_id=consult_id, consult_role=consult_role)
+        return job, strictest(labels, compartment=scope.compartment)
 
     async def _input_labels(self, scope: Scope, spec: JobSpec) -> list[Label]:
         """交代本身、输入文件与上游派工的标签。

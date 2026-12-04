@@ -54,6 +54,9 @@ class JobDocuments:
                     event: tuple[str, BaseModel] | None = None) -> Document:
         """一个事务里写派工并登记事件（执行者取 ``scope``，委托号走信封）。
 
+        会诊的参与派工信封不带委托号（N7 设计稿第 5.6 节）：L8 只看信封认回报，参与者单个交付不能
+        被当成委托办完了；用量看 ``RunRequest.commission_id``，照样算在委托上。
+
         ``expected_version=None`` 只用于新建：已存在抛 ``VersionConflict``，绝不覆盖。
         """
         async with storage.unit_of_work(scope) as uow:
@@ -61,6 +64,7 @@ class JobDocuments:
                                           expected_version=expected_version)
             if event is not None:
                 kind, payload = event
+                commission = None if job.consult_role == "participant" else job.commission_id
                 uow.events.append(kind, payload.model_dump(mode="json"), label=label,
-                                  commission_id=job.commission_id)
+                                  commission_id=commission)
         return doc
