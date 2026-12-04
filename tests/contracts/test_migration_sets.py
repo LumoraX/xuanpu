@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 EXPECTED_SETS = {
     "controlplane", "core", "owner", "events", "agenda", "connections", "governance",
-    "memory", "steward", "workshop", "usage", "notify", "selfhost",
+    "memory", "steward", "workshop", "usage", "notify", "selfhost", "memory_vector",
 }  # fmt: skip
 
 
