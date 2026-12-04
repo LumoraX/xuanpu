@@ -67,7 +67,7 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 | 端口或类型 | 文件 | 真实现归属 |
 | --- | --- | --- |
 | 闸门的第二版字段：`GateFacts`、`Counterparty`、`OwnerSaidSeal`，`GateRequest` 的 `facts`、`evidence_ref`、`on_silence`、`deferral_ref`、`claimed_origin`、`owner_seal`，`GateDecision` 的 `basis`、`grant_id`、`wait_until`；`GrantLookup`、`SilencePlanner`、`OwnerWords`；`DecisionNotWaiting`、`SilenceNotDue` | `server/kernel/gate/ports.py` | 闸门本身 W3-0b；`GrantLookup` N2，`SilencePlanner` N3 |
-| 长期授权的值类型与 `GrantsApi`（`Grant`、`GrantDraft`、`GrantScope`、`GrantCondition`、`GrantSchedule`、`GrantUse`，`GrantNotFound`、`GrantInvalid`、`GrantStateConflict`） | `server/contexts/governance/api.py` | N2 |
+| 长期授权的值类型与 `GrantsApi`（`Grant`、`GrantDraft`、`GrantScope`、`GrantCondition`、`GrantSchedule`、`GrantUse`，`GrantNotFound`、`GrantInvalid`、`GrantStateConflict`） | `server/contexts/governance/api.py` | N2（已实现，见下文「长期授权（N2）」） |
 | 对外渠道：`MailSender`、`MessageSender`、`InviteSender`、`InviteResponder`、`OutboundDirectory` 与值类型，`RecipientUnknown`、`ChannelNotConnected`、`SendRejected` | `server/kernel/connectors/outbound.py` | N1 |
 | 读网页：`WebReader`、`SearchSwitch`、`WebReadRefused` | `server/kernel/connectors/web.py` | N7 |
 | 向量化：`Embedder`、`Vector`、`EmbeddingUnavailable`，用途 `UsagePurpose.INDEXING`（快到月上限先停） | `server/kernel/models/ports.py` | N5 |
@@ -203,6 +203,17 @@ provisional ──attach──▶ waiting ──claim──▶ running ──fin
 - **单进程假设**：`recover_all` 把启动时所有 `running` 的暂存记 `unknown`，假定没有别的进程正在执行门后命令；同一个库上同时跑两个服务进程，后起的会把前一个正在执行的记成结果不明（处理函数照样跑完、已记的结果不动，只是「等我」多一件）。第一版的单实例锁本来就不许这样跑。
 - **新主人的清扫定时**：清扫定时只在启动时给已有数据的主人补排，运行期间新来的主人要等下一次重启才有，在此之前他的孤儿 `provisional` 不会被删。
 - **`attach` 抛错**：过闸得到 `confirm` 后 `attach` 若抛错（库在这一刻出错），判定在等、暂存却还是 `provisional`；总线只记一条 ERROR（含判定号与暂存号）并往外抛。这份暂存一小时后被当孤儿清掉，之后主人批准时领不到，处理器记 ERROR「批准了却没有暂存」，命令不会执行，要主人重新交代。
+
+### 长期授权（N2）
+
+代码在 `server/contexts/governance/grants/`（治理侧，不 import 管家上下文）与 `server/contexts/steward/grants/`（管家侧），组合模块 `server/composition/grants.py`，设计见 [N2 设计稿](../superpowers/specs/2026-12-02-v2-n2-grants.md)。`v2_active("grants")` 时交出 `GrantsApi` 与 `GrantLookup`（同一个 `GrantsService`）；两者已被 `overrides` 交出（测试、评测用 `FakeGrantsApi`）时整段不登记。
+
+- **聚合与存储**：一条授权一份 `governance.grant` 文档（普通 JSON，时间存 UTC ISO 串；另记 `uses_count`、`last_used_at`、`expired_at`、`extended_at`、`next_run_at`、最近 10 次 `runs`），每次用到一份 `governance.grant_use`（id 是闸门判定号，幂等）。不写迁移，导出、注销随 `DocumentExportable`。状态机 `proposed → active → revoked / expired`，`expired` 可延期回 `active`，提议 7 天没确认作废；读出时按当前时间折算（过了 `until` 读成 `expired`）。
+- **范围校验**（`domain/model.py::check_scope`）：动作 1–6 个、都是命令登记表里效应为 `OUTWARD`、`COMMITMENT` 的命令且与授权效应一致（钱、审批、主人地盘一律拒）；对象 1–20 条（`peer` 构造即拒、`relation` 要 `rel.` 开头）；条件每种至多一条，`no_conflict`、`working_hours` 只给回邀请、发邀请这两种带时间窗的动作；`now < until ≤ now + 365 天`；一次性时间表的日期不晚于到期日；带时间表的自动补 `max_per_week{n:1}`；每位主人生效加待确认至多 100 条。「时间表只给对外的授权」由 `grants.create`、`grants.propose` 两条命令判（契约用例允许承诺类带时间表）。复述只由结构生成（`domain/wording.py`，≤120 字，含对象、条件、动作、到期日），调用方的复述只按契约校验、不存。
+- **闸门**：`GrantMatcher.match` 只读本主人 `state="active"`、未到期、含该动作的授权，按建立先后判效应、每个对方的对象规则（`contact` 全等；`relation` 只对 `ent_` 实体经 `MemoryApi.related(hops=1)` 查一跳、主人说的或核实的、可信标签的关系）与条件（`no_conflict` 用 `AgendaApi.list_events`，除去被回应的那条与空闲的；`working_hours` 按主人当前时区；`max_per_week` 数本周用到），带外来标签或外来派生的请求直接交回 `None`。R11 放行时闸门在写判定的同一事务里调 `mark_used`：重验状态、到期、动作、次数，带 `match` 时的版本把 `uses_count + 1` 并写用到记录；版本冲突转成交回假，闸门改判 R12。
+- **定时**（`application/timers.py`）：确认、延期、手动建排 `grants.expire`、`grants.expiry_notice`（到期前 7 天、生效不足 14 天的不排）、`grants.schedule`；提议排 `grants.proposal_expire`；收回、作废全部取消。处理器先重读，状态或约定时刻对不上就什么都不做。到期改 `expired` 并发 `GrantExpired`（执行者系统）；提醒发一条 `concern`（主动、攒进摘要、`ref` 是授权号）；定期到点在同一事务里记 `runs` 并发 `GrantScheduleDue{grant_id, run_key="grant:<id>:<本地日期>"}`，再排下一次。
+- **管家侧**：扩展 `grants`（`GrantsExtension`）给一个工具 `grants_propose`（染了外来或到点的一轮不给），按命令效应分流：钱、审批什么都不建；主人地盘里的记偏好（`memory.set_preference`，`pref.no_ask.<族>`，一张撤回卡）；对外、承诺的有判不了的限定、对象认不准或没说对谁就只问一句、不建卡，都清楚才派 `grants.propose` 出一张 `GrantCard`；规划上下文「生效的长期授权」至多 12 行。`GrantScheduleRunner` 订阅 `GrantScheduleDue`：重读仍生效才按 `run_key` 开委托、调 `ScheduledTurns.run`；模型不可用、用量到上限发一条 `result` 通知，不重试。
+- **命令与查询**：`grants.create`、`grants.confirm`、`grants.revoke`、`grants.extend`、`grants.discard_proposal` 只许主人（处理函数自查，管家拒绝清单另有 `grants.` 前缀）；`grants.propose` 认管家与主人；查询 `grants.list`、`grants.uses`。HTTP 见 [HTTP 接口](http-api.md) 的「长期授权（N2）」。
 
 ## 记忆账本（L7）
 
