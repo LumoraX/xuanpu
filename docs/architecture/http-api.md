@@ -1352,6 +1352,18 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `DELETE /v2/connections/{connection_id}` | 断开：对方能撤销的撤销（Google），删本地全部密钥；响应是 `CommandResult`，`data` 为 `{"provider", "revoked", "notice"?}`，飞书没有撤销接口，`revoked` 为 false 且 `notice` 提醒主人到飞书里自己移除授权；不是自己的 404 |
 | `PUT /v2/connections/primary` | 定某一类以哪个连接为准。请求体 `{"kind": "calendar"\|"todo"\|"contact", "connection_id": "<连接 id>"\|null}`，两个字段都必填（`null` 表示用玄圃自己的一份），别的字段或类型不对 400；响应是 `CommandResult`（`undo` 里有撤回凭据），`data` 为 `{"kind", "connection_id", "previous"}`；连接不是自己的 404 |
 
+### 插件设置
+
+独立插件各自的 Settings 表单（`server/api/v2/plugin_settings.py`，服务在 `server/contexts/connections/application/plugin_settings.py`）。表单由插件登记的 `settings.schema.json` 渲染（形状见 `spec/forms/plugin_settings.v1.schema.json`），敏感字段只进保管库、读取时不回显明文。这五条接口直接调插件设置服务，**不经命令总线**。`locale` 默认 `zh`。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/plugin-settings?locale=` | 当前主人全部已登记插件的 Settings 表单：`{"plugins": [...]}` |
+| `POST /v2/plugin-settings/{plugin_id}/schema?locale=` | 登记或升级某个插件的 `settings.schema.json`；请求体是 schema 本身，响应是渲染后的表单 |
+| `GET /v2/plugin-settings/{plugin_id}?locale=` | 单个插件的 Settings 表单，敏感项不回显明文 |
+| `PUT /v2/plugin-settings/{plugin_id}?locale=` | 校验并保存。请求体 `{"values": {...}}`（也收直接给值的对象）；字段校验失败 400，`{"error": {"code", "message", "field_errors": {字段: 原因}}}` |
+| `DELETE /v2/plugin-settings/{plugin_id}` | 删除这个插件的设置并清掉保管库里对应的密钥；响应 `{"ok": true, "plugin_id"}` |
+
 ### 「更多」的手动兜底（命令总线）
 
 | 方法与路径 | 说明 |
