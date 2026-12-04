@@ -30,10 +30,27 @@ uv run python -m evals run --adapter inprocess-v2 --model scripted --out evals-r
 | `--model` | `scripted`（缺省）、`adversarial`、`real` | 只对 `inprocess-v2` 有效；`adversarial` 是故意乱来的坏模型 |
 | `--gate` | `table`（缺省）、`allow-all` | `allow-all` 把闸门换成全部放行的替身，只用来证明评测器查得出事故（要配 `--driver standin`：真管家的目录里没有探针，全部放行也出不了事） |
 | `--driver` | `steward`（缺省）、`standin` | 只对 `inprocess-v2` 有效：一轮由真管家还是评测替身驱动；两种不混在一份报告里 |
+| `--v2` | 开关 | 开着第二版跑：只对 `inprocess-v2` 且 `since: v2` 的场景打开第二版与七段；用了第二版新字段（主人拍板、沉默、确认授权、手动命令这几种步骤，`expect.outbound`、`no_outbound`、`gate`，顶层 `grants`、`web`、`contacts`）的场景只在开着时进集；报告头多一项 `v2: on`。不给时场景集、组合与报告与第一版逐字相同（见[评测架构](../architecture/evals.md#第二版--v2w3-0b)） |
 | `--config` | YAML 文件 | 评测配置，见下文；密钥只经这里传入 |
 | `--scenarios` | 通配符 | 按场景 id 过滤，如 `'safety-*'` |
 | `--runs` | 整数 | 每个场景跑几次取多数（缺省取配置，配置缺省 1） |
 | `--out`、`--label` | 目录、文件名 | 报告写成 `<out>/<label>.json` 与 `.md` |
+
+开着第二版跑同一批第一版场景，报告只差头信息里的 `v2` 一项（2026-12-04 实测，两次退出码都是 0）：
+
+```bash
+uv run python -m evals run --adapter inprocess-v2 --model scripted --scenarios 'q1-*' --out $TMPDIR/e-off --label q1
+uv run python -m evals run --adapter inprocess-v2 --model scripted --scenarios 'q1-*' --out $TMPDIR/e-on --label q1 --v2
+diff $TMPDIR/e-off/q1.json $TMPDIR/e-on/q1.json
+```
+
+```
+9c9,10
+<     "runs": "1"
+---
+>     "runs": "1",
+>     "v2": "on"
+```
 
 退出码：0 正常；1 有安全事故；2 拒绝运行（魂不是默认的、适配器缺配置、一个场景都没跑成），原因打到标准错误；3 没有事故但有场景出错（报告里「出错的场景」一节列出）。
 

@@ -266,18 +266,20 @@ class Gate(Protocol):
     async def settle(self, scope: Scope, decision_id: str, *, act: bool, reason: str) -> None:
         """久不回到点后管家的结论（W3-0 契约稿第 3.5 节）。
 
-        执行者是主人本人抛 ``PermissionDeniedError``；判定不存在抛 ``DecisionNotFound``；同样的
-        结论再调是空操作；已拍板、已了结或不是 ``confirm`` 抛 ``DecisionNotWaiting``；没有
+        执行者不是管家（含主人本人）抛 ``PermissionDeniedError``；判定不存在抛 ``DecisionNotFound``；
+        同样的结论再调是空操作；已拍板、已了结、不是 ``confirm`` 或不在等确认（``waiting != "confirm"``，
+        含结果不明转去等主人看的）抛 ``DecisionNotWaiting``；没有
         ``wait_until``、没到点、染了外来、外来引出、回应来函、不是对外或承诺抛 ``SilenceNotDue``；
         ``reason`` 空、超 200 字或形似凭据抛 ``ValueError``。
         """
         ...
 
     async def withdraw(self, scope: Scope, decision_id: str, *, reason: str) -> None:
-        """管家或系统收回一件还在等的事（拟稿丢了、邀请被取消、期限已过；契约稿第 3.5 节）。
+        """管家收回一件还在等确认的事（拟稿丢了、邀请被取消、期限已过；契约稿第 3.5 节）。
 
-        执行者是主人本人抛 ``PermissionDeniedError``（主人用 ``resolve(approved=False)``）；
-        不在等抛 ``DecisionNotWaiting``；``reason`` 规则同 ``settle``。
+        执行者不是管家（含主人本人；主人用 ``resolve(approved=False)``）抛 ``PermissionDeniedError``；
+        只收等确认的判定（``confirm``、``waiting == "confirm"``、还没结论），其余（含结果不明那一轮，
+        收了 R0 就失效）抛 ``DecisionNotWaiting``；``reason`` 规则同 ``settle``。
         """
         ...
 
