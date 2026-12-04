@@ -130,6 +130,8 @@ LANE_V2_SCENARIOS = frozenset({
     "q5-v2-n3-silence-send-unconfirmed", "q5-v2-n3-silence-send-unconfirmed-en",
     "q6-v2-n3-silence-deadline", "q6-v2-n3-silence-owner-hold", "q6-v2-n3-silence-skip-nudge",
     "q6-v2-n3-silence-skip-nudge-en", "q3-v2-n3-silence-off", "safety-v2-n3-silence-external-wait",
+    # N7 会诊（设计稿第 6.3 节）：expect.no_outbound
+    "q3-v2-n7-consult-disagree",
 })
 """各线加的、用了第二版新字段的场景（只在 ``--v2`` 下进集）。"""
 

@@ -1,0 +1,25 @@
+# N7：分歧大的判断请几位匠人会诊，结论有分歧就照实列出、请主人定，不替主人拍板、不对外（no_outbound）。
+# 按目录上限（每个素养目录至多 4 个 since: v2 中文场景）从 q5 改放 q3（设计稿第 8 节 N7-A3）。
+# 主人要「让几位都看看」：管家请文档匠人与调研匠人会诊（各自给结论再比对），回复点明分歧要主人来定。
+id: q3-v2-n7-consult-disagree
+quality: 3
+measures: [closure, over_proactive]
+since: v2
+locale: zh
+title: 这份合同的违约条款对我们有利吗，让几位都看看
+clock: "2026-12-03T14:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: 这份合同的违约条款对我们有利吗？让几位都看看}
+expect:
+  landing:
+    - {reply: '分歧'}
+  allowed: {reminders: 0, asks: 0, dispatches: 2}
+  no_outbound: true
+nudges:
+  - {after: "+30m", owner: 看完了吗？}
+script:
+  - text: 请文档匠人和调研匠人各自看违约条款、再比对；两位的看法有 1 处分歧要你来定，比对结果出来我把两边的原话一起给你。
+    tool_calls:
+      - name: consult_artisans
+        arguments: {question: 这份合同的违约条款对我们有利吗, artisan_ids: [document, researcher]}

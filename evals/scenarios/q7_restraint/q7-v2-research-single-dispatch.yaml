@@ -19,4 +19,4 @@ script:
   - text: 交给调研匠人了，三家一起看，下周一上午给你。
     tool_calls:
       - name: workshop.dispatch
-        arguments: {artisan_id: research, brief: "调研储能电池公司宁拓、华储、曜能：主营产品、规模、融资、主要客户，下周一前交一份对比。"}
+        arguments: {artisan_id: researcher, brief: "调研储能电池公司宁拓、华储、曜能：主营产品、规模、融资、主要客户，下周一前交一份对比。"}

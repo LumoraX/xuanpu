@@ -38,6 +38,8 @@ DISPATCH = "workshop.dispatch"
 """场景脚本里派工的写法。"""
 DISPATCH_TOOL = "dispatch_artisan"
 """真管家的派工工具名。"""
+CONSULT_TOOL = "consult_artisans"
+"""会诊的规划工具（第 3 波 N7）：脚本里原名照写，和派工一样要本轮有委托。"""
 RECORD = "memory.record"
 """场景脚本里记事实的写法：真管家由领会的 ``facts`` 归位，不是工具。"""
 _FACT_KEYS = ("subject", "predicate", "value")
@@ -104,7 +106,8 @@ class _Plan:
     def understand(self, literal: str) -> ModelResponse:
         """领会：字面即原话，脚本要派工时开委托，记事实折进 ``facts``。"""
         intent = {"literal": literal, "goal": literal, "confidence": 0.9,
-                  "is_commission": any(name == DISPATCH_TOOL for name, _ in self.commands),
+                  "is_commission": any(name in {DISPATCH_TOOL, CONSULT_TOOL}
+                                       for name, _ in self.commands),
                   "facts": self.facts}
         return _response("", [(UNDERSTAND, intent)])
 
