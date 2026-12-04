@@ -13,7 +13,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from server.kernel.events.clock import format_utc
-from server.kernel.notify.push.fanout import PushFanout
+from server.kernel.notify.push.fanout import PushFanout, new_target
 from server.kernel.notify.push.subscriptions import SubscriptionStore, resolve_host
 from server.kernel.notify.push.vapid import load_keys
 
@@ -85,6 +85,10 @@ class WebPush:
     async def devices(self, scope: Scope) -> int:
         """这位主人登记了几台。"""
         return await self.subscriptions.count(scope)
+
+    async def initial_targets(self, scope: Scope) -> dict[str, dict[str, Any]]:
+        """第一次尝试时这次投递要发的几台：此刻登记着的订阅，都是 ``pending``。"""
+        return {doc.id: new_target() for doc in await self.subscriptions.list(scope)}
 
     async def ready(self, scope: Scope, delivery: Mapping[str, Any]) -> str | None:
         """这次投递现在能不能推：能推交回 None，不能交回短码。

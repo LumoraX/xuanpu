@@ -247,9 +247,11 @@ class OwnerNotifier:
                                     {"date": plan.day, "count": used + 1},
                                     label=OWNER_LABEL, expected_version=count_version)
         for delivery_id, channel, at in plan.deliveries:
-            await uow.documents.put(scope, DELIVERY, delivery_id, new_delivery(
-                delivery_id, channel, [plan.notification_id], at),
-                label=NOTIFY_LABEL, expected_version=None)
+            record = new_delivery(delivery_id, channel, [plan.notification_id], at)
+            if channel == PUSH_CHANNEL:
+                record["posted_at"] = format_utc(now)  # 量 A9 的起点（N6 设计稿第 5.9 节）
+            await uow.documents.put(scope, DELIVERY, delivery_id, record,
+                                    label=NOTIFY_LABEL, expected_version=None)
         body = plan.body
         uow.events.append("notify.NotificationPosted", {
             "notification_id": plan.notification_id, "kind": body["kind"],

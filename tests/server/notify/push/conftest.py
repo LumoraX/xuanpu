@@ -29,6 +29,8 @@ from tests.server.notify.push.browsers import Browser, PushService
 from tests.server.notify.test_delivery import FakeTransport
 
 if TYPE_CHECKING:
+    import httpx
+
     from server.kernel.events.envelope import EventEnvelope
     from server.kernel.scope import Scope
 
@@ -96,8 +98,8 @@ class PushWorld:
         return found.body
 
 
-async def build_push_world(*, section: PushSection | None = None,
-                           email: bool = False) -> PushWorld:
+async def build_push_world(*, section: PushSection | None = None, email: bool = False,
+                           transport: httpx.AsyncBaseTransport | None = None) -> PushWorld:
     """造一套接好推送的世界：A 在上海（离线），B 在纽约；默认不配发信。"""
     clock = FakeClock(START)
     storage = MemoryStorage(clock=lambda: clock.now)
@@ -109,7 +111,7 @@ async def build_push_world(*, section: PushSection | None = None,
     service = PushService()
     push = WebPush(storage=storage, section=section or PushSection(),
                    subject="mailto:ops@example.com", profiles=profiles, now=lambda: clock.now,
-                   transport=service.transport(), resolve=public_resolver)
+                   transport=transport or service.transport(), resolve=public_resolver)
     vault = MemorySecretVault()
     await push.ensure_keys(vault)
     sources = FakeSourceDirectory()

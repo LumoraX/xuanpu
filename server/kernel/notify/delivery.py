@@ -160,18 +160,26 @@ class DeliveryHandler:
         if decision.verdict != "allow":
             await self._close(scope, doc, "failed", "gate_denied")
             return
-        sending = await self._update(scope, doc, **self._sending(doc, decision.decision_id))
+        sending = await self._update(scope, doc,
+                                     **await self._sending(scope, doc, decision.decision_id))
         if channel == PUSH_CHANNEL:
             await self._send_push(scope, sending, items, decision.decision_id)
             return
         await self._send(scope, sending, items, decision.decision_id)
 
-    def _sending(self, doc: Document, decision_id: str) -> dict[str, Any]:
-        """标 ``sending`` 时改的几项；推送第一次尝试另记开始时刻（量 A9 的排队段）。"""
+    async def _sending(self, scope: Scope, doc: Document, decision_id: str) -> dict[str, Any]:
+        """标 ``sending`` 时改的几项。
+
+        推送第一次尝试另记开始时刻（量 A9 的排队段），并在发出之前把当时的订阅号写成 ``pending``：
+        浏览器的回执可能先于收口到，要有这台才认。
+        """
         changes: dict[str, Any] = {"state": "sending", "attempts": int(doc.body["attempts"]) + 1,
                                    "decision_id": decision_id}
-        if doc.body["channel"] == PUSH_CHANNEL and doc.body.get("started_at") is None:
+        push = self._channels.push
+        if push is not None and doc.body["channel"] == PUSH_CHANNEL \
+                and doc.body.get("started_at") is None:
             changes["started_at"] = format_utc(self._now())
+            changes["targets"] = await push.initial_targets(scope)
         return changes
 
     async def _send_push(self, scope: Scope, doc: Document, items: list[dict[str, Any]],
@@ -194,18 +202,29 @@ class DeliveryHandler:
 
     async def _finish_push(self, scope: Scope, doc: Document, result: Attempt,
                            decision_id: str, attempts: int) -> None:
-        """按一次推送尝试的结论留痕并收口（``targets`` 与投递记录同一事务写）。"""
-        targets = {"targets": result.targets}
-        if result.outcome == "done":
-            await self._record(scope, decision_id, "done", result.receipt)
-            await self._close(scope, doc, "done", None, **targets)
-        elif result.outcome == "retry":
-            await self._record(scope, decision_id, "failed", None)
-            await self._retry(scope, doc, str(result.error_code), attempts,
-                              retry_after=result.retry_after, **targets)
-        else:
-            await self._record(scope, decision_id, result.outcome, None)
-            await self._close(scope, doc, result.outcome, result.error_code, **targets)
+        """按一次推送尝试的结论留痕并收口（``targets`` 与投递记录同一事务写）。
+
+        发的同时浏览器回执可能已经改过这条投递记录（只写 ``received_at``）：收口前重读、把回执并进
+        这次的 ``targets``，版本冲突就再读一次。
+        """
+        outcome = "failed" if result.outcome == "retry" else result.outcome
+        await self._record(scope, decision_id, outcome,
+                           result.receipt if outcome == "done" else None)
+        for _ in range(MAX_ATTEMPTS):
+            fresh = await self._storage.documents.get(scope, DELIVERY, doc.id)
+            if fresh is None:
+                return  # 主人注销、投递记录被删：没有可收口的了
+            targets = {"targets": merge_receipts(result.targets, fresh.body.get("targets"))}
+            try:
+                if result.outcome == "retry":
+                    await self._retry(scope, fresh, str(result.error_code), attempts,
+                                      retry_after=result.retry_after, **targets)
+                else:
+                    await self._close(scope, fresh, result.outcome, result.error_code, **targets)
+            except VersionConflict:
+                continue
+            return
+        raise VersionConflict(f"推送投递 {doc.id} 收口时争用过多")
 
     async def _send(self, scope: Scope, doc: Document, items: list[dict[str, Any]],
                     decision_id: str) -> None:
@@ -345,4 +364,15 @@ class DeliveryHandler:
         return count
 
 
-__all__ = ["BACKOFF_SECONDS", "DELIVERY_HANDLER", "MAX_ATTEMPTS", "DeliveryHandler"]
+def merge_receipts(targets: dict[str, dict[str, Any]],
+                   stored: dict[str, dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
+    """把存着的 ``received_at``（发的同时到的回执）并进这次尝试算出的 ``targets``。"""
+    merged = {sid: dict(t) for sid, t in targets.items()}
+    for sid, target in (stored or {}).items():
+        if sid in merged and target.get("received_at") and not merged[sid].get("received_at"):
+            merged[sid]["received_at"] = target["received_at"]
+    return merged
+
+
+__all__ = ["BACKOFF_SECONDS", "DELIVERY_HANDLER", "MAX_ATTEMPTS", "DeliveryHandler",
+           "merge_receipts"]
