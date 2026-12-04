@@ -27,6 +27,7 @@ def on() -> V1Config:
     return V1Config(enabled=True)
 
 
+@pytest.mark.v2_off
 def test_v2_defaults_off() -> None:
     """不给 ``v2`` 时第二版关着，任何段都不生效。"""
     composer = Composer(on())
@@ -64,7 +65,7 @@ def test_v2_from_server_config() -> None:
         {"data_dir": "/var/lib/xuanpu", "root_key_hash": "a" * 64, "master_keys": {"k1": KEY},
          "primary_master_key": "k1", "v1": {"enabled": True}, "v2": {"enabled": True}})
     assert Composer(server.v1, server=server).v2_active() is True
-    assert Composer(server.v1, server=server, v2=V2Config()).v2_active() is False
+    assert Composer(server.v1, server=server, v2=V2Config(enabled=False)).v2_active() is False
 
 
 def test_extend_order_and_kind() -> None:
