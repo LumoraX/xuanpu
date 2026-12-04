@@ -27,10 +27,16 @@ async def test_lead_is_shelved_quietly() -> None:
 
 
 async def test_butler_once_now_must_be_inline() -> None:
-    """管家要现在查一次的，只能由扩展当轮跑（命令目录直接调被拒）。"""
+    """没有本轮的出网许可（代码判过该查才有）一律拒；有许可也只能由扩展当轮跑；只许查一次的许可开不了盯着。"""
     w = await composed()
+    with pytest.raises(InvalidRequestError, match="不该到外面查"):
+        await w.open({"question": "云帆科技靠谱吗", "terms": ["云帆科技"], "inline": True},
+                     scope=BUTLER)
+    await w.permit(watch=False)
     with pytest.raises(InvalidRequestError, match="inquiry_check"):
         await w.open({"question": "云帆科技靠谱吗", "terms": ["云帆科技"]}, scope=BUTLER)
+    with pytest.raises(InvalidRequestError, match="不该到外面查"):
+        await w.open({"question": "机票", "kind": "watch", "terms": ["机票"]}, scope=BUTLER)
 
 
 async def test_tainted_refused() -> None:
@@ -53,6 +59,7 @@ async def test_no_outside_when_search_missing() -> None:
 async def test_sixth_gap_today_shelved_for_budget() -> None:
     """明摆着要查的当天第 6 件：shelved(budget)，不发 InquiryOpened。"""
     w = await composed()
+    await w.permit()
     states = []
     for i in range(6):
         out = await w.open({"question": f"盛岳资本{i}", "terms": ["盛岳资本"], "inline": True,
@@ -65,6 +72,7 @@ async def test_sixth_gap_today_shelved_for_budget() -> None:
 async def test_eleventh_watch_refused_and_timer_scheduled() -> None:
     """第 11 条盯着抛 too_many_watches；每条排一个 24 小时后的定时；until 最长 90 天。"""
     w = await composed()
+    await w.permit()
     for i in range(10):
         out = await w.open({"question": f"机票{i}", "kind": "watch", "terms": ["成都 机票"]},
                            scope=BUTLER)
@@ -91,6 +99,7 @@ async def test_owner_form_terms_are_owner_words() -> None:
 async def test_cancel_owner_only_and_stops_watch() -> None:
     """取消只许主人（处理函数自查）；撤掉盯着的定时；发 InquiryShelved(cancelled)。"""
     w = await composed()
+    await w.permit()
     opened = await w.open({"question": "机票", "kind": "watch", "terms": ["成都 机票"]},
                           scope=BUTLER)
     iid = opened.data["id"]
@@ -107,6 +116,7 @@ async def test_cancel_owner_only_and_stops_watch() -> None:
 async def test_list_and_isolation() -> None:
     """列表按状态；两位主人互不可见，按 id 取别人的是 inquiry_not_found。"""
     w = await composed()
+    await w.permit()
     lead = await w.open({**LEAD, "trigger": "gap"}, scope=BUTLER)
     await w.open({"question": "机票", "kind": "watch", "terms": ["机票"]}, scope=BUTLER)
     mine = await w.bus.query(OWNER, "inquiry.list", {"state": "shelved"})
@@ -125,6 +135,7 @@ async def test_list_and_isolation() -> None:
 async def test_revive_lead_does_not_open_new() -> None:
     """from_lead：原线索转 open，不另开一件。"""
     w = await composed()
+    await w.permit()
     lead = await w.open({**LEAD, "trigger": "gap"}, scope=BUTLER)
     out = await w.open({"question": "老周在哪任职", "terms": ["老周 任职"], "inline": True,
                         "trigger": "gap", "from_lead": lead.data["id"]}, scope=BUTLER)

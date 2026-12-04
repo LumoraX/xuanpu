@@ -113,7 +113,11 @@ class WatchState:
 
 @dataclass(frozen=True)
 class Inquiry:
-    """一件查证。``terms`` 是清洗过的搜索词；``scrubbed`` 只记删了几处、为什么，不记删掉的词。"""
+    """一件查证。``terms`` 是清洗过的搜索词；``scrubbed`` 只记删了几处、为什么，不记删掉的词。
+
+    ``source_text``、``source_people`` 是开的那一句主人原话与领会出的人名（盯着每次出网前按它们清洗；
+    主人在「更多」里开的，原话是他填的问题与搜索词；没有主人原话可依时为空，清洗只会删得更多）。
+    """
 
     id: str
     kind: Kind
@@ -139,6 +143,7 @@ class Inquiry:
     watch: WatchState | None = None
     source_message_id: str | None = None
     source_text: str = ""
+    source_people: tuple[str, ...] = ()
     resolved_at: datetime | None = None
 
 

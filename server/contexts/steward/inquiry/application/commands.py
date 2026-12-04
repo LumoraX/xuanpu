@@ -5,9 +5,11 @@
 - 碰过外来内容的不开（外来内容引出的查证会被 R2 拒，也不该由它引出；产品目标第 3 节）；
 - 执行者是主人 → ``trigger=owner_form``、现在就查（后台跑，见 ``background``）；执行者是管家 → ``trigger``
   取入参（缺省 ``gap``，受每天上限管）；别的执行者不许开；
-- 搜索词在开的那一刻清洗后存下（主人在「更多」里开的，原话就是他自己填的问题与搜索词；管家开的没有
-  主人原话可依，按空原话清洗：删得只会更多）；管家当轮跑的（``inline``）原样存下，出网前由扩展按本轮
-  主人原话经 ``ScrubbedSearch`` 清洗（命令处理函数拿不到主人原话）；
+- 管家要现在查一次（搜索接着）、或要盯着：凭本轮扩展按代码判定写下的出网许可（``adapters/permits.py``；
+  经命令目录直接调也一样，没有许可就拒）；
+- 搜索词在开的那一刻按那一句原话清洗后存下（主人在「更多」里开的，原话就是他自己填的问题与搜索词；
+  管家开的取许可里的主人原话与领会出的人名）；管家当轮跑的（``inline``）原样存下，出网前由扩展按本轮
+  主人原话经 ``ScrubbedSearch`` 清洗；
 - 线索（``urgency=lead``）存成 ``shelved(not_urgent)``，只发 ``InquiryShelved``，不发 ``InquiryOpened``；
 - 管家要现在查一次的必须是本线扩展当轮来跑（``inline``）；搜索没接 → ``shelved(no_outside)``；
 - ``trigger=gap`` 当天（主人本地日）已查满 ``max_gap_per_day`` 件 → ``shelved(budget)``，不出声；
@@ -26,6 +28,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from server.contexts.steward.inquiry.adapters import documents as store
+from server.contexts.steward.inquiry.adapters.permits import Permit, current
 from server.contexts.steward.inquiry.application.deps import (
     WATCH_TOPIC,
     due_payload,
@@ -114,9 +117,10 @@ class InquiryCommands:
         if is_tainted(ctx.labels):
             raise PermissionDeniedError("外来内容引出的查证不开")
         trigger = self._trigger(scope, payload)
+        permit = await self._permit(scope, payload, trigger)
         if payload.from_lead is not None:
             return await self._revive(scope, payload, trigger)
-        inq = await self._draft(scope, payload, trigger)
+        inq = await self._draft(scope, payload, trigger, permit)
         state, events = await self._initial(scope, inq, payload)
         inq = replace(inq, **state)
         await store.create(self._d.storage(), scope, inq, events)
@@ -133,16 +137,41 @@ class InquiryCommands:
             raise PermissionDeniedError("只有主人或管家能开查证")
         return payload.trigger or "gap"
 
-    async def _draft(self, scope: Scope, payload: OpenInput, trigger: m.Trigger) -> m.Inquiry:
-        """按入参起草一件（状态待定），搜索词清洗后存下。"""
-        source_text = " ".join([payload.question, *payload.terms]) \
-            if trigger == "owner_form" else ""
+    async def _permit(self, scope: Scope, payload: OpenInput,
+                      trigger: m.Trigger) -> Permit | None:
+        """管家要现在查一次（搜索接着）、或要盯着：凭本轮扩展写下的出网许可（安全评审 B1）。
+
+        主人自己开的、记成线索的、搜索没接的不要许可（都不会出网）。
+
+        Raises:
+            InvalidRequestError: 要许可却没有（过期、或要盯着而许可没写盯着）。
+        """
+        if trigger == "owner_form":
+            return None
+        watch = payload.kind == "watch"
+        now_once = not watch and (payload.urgency or "now") == "now"
+        if not watch and not (now_once and self._d.search.connected()):
+            return None
+        permit = await current(self._d.storage().documents, scope, self._d.clock())
+        if permit is None or (watch and not permit.watch):
+            raise InvalidRequestError(
+                "这一句不该到外面查：要查、要盯着的得是主人这句话里明说的（或明摆着要查的）")
+        return permit
+
+    async def _draft(self, scope: Scope, payload: OpenInput, trigger: m.Trigger,
+                     permit: Permit | None) -> m.Inquiry:
+        """按入参起草一件（状态待定），搜索词按开的那一句原话清洗后存下。"""
+        if trigger == "owner_form":
+            source_text = " ".join([payload.question, *payload.terms])
+        else:
+            source_text = "" if permit is None else permit.owner_text
+        people = () if permit is None else permit.people
         if payload.inline and trigger != "owner_form":
             # 当轮由扩展跑：出网前按本轮主人原话清洗（``ScrubbedSearch``），这里没有原话可依
             terms: tuple[str, ...] = tuple(payload.terms)
             scrubbed: tuple[tuple[str, int], ...] = ()
         else:
-            terms, scrubbed = await self._clean(scope, source_text, payload.terms)
+            terms, scrubbed = await self._clean(scope, source_text, payload.terms, people)
         urgency = "now" if trigger == "owner_form" or payload.kind == "watch" \
             else (payload.urgency or "now")
         return m.Inquiry(
@@ -150,12 +179,13 @@ class InquiryCommands:
             question=payload.question, subject=payload.subject, aspect=payload.aspect,
             terms=terms, state="open", opened_at=self._d.clock(),
             max_searches=self._d.section.max_searches, scrubbed=scrubbed,
-            watch=self._watch(payload), source_text=source_text)
+            watch=self._watch(payload), source_text=source_text, source_people=people)
 
-    async def _clean(self, scope: Scope, owner_text: str,
-                     raw: list[str]) -> tuple[tuple[str, ...], tuple[tuple[str, int], ...]]:
+    async def _clean(self, scope: Scope, owner_text: str, raw: list[str],
+                     people: tuple[str, ...] = ()
+                     ) -> tuple[tuple[str, ...], tuple[tuple[str, int], ...]]:
         """搜索词按这次的依据清洗；空了的丢掉，只记删了几处、为什么。"""
-        policy = await self._d.policies.policy(scope, owner_text)
+        policy = await self._d.policies.policy(scope, owner_text, people)
         kept: list[str] = []
         counts: dict[str, int] = {}
         for term in raw:

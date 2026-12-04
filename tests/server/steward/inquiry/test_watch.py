@@ -19,6 +19,7 @@ DAY = timedelta(days=1).total_seconds()
 async def watching(**extra: Any) -> tuple[World, str]:
     """管家开一条盯着（机票价格，取值变了才算）。"""
     w = await composed(results={"成都 机票": [U]}, pages={U: page(U, "最低 1000 元|1000")})
+    await w.permit(owner_text="月底回成都的机票帮我盯着点")
     out = await w.open({"question": "月底回成都的机票", "subject": "", "aspect": "价格",
                         "kind": "watch", "terms": ["北京 成都 机票 张三"], **extra}, scope=BUTLER)
     return w, str(out.data["id"])
@@ -68,6 +69,7 @@ async def test_terms_scrubbed_at_open() -> None:
     w = await composed(results={"成都 机票": [U]}, pages={U: page(U, "最低 1000 元|1000")})
     profiles: Any = w.composer.port(OwnerProfiles)
     profiles.set("own_a", display_name="张三")
+    await w.permit(owner_text="月底回成都的机票帮我盯着点")
     await w.open({"question": "机票", "kind": "watch", "terms": ["北京 成都 机票 张三"]},
                  scope=BUTLER)
     await w.advance(DAY)

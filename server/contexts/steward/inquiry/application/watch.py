@@ -28,6 +28,7 @@ from server.contexts.steward.inquiry.application.deps import (
     due_payload,
     timer_key,
 )
+from server.contexts.steward.inquiry.application.search import ScrubIncomplete
 from server.contexts.steward.inquiry.domain import model as m
 from server.contexts.steward.inquiry.domain.sources import is_change, majority
 from server.kernel.models.ports import UsagePurpose
@@ -103,7 +104,12 @@ class Watcher:
             await self._next(scope, inq.id, lambda w: w, events=())
             return
         sec = self._d.section
-        policy = await self._d.policies.policy(scope, inq.source_text)
+        try:
+            policy = await self._d.policies.policy(scope, inq.source_text, inq.source_people)
+        except ScrubIncomplete:
+            _log.warning("查证 %s 的清洗依据取不全，这一天不出网", inq.id)
+            await self._unavailable(scope, inq)
+            return
         run = await self._checker.run(
             scope, inq, policy, purpose=UsagePurpose.VERIFICATION, commission_id=None,
             labels=(Label(scope.compartment, "owner"),),

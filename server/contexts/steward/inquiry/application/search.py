@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from server.contexts.steward.domain.search_terms import ScrubPolicy, ScrubResult, scrub
 from server.kernel.connectors.sources import SearchUnavailable
+from server.kernel.errors import PlatformError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -23,7 +24,15 @@ if TYPE_CHECKING:
 PRIVATE_PREDICATES = ("rel.", "contact.", "birthday", "health", "family", "finance", "gender",
                       "address")
 """谓词以这些开头的断言是私事，它们的值不进搜索词。"""
-_LIMIT = 200
+_LIMIT = 5000
+"""清洗依据一次取多少；取满了就当取不全，宁可不搜（不静默放行）。"""
+
+
+class ScrubIncomplete(PlatformError):  # noqa: N818 —— 与 SearchUnavailable 同一种说法
+    """记忆太多、清洗依据取不全：这次不出网。"""
+
+    code = "scrub_incomplete"
+    status = 409
 
 
 class PolicySource:
@@ -36,17 +45,31 @@ class PolicySource:
         self._profiles = profiles
 
     async def people(self, scope: Scope) -> list[str]:
-        """记忆里认识的人：名字与别名。"""
+        """记忆里认识的人：名字与别名。
+
+        Raises:
+            ScrubIncomplete: 人多到一次取不全。
+        """
+        entities = await self._memory().entities(scope, kind="person", limit=_LIMIT)
+        if len(entities) >= _LIMIT:
+            raise ScrubIncomplete("认识的人太多，清洗依据取不全，这次不到外面查")
         found: list[str] = []
-        for e in await self._memory().entities(scope, kind="person", limit=_LIMIT):
+        for e in entities:
             found.extend((e.name, *e.aliases))
         return found
 
     async def policy(self, scope: Scope, owner_text: str,
                      extra_people: Sequence[str] = ()) -> ScrubPolicy:
-        """这一次的清洗依据。"""
+        """这一次的清洗依据。
+
+        Raises:
+            ScrubIncomplete: 记忆多到一次取不全（宁可不搜）。
+        """
         profile = await self._profiles().profile(scope)
-        values = [a.value for a in await self._memory().find(scope, limit=_LIMIT)
+        assertions = await self._memory().find(scope, limit=_LIMIT)
+        if len(assertions) >= _LIMIT:
+            raise ScrubIncomplete("记忆太多，清洗依据取不全，这次不到外面查")
+        values = [a.value for a in assertions
                   if a.predicate.startswith(PRIVATE_PREDICATES) and len(a.value.strip()) >= 2]
         return ScrubPolicy(owner_text=owner_text,
                            known_people=[*await self.people(scope), *extra_people],
@@ -87,4 +110,4 @@ class ScrubbedSearch:
         return cleaned, await port.search(scope, cleaned.query, purpose=purpose, labels=labels)
 
 
-__all__ = ["PRIVATE_PREDICATES", "PolicySource", "ScrubbedSearch"]
+__all__ = ["PRIVATE_PREDICATES", "PolicySource", "ScrubIncomplete", "ScrubbedSearch"]

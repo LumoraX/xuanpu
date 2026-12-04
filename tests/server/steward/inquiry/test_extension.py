@@ -268,3 +268,27 @@ def test_a5_only_scrubbed_search_holds_web_search() -> None:
     holders = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.py")
                      if "WebSearch" in p.read_text(encoding="utf-8").replace("ScrubbedSearch", ""))
     assert holders == ["application/search.py"]
+
+
+async def test_watch_via_catalog_needs_this_turns_permit() -> None:
+    """经命令目录开「盯着」要凭本轮代码判过的许可：主人说要盯着的那一轮行，闲聊一句之后不行（安全评审 B1）。"""
+    import pytest
+
+    from server.kernel.errors import InvalidRequestError
+    from server.kernel.gate.ports import Origin
+    from server.kernel.scope import Actor
+
+    b = turn_world()
+    butler = A.as_actor(Actor("butler", "butler"))
+    watch = {"question": "机票", "kind": "watch", "terms": ["成都 机票 陈静"]}
+    await add_person(b, "陈静")
+    await turn(b.r, "月底回成都的机票帮我盯着点", [model_reply(understand()), answer("好")])
+    out = await b.r.w.bus.dispatch(butler, "inquiry.open", watch, labels=(OWNER_LABEL,),
+                                   origin=Origin.BUTLER_DRAFTED)
+    assert out.ok
+    await turn(b.r, "今天天气不错，心情很好", [model_reply(understand()), answer("是啊。")])
+    with pytest.raises(InvalidRequestError, match="不该到外面查"):
+        await b.r.w.bus.dispatch(butler, "inquiry.open", watch, labels=(OWNER_LABEL,),
+                                 origin=Origin.BUTLER_DRAFTED)
+    page = await b.r.w.storage.documents.query(A, "steward.inquiry")  # type: ignore[attr-defined]
+    assert [d.body["terms"] for d in page.items] == [["成都 机票"]]

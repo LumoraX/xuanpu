@@ -49,6 +49,7 @@ collections:
   - steward.concern
   - steward.followup
   - steward.inquiry
+  - steward.inquiry_permit
 namespaces:
   - steward.conversation
 migration_set: null

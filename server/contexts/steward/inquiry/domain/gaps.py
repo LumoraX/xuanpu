@@ -24,6 +24,8 @@ ORG_SUFFIXES = ("公司", "科技", "集团", "资本", "基金", "银行", "证
                 "研究院", "有限", "股份")
 _ORG_LATIN = re.compile(r"\b(?:Inc|Ltd|LLC|Corp)\b\.?")
 """英文的组织后缀按整词认（免得 since、include 之类误判）。"""
+HEALTH_PLACES = ("医院",)
+"""问人的私事时不算公开可查的组织后缀。"""
 PUBLIC_WORDS = ("机票", "航班", "高铁", "价格", "股价", "汇率", "天气", "政策", "新规", "新闻", "融资",
                 "上市", "CEO", "董事长", "官网")
 PERSON_FACETS = ("任职", "在哪家", "做什么的", "做金融", "职位", "头衔", "工作")
@@ -105,13 +107,20 @@ def subject_of(facts: GapFacts) -> str:
     return names[0][:40] if names else ""
 
 
-def _public(text: str, facts: GapFacts) -> bool:
-    """公开可查：对象是组织、或是公开的事、或是人加公开的一面。"""
-    has_org = (bool(facts.organizations) or _has(text, ORG_SUFFIXES)
+def _public(text: str, facts: GapFacts, *, private: bool) -> bool:
+    """公开可查：对象是组织、或是公开的事、或是人加公开的一面。
+
+    问的是人的私事时，「医院」不算公开可查的组织、人的公开一面也不算（「老周住院了，在哪家医院」
+    问的是他的病，不是医院；安全评审 S3）。
+    """
+    suffixes = tuple(x for x in ORG_SUFFIXES if x not in HEALTH_PLACES) if private \
+        else ORG_SUFFIXES
+    has_org = (bool(facts.organizations) or _has(text, suffixes)
                or bool(_ORG_LATIN.search(facts.owner_text)))
     if has_org or _has(text, PUBLIC_WORDS):
         return True
-    return bool(facts.people) and _has(text, PERSON_FACETS)
+    # 带着私事时，人的「在哪家」「做什么的」多半问的就是那件私事，不算公开的一面
+    return not private and bool(facts.people) and _has(text, PERSON_FACETS)
 
 
 def _anchor(text: str, facts: GapFacts) -> bool:
@@ -129,8 +138,8 @@ def signals(facts: GapFacts) -> Signals:
     wants = ask and any(asked_for(fold(w), facts.owner_text) for w in PRIVATE_TOPICS
                         if fold(w) in text)
     return Signals(ask=ask, watch=ask and _has(text, WATCH_WORDS), doubt=_has(text, DOUBT_WORDS),
-                   public=_public(text, facts), anchor=_anchor(text, facts), private=private,
-                   wants_private=wants)
+                   public=_public(text, facts, private=private), anchor=_anchor(text, facts),
+                   private=private, wants_private=wants)
 
 
 def judge_gap(facts: GapFacts) -> GapVerdict:

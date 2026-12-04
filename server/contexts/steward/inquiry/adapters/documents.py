@@ -80,7 +80,8 @@ def to_body(inq: Inquiry) -> dict[str, Any]:
         "reads_used": inq.reads_used, "findings": [_finding_body(f) for f in inq.findings],
         "agreeing_sources": inq.agreeing_sources, "scrubbed": dict(inq.scrubbed),
         "watch": _watch_body(inq.watch), "source_message_id": inq.source_message_id,
-        "source_text": inq.source_text, "resolved_at": iso(inq.resolved_at),
+        "source_text": inq.source_text, "source_people": list(inq.source_people),
+        "resolved_at": iso(inq.resolved_at),
     }
 
 
@@ -118,7 +119,8 @@ def from_doc(doc: Document) -> Versioned:
         agreeing_sources=int(b["agreeing_sources"]),
         scrubbed=tuple(sorted((str(k), int(v)) for k, v in b["scrubbed"].items())),
         watch=_watch(b["watch"]), source_message_id=b["source_message_id"],
-        source_text=b["source_text"], resolved_at=when(b["resolved_at"]))
+        source_text=b["source_text"], source_people=tuple(b["source_people"]),
+        resolved_at=when(b["resolved_at"]))
     return Versioned(inq, doc.version)
 
 

@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict
 
 from server.composition import Composer, gate, import_event_modules, inquiry
 from server.contexts.steward.extensions import ScheduledTurns
+from server.contexts.steward.inquiry.adapters.permits import PERMIT_TTL, Permit, grant
 from server.kernel.clock import WallClock
 from server.kernel.commands import CommandBus, CommandResult, CommandSpec
 from server.kernel.connectors.sources import Observation, SearchUnavailable, WebSearch
@@ -211,6 +212,12 @@ class World:
                                          labels=labels or (OWNER_LABEL,), origin=origin)
         await self.idle()
         return result
+
+    async def permit(self, *, watch: bool = True, owner_text: str = "帮我盯着点",
+                     people: tuple[str, ...] = ()) -> None:
+        """写一份本轮的出网许可（扩展判成现在要查时写的那份）。"""
+        await grant(self.storage, OWNER, Permit(owner_text=owner_text, people=people,
+                                                watch=watch, expires_at=NOW + PERMIT_TTL))
 
     async def events(self, type_: str, scope: Scope = OWNER) -> list[EventEnvelope]:
         """某主人某种事件。"""

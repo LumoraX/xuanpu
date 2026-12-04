@@ -1,7 +1,7 @@
 """管家扩展 ``inquiry``（设计稿第 5.9 节）：要不要到外面查由代码判，查到的一律待核实。
 
-- ``on_intent``：调 ``judge_gap``，结论记进本轮进度；判成不该查时 ``limit_outside()``（L8 的 ``web_search``
-  也不给）；不急的当场记成线索（只发 ``InquiryShelved``，不出声）；没接搜索的明说「这件事我没法到外面查」；
+- ``on_intent``：调 ``judge_gap``，结论记进本轮进度并写（或删）本轮的出网许可；一律 ``limit_outside()``
+  （到外面查只走本线，L8 的 ``web_search`` 不给）；不急的当场记成线索（只发 ``InquiryShelved``，不出声）；没接搜索的明说「这件事我没法到外面查」；
 - ``planner_tools``：只按本轮判定给 ``inquiry_check``（一面）与 ``inquiry_research``（要调研，本轮有委托
   才给）；染了外来内容、到点的一轮不给；
 - ``handle``：交回的文字只有数字、状态与断言号（外来的进外来账本，卡片上给主人看）；
@@ -21,6 +21,7 @@ from server.contexts.steward.domain.intent import said_in
 from server.contexts.steward.domain.search_terms import scrub
 from server.contexts.steward.extensions import ContextLines, PlannerTool
 from server.contexts.steward.inquiry.adapters import documents as store
+from server.contexts.steward.inquiry.adapters.permits import PERMIT_TTL, Permit, grant, revoke
 from server.contexts.steward.inquiry.application.commands import shelved_event
 from server.contexts.steward.inquiry.application.report import (
     BUDGET_TEXT,
@@ -127,8 +128,10 @@ class InquiryExtension:
         v = await self._judge.judge(turn.scope, text, people=intent.people, tainted=turn.tainted,
                                     search_connected=self._d.search.connected())
         await turn.remember("verdict", _dump(v))
+        await self._permit(turn, intent, v)
+        # 到外面查只走本线（每次出网都过 scrub）：L8 的 web_search 一律不给（安全评审 S1）
+        turn.limit_outside()
         if v.kind == "none":
-            turn.limit_outside()
             return None
         if v.kind == "no_outside":
             await self._note(turn, v, urgency="now")
@@ -140,6 +143,16 @@ class InquiryExtension:
             await self._note(turn, v, urgency="lead")
             return "查证判定：随口一提、不紧迫：记成线索了，不去查，回复里不用提。"
         return self._now_text(turn, v)
+
+    async def _permit(self, turn: TurnHandle, intent: Intent, v: GapVerdict) -> None:
+        """判成现在要查就写本轮的出网许可（带主人原话与领会的人名），否则删掉旧的。"""
+        storage = self._d.storage()
+        if v.outside:
+            await grant(storage, turn.scope, Permit(
+                owner_text=turn.owner_text, people=tuple(intent.people), watch=v.watch,
+                expires_at=self._d.clock() + PERMIT_TTL))
+        else:
+            await revoke(storage, turn.scope)
 
     def _now_text(self, turn: TurnHandle, v: GapVerdict) -> str:
         """现在就查的判定文字：判定、对象、预算、可用的工具。"""
@@ -208,7 +221,7 @@ class InquiryExtension:
             payload["from_lead"] = lead
         result = await turn.run(OPEN, payload, labels=turn.labels())
         if not result.ok:
-            return f"查证没开成：{result.reason or '被拒了'}"
+            return "查证没开成（被拒了）。"
         await turn.remember("checked", str(result.data["id"]))
         if result.data["state"] == "shelved":
             return "今天明摆着要查的已经查够了，这件记成了线索，不去查；回复里不用提。"
@@ -266,7 +279,7 @@ class InquiryExtension:
             return "这一轮没有委托，派不了调研匠人。"
         if turn.recall("researched") is not None:
             return "这一轮已经派过调研了。"
-        brief = scrub(args.brief, await self._policy(turn))
+        brief = scrub(args.brief, await self._policy(turn), max_len=600)
         if not brief.query:
             return "交代清洗后空了（不能带别人的私事），没派。"
         result = await turn.run(OPEN, {
@@ -274,7 +287,7 @@ class InquiryExtension:
             "urgency": "now", "terms": [args.question[:60]], "trigger": "owner_asked",
             "inline": True}, labels=turn.labels())
         if not result.ok:
-            return f"查证没开成：{result.reason or '被拒了'}"
+            return "查证没开成（被拒了）。"
         inquiry_id = str(result.data["id"])
         await turn.remember("researched", inquiry_id)
         try:

@@ -91,3 +91,36 @@ def test_random_queries_only_delete_more() -> None:
         loose = scrub_query(query, owner_text=owner, known_people=people)
         for word in scrub(query, policy).query.split():
             assert word in loose, (query, owner)
+
+
+@pytest.mark.parametrize(("query", "policy"), [
+    ("陈 静 公司", ScrubPolicy("查公司", ["陈静"])),
+    ("陈·静 公司", ScrubPolicy("查公司", ["陈静"])),
+    ("john smith 公司", ScrubPolicy("查公司", ["John Smith"])),
+    ("Ｔｏｍ 公司", ScrubPolicy("查公司", ["Tom"])),
+    ("张 三 公司", ScrubPolicy("查公司", [], owner_names=["张三"])),
+    ("望 京 公司", ScrubPolicy("查公司", [], private_values=["望京"])),
+    ("beijing 公司", ScrubPolicy("查公司", [], private_values=["Beijing"])),
+    ("离 婚 公司", ScrubPolicy("查公司", [])),
+    ("+8613800138000 公司", ScrubPolicy("查公司", [])),
+    ("138-0013-8000 公司", ScrubPolicy("查公司", [])),
+    ("138 0013 8000 公司", ScrubPolicy("查公司", [])),
+    ("a＠b.com 公司", ScrubPolicy("查公司", [])),
+    ("6222 0202 0011 2233 公司", ScrubPolicy("查公司", [])),
+])
+def test_written_differently_still_scrubbed(query: str, policy: ScrubPolicy) -> None:
+    """换个写法（插空格、插点、大小写、全角、分组的号码）照样删（安全评审 B2、S4）。"""
+    assert scrub(query, policy).query == "公司"
+
+
+def test_ask_window_needs_ask_words_in_same_clause() -> None:
+    """「查」的例外只认要查的说法、同一分句（「检查了下」不算；逗号隔开的不算）（安全评审 S2）。"""
+    assert scrub("老王 离婚", ScrubPolicy("我检查了下，老王离婚了，看看他公司融资", ["老王"])) \
+        .query == "老王"
+    assert scrub("王海峰 太太 住院", ScrubPolicy("查下王海峰，他太太住院了", ["王海峰"])).query \
+        == "王海峰"
+
+
+def test_long_brief_keeps_length() -> None:
+    """派工交代这类长文字可以放宽长度上限（安全评审 S5）。"""
+    assert len(scrub("云" * 300, ScrubPolicy("x", ()), max_len=600).query) == 300

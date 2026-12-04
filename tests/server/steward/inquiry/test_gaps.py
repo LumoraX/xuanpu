@@ -19,6 +19,7 @@ ROWS: list[tuple[str, dict[str, Any], str, str | None, int]] = [
     ("帮我查一下上次说的那件事", {}, "none", None, 3),
     ("老王好像住院了", {"people": ("老王",)}, "none", None, 3),
     ("老王住院了，你帮我查一下", {"people": ("老王",)}, "none", None, 3),
+    ("老周住院了，在哪家医院？", {"people": ("老周",)}, "none", None, 3),
     # 4. 搜索没接
     ("帮我查一下云帆科技", {"search_connected": False}, "no_outside", "lead", 4),
     ("老周好像换工作了", {"search_connected": False, "people": ("老周",)}, "no_outside", "lead",

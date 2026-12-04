@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from server.contexts.steward.application.butler_messages import post_butler_message
@@ -16,6 +17,7 @@ from server.contexts.steward.inquiry.application.commands import shelved_event
 from server.contexts.steward.inquiry.application.deps import BUTLER
 from server.contexts.steward.inquiry.application.report import BUDGET_TEXT, card_of, owner_text
 from server.contexts.steward.inquiry.application.run import RunPlan
+from server.contexts.steward.inquiry.application.search import ScrubIncomplete
 from server.contexts.steward.inquiry.domain import model as m
 from server.kernel.gate.ports import Origin
 from server.kernel.models.ports import UsagePurpose
@@ -33,6 +35,8 @@ if TYPE_CHECKING:
     from server.kernel.models.ports import UsageBudget
     from server.kernel.notify.ports import Notifier
     from server.kernel.scope import Scope
+
+_log = logging.getLogger(__name__)
 
 
 def bus_recorder(bus: Callable[[], CommandBus], scope: Scope) -> Any:
@@ -95,7 +99,13 @@ class Background:
         found = await store.load(self._d.storage().documents, scope, inquiry_id)
         if found is None:
             return
-        policy = await self._d.policies.policy(scope, found.value.source_text)
+        try:
+            policy = await self._d.policies.policy(scope, found.value.source_text,
+                                                   found.value.source_people)
+        except ScrubIncomplete:
+            _log.warning("查证 %s 的清洗依据取不全，不出网", inquiry_id)
+            await self._shelve(scope, inquiry_id, "search_unavailable")
+            return
         plan = RunPlan(purpose=UsagePurpose.VERIFICATION, commission_id=None,
                        labels=(Label(scope.compartment, "owner"),),
                        timeout=self._d.section.background_timeout_seconds,
@@ -106,14 +116,17 @@ class Background:
 
     async def _shelve_for_budget(self, scope: Scope, inquiry_id: str) -> None:
         """快到用量上限：不搜，记成线索并照实说一句。"""
-        def change(cur: m.Inquiry) -> m.Inquiry | None:
-            """还开着的才搁下。"""
-            return m.shelve(cur, "budget") if cur.state == "open" else None
-
-        done = await store.update(self._d.storage(), scope, inquiry_id, change,
-                                  events=lambda i: [shelved_event(i, "budget")])
+        done = await self._shelve(scope, inquiry_id, "budget")
         if done is not None:
             await self._reporter.report(scope, done, f"「{done.question[:60]}」：{BUDGET_TEXT}")
+
+    async def _shelve(self, scope: Scope, inquiry_id: str,
+                      reason: m.ShelvedReason) -> m.Inquiry | None:
+        """还开着的搁下（同一事务发 ``InquiryShelved``）。"""
+        return await store.update(
+            self._d.storage(), scope, inquiry_id,
+            lambda cur: m.shelve(cur, reason) if cur.state == "open" else None,
+            events=lambda i: [shelved_event(i, reason)])
 
 
 __all__ = ["Background", "Reporter", "bus_recorder"]
