@@ -81,7 +81,7 @@ class ScrubResult:
     removed: tuple[ScrubReason, ...]
 
 
-def _fold(text: str) -> str:
+def fold(text: str) -> str:
     """归一成只剩字母与数字的小写串（同 ``said_in``：NFKC、去空白标点与符号）。"""
     folded = unicodedata.normalize("NFKC", text).casefold()
     return "".join(ch for ch in folded if unicodedata.category(ch)[0] in "LN")
@@ -89,13 +89,13 @@ def _fold(text: str) -> str:
 
 def _said(value: str, owner_text: str) -> bool:
     """``value`` 是否出现在原话里（归一后比较）。"""
-    wanted = _fold(value)
-    return bool(wanted) and wanted in _fold(owner_text)
+    wanted = fold(value)
+    return bool(wanted) and wanted in fold(owner_text)
 
 
-def _asked_for(word: str, owner_text: str) -> bool:
+def asked_for(word: str, owner_text: str) -> bool:
     """私事词是否出现在原话「查」字之后 ``ASK_WINDOW`` 个字以内（主人就是要查这个）。"""
-    text = _fold(owner_text)
+    text = fold(owner_text)
     start = text.find(word)
     while start >= 0:
         if any(text[i] == "查" for i in range(max(0, start - ASK_WINDOW), start)):
@@ -127,7 +127,7 @@ def _drop_contacts(text: str, owner_text: str, removed: list[ScrubReason]) -> st
 def _finish(text: str) -> str:
     """压空白、截到 ``MAX_QUERY`` 字；去掉标点后不足 2 个字交回空串。"""
     joined = " ".join(text.split())[:MAX_QUERY].strip()
-    return joined if len(_fold(joined)) >= 2 else ""
+    return joined if len(fold(joined)) >= 2 else ""
 
 
 def scrub(query: str, policy: ScrubPolicy) -> ScrubResult:
@@ -143,7 +143,7 @@ def scrub(query: str, policy: ScrubPolicy) -> ScrubResult:
         if not _said(name, owner):
             text = _drop(text, name, "owner_name", removed)
     for word in sorted(PRIVATE_WORDS, key=len, reverse=True):
-        if not _asked_for(word, owner):
+        if not asked_for(word, owner):
             text = _drop(text, word, "private_topic", removed)
     for value in sorted({v for v in policy.private_values if v.strip()}, key=len, reverse=True):
         if not _said(value, owner):
