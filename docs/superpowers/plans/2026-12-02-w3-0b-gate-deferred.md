@@ -580,15 +580,15 @@
 - Consumes（来自 W3-0a Task 8–10）：`outbound.*`、`steward.Inquiry*`、`memory.*`、`workshop.*`、`notify.*` 新事件的登记。
 - Produces：契约稿第 10.2 节「舞台」一列里有短句的事件全部进 `STAGE_RULES`，中英逐字；`waiting`：`GrantProposed`、`SilenceReminded` 恒为真，`outbound.SendFailed` 为 `payload["outcome"] == "unknown"`，其余恒假；`governance.SilenceSettled` 按 `act` 选两句之一。「不上舞台」的一个都不进表。
 
-- [ ] **Step 1: 写失败的测试**：
+- [x] **Step 1: 写失败的测试**：
   - `test_v2_rows`：参数化每一行（事件类型、载荷、执行者 `butler`）→ `stage_event(..., locale="zh")["action"]` 与 `"en"` 逐字等于契约稿；`waiting_for_owner` 照上。
   - `test_silence_settled_two_phrases`：`act=True` → 「你没回，我按说好的办了」；`False` → 「你没回，这件先不办」。
   - `test_not_on_stage`：`governance.GrantConfirmed`、`outbound.DraftDiscarded`、`memory.RelationLinked` → `None`。
   - `test_system_actor_filtered`：`governance.SilenceSettled` 执行者 `system` → `None`（第一版规则不变）。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/experience_v1 -q`；ruff；mypy。
-- [ ] **Step 5: 提交**：「W3-0b：第 3 波新事件的舞台短句」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/experience_v1 -q`；ruff；mypy。
+- [x] **Step 5: 提交**：「W3-0b：第 3 波新事件的舞台短句」。
 
 ### Task 18: 评测框架的新步骤
 
