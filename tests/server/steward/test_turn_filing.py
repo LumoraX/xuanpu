@@ -26,6 +26,7 @@ from server.contexts.steward.application.turn import TurnRunner
 from server.contexts.steward.domain.messages import Attachment, Message
 from server.contexts.steward.domain.onboarding import QUESTIONS
 from server.contexts.steward.domain.wording import MODEL_NOT_CONFIGURED, MODEL_UNAVAILABLE
+from server.contexts.steward.inquiry.application.search import PolicySource
 from server.contexts.workshop.api import ArtisanInfo
 from server.kernel.config_sections.steward import StewardSection
 from server.kernel.models.ports import BudgetExceeded, UsagePurpose
@@ -127,6 +128,7 @@ def rig(*, artisans: Sequence[ArtisanInfo] = (), workshop: Any = None) -> Rig:
         docs=docs, souls=souls, filing=filing, actions=actions, catalog=catalog,
         model=lambda: w.model, commission=lambda: w.commission, workshop=lambda: workshop,
         agenda=lambda: w.agenda, memory=lambda: w.memory, web_search=lambda: None,
+        policies=PolicySource(memory=lambda: w.memory, profiles=lambda: w.profiles),
         attention=NoAttention(), followups=NoFollowUps(), profiles=lambda: w.profiles,
         section=section, clock=now)
     return Rig(w, docs, runner, workshop)

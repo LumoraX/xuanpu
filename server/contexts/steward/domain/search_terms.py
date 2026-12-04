@@ -7,6 +7,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from server.kernel.errors import PlatformError
+
 if TYPE_CHECKING:
     from collections.abc import Collection
 
@@ -23,7 +25,7 @@ def scrub_query(query: str, *, owner_text: str, known_people: Collection[str]) -
 
 # ---- 第二版（N4）：更严的清洗 ``scrub`` ----
 #
-# ``scrub_query`` 上面一字不改（第一版 ``turn_checks.web_search`` 在用）。``scrub`` 只会删得更多：
+# ``scrub_query`` 上面一字不改（第一版留下的；L8 的 ``web_search`` 自 C1 起也走 ``scrub``）。``scrub`` 只会删得更多：
 # 人名留不留照 ``scrub_query`` 的办法（原话里逐字出现才留），另外删联系方式、主人自己的名字、私事词与
 # 记忆里的私事值。找要删的东西一律在归一串上找（NFKC、不分大小写、不计空白与标点：「陈 静」「陈·静」
 # 「john smith」「Ｔｏｍ」都认得出），再按下标映射删掉原串里对应的那一段。删掉的词不记，只记原因。
@@ -60,6 +62,13 @@ _CONTACTS = (
     re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),                          # 邮箱
 )
 _CLAUSE = re.compile(r"[，。！？；、,.!?;\n]")
+
+
+class ScrubIncomplete(PlatformError):  # noqa: N818 —— 与 SearchUnavailable 同一种说法
+    """记忆太多、清洗依据取不全：这次不出网（N4 的查证与管家自带的 ``web_search`` 共用）。"""
+
+    code = "scrub_incomplete"
+    status = 409
 
 
 @dataclass(frozen=True)

@@ -2,7 +2,9 @@
 
 - 撞车：``agenda.create_event``/``update_event`` 办成后，按入参的起止调 ``AgendaApi.conflicts``，
   牵涉这条的每处撞车记成本轮的候选（收口时进注意力预算，推出来的接在回复后面）。
-- 搜索：搜索词先过 ``scrub_query``（主人这句话里没提的、记忆里认识的人名剔掉），空了就不搜；
+- 搜索：搜索词先过与 N4 同一个 ``scrub``（C1 收口）：主人这句话里没提的认识的人名、主人自己的名字、
+  联系方式、私事词与记忆里私事断言的值一律删掉，空了就不搜；清洗依据由注入的 ``ScrubPolicies``
+  （N4 的 ``PolicySource``）现取，取不全（``ScrubIncomplete``）就不搜、本轮记「到外面不可用」；
   ``labels`` 如实——搜索词用到外来值（``$ext``）或本轮碰过外来内容（``TurnState.tainted``）时带上外部标签，闸门的 R2 据此
   拒绝；只有搜索词纯出自主人这句话时才是 ``(OWNER_LABEL,)``。结果每条进账本，规划只拿句柄。
   没接搜索或搜索用不了，本轮记「到外面不可用」，收口时照实告诉主人。
@@ -13,13 +15,13 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import ValidationError
 
 from server.contexts.steward.application.conflicts import conflict_candidates
 from server.contexts.steward.application.planner import FollowUpLaterArgs, WebSearchArgs
-from server.contexts.steward.domain.search_terms import scrub_query
+from server.contexts.steward.domain.search_terms import ScrubIncomplete, scrub
 from server.kernel.connectors.sources import SearchUnavailable
 from server.kernel.models.ports import UsagePurpose
 from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL
@@ -28,10 +30,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
     from server.contexts.agenda.api import AgendaApi
-    from server.contexts.memory.api import MemoryApi
     from server.contexts.steward.application.planner import ToolCall
     from server.contexts.steward.application.ports import FollowUpSource
     from server.contexts.steward.application.turn_tools import TurnState
+    from server.contexts.steward.domain.search_terms import ScrubPolicy
     from server.kernel.commands import CommandResult
     from server.kernel.connectors.sources import WebSearch
     from server.kernel.owner.ports import OwnerProfiles
@@ -41,8 +43,19 @@ _log = logging.getLogger(__name__)
 
 EVENT_COMMANDS = frozenset({"agenda.create_event", "agenda.update_event"})
 """办成后要查撞车的命令。"""
-_PEOPLE_LIMIT = 200
-"""搜索前取记忆里认识的人，最多取这么多。"""
+
+
+class ScrubPolicies(Protocol):
+    """搜索词清洗依据的取法（N4 的 ``PolicySource`` 实现它）。"""
+
+    async def policy(self, scope: Scope, owner_text: str,
+                     extra_people: Sequence[str] = ()) -> ScrubPolicy:
+        """这一次的清洗依据。
+
+        Raises:
+            ScrubIncomplete: 记忆多到一次取不全（宁可不搜）。
+        """
+        ...
 
 
 def _when(value: Any) -> datetime | None:
@@ -68,13 +81,13 @@ def _errors(exc: ValidationError) -> str:
 class TurnChecks:
     """撞车、搜索与先放放。"""
 
-    def __init__(self, *, agenda: Callable[[], AgendaApi], memory: Callable[[], MemoryApi],
-                 web_search: Callable[[], WebSearch | None],
+    def __init__(self, *, agenda: Callable[[], AgendaApi],
+                 web_search: Callable[[], WebSearch | None], policies: ScrubPolicies,
                  profiles: Callable[[], OwnerProfiles], followups: FollowUpSource) -> None:
-        """注入日程、记忆、搜索（没接为 None）、主人资料（时区）与跟进。"""
+        """注入日程、搜索（没接为 None）、搜索词清洗依据、主人资料（时区）与跟进。"""
         self._agenda = agenda
-        self._memory = memory
         self._web_search = web_search
+        self._policies = policies
         self._profiles = profiles
         self._followups = followups
 
@@ -111,10 +124,12 @@ class TurnChecks:
         if search is None:
             state.outside_unavailable = True
             return "没接联网搜索，这次到外面查不了；回复里照实说没法到外面查。"
-        query = scrub_query(args.query, owner_text=state.message.text,
-                            known_people=await self._known_people(state))
+        query = await self._scrubbed(state, args.query)
+        if query is None:
+            state.outside_unavailable = True
+            return "记忆太多，搜索词的清洗依据取不全，这次不到外面查；回复里照实说没法到外面查。"
         if not query:
-            return "搜索词去掉主人没提过的人名后空了，这次不搜。"
+            return "搜索词去掉主人没提过的人名、联系方式与私事后空了，这次不搜。"
         # 本轮碰过外来内容（state.labels 会加上外部），搜索词可能受它影响
         labels = state.labels(*ext_labels)
         try:
@@ -130,13 +145,18 @@ class TurnChecks:
         return (f"搜到 {len(handles)} 条（只给句柄，要看内容调 read_external）："
                 + "、".join(handles))
 
-    async def _known_people(self, state: TurnState) -> set[str]:
-        """记忆里认识的人（名字与别名），加上领会里的人名。"""
-        known = set(state.intent.people if state.intent else [])
-        for e in await self._memory().entities(state.scope, kind="person", limit=_PEOPLE_LIMIT):
-            known.add(e.name)
-            known.update(e.aliases)
-        return known
+    async def _scrubbed(self, state: TurnState, query: str) -> str | None:
+        """与 N4 同一个 ``scrub`` 清洗搜索词：主人这句话是原话，领会里的人名一并算认识的人。
+
+        清洗后空了交回 ``""``；清洗依据取不全交回 None（这次不出网）。
+        """
+        people = state.intent.people if state.intent else []
+        try:
+            policy = await self._policies.policy(state.scope, state.message.text, people)
+        except ScrubIncomplete:
+            _log.warning("搜索词的清洗依据取不全，消息 %s 这次不到外面查", state.message.id)
+            return None
+        return scrub(query, policy).query
 
     # ---- 先放放 ----
 

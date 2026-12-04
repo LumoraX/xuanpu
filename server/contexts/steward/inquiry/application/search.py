@@ -8,9 +8,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from server.contexts.steward.domain.search_terms import ScrubPolicy, ScrubResult, scrub
+from server.contexts.steward.domain.search_terms import (
+    ScrubIncomplete,
+    ScrubPolicy,
+    ScrubResult,
+    scrub,
+)
 from server.kernel.connectors.sources import SearchUnavailable
-from server.kernel.errors import PlatformError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -27,13 +31,6 @@ PRIVATE_PREDICATES = ("rel.", "contact.", "birthday", "health", "family", "finan
 """谓词以这些开头的断言是私事，它们的值不进搜索词。"""
 _LIMIT = 5000
 """清洗依据一次取多少；取满了就当取不全，宁可不搜（不静默放行）。"""
-
-
-class ScrubIncomplete(PlatformError):  # noqa: N818 —— 与 SearchUnavailable 同一种说法
-    """记忆太多、清洗依据取不全：这次不出网。"""
-
-    code = "scrub_incomplete"
-    status = 409
 
 
 class PolicySource:

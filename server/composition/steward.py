@@ -49,6 +49,7 @@ from server.contexts.steward.application.turn import TurnRunner
 from server.contexts.steward.commission.api import CommissionApi
 from server.contexts.steward.extensions import ScheduledTurns, StewardExtension, StewardExtensions
 from server.contexts.steward.forms import command_specs, query_specs
+from server.contexts.steward.inquiry.application.search import PolicySource
 from server.contexts.vault.api import VaultApi
 from server.contexts.workshop.api import WorkshopApi
 from server.kernel.commands import CommandBus
@@ -241,12 +242,16 @@ def _turn_runner_factory(composer: Composer, section: StewardSection, *,
     profiles = composer.require(OwnerProfiles).get
     sources = composer.require(SourceDirectory).get
 
+    # 搜索词的清洗依据与 N4 主动查证同一个来源（C1）：第二版开关关着也清洗
+    policies = PolicySource(memory=memory, profiles=profiles)
+
     def build(**v2_kwargs: Any) -> TurnRunner:
         """造一轮管家；``v2_kwargs`` 是第二版的可选参数。"""
         return TurnRunner(
             docs=docs, souls=souls, filing=filing, actions=actions, catalog=catalog,
             model=model, commission=commission, workshop=workshop, agenda=agenda,
-            memory=memory, web_search=_optional_web_search(composer), attention=attention,
+            memory=memory, web_search=_optional_web_search(composer), policies=policies,
+            attention=attention,
             followups=followups, profiles=profiles, section=section,
             clock=clock_of(composer), sources=sources, **v2_kwargs)
 
