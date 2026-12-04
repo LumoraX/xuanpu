@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import anyio
 
-from server.kernel.notify.notifier import DELIVER_TOPIC, NOTIFICATION
+from server.kernel.notify.notifier import DELIVER_TOPIC, DELIVERY, NOTIFICATION
 from server.kernel.notify.ports import Notification
 from tests.server.notify.conftest import HOUR, A, B
 
@@ -192,3 +192,17 @@ async def test_isolation(nw: World) -> None:
     assert await nw.storage.documents.get(B, NOTIFICATION, outcome.notification_id) is None
     assert await nw.scheduler.pending(B) == []
     assert len(await nw.scheduler.pending(A)) == 1
+
+
+async def test_merge_false_new_notification_and_email(nw: World) -> None:
+    """N6 第 5.6 节：同 ``(kind, ref)`` 未读时 ``merge=False`` 另起一条、照常排邮件、不发合并事件。"""
+    first = await nw.notifier.notify(A, note("decision", proactive=False, ref="dec_1"))
+    second = await nw.notifier.notify(A, Notification(
+        kind="decision", urgency="interrupt", title="到点前提醒", body="正文", ref="dec_1",
+        proactive=False, merge=False))
+    assert second.status == "delivered" and second.notification_id != first.notification_id
+    assert await nw.events(A, "notify.NotificationMerged") == []
+    body = await nw.doc(A, NOTIFICATION, second.notification_id)
+    assert body["email"] == "scheduled" and body["merged_count"] == 1
+    assert await nw.storage.documents.get(A, DELIVERY, f"{second.notification_id}:email")
+    assert await nw.notifier.remaining_today(A) == 3

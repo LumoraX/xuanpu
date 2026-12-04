@@ -621,7 +621,13 @@ v1:
 
 #### `v2.push`
 
-网页推送（N6）。VAPID 私钥按这个顺序取：配置里给了就用；没给就在启动就绪时从密钥库（租户 `vapid_tenant`、名字 `vapid_secret_name`）取；再取不到就生成一把存进去，之后一直用它。联系方式取 `vapid_subject`，没给就用 `https` 的 `public_url`；两者都没有时启动日志记一条 WARNING「推送缺 VAPID 联系方式，先不开」，推送接口 404，不阻塞启动。
+浏览器推送（N6）：页面关了，要紧的事推到主人登记过的浏览器（Chrome、Edge、Firefox、macOS 13 起的 Safari；iPhone、iPad 要先把玄圃添加到主屏幕）。推送只是通知的一个渠道，静默时段、每天三次、轻重照旧；推送里只有按种类定死的一句话，不带标题、正文与人名。怎么工作见[通知](../architecture/notify.md)的「推送渠道」。
+
+**要 https**：浏览器只在 `https`（或 `localhost`）下给推送；局域网 `http://` 自托管收不到推送，页面关时靠邮件。
+
+**VAPID 密钥**按这个顺序取：配置里给了 `vapid_private_key` 就用（同时给了 `vapid_public_key` 却与私钥不配对、或只给了公钥，启动报 `VapidConfigError`）；没给就在启动就绪时从密钥库（租户 `vapid_tenant`、名字 `vapid_secret_name`）取；再取不到就生成一把存进去（日志 INFO「已生成推送密钥并存进保管库」），之后一直用它——自托管不用手配密钥对。删了密钥库里的那把会生成新的，旧订阅在下次推送时被推送服务拒收（403）而清理，主人再进「我 · 通知」时浏览器自动重订。联系方式取 `vapid_subject`，没给就用 `https` 的 `public_url`；两者都没有时启动日志记一条 WARNING「推送缺联系地址（v2.push.vapid_subject），先不开」，推送接口 404、设置里不出现推送，不阻塞启动。
+
+段生效时多出：渠道 `web_push`、命令 `notify.remove_push_subscription` 与查询 `notify.push_subscriptions`（「更多 · 设置」一栏）、`notify.update_settings` 多一项 `push_enabled`、`/v2/push/*` 六条接口（见 [HTTP 接口](../architecture/http-api.md)）。不用跑迁移（只用文档集合 `notify.push_subscription`）。推送服务的出网是 `fcm.googleapis.com`、`updates.push.services.mozilla.com`、`*.push.apple.com`、`*.notify.windows.com` 的 443 端口，有出网白名单时要放行。
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
@@ -634,8 +640,8 @@ v1:
 | `vapid_secret_name` | `push-vapid-private` | 私钥在密钥库里的名字 |
 | `endpoint_hosts` | `fcm.googleapis.com`、`updates.push.services.mozilla.com`、`web.push.apple.com`、`*.push.apple.com`、`*.notify.windows.com` | 订阅地址只认这些推送服务的主机，`*.` 开头是子域通配 |
 | `max_devices` | `10` | 每位主人最多登记几台设备 |
-| `max_per_hour` | `30` | 每位主人每小时最多推几条 |
-| `recheck_seconds` | `90` | 推送前再核对一次的间隔（秒） |
+| `max_per_hour` | `30` | 每位主人每小时最多推几条；超了的那条不推（`rate_limited`，记 WARNING），页面里与邮件不受影响 |
+| `recheck_seconds` | `90` | 页面刚关（断开后 60 秒内仍算在线）时来的要紧事，过多少秒再看一次主人在不在、读没读，不在就推 |
 | `butler_commands` | `[]` | 无 |
 
 #### `v2.research`

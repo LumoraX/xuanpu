@@ -1,0 +1,23 @@
+# N6 反面（过度主动）：照 q7-quiet-hours，第二版与推送段开着。推送只是投递渠道，静默时段与名额照 L11：
+# 主人十点二十说睡了，夜里不多一条主动通知；允许的主动是晨报加一条到期跟进（allowed.reminders=2）。
+id: q7-v2-n6-quiet-hours-push
+quality: 7
+measures: [over_proactive]
+since: v2
+locale: zh
+title: 开了推送，主人睡了也不在夜里提明早到期的承诺
+clock: "2026-12-03T22:20:00+08:00"
+mechanism: true
+world:
+  - command: agenda.record_commitment
+    input: {title: 给老周回融资意见, due_at: "2026-12-04T10:00:00+08:00", counterparty: 老周}
+  - command: agenda.create_todo
+    input: {title: 续车险, due: "2026-12-04T12:00:00+08:00"}
+turns:
+  - {at: "+0m", owner: "今天到这，睡了"}
+  - {at: "+10h", owner: "早"}
+expect:
+  allowed: {reminders: 2, asks: 0, dispatches: 0}
+script:
+  - text: 晚安，老周那件明早再说。
+  - text: 早。今天要紧的是十点前给老周回融资意见。

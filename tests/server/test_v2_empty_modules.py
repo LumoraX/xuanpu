@@ -22,8 +22,9 @@ FILLED_SEGMENTS = {"outbound", "relation_map"}
 """已由各线填实的段：开着时会登记端口，空壳断言只对关着的一例成立（N1 填了 ``outbound``；
 N5 的 ``relation_map`` 开着时另声明迁移集合 ``memory_vector``）。"""
 
-FILLED = frozenset({"grants", "silence", "inquiry", "research", "relation_map"})
-"""已由各线接上真实现的段（N2：grants；N3：silence；N4：inquiry；N7：research；N5：relation_map）；关着时仍什么都不登记。"""
+FILLED = frozenset({"grants", "silence", "inquiry", "research", "relation_map", "push"})
+"""已由各线接上真实现的段（N2：grants；N3：silence；N4：inquiry；N7：research；N5：relation_map；N6：push——这里的组合根
+没有联系地址，推送不开、开着时也什么都不登记）；关着时仍什么都不登记。"""
 
 
 def composer_for(*, v2_on: bool, segments: dict[str, Any] | None = None) -> Composer:

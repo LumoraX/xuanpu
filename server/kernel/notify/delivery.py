@@ -14,6 +14,11 @@
 
 启动时 ``reconcile`` 给停在 ``scheduled`` / ``retry_wait`` 的投递记录、以及渠道状态是 ``quiet`` 的
 通知补排定时器（同 key 改期是幂等的），补上「提交了通知、还没排上定时器」时进程没了的空隙。
+
+第二版推送（N6 设计稿第 5.3 节）：``web_push`` 一次尝试发给几台。第一次标 ``sending`` 时记
+``started_at``；发送交给 ``WebPush.attempt``，逐台结果写进投递记录的 ``targets``（与收口同一事务），
+重试只发给仍是 ``pending`` 的几台；``Retry-After`` 比退避长时取它。留痕的回执只有台数
+（``web_push:k/n``），不含 endpoint。
 """
 
 from __future__ import annotations
@@ -32,10 +37,12 @@ from server.kernel.notify.notifier import (
     DELIVER_TOPIC,
     DELIVERY,
     NOTIFICATION,
+    PUSH_CHANNEL,
     batch_id,
     new_delivery,
     timer_key,
 )
+from server.kernel.notify.push.fanout import Attempt
 from server.kernel.notify.wallclock import local_now
 from server.kernel.scope import OwnerInactive
 from server.kernel.storage.ports import VersionConflict
@@ -85,6 +92,9 @@ class DeliveryHandler:
         self._scheduler = scheduler
         self._channels = channels
         self._now = now
+        # 推送生效时静默批次与对账也要认 web_push
+        self._names: tuple[Channel, ...] = CHANNELS if channels.push is None else (
+            *CHANNELS, PUSH_CHANNEL)
 
     async def __call__(self, envelope: EventEnvelope) -> None:
         """到点：取（或现建）投递记录，按状态机往下走一步。"""
@@ -133,11 +143,14 @@ class DeliveryHandler:
             await self._close(scope, doc, "unknown", "interrupted")
             return
         items = await self._unread(scope, doc.body["notification_ids"])
-        if not items or await self._presence.online(scope):
+        online = bool(items) and await self._presence.online(scope)
+        if online and await self._recheck_later(scope, doc):
+            return
+        if not items or online:
             await self._close(scope, doc, "skipped", None)
             return
         channel = doc.body["channel"]
-        not_ready = await self._channels.ready(scope, channel)
+        not_ready = await self._channels.ready(scope, channel, doc.body)
         if not_ready is not None:
             await self._close(scope, doc, "failed", not_ready)
             return
@@ -150,10 +163,89 @@ class DeliveryHandler:
         if decision.verdict != "allow":
             await self._close(scope, doc, "failed", "gate_denied")
             return
-        sending = await self._update(scope, doc, state="sending",
-                                     attempts=int(doc.body["attempts"]) + 1,
-                                     decision_id=decision.decision_id)
+        sending = await self._update(scope, doc,
+                                     **await self._sending(scope, doc, decision.decision_id))
+        if channel == PUSH_CHANNEL:
+            await self._send_push(scope, sending, items, decision.decision_id)
+            return
         await self._send(scope, sending, items, decision.decision_id)
+
+    async def _recheck_later(self, scope: Scope, doc: Document) -> bool:
+        """页面刚关的复查（只有推送生效时排的、带 ``recheck`` 的投递）：到点仍算在线，但最近一次
+        连上或断开就在 ``recheck_seconds`` 之内——可能只是断开后的宽限还没过——再排一次，只排这一次。
+
+        页面一直开着时最近一次连上早于这个窗口，照常 ``skipped``。
+        """
+        push = self._channels.push
+        if push is None or not doc.body.get("recheck") or doc.body["state"] != "scheduled":
+            return False
+        seen = await self._presence.last_seen(scope)
+        window = timedelta(seconds=push.recheck_seconds)
+        if seen is None or self._now() - seen >= window:
+            return False
+        at = seen + window
+        await self._update(scope, doc, recheck=False, at=format_utc(at))
+        await self._scheduler.schedule(scope, key=timer_key(doc.id), at=at, topic=DELIVER_TOPIC,
+                                       payload={"delivery_id": doc.id})
+        return True
+
+    async def _sending(self, scope: Scope, doc: Document, decision_id: str) -> dict[str, Any]:
+        """标 ``sending`` 时改的几项。
+
+        推送第一次尝试另记开始时刻（量 A9 的排队段），并在发出之前把当时的订阅号写成 ``pending``：
+        浏览器的回执可能先于收口到，要有这台才认。
+        """
+        changes: dict[str, Any] = {"state": "sending", "attempts": int(doc.body["attempts"]) + 1,
+                                   "decision_id": decision_id}
+        push = self._channels.push
+        if push is not None and doc.body["channel"] == PUSH_CHANNEL \
+                and doc.body.get("started_at") is None:
+            changes["started_at"] = format_utc(self._now())
+            changes["targets"] = await push.initial_targets(scope)
+        return changes
+
+    async def _send_push(self, scope: Scope, doc: Document, items: list[dict[str, Any]],
+                         decision_id: str) -> None:
+        """推送：一次尝试发给仍待发的几台，按结论收口或重排。"""
+        push = self._channels.push
+        if push is None:
+            raise RuntimeError("没有推送渠道却到了推送分支")  # ready 已核过，到不了这里
+        attempts = int(doc.body["attempts"])
+        try:
+            result = await push.attempt(scope, doc.body, items,
+                                        can_retry=attempts < MAX_ATTEMPTS)
+        except Exception as exc:
+            # 不认识的异常：可能已经推出去了，按结果不明收口，不重发。只记异常的类型：
+            # 第三方库的异常文字里可能带着 endpoint 全文，不能进日志
+            logger.error("推送投递 %s 出了意外（%s），按结果不明处理", doc.id, type(exc).__name__)
+            result = Attempt("unknown", "unexpected", None, dict(doc.body.get("targets") or {}))
+        await self._finish_push(scope, doc, result, decision_id, attempts)
+
+    async def _finish_push(self, scope: Scope, doc: Document, result: Attempt,
+                           decision_id: str, attempts: int) -> None:
+        """按一次推送尝试的结论留痕并收口（``targets`` 与投递记录同一事务写）。
+
+        发的同时浏览器回执可能已经改过这条投递记录（只写 ``received_at``）：收口前重读、把回执并进
+        这次的 ``targets``，版本冲突就再读一次。
+        """
+        outcome = "failed" if result.outcome == "retry" else result.outcome
+        await self._record(scope, decision_id, outcome,
+                           result.receipt if outcome == "done" else None)
+        for _ in range(MAX_ATTEMPTS):
+            fresh = await self._storage.documents.get(scope, DELIVERY, doc.id)
+            if fresh is None:
+                return  # 主人注销、投递记录被删：没有可收口的了
+            targets = {"targets": merge_receipts(result.targets, fresh.body.get("targets"))}
+            try:
+                if result.outcome == "retry":
+                    await self._retry(scope, fresh, str(result.error_code), attempts,
+                                      retry_after=result.retry_after, **targets)
+                else:
+                    await self._close(scope, fresh, result.outcome, result.error_code, **targets)
+            except VersionConflict:
+                continue
+            return
+        raise VersionConflict(f"推送投递 {doc.id} 收口时争用过多")
 
     async def _send(self, scope: Scope, doc: Document, items: list[dict[str, Any]],
                     decision_id: str) -> None:
@@ -182,10 +274,13 @@ class DeliveryHandler:
         await self._record(scope, decision_id, "done", receipt)
         await self._close(scope, doc, "done", None)
 
-    async def _retry(self, scope: Scope, doc: Document, code: str, attempts: int) -> None:
-        """标 ``retry_wait`` 并按退避重排定时器。"""
-        at = self._now() + timedelta(seconds=BACKOFF_SECONDS[attempts - 1])
-        await self._update(scope, doc, state="retry_wait", error_code=code, at=format_utc(at))
+    async def _retry(self, scope: Scope, doc: Document, code: str, attempts: int, *,
+                     retry_after: int | None = None, **extra: Any) -> None:
+        """标 ``retry_wait`` 并按退避重排定时器；推送服务给了更长的 ``Retry-After`` 就听它的。"""
+        wait = max(BACKOFF_SECONDS[attempts - 1], retry_after or 0)
+        at = self._now() + timedelta(seconds=wait)
+        await self._update(scope, doc, state="retry_wait", error_code=code, at=format_utc(at),
+                           **extra)
         await self._scheduler.schedule(scope, key=timer_key(doc.id), at=at, topic=DELIVER_TOPIC,
                                        payload={"delivery_id": doc.id})
 
@@ -211,13 +306,15 @@ class DeliveryHandler:
                                            label=doc.label, expected_version=doc.version)
 
     async def _close(self, scope: Scope, doc: Document, state: str,
-                     error_code: str | None) -> None:
-        """收口：投递记录与各条通知的渠道状态一起改，结束（不含跳过）发 ``DeliveryFinished``。"""
+                     error_code: str | None, **extra: Any) -> None:
+        """收口：投递记录（连同 ``extra``，如推送的 ``targets``）与各条通知的渠道状态一起改，
+        结束（不含跳过）发 ``DeliveryFinished``。"""
         channel = doc.body["channel"]
         ids: list[str] = doc.body["notification_ids"]
         async with self._storage.unit_of_work(scope) as uow:
             await uow.documents.put(scope, DELIVERY, doc.id,
-                                    {**doc.body, "state": state, "error_code": error_code},
+                                    {**doc.body, **extra, "state": state,
+                                     "error_code": error_code},
                                     label=doc.label, expected_version=doc.version)
             for nid in ids:
                 found = await uow.documents.get(scope, NOTIFICATION, nid)
@@ -276,7 +373,7 @@ class DeliveryHandler:
             count += 1
         timezone = (await self._profiles.profile(scope)).timezone
         batches: dict[str, datetime] = {}
-        for channel in CHANNELS:
+        for channel in self._names:
             for doc in await self._all(scope, NOTIFICATION, {channel: "quiet"}, order_by="at"):
                 until = parse_utc(doc.body["quiet_until"])
                 batches[batch_id(local_now(until, timezone), channel)] = until
@@ -288,4 +385,15 @@ class DeliveryHandler:
         return count
 
 
-__all__ = ["BACKOFF_SECONDS", "DELIVERY_HANDLER", "MAX_ATTEMPTS", "DeliveryHandler"]
+def merge_receipts(targets: dict[str, dict[str, Any]],
+                   stored: dict[str, dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
+    """把存着的 ``received_at``（发的同时到的回执）并进这次尝试算出的 ``targets``。"""
+    merged = {sid: dict(t) for sid, t in targets.items()}
+    for sid, target in (stored or {}).items():
+        if sid in merged and target.get("received_at") and not merged[sid].get("received_at"):
+            merged[sid]["received_at"] = target["received_at"]
+    return merged
+
+
+__all__ = ["BACKOFF_SECONDS", "DELIVERY_HANDLER", "MAX_ATTEMPTS", "DeliveryHandler",
+           "merge_receipts"]

@@ -110,10 +110,10 @@
   - [N1 对外发送与邀请](superpowers/specs/2026-12-02-v2-n1-outbound.md)；实施计划：[N1 实施计划](superpowers/plans/2026-12-04-v2-n1.md)（已合入主线）（现状见[对外发送与邀请](architecture/outbound.md)）
   - [N2 长期授权](superpowers/specs/2026-12-02-v2-n2-grants.md)；实施计划：[N2 长期授权实施计划](superpowers/plans/2026-12-04-v2-n2.md)（已合入主线）
   - [N3 久不回时自己判断](superpowers/specs/2026-12-02-v2-n3-silence.md)；实施计划：[N3 久不回实施计划](superpowers/plans/2026-12-04-v2-n3.md)（已合入主线）
-  - [N4 主动查证](superpowers/specs/2026-12-02-v2-n4-inquiry.md)；实施计划：[N4 主动查证实施计划](superpowers/plans/2026-12-04-v2-n4.md)（分支待合并）
-  - [N5 关系版图](superpowers/specs/2026-12-02-v2-n5-relation-map.md)；实施计划：[N5 关系版图实施计划](superpowers/plans/2026-12-04-v2-n5.md)（分支待合并）（现状见[记忆账本](architecture/memory-ledger.md)的「关系版图（N5）」）
-  - [N6 浏览器推送](superpowers/specs/2026-12-02-v2-n6-web-push.md)
-  - [N7 调研匠人与会诊](superpowers/specs/2026-12-02-v2-n7-research.md)；实施计划：[N7 调研匠人与会诊实施计划](superpowers/plans/2026-12-04-v2-n7.md)（实现完成，在分支 `v2/n7-research` 待合并）
+  - [N4 主动查证](superpowers/specs/2026-12-02-v2-n4-inquiry.md)；实施计划：[N4 主动查证实施计划](superpowers/plans/2026-12-04-v2-n4.md)（已合入主线）
+  - [N5 关系版图](superpowers/specs/2026-12-02-v2-n5-relation-map.md)；实施计划：[N5 关系版图实施计划](superpowers/plans/2026-12-04-v2-n5.md)（已合入主线）（现状见[记忆账本](architecture/memory-ledger.md)的「关系版图（N5）」）
+  - [N6 浏览器推送](superpowers/specs/2026-12-02-v2-n6-web-push.md)；实施计划：[N6 浏览器推送实施计划](superpowers/plans/2026-12-04-v2-n6.md)（已合入主线）（现状见[通知](architecture/notify.md)的「推送渠道」）
+  - [N7 调研匠人与会诊](superpowers/specs/2026-12-02-v2-n7-research.md)；实施计划：[N7 调研匠人与会诊实施计划](superpowers/plans/2026-12-04-v2-n7.md)（已合入主线）
   - [N8 第二版界面](superpowers/specs/2026-12-02-v2-n8-web.md)
 
 ### 内容工作台计划

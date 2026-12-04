@@ -7,6 +7,9 @@
   ``undo``。
 
 写只经命令总线，权限、闸门、留痕在它的 ``dispatch`` 里做一次；这里只做翻译。
+
+第二版推送（N6）生效时（组合根里有 ``PushHandle``）：设置的形状多 ``push_enabled``、``push_available``、
+``push_devices`` 三个键，``PUT`` 多收 ``push_enabled``；不生效时与第一版逐字相同。
 """
 
 from __future__ import annotations
@@ -21,7 +24,8 @@ from pydantic import ConfigDict, ValidationError
 from server.api.v2.deps import require_scope
 from server.kernel.commands import CommandBus
 from server.kernel.errors import PlatformError
-from server.kernel.notify.forms import UpdateSettingsInput
+from server.kernel.notify.forms import UpdateSettingsInput, UpdateSettingsInputV2
+from server.kernel.notify.push.service import PushHandle
 from server.kernel.scope import Scope
 
 if TYPE_CHECKING:
@@ -48,10 +52,16 @@ class SettingsBody(UpdateSettingsInput):
     model_config = ConfigDict(extra="forbid")
 
 
-async def _parse(request: Request) -> SettingsBody:
+class SettingsBodyV2(UpdateSettingsInputV2):
+    """推送生效时的请求体：多收 ``push_enabled``。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+async def _parse(request: Request, model: type[UpdateSettingsInput]) -> UpdateSettingsInput:
     """读 JSON 请求体并校验；不合法 422 ``invalid_settings``。"""
     try:
-        return SettingsBody.model_validate(await request.json())
+        return model.model_validate(await request.json())
     except (ValueError, ValidationError) as exc:
         raise _RefusedError(422, "invalid_settings", "通知设置不合法") from exc
 
@@ -59,6 +69,8 @@ async def _parse(request: Request) -> SettingsBody:
 def router(composer: Composer) -> APIRouter:
     """通知的三条接口。"""
     api = APIRouter()
+    body_model: type[UpdateSettingsInput] = (
+        SettingsBodyV2 if PushHandle in composer.ports() else SettingsBody)
 
     def bus() -> CommandBus:
         """组合根里的命令总线。"""
@@ -88,7 +100,7 @@ def router(composer: Composer) -> APIRouter:
     @api.put("/notifications/settings")
     async def put_settings(request: Request, scope: ScopeDep) -> dict[str, Any]:
         """改设置；不合法 422，没连飞书却要打开 409，什么都没给 422。"""
-        body = await _parse(request)
+        body = await _parse(request, body_model)
         result = await bus().dispatch(scope, "notify.update_settings",
                                       body.model_dump(exclude_none=True))
         if not result.ok:

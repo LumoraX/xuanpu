@@ -7,12 +7,18 @@
 （``DeliveryHandler.reconcile``）补排。
 
 离开页面的投递只排定时器，真正发送由 ``delivery.DeliveryHandler`` 在 ``workflow.TimerFired`` 里做。
+
+第二版推送（N6）生效时（构造时给了 ``push``）：渠道多一个 ``web_push``（钥匙就绪、主人没关、至少登记
+了一台）；通知文档多一个 ``web_push`` 键；页面刚关的空档里（``StreamPresence`` 断开后 60 秒内仍算在线）
+不再直接不发，而是 ``recheck_seconds`` 后再看一次，到点时投递处理器原有的「在线或已读 → 跳过」照常
+过滤真开着页面的情形。没给 ``push`` 时与第一版逐字相同。
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
 from ulid import ULID
@@ -36,6 +42,7 @@ if TYPE_CHECKING:
     from server.kernel.notify.policy import Route
     from server.kernel.notify.ports import Notification, NotifySettings
     from server.kernel.notify.preferences import NotifyPreferences
+    from server.kernel.notify.push.service import WebPush
     from server.kernel.owner.ports import OwnerProfile, OwnerProfiles
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Storage, UnitOfWork
@@ -43,7 +50,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-type Channel = Literal["email", "self_message"]
+type Channel = Literal["email", "self_message", "web_push"]
 """离开页面的渠道名。"""
 
 DELIVER_TOPIC = "notify.deliver"
@@ -55,7 +62,9 @@ DAYCOUNT = "notify.daycount"
 DELIVERY = "notify.delivery"
 """投递记录的集合。"""
 CHANNELS: tuple[Channel, ...] = ("email", "self_message")
-"""离开页面的渠道。"""
+"""第一版离开页面的渠道。"""
+PUSH_CHANNEL: Channel = "web_push"
+"""第二版推送生效时多出的渠道（N6）。"""
 _ATTEMPTS = 5
 """事务冲突时整条重来的最多次数。"""
 
@@ -86,8 +95,9 @@ class _Plan:
     body: dict[str, Any]
     route: Route
     day: str
-    deliveries: list[tuple[str, Channel]] = field(default_factory=list)
+    deliveries: list[tuple[str, Channel, datetime]] = field(default_factory=list)
     timers: list[tuple[str, datetime, bool]] = field(default_factory=list)
+    rechecks: set[str] = field(default_factory=set)
 
 
 class OwnerNotifier:
@@ -96,8 +106,8 @@ class OwnerNotifier:
     def __init__(self, *, storage: Storage, profiles: OwnerProfiles, budget: UsageBudget,
                  presence: PresenceTracker, scheduler: Scheduler,
                  sources: SourceDirectory | None, email_configured: bool,
-                 now: Callable[[], datetime]) -> None:
-        """注入端口、是否配了发信（SMTP）与时钟（带时区；评测用假时钟）。"""
+                 now: Callable[[], datetime], push: WebPush | None = None) -> None:
+        """注入端口、是否配了发信（SMTP）与时钟（带时区；评测用假时钟）；推送生效时给 ``push``。"""
         self._storage = storage
         self._profiles = profiles
         self._budget = budget
@@ -106,6 +116,7 @@ class OwnerNotifier:
         self._sources = sources
         self._email_configured = email_configured
         self._now = now
+        self._push = push
         self.preferences = PreferenceStore(storage)
 
     async def settings(self, scope: Scope) -> NotifySettings:
@@ -178,6 +189,10 @@ class OwnerNotifier:
             "body": n.body, "ref": n.ref, "proactive": proactive, "state": decided.status,
             "reason": decided.reason, "read": False, "merged_count": 1, "at": format_utc(now),
             "email": "none", "self_message": "none", "quiet_until": None}
+        if self._push is not None:
+            body[PUSH_CHANNEL] = "none"
+        if not n.merge:
+            body["merge"] = False  # 推送据此让系统通知顶替旧的那条时再响一次
         return _Plan(nid, body, decided, day)
 
     async def _plan_channels(self, scope: Scope, plan: _Plan, prefs: NotifyPreferences,
@@ -190,13 +205,21 @@ class OwnerNotifier:
         if not channels:
             return
         if offpage == "now":
+            at = now
+            recheck = False
             if await self._presence.online(scope):
-                return  # 页面开着：只亮通知块，不发
+                if self._push is None:
+                    return  # 页面开着：只亮通知块，不发
+                # 第二版推送生效：页面可能刚关（宽限 60 秒内仍算在线），过一会儿再看一次
+                at = now + timedelta(seconds=self._push.recheck_seconds)
+                recheck = True
             for channel in channels:
                 delivery_id = f"{plan.notification_id}:{channel}"
                 plan.body[channel] = "scheduled"
-                plan.deliveries.append((delivery_id, channel))
-                plan.timers.append((delivery_id, now, False))
+                plan.deliveries.append((delivery_id, channel, at))
+                if recheck:
+                    plan.rechecks.add(delivery_id)
+                plan.timers.append((delivery_id, at, False))
             return
         # 静默结束再发：同一夜的共用一个合并投递，到点时再看在不在线、读没读
         quiet_end = next_local(now, profile.timezone, prefs.to_settings().quiet_end)
@@ -214,6 +237,9 @@ class OwnerNotifier:
             out.append("email")
         if prefs.self_message_enabled and await self.self_message_available(scope):
             out.append("self_message")
+        if (self._push is not None and prefs.push_enabled and self._push.available()
+                and await self._push.devices(scope)):
+            out.append(PUSH_CHANNEL)
         return out
 
     async def _write(self, scope: Scope, uow: UnitOfWork, plan: _Plan, now: datetime,
@@ -225,10 +251,14 @@ class OwnerNotifier:
             await uow.documents.put(scope, DAYCOUNT, plan.day,
                                     {"date": plan.day, "count": used + 1},
                                     label=OWNER_LABEL, expected_version=count_version)
-        for delivery_id, channel in plan.deliveries:
-            await uow.documents.put(scope, DELIVERY, delivery_id, new_delivery(
-                delivery_id, channel, [plan.notification_id], now),
-                label=NOTIFY_LABEL, expected_version=None)
+        for delivery_id, channel, at in plan.deliveries:
+            record = new_delivery(delivery_id, channel, [plan.notification_id], at)
+            if channel == PUSH_CHANNEL:
+                record["posted_at"] = format_utc(now)  # 量 A9 的起点（N6 设计稿第 5.9 节）
+            if delivery_id in plan.rechecks:
+                record["recheck"] = True  # 到点仍在宽限里时投递处理器再排一次
+            await uow.documents.put(scope, DELIVERY, delivery_id, record,
+                                    label=NOTIFY_LABEL, expected_version=None)
         body = plan.body
         uow.events.append("notify.NotificationPosted", {
             "notification_id": plan.notification_id, "kind": body["kind"],
@@ -249,8 +279,12 @@ class OwnerNotifier:
                 logger.exception("投递定时器没排上，留待启动对账补排：%s", delivery_id)
 
     async def _merge(self, scope: Scope, n: Notification) -> NotifyOutcome | None:
-        """同一 ``(kind, ref)`` 还有未读的就并进去；不带 ``ref`` 的不合并。"""
-        if not n.ref:
+        """同一 ``(kind, ref)`` 还有未读的就并进去；不带 ``ref`` 的不合并。
+
+        ``merge=False``（第二版，契约稿第 9.4 节；N3 的到点前提醒）不并：另起一条通知，照
+        ``route()`` 计数、选渠道、排投递，推送与邮件都照常发，免得主人没读第一条时提醒被吞掉。
+        """
+        if not n.ref or not n.merge:
             return None
         page = await self._storage.documents.query(
             scope, NOTIFICATION, where={"kind": n.kind, "ref": n.ref, "read": False},
@@ -278,5 +312,5 @@ def new_delivery(delivery_id: str, channel: Channel, notification_ids: list[str]
             "at": format_utc(at), "decision_id": None, "error_code": None}
 
 
-__all__ = ["CHANNELS", "DAYCOUNT", "DELIVERY", "DELIVER_TOPIC", "NOTIFICATION", "Channel",
+__all__ = ["CHANNELS", "DAYCOUNT", "PUSH_CHANNEL", "DELIVERY", "DELIVER_TOPIC", "NOTIFICATION", "Channel",
            "OwnerNotifier", "batch_id", "new_delivery", "new_notification_id", "timer_key"]

@@ -5,6 +5,10 @@
 - ``notify.mark_read``：把通知标为已读；只改已读标记，不带撤回句柄（``undoable=False``）。
 - 查询 ``notify.list``、``notify.settings``。
 
+第二版推送（N6）生效时：``notify.update_settings`` 的入参换成多一项 ``push_enabled`` 的
+``UpdateSettingsInputV2``；设置的对外形状另加 ``push_enabled``、``push_available``、``push_devices``。
+不生效时入参、表单与形状逐字同第一版。删订阅的命令与查询在 ``push/forms.py``。
+
 权限、闸门、留痕只在命令总线的 ``dispatch`` 里做一次；这里只写入参模型与处理函数。
 """
 
@@ -26,6 +30,7 @@ if TYPE_CHECKING:
     from server.kernel.gate.ports import UndoRegistry
     from server.kernel.notify.inbox import Inbox
     from server.kernel.notify.notifier import OwnerNotifier
+    from server.kernel.notify.push.service import WebPush
     from server.kernel.scope import Scope
 
 _HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
@@ -38,6 +43,7 @@ class NotifyServices:
     notifier: OwnerNotifier
     inbox: Inbox
     undo: UndoRegistry
+    push: WebPush | None = None
 
 
 def _label(zh: str, en: str) -> Any:
@@ -60,6 +66,13 @@ class UpdateSettingsInput(BaseModel):
         "页面关着时发邮件", "Email me when the page is closed"))
     self_message_enabled: bool | None = Field(default=None, json_schema_extra=_label(
         "发到我自己的飞书", "Send to my own Feishu"))
+
+
+class UpdateSettingsInputV2(UpdateSettingsInput):
+    """第二版推送生效时的 ``notify.update_settings`` 入参：末尾加 ``push_enabled``。"""
+
+    push_enabled: bool | None = Field(default=None, json_schema_extra=_label(
+        "页面关着时推送到浏览器", "Push to my browsers when the page is closed"))
 
 
 class MarkReadInput(BaseModel):
@@ -85,12 +98,22 @@ class NoParams(BaseModel):
     """没有参数的查询。"""
 
 
-async def settings_view(notifier: OwnerNotifier, scope: Scope) -> dict[str, Any]:
-    """设置的对外形状：六项设置，加发信与飞书可不可用、今天还剩几次。"""
+def _prefs_view(prefs: NotifyPreferences, push: WebPush | None) -> dict[str, Any]:
+    """设置本身：推送不生效时不含 ``push_enabled``（与第一版逐字相同）。"""
+    return prefs.model_dump(exclude=None if push is not None else {"push_enabled"})
+
+
+async def settings_view(notifier: OwnerNotifier, scope: Scope,
+                        push: WebPush | None = None) -> dict[str, Any]:
+    """设置的对外形状：六项设置，加发信与飞书可不可用、今天还剩几次；推送生效时另加三个键。"""
     prefs = await notifier.preferences.get(scope)
-    return {**prefs.model_dump(), "email_available": await notifier.email_available(scope),
+    view = {**_prefs_view(prefs, push), "email_available": await notifier.email_available(scope),
             "self_message_available": await notifier.self_message_available(scope),
             "remaining_today": await notifier.remaining_today(scope)}
+    if push is not None:
+        view["push_available"] = push.available()
+        view["push_devices"] = await push.devices(scope)
+    return view
 
 
 def _refuse(reason: str, error: str) -> CommandResult:
@@ -114,13 +137,15 @@ def _update_settings(services: Callable[[], NotifyServices]) -> Callable[..., An
                 and not await svc.notifier.self_message_available(scope)):
             return _refuse("还没连飞书，不能打开", "self_message_unavailable")
         undo = await svc.undo.register(scope, command="notify.update_settings",
-                                       inverse=old.model_dump(), summary="恢复原来的通知设置")
+                                       inverse=_prefs_view(old, svc.push),
+                                       summary="恢复原来的通知设置")
         try:
             await svc.notifier.preferences.replace(scope, new)
         except BaseException:
             await svc.undo.discard(scope, undo.undo_id)
             raise
-        return CommandResult(ok=True, data=await settings_view(svc.notifier, scope), undo=undo)
+        return CommandResult(ok=True, data=await settings_view(svc.notifier, scope, svc.push),
+                             undo=undo)
 
     return handler
 
@@ -140,13 +165,15 @@ def _mark_read(services: Callable[[], NotifyServices]) -> Callable[..., Any]:
     return handler
 
 
-def commands(services: Callable[[], NotifyServices]) -> list[CommandSpec]:
-    """本线的两条命令；``services`` 在处理函数里才调用。"""
+def commands(services: Callable[[], NotifyServices], *,
+             push: bool = False) -> list[CommandSpec]:
+    """本线的两条命令；``services`` 在处理函数里才调用；``push`` 是推送生效没有（换入参模型）。"""
+    settings_model = UpdateSettingsInputV2 if push else UpdateSettingsInput
     return [
         CommandSpec(
-            name="notify.update_settings", input_model=UpdateSettingsInput,
+            name="notify.update_settings", input_model=settings_model,
             handler=_update_settings(services),
-            form=form_from_model(UpdateSettingsInput, section="settings"),
+            form=form_from_model(settings_model, section="settings"),
             effect=EffectClass.OWNER_DOMAIN,
             title={"zh": "改通知设置", "en": "Update notification settings"},
             change="modify", touches=frozenset({"setting"})),
@@ -171,11 +198,13 @@ def queries(services: Callable[[], NotifyServices]) -> list[QuerySpec]:
 
     async def settings_query(scope: Scope, params: Any) -> Any:
         """设置与可用性。"""
-        return await settings_view(services().notifier, scope)
+        svc = services()
+        return await settings_view(svc.notifier, scope, svc.push)
 
     return [QuerySpec("notify.list", ListParams, list_query),
             QuerySpec("notify.settings", NoParams, settings_query)]
 
 
 __all__ = ["ListParams", "MarkReadInput", "NotifyServices", "UpdateSettingsInput",
+           "UpdateSettingsInputV2",
            "commands", "queries", "settings_view"]

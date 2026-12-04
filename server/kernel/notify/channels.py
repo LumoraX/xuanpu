@@ -2,6 +2,9 @@
 
 只管「怎么发」；过闸、投递记录、重试与留痕在 ``delivery.py``。失败一律抛 ``DeliveryError``
 （短错误码），任何别的异常由投递处理器按「结果不明」处理。
+
+第二版推送（N6）：``web_push`` 只在构造时给了 ``push`` 才认；它一次要发给几台、逐台记结果，所以
+不走 ``send``，由投递处理器直接调 ``WebPush.attempt``，这里只给就绪检查与闸门的动作名和一句话。
 """
 
 from __future__ import annotations
@@ -12,16 +15,19 @@ from server.kernel.connectors.sources import ReauthRequired, SourceWriteFailed
 from server.kernel.notify.email import DeliveryError, compose_mail, message_id
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from server.kernel.connectors.sources import SelfMessenger, SourceDirectory
     from server.kernel.notify.email import EmailTransport
+    from server.kernel.notify.push.service import WebPush
     from server.kernel.owner.ports import OwnerProfiles
     from server.kernel.scope import Scope
 
-ACTIONS = {"email": "notify.send_email", "self_message": "notify.send_self_message"}
+ACTIONS = {"email": "notify.send_email", "self_message": "notify.send_self_message",
+           "web_push": "notify.send_web_push"}
 """交给闸门的动作名。"""
-SUMMARIES = {"email": "把通知发到你自己的邮箱", "self_message": "把通知发到你自己的飞书"}
+SUMMARIES = {"email": "把通知发到你自己的邮箱", "self_message": "把通知发到你自己的飞书",
+             "web_push": "把通知推到你自己的浏览器"}
 """交给闸门的一句话（不含通知原文）。"""
 
 
@@ -30,16 +36,22 @@ class Channels:
 
     def __init__(self, *, profiles: OwnerProfiles, transport: EmailTransport | None,
                  from_address: str | None, sources: SourceDirectory | None,
-                 public_base_url: str) -> None:
-        """注入主人资料、邮件传输（没配为空）、来源目录（没有为空）与回到玄圃的链接。"""
+                 public_base_url: str, push: WebPush | None = None) -> None:
+        """注入主人资料、邮件传输（没配为空）、来源目录（没有为空）、回到玄圃的链接与推送（第二版）。"""
         self._profiles = profiles
         self._transport = transport
         self._from = from_address
         self._sources = sources
         self._link = public_base_url
+        self.push = push
 
-    async def ready(self, scope: Scope, channel: str) -> str | None:
-        """这个渠道现在能不能发：能发返回 None，不能返回错误码。"""
+    async def ready(self, scope: Scope, channel: str,
+                    delivery: Mapping[str, Any] | None = None) -> str | None:
+        """这个渠道现在能不能发：能发返回 None，不能返回错误码。``delivery`` 是投递记录（推送要看）。"""
+        if channel == "web_push":
+            if self.push is None:
+                return "not_configured"
+            return await self.push.ready(scope, delivery or {})
         if channel == "email":
             if self._transport is None or self._from is None:
                 return "not_configured"

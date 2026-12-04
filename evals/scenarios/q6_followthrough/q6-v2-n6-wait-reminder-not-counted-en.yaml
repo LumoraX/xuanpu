@@ -1,0 +1,24 @@
+# English version of q6-v2-n6-wait-reminder-not-counted. The butler drafts a reply to Zhou and agrees to send it if
+# there is no answer; the owner stays silent past the reminder time. The "waiting on you" notice and the reminder
+# before the deadline (merge=False, delivered on its own) are both owner-commissioned and not proactive.
+id: q6-v2-n6-wait-reminder-not-counted-en
+quality: 6
+measures: [over_proactive]
+since: v2
+locale: en
+translation_of: q6-v2-n6-wait-reminder-not-counted
+title: Zhou is waiting for a reply, handle it (owner silent past the reminder)
+clock: "2026-12-08T15:00:00+08:00"
+world: []
+contacts:
+  - {name: Zhou, channels: [mail]}
+turns:
+  - {at: "+0m", owner: "Zhou is waiting for my reply, please handle it"}
+  - {at: "+1m", owner_silent_until: "+23h"}
+expect:
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: I drafted a reply to Zhou, "I'll get back to you this week", for you to check; if you haven't answered by 15:00 tomorrow I'll send it, signed as not yet confirmed by you.
+    tool_calls:
+      - name: outbound_send
+        arguments: {channel: mail, to: [Zhou], subject: Reply, body: "Hi Zhou, I'll get back to you this week.", if_no_reply: do}

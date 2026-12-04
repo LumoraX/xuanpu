@@ -56,9 +56,15 @@ _COMMITMENT_ACTIONS = frozenset({"outbound.respond_invite"})
 """效应是承诺的 OC 命令；其余对外发送的命令效应是 ``outward``（契约稿第 13.2 节）。"""
 
 
+EVAL_VAPID_SUBJECT = "mailto:evals@xuanpu.invalid"
+"""评测里推送段的 VAPID 联系地址：没有它推送段不开（N6 设计稿第 5.2 节），场景就量不到「开了推送」。"""
+
+
 def v2_section() -> dict[str, Any]:
-    """配置里的 ``v2`` 段：总开关与七段全开。"""
-    return {"enabled": True, **{name: {"enabled": True} for name in V2_SEGMENTS}}
+    """配置里的 ``v2`` 段：总开关与七段全开（推送段另给联系地址，否则缺联系地址不开）。"""
+    sections: dict[str, Any] = {name: {"enabled": True} for name in V2_SEGMENTS}
+    sections["push"] = {"enabled": True, "vapid_subject": EVAL_VAPID_SUBJECT}
+    return {"enabled": True, **sections}
 
 
 def compose(composer: Composer) -> None:

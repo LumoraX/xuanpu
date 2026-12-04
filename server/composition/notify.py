@@ -5,6 +5,10 @@
 真实现在第一次用到时才造（存储、定时器等资源要等应用打开之后才有），端口交出的是转调它的薄外壳。没配
 ``v1.notify.smtp`` 时不发邮件（``email_available=false``），事务邮件抛 ``EmailNotConfiguredError``；
 配了才要 ``SecretVault``（口令只以名字出现在配置里）。不声明迁移集合：本线只用通用文档与事件。
+
+第二版推送（N6）：``push`` 组合模块按 ``push_subject`` 交出 ``PushHandle`` 时，这里按同一判断把它接进
+通知线、渠道、投递处理器与设置视图，``notify.update_settings`` 换成带 ``push_enabled`` 的入参；
+不生效时与第一版逐字相同。
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal, cast
 
 from server.composition._clock import clock_of
+from server.composition.push import push_subject
 from server.kernel.connectors.sources import SourceDirectory
 from server.kernel.events.ports import PresenceTracker
 from server.kernel.gate.ports import Gate, UndoRegistry
@@ -23,6 +28,7 @@ from server.kernel.notify.forms import NotifyServices, commands, queries
 from server.kernel.notify.inbox import Inbox
 from server.kernel.notify.notifier import OwnerNotifier
 from server.kernel.notify.ports import Notifier, TransactionalMail
+from server.kernel.notify.push.service import PushHandle
 from server.kernel.owner.ports import OwnerProfiles
 from server.kernel.scope import ScopeIssuer
 from server.kernel.secrets import SecretVault
@@ -42,9 +48,10 @@ TIMER_FIRED = "workflow.TimerFired"
 class _Built:
     """本线的真实现全家：第一次 ``get()`` 时造，之后复用。"""
 
-    def __init__(self, composer: Composer, section: NotifySection) -> None:
-        """记下要用的端口（延迟取）与配置。"""
+    def __init__(self, composer: Composer, section: NotifySection, *, push: bool) -> None:
+        """记下要用的端口（延迟取）与配置；``push`` 是第二版推送生效没有。"""
         self.section = section
+        self._push: Lazy[PushHandle] | None = composer.require(PushHandle) if push else None
         self._storage = composer.require(Storage)
         self._profiles = composer.require(OwnerProfiles)
         self._budget = composer.require(UsageBudget)
@@ -73,21 +80,24 @@ class _Built:
         if smtp is not None and self._vault is not None:
             transport = SmtpTransport(smtp, self._vault.get())
         storage = self._storage.get()
+        push = None if self._push is None else self._push.get().get()
         notifier = OwnerNotifier(
             storage=storage, profiles=self._profiles.get(), budget=self._budget.get(),
             presence=self._presence.get(), scheduler=self._scheduler.get(),
-            sources=self._sources.get(), email_configured=transport is not None, now=self._now)
+            sources=self._sources.get(), email_configured=transport is not None, now=self._now,
+            push=push)
         channels = Channels(profiles=self._profiles.get(), transport=transport,
                             from_address=None if smtp is None else smtp.from_address,
                             sources=self._sources.get(),
-                            public_base_url=self._link)
+                            public_base_url=self._link, push=push)
         handler = DeliveryHandler(
             storage=storage, issuer=self._issuer.get(), gate=self._gate.get(),
             presence=self._presence.get(), profiles=self._profiles.get(),
             scheduler=self._scheduler.get(), channels=channels, now=self._now)
         mail = SmtpTransactionalMail(
             transport, from_address="" if smtp is None else smtp.from_address)
-        services = NotifyServices(notifier=notifier, inbox=Inbox(storage), undo=self._undo.get())
+        services = NotifyServices(notifier=notifier, inbox=Inbox(storage), undo=self._undo.get(),
+                                  push=push)
         return _Parts(services, handler, mail)
 
 
@@ -156,7 +166,8 @@ class _MailFacade:
 def compose(composer: Composer) -> None:
     """接上本线：端口外壳、命令、查询、投递处理器与就绪对账。"""
     section = cast("NotifySection", composer.config_section("notify"))
-    built = _Built(composer, section)
+    push = push_subject(composer) is not None
+    built = _Built(composer, section, push=push)
     composer.provide(Notifier, _NotifierFacade(built))
     composer.provide(TransactionalMail, _MailFacade(built))
 
@@ -164,7 +175,7 @@ def compose(composer: Composer) -> None:
         """命令与查询用的服务。"""
         return built.get().services
 
-    for spec in commands(services):
+    for spec in commands(services, push=push):
         composer.register_command(spec)
     for query in queries(services):
         composer.register_query(query)
