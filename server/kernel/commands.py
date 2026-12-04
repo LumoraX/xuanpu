@@ -574,7 +574,8 @@ class InMemoryCommandBus:
         if claimed.decision_id is None or claimed.actor.kind == "owner":
             await store.finish(scope, deferral_id, state="failed", reason="bad_deferral")
             raise ValueError(f"暂存 {deferral_id} 没有判定号或原执行者是主人本人，不能门后执行")
-        actor_scope = scope.as_actor(claimed.actor)
+        # 回到发起时的隔间与执行者（红线 2）：不能把组织隔间里发起的命令放到私人隔间跑
+        actor_scope = Scope(scope.owner_id, claimed.compartment, claimed.actor)
         spec = self._commands.get(claimed.command)
         model = None if spec is None else _revalidate(spec, claimed.payload)
         if spec is None or model is None:

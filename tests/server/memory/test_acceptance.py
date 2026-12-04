@@ -127,7 +127,7 @@ def _compose(clock: Clock) -> Composer:
     gate_module.compose(composer)
     memory_module.compose(composer)
     taken = set(composer.ports()) | composer.promised_ports() | {CommandBus}
-    for port_type, impl in fake_ports().items():
+    for port_type, impl in fake_ports(v2=composer.v2_active()).items():
         if port_type not in taken:
             composer.provide(port_type, impl)
     composer.finish()

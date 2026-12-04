@@ -37,6 +37,7 @@ def enabled_config() -> ServerConfig:
         "primary_master_key": "k1", "v1": {"enabled": True, "test_auth": True}})
 
 
+@pytest.mark.v2_off
 async def test_lazy_port_from_later_resource() -> None:
     """先调的模块拿 Lazy；资源按登记顺序打开、倒序关掉；打开之前与关掉之后取不到。"""
     EVENTS.clear()
@@ -82,6 +83,7 @@ def test_resource_conflicts_raise() -> None:
         composer.add_resource("db2", factory, provides=Storage)
 
 
+@pytest.mark.v2_off
 async def test_app_lifespan_runs_resources(world: Any) -> None:
     """应用生命周期里打开资源、调就绪回调；请求经资源提供的存储办成；停机倒序关掉。"""
     EVENTS.clear()

@@ -88,6 +88,7 @@ def test_filler_skips_provided_and_promised_ports() -> None:
 # ---- I3：add_resource 交出多个端口 ----
 
 
+@pytest.mark.v2_off
 async def test_resource_provides_several_ports() -> None:
     """一项资源交出一组端口：每个端口拿到的都是同一个值；关掉后都收回。"""
     full = config()

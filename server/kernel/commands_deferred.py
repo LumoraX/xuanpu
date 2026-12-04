@@ -127,6 +127,7 @@ class DeferredCommand:
         created_at: 建立时间。
         updated_at: 最后一次迁移的时间。
         decision_reason: 判定理由（``attach`` 时记）；同一幂等键还在等时交回它。
+        compartment: 发起时的隔间；门后执行回到这个隔间（红线 2）。这个字段之前写的旧文档读成私人。
     """
 
     id: str
@@ -144,6 +145,7 @@ class DeferredCommand:
     created_at: datetime
     updated_at: datetime
     decision_reason: str | None = None
+    compartment: Compartment = Compartment.private()
 
 
 class DeferredStore(Protocol):
@@ -234,7 +236,8 @@ def _body(d: DeferredCommand) -> dict[str, Any]:
             "idempotency_key": d.idempotency_key, "evidence_ref": d.evidence_ref,
             "upload_keys": list(d.upload_keys), "state": d.state, "reason": d.reason,
             "created_at": _stamp(d.created_at), "updated_at": _stamp(d.updated_at),
-            "decision_reason": d.decision_reason}
+            "decision_reason": d.decision_reason,
+            "compartment": {"kind": d.compartment.kind, "realm_id": d.compartment.realm_id}}
 
 
 def _command_of(doc: Document) -> DeferredCommand:
@@ -248,7 +251,15 @@ def _command_of(doc: Document) -> DeferredCommand:
         upload_keys=tuple(b["upload_keys"]), state=b["state"], reason=b["reason"],
         created_at=datetime.fromisoformat(b["created_at"]),
         updated_at=datetime.fromisoformat(b["updated_at"]),
-        decision_reason=b["decision_reason"])
+        decision_reason=b["decision_reason"], compartment=_compartment_of(b))
+
+
+def _compartment_of(body: Mapping[str, Any]) -> Compartment:
+    """暂存的隔间；加这个字段之前写的旧文档没有它，那时只有私人隔间会写暂存，读成私人。"""
+    raw = body.get("compartment")
+    if raw is None:
+        return Compartment.private()
+    return Compartment(raw["kind"], raw["realm_id"])
 
 
 class DocumentDeferredStore:
@@ -271,7 +282,7 @@ class DocumentDeferredStore:
             labels=tuple(labels), origin=origin, actor=scope.actor,
             idempotency_key=idempotency_key, evidence_ref=evidence_ref,
             upload_keys=tuple(upload_keys), state="provisional", reason=None,
-            created_at=now, updated_at=now)
+            created_at=now, updated_at=now, compartment=scope.compartment)
         async with self._storage().unit_of_work(scope) as uow:
             await uow.documents.put(scope, COLLECTION, d.id, _body(d),
                                     label=doc_label(scope, d.labels), expected_version=None)
@@ -490,6 +501,14 @@ class DeferredRunner:
     ``commands.deferred_void``（两者订阅同样的治理事件、各取所需），``on_timer`` 绑到
     ``commands.deferred_sweep``，``recover_all`` 作就绪回调。事件至少投递一次；``claim`` 保证只执行
     一次，``void`` 只作废还没执行的，重复事件都是空操作。
+
+    两条已知限制：
+
+    - **单进程假设**：``recover_all`` 把每位主人所有 ``running`` 的暂存一律记 ``unknown``——它假定
+      启动时没有别的进程正在执行门后命令。同一个库上同时跑两个服务进程时，后起的那个会把前一个
+      正在执行的记成结果不明（处理函数照样跑完，判定上已记的结果不动，只是暂存与「等我」多一件）。
+    - **新主人的清扫定时**：孤儿清扫的定时只在 ``recover_all``（启动时）给已有数据的主人补排；进程
+      运行期间新来的主人要等下一次重启才有清扫定时，这之前他的孤儿 ``provisional`` 不会被删。
     """
 
     def __init__(self, *, store: DeferredStore, bus: Callable[[], CommandBus],
@@ -543,13 +562,17 @@ class DeferredRunner:
         voided = await self._store.get(scope, deferral_id)
         if voided is None:
             raise NotFound(f"暂存 {deferral_id} 刚作废却读不到")
+        await self._delete_uploads(scope, voided)
+
+    async def _delete_uploads(self, scope: Scope, deferred: DeferredCommand) -> None:
+        """逐个删暂存的 ``upload_keys``；已经不在的记 WARNING 后继续（作废与清孤儿共用）。"""
         blobs = self._storage().blobs
-        for key in voided.upload_keys:
+        for key in deferred.upload_keys:
             try:
                 await blobs.delete(scope, BlobRef(key, 0, ""))
             except NotFound:
                 # 对象已经没了（别处删过）：要删的本来就不在，记下来继续删别的
-                logger.warning("作废暂存 %s 时上传 %s 已不在", deferral_id, key)
+                logger.warning("暂存 %s 的上传 %s 已不在", deferred.id, key)
 
     async def on_timer(self, envelope: EventEnvelope) -> None:
         """清理定时到点：删 1 小时前还没挂上判定的孤儿 ``provisional``，再排下一次（清失败也排）。"""
@@ -562,7 +585,7 @@ class DeferredRunner:
             await self._schedule_next(scope)
 
     async def sweep(self, scope: Scope) -> int:
-        """删这位主人的孤儿 ``provisional``，交回删了几份。
+        """删这位主人的孤儿 ``provisional`` 与它们的上传，交回删了几份。
 
         读到之后刚被挂上判定或领走的（``ConflictError``）、刚被删掉的（``NotFound``）不再是孤儿，
         记 INFO 跳过。
@@ -576,6 +599,7 @@ class DeferredRunner:
             except (ConflictError, NotFound):
                 logger.info("暂存 %s 读到后已不是孤儿，跳过", orphan.id)
                 continue
+            await self._delete_uploads(scope, orphan)
             dropped += 1
         return dropped
 

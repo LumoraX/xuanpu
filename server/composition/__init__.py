@@ -140,6 +140,7 @@ class Composer(_Resolver):
         self._workers: dict[str, Callable[[], Coroutine[Any, Any, None]]] = {}
         self._resources: list[Resource] = []
         self._ready: list[ReadyCallback] = []
+        self._finish_callbacks: list[Callable[[Composer], None]] = []
         self._migration_sets: list[str] = []
         self._finished = False
         self._wired = False
@@ -254,6 +255,18 @@ class Composer(_Resolver):
             raise PortNotReady(f"端口 {port_type.__name__} 还没就绪：它由异步资源提供，"
                                "资源在应用启动时才打开、停机时关掉")
         return self._ports[port_type]
+
+    def provided(self, port_type: type[Any]) -> bool:
+        """这个端口有没有人交出：已交出的、资源打开时会交出的都算（平台端口还没交时也算会有）。
+
+        只在收尾时（``on_finish`` 的回调里）或之后问才有定论：组合模块按文件名顺序调用，问的时候
+        后面的模块可能还没交。
+        """
+        return port_type in self._ports or port_type in self.promised_ports()
+
+    def on_finish(self, callback: Callable[[Composer], None]) -> None:
+        """登记收尾回调：``finish`` 核对完端口之后同步调用（按登记顺序），可以用 ``provided`` 下定论。"""
+        self._finish_callbacks.append(callback)
 
     def ports(self) -> Mapping[type[Any], object]:
         """已接上的端口（只读视图）。"""
@@ -447,6 +460,8 @@ class Composer(_Resolver):
         if missing:
             raise MissingPort(missing)
         self._finished = True
+        for callback in self._finish_callbacks:
+            callback(self)
         wiring: set[type[Any]] = set()
         if self._commands or self._queries or self.enabled:
             wiring.add(CommandBus if CommandBus in self._ports or CommandBus in promised else Gate)

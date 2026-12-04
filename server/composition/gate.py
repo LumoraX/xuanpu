@@ -85,14 +85,40 @@ VOID_EVENTS = ("governance.DecisionMade", "governance.SilenceSettled",
 """作废分支订阅的事件（只办 ``rejected``、``act=false``、收回）。"""
 
 
+def _optional_port[T](composer: Composer, port_type: type[T], *, segment: str,
+                      rule: str) -> Callable[[], T | None] | None:
+    """第二版某一段的端口的延迟取法：段关着交回 ``None``（规则永远不命中）。
+
+    段开着时交回一个判定时才看组合根的取法；收尾时若没人交出这个端口（那条线还没合入）记一条
+    WARNING——这时判定照常走，对应的规则不命中，只会多停在门前（R12），不是放宽。
+    """
+    if not composer.v2_active(segment):
+        return None
+
+    def warn_if_absent(c: Composer) -> None:
+        """收尾时下定论：没人交出就说一声。"""
+        if not c.provided(port_type):
+            logger.warning("%s 段开着但没有 %s 实现，%s 不会命中", segment, port_type.__name__,
+                           rule)
+
+    composer.on_finish(warn_if_absent)
+
+    def get() -> T | None:
+        """当前组合根里的实现；没有交回 None。"""
+        return cast("T | None", composer.ports().get(port_type))
+
+    return get
+
+
 def _make_gate(composer: Composer, now: Callable[[], datetime]) -> GovernedGate:
     """真闸门：第二版开着时用第二版表与组合根的钥匙，授权、久不回按段开关注入。"""
     storage = composer.require(Storage).get
     budget = composer.require(UsageBudget).get
     if not composer.v2_active():
         return GovernedGate(storage=storage, budget=budget, clock=now)
-    grants = composer.require(GrantLookup).get if composer.v2_active("grants") else None
-    silence = composer.require(SilencePlanner).get if composer.v2_active("silence") else None
+    grants = _optional_port(composer, GrantLookup, segment="grants", rule="R11")
+    silence = _optional_port(composer, SilencePlanner, segment="silence",
+                             rule="久不回的 wait_until")
     return GovernedGate(storage=storage, budget=budget, clock=now, grants=grants,
                         silence=silence, table="v2", seal_key=composer.seal_key())
 

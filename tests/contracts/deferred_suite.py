@@ -38,7 +38,7 @@ from server.kernel.events.envelope import EventEnvelope
 from server.kernel.forms import form_from_model
 from server.kernel.gate.ports import Counterparty, EffectClass, GateFacts, Origin
 from server.kernel.gate.seal import SealKey
-from server.kernel.scope import OWNER_LABEL, Actor, OwnerId
+from server.kernel.scope import OWNER_LABEL, Actor, Compartment, OwnerId, Scope
 from server.kernel.storage.ports import BlobRef, NotFound
 from tests.fakes.gate import TableGate
 from tests.fakes.models import FakeBudget
@@ -48,7 +48,6 @@ if TYPE_CHECKING:
     from server.kernel.commands_deferred import DeferredCommand, DeferredState, DeferredStore
     from server.kernel.events.ports import EventReader
     from server.kernel.gate.ports import Gate, GateDecision, GateRequest
-    from server.kernel.scope import Scope
     from server.kernel.storage.ports import Storage
     from server.kernel.workflow.ports import Scheduler
     from tests.fakes.scheduler import FakeClock
@@ -79,7 +78,7 @@ class DeferredRig:
     handler_calls: list[CommandContext]
     storage: Storage
     scheduler: Scheduler
-    extra: dict[str, Any] = field(default_factory=dict)
+    handler_scopes: list[Scope] = field(default_factory=list)
 
 
 def _label(zh: str, en: str) -> Any:
@@ -115,13 +114,15 @@ class FileSendInput(BaseModel):
     file: BlobRef = Field(json_schema_extra=_label("文件", "File"))
 
 
-def specs(calls: list[CommandContext], *,
-          model: type[BaseModel] = SendInput) -> list[CommandSpec]:
+def specs(calls: list[CommandContext], *, model: type[BaseModel] = SendInput,
+          scopes: list[Scope] | None = None) -> list[CommandSpec]:
     """示例命令：``demo.send``（正文是 ``boom`` 时处理函数抛错）与带文件的 ``demo.send_file``。"""
 
     async def send(scope: Scope, payload: BaseModel, ctx: CommandContext) -> CommandResult:
-        """记下上下文；正文是 ``boom`` 时抛错（可能已经发出去了）。"""
+        """记下上下文与作用域；正文是 ``boom`` 时抛错（可能已经发出去了）。"""
         calls.append(ctx)
+        if scopes is not None:
+            scopes.append(scope)
         if getattr(payload, "text", None) == "boom":
             raise RuntimeError("渠道断了")
         return CommandResult(ok=True, data={"sent": True}, receipt_ref="rcp_1")
@@ -146,9 +147,10 @@ def specs(calls: list[CommandContext], *,
 
 
 def register(bus: InMemoryCommandBus, calls: list[CommandContext], *,
-             model: type[BaseModel] = SendInput) -> InMemoryCommandBus:
+             model: type[BaseModel] = SendInput,
+             scopes: list[Scope] | None = None) -> InMemoryCommandBus:
     """把示例命令登记到总线上，交回总线。"""
-    for spec in specs(calls, model=model):
+    for spec in specs(calls, model=model, scopes=scopes):
         bus.register(spec)
     return bus
 
@@ -212,7 +214,7 @@ class DeferredContract:
     def rig(self) -> DeferredRig:
         """造一套并登记示例命令。"""
         rig = self.make_bus()
-        register(rig.bus, rig.handler_calls)
+        register(rig.bus, rig.handler_calls, scopes=rig.handler_scopes)
         return rig
 
     async def last(self, rig: DeferredRig, name: str) -> EventEnvelope:
@@ -227,10 +229,11 @@ class DeferredContract:
         await rig.runner.void_branch(envelope)
 
     async def wait(self, rig: DeferredRig, payload: dict[str, Any] | None = None, *,
-                   key: str | None = "k1", name: str = "demo.send") -> CommandResult:
+                   key: str | None = "k1", name: str = "demo.send",
+                   scope: Scope = BUTLER) -> CommandResult:
         """管家拟一条对外消息（打算久不回就办），停在门前。"""
         result = await rig.bus.dispatch(
-            BUTLER, name, payload or SEND, origin=Origin.BUTLER_DRAFTED, labels=[OWNER_LABEL],
+            scope, name, payload or SEND, origin=Origin.BUTLER_DRAFTED, labels=[OWNER_LABEL],
             idempotency_key=key, on_silence="do")
         assert result.waiting and result.decision_id is not None
         return result
@@ -484,3 +487,33 @@ class DeferredContract:
         after = await self.only(rig)
         assert (after.state, after.reason) == ("unknown", "restart")
         assert rig.handler_calls == []
+
+    async def test_resume_runs_in_original_compartment(self) -> None:
+        """组织隔间里发起的命令：暂存记下隔间，批准后处理函数拿到的作用域仍是那个隔间（红线 2）。"""
+        rig = self.rig()
+        realm = Scope(OWNER.owner_id, Compartment("realm", "rlm_1"), BUTLER.actor)
+        result = await self.wait(rig, scope=realm)
+        assert (await self.only(rig)).compartment == realm.compartment
+        await self.deliver(rig, await self.approve(rig, cast("str", result.decision_id)))
+        assert rig.handler_scopes == [realm]
+        assert (await self.only(rig)).state == "done"
+
+    async def test_orphan_sweep_deletes_upload_keys(self) -> None:
+        """清孤儿时与作废同一路径删它的上传。"""
+        rig = self.rig()
+        ref = await rig.storage.blobs.put(OWNER, "uploads/orphan.txt", b"x",
+                                          content_type="text/plain", label=OWNER_LABEL)
+        broken = register(InMemoryCommandBus(cast("Gate", _Broken()), deferred=rig.store,
+                                             clock=lambda: rig.clock.now, seal_key=SealKey(),
+                                             v2=True), rig.handler_calls)
+        payload = {"to": "老张", "file": {"key": ref.key, "size": ref.size,
+                                         "content_type": ref.content_type}}
+        with pytest.raises(RuntimeError, match="连不上"):
+            await broken.dispatch(BUTLER, "demo.send_file", payload,
+                                  origin=Origin.BUTLER_DRAFTED, labels=[OWNER_LABEL])
+        assert (await self.only(rig)).upload_keys == (ref.key,)
+        await rig.clock.advance(timedelta(minutes=61).total_seconds())
+        await rig.runner.on_timer(timer_envelope(1))
+        assert await rig.store.stale(OWNER, states=ALL, older_than=FAR) == []
+        with pytest.raises(NotFound):
+            await rig.storage.blobs.get(OWNER, ref)

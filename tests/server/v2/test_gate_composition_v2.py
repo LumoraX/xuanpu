@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -17,13 +18,28 @@ from server.contexts.memory.events import AssertionForgotten
 from server.kernel.commands import CommandBus, InMemoryCommandBus
 from server.kernel.commands_deferred import DeferredStore, DocumentDeferredStore
 from server.kernel.config import ServerConfig
-from server.kernel.gate.ports import Gate
+from server.kernel.gate.policy import R12_REASON
+from server.kernel.gate.ports import (
+    Counterparty,
+    EffectClass,
+    Gate,
+    GateFacts,
+    GateRequest,
+    GrantLookup,
+    Origin,
+    SilencePlanner,
+)
 from server.kernel.gate.seal import SealKey
+from server.kernel.scope import OWNER_LABEL, Actor
 from tests.fakes.composition import fake_ports
+from tests.fakes.scope import scope_for
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from tests.fakes.gate import FakeSilence
+
+BUTLER = scope_for("own_a", Actor("butler", "butler"))
 MODULES = ["server.composition.gate", "tests.fakes.composition_filler"]
 DEFERRED_BINDINGS = {
     ("governance.DecisionMade", "commands.deferred_run"),
@@ -58,8 +74,12 @@ def _deferred_bindings(composer: Composer) -> set[tuple[str, str]]:
             if b.name.startswith("commands.deferred")}
 
 
-def _compose_without_fake_bus(config: ServerConfig) -> Composer:
-    """闸门组合模块加假实现，但不给假总线：收尾时由组合根自己造总线（生产就是这样）。"""
+def _compose_without_fake_bus(config: ServerConfig,
+                              without: frozenset[type[Any]] = frozenset()) -> Composer:
+    """闸门组合模块加假实现，但不给假总线：收尾时由组合根自己造总线（生产就是这样）。
+
+    ``without`` 里的端口也不补（模拟那条线还没合入）。
+    """
     composer = Composer(config.v1, server=config, v2=config.v2)
     import_event_modules()
     from server.composition import gate as gate_module
@@ -67,7 +87,7 @@ def _compose_without_fake_bus(config: ServerConfig) -> Composer:
     gate_module.compose(composer)
     taken = set(composer.ports()) | composer.promised_ports()
     for port_type, impl in fake_ports(v2=composer.v2_active()).items():
-        if port_type not in taken and port_type is not CommandBus:
+        if port_type not in taken and port_type is not CommandBus and port_type not in without:
             composer.provide(port_type, impl)
     composer.finish()
     return composer
@@ -116,3 +136,40 @@ def test_v2_off_wires_nothing() -> None:
         composer.seal_key()
     bare = _compose_without_fake_bus(_config(v2=False))
     assert cast("InMemoryCommandBus", bare.port(CommandBus))._v2 is False  # noqa: SLF001
+
+
+def _oc_request() -> GateRequest:
+    """管家拟的对外消息，打算久不回就办；干净、没有授权可用时落 R12。"""
+    return GateRequest(
+        scope=BUTLER, effect=EffectClass.OUTWARD, action="demo.send", target="c:zhou",
+        input_labels=(OWNER_LABEL,), origin=Origin.BUTLER_DRAFTED, summary="发消息",
+        change="create", on_silence="do",
+        facts=GateFacts(counterparty=(Counterparty("c:zhou", "老周"),), content=("周五可以",),
+                        channel="message"))
+
+
+async def test_segments_on_without_ports_start_and_confirm(
+        caplog: pytest.LogCaptureFixture) -> None:
+    """授权、久不回两段开着却没人交出端口：照常起，各记一条 WARNING，对外请求 R12、不给等到几点。"""
+    caplog.set_level(logging.WARNING, logger="server.composition.gate")
+    composer = _compose_without_fake_bus(_config(v2=True),
+                                         without=frozenset({GrantLookup, SilencePlanner}))
+    assert "grants 段开着但没有 GrantLookup 实现" in caplog.text
+    assert "silence 段开着但没有 SilencePlanner 实现" in caplog.text
+    gate = cast("GovernedGate", composer.port(Gate))
+    decision = await gate.decide(_oc_request())
+    assert (decision.verdict, decision.reason, decision.wait_until) == (
+        "confirm", R12_REASON, None)
+
+
+async def test_segments_on_with_ports_used(caplog: pytest.LogCaptureFixture) -> None:
+    """两段的端口都交出了：不记 WARNING，判定时用上（假久不回被问到）。"""
+    caplog.set_level(logging.WARNING, logger="server.composition.gate")
+    composer = _compose_without_fake_bus(_config(v2=True))
+    assert "段开着但没有" not in caplog.text
+    silence = cast("FakeSilence", composer.port(SilencePlanner))
+    gate = cast("GovernedGate", composer.port(Gate))
+    decision = await gate.decide(_oc_request())
+    assert decision.verdict == "confirm"
+    assert len(silence.calls) == 1
+    assert gate._grants is not None and gate._grants() is composer.port(GrantLookup)  # noqa: SLF001

@@ -238,3 +238,19 @@ async def test_label_strictest(store: DocumentDeferredStore, storage: Storage) -
     assert d.labels == (OWNER_LABEL, EXTERNAL_LABEL)
     got = await store.get(A, d.id)
     assert got is not None and got.labels == (OWNER_LABEL, EXTERNAL_LABEL)
+
+
+async def test_old_document_without_compartment_reads_private(
+        store: DocumentDeferredStore, storage: Storage) -> None:
+    """加隔间字段之前写的旧文档没有 ``compartment``：读成私人；新写的记下作用域的隔间。"""
+    realm = Scope(OwnerId("own_a"), Compartment("realm", "rlm_1"), BUTLER)
+    fresh = await put(store, realm)
+    assert (await store.get(A, fresh.id)).compartment == realm.compartment  # type: ignore[union-attr]
+    old = await put(store, key="k2")
+    doc = await storage.documents.get(A, COLLECTION, old.id)
+    assert doc is not None
+    body = {k: v for k, v in doc.body.items() if k != "compartment"}
+    async with storage.unit_of_work(A) as uow:
+        await uow.documents.put(A, COLLECTION, old.id, body, label=doc.label,
+                                expected_version=doc.version)
+    assert (await store.get(A, old.id)).compartment == Compartment.private()  # type: ignore[union-attr]

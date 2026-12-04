@@ -64,12 +64,13 @@ class GovernedGate:
 
     def __init__(self, *, storage: Provider[Storage], budget: Provider[UsageBudget],
                  clock: Clock, policy: Policy = judge,
-                 grants: Provider[GrantLookup] | None = None,
-                 silence: Provider[SilencePlanner] | None = None,
+                 grants: Provider[GrantLookup | None] | None = None,
+                 silence: Provider[SilencePlanner | None] | None = None,
                  table: Literal["v1", "v2"] = "v1", seal_key: SealKey | None = None) -> None:
         """注入存储、用量预算、时钟；``policy`` 只在测试里换（第一版判定表不产生 confirm）。
 
         第二版（``table="v2"``）另可注入长期授权、久不回规划与验戳钥匙；不注入的对应规则永远不命中。
+        授权、久不回的取法在判定时才调，交回 ``None``（段开着但还没有实现）与不注入一样。
 
         Raises:
             ValueError: 第一版表却给了授权、久不回或钥匙；不认识的表。
@@ -156,12 +157,13 @@ class GovernedGate:
             assert request.purpose is not None  # needs_budget 已保证有用途
             admission = await self._budget().admit(request.scope, request.purpose)
         grant: GrantMatch | None = None
-        if self._grants is not None and needs_grant(request, pending_unknown=pending):
-            grant = await self._grants().match(request, now=now)
+        lookup = self._grants() if self._grants is not None else None
+        if lookup is not None and needs_grant(request, pending_unknown=pending):
+            grant = await lookup.match(request, now=now)
         plan: SilencePlan | None = None
-        if self._silence is not None and needs_silence(
-                request, pending_unknown=pending, grant=grant):
-            plan = await self._silence().plan(request, now=now)
+        planner = self._silence() if self._silence is not None else None
+        if planner is not None and needs_silence(request, pending_unknown=pending, grant=grant):
+            plan = await planner.plan(request, now=now)
         ctx = PolicyContext(pending, admission, grant=grant, silence=plan, table="v2",
                             vouched=vouched)
         return ctx, grant
@@ -169,8 +171,10 @@ class GovernedGate:
     async def _mark_used(self, uow: UnitOfWork, request: GateRequest, grant: GrantMatch,
                          decision_id: str, now: datetime) -> bool:
         """在写判定的事务里记授权用到；交回假表示授权已不再适用。"""
-        assert self._grants is not None  # 只在问过授权之后调
-        return await self._grants().mark_used(
+        lookup = self._grants() if self._grants is not None else None
+        if lookup is None:
+            raise RuntimeError("授权命中了却取不到 GrantLookup：组合根在判定途中丢了端口")
+        return await lookup.mark_used(
             uow, request.scope, grant, decision_id=decision_id, action=request.action,
             counterparty_ids=gate_v2.counterparty_ids(request), now=now)
 
