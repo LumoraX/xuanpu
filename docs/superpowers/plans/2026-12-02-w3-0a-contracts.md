@@ -178,7 +178,7 @@ def test_unknown_key_in_segment_rejected():
 - [x] **Step 3:** 实现。`v2.py` 导入七个段模块，段模块只导入 `v2_base.py`（避免循环）。`v2_active` 调 `v2.segment(segment)`，所以段名拼错抛 `KeyError`。运维手册新一节开头一句写明「配置里的 `v2` 指产品的第二个版本；HTTP 的 `/v2/` 前缀是接口版本，两者无关」（契约稿第 12.1 节），每段一个小标题、一张「键 / 默认 / 说明」表，含 `relation_map` 在 Postgres 上开开关后要跑一次 `xuanpu migrate`；示例 YAML 全部注释掉。
 - [x] **Step 4:** `uv run pytest tests/server/test_v2_config.py tests/cli/test_examples_and_docs.py tests/server/test_v1_composition.py -v`，PASS；门禁全绿。
 - [x] **Step 5:** 提交 `W3-0a：第二版开关 ServerConfig.v2 与七个配置段，默认关`。
-- [ ] **Step 6（交接）:** 转去做 W3-0b 计划 Task 1（组合根的第二版开关与扩展登记表）、Task 2（判定表 R10–R13），两个都提交后回到本计划 Task 3（契约稿第 14.1 节的顺序）。
+- [x] **Step 6（交接）:** 转去做 W3-0b 计划 Task 1（组合根的第二版开关与扩展登记表）、Task 2（判定表 R10–R13），两个都提交后回到本计划 Task 3（契约稿第 14.1 节的顺序）。
 
 ### Task 3: 测试开关 `XUANPU_TEST_V2`
 
@@ -190,7 +190,7 @@ def test_unknown_key_in_segment_rejected():
 **Interfaces:**
 - Produces: `V2_ENV = "XUANPU_TEST_V2"`；`v2_forced_on(raw: str) -> bool`（去空白、不分大小写：`""`、`"off"` → `False`；`"on"` → `True`；其余 `pytest.UsageError`，消息含 `XUANPU_TEST_V2 只认 on 或 off`）；`check_switches(v1_raw: str, v2_raw: str) -> None`（`XUANPU_TEST_V1=off` 与 `XUANPU_TEST_V2=on` 同时给抛 `pytest.UsageError`：第二版建在第一版上）；`force_v2_default_on() -> None`（`V2Config.model_fields["enabled"].default = True`、`model_rebuild(force=True)`，再把 `ServerConfig.model_fields["v2"].default` 换成新的 `V2Config()` 并重建；写法照 `force_v1_default_off`，93–106 行）。打 `v2_off` 标记的用例在 `on` 时加跳过，原因 `[v2_off] XUANPU_TEST_V2=on：本用例依赖默认关着`。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 @pytest.mark.parametrize(("raw", "expected"), [("", False), ("off", False), (" ON ", True), ("on", True)])
@@ -215,10 +215,10 @@ def test_force_v2_default_on_in_child_process():
     assert out.stdout.strip() == "True"
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/meta/test_v2_switch_env.py -v`，预期 FAIL：`ImportError: cannot import name 'v2_forced_on'`。
-- [ ] **Step 3:** 实现；`pytest_configure` 先 `check_switches(...)`，再按 `v1_forced_off`、`v2_forced_on` 各改默认值。
-- [ ] **Step 4:** `uv run pytest tests/meta -v` PASS；`XUANPU_TEST_V2=on uv run pytest tests/server/test_v2_config.py tests/meta -v`：`test_v2_default_off_segments_default_on` 显示 `SKIPPED [v2_off]`，其余 PASS；`XUANPU_TEST_V2=yes uv run pytest tests/meta -q` 以用法错误退出（退出码 4）。门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：测试开关 XUANPU_TEST_V2，on 时把第二版默认改成开跑全量，v2_off 标记`。
+- [x] **Step 2:** `uv run pytest tests/meta/test_v2_switch_env.py -v`，预期 FAIL：`ImportError: cannot import name 'v2_forced_on'`。
+- [x] **Step 3:** 实现；`pytest_configure` 先 `check_switches(...)`，再按 `v1_forced_off`、`v2_forced_on` 各改默认值。
+- [x] **Step 4:** `uv run pytest tests/meta -v` PASS；`XUANPU_TEST_V2=on uv run pytest tests/server/test_v2_config.py tests/meta -v`：`test_v2_default_off_segments_default_on` 显示 `SKIPPED [v2_off]`，其余 PASS；`XUANPU_TEST_V2=yes uv run pytest tests/meta -q` 以用法错误退出（退出码 4）。门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：测试开关 XUANPU_TEST_V2，on 时把第二版默认改成开跑全量，v2_off 标记`。
 
 ### Task 4: 七个空组合模块与路由判断
 

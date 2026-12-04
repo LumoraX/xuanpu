@@ -43,6 +43,9 @@ FINANCE_DIR = Path(__file__).resolve().parent / "finance"
 # 把第一版开关的默认值改成「开」的环境变量（I1：开关打开时跑全量，暴露接线问题）
 V1_ENV = "XUANPU_TEST_V1"
 
+# 把第二版开关的默认值改成「开」的环境变量：打开时跑全量，暴露第二版的接线问题
+V2_ENV = "XUANPU_TEST_V2"
+
 # 本次测试所在的代码树根目录（git 工作树里就是工作树根，不是主仓库）
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -105,6 +108,38 @@ def force_v1_default_off() -> None:
     ServerConfig.model_rebuild(force=True)
 
 
+def v2_forced_on(raw: str) -> bool:
+    """解析 ``XUANPU_TEST_V2``：``on`` 把默认值改成开，空或 ``off`` 不动（默认本来就关）；别的取值是用法错误。"""
+    value = raw.strip().lower()
+    if value in ("", "off"):
+        return False
+    if value == "on":
+        return True
+    raise pytest.UsageError(f"{V2_ENV} 只认 on 或 off，收到 {raw!r}")
+
+
+def check_switches(v1_raw: str, v2_raw: str) -> None:
+    """``XUANPU_TEST_V1=off`` 与 ``XUANPU_TEST_V2=on`` 同时给是用法错误：第二版建在第一版上。"""
+    if v1_forced_off(v1_raw) and v2_forced_on(v2_raw):
+        raise pytest.UsageError(f"{V1_ENV}=off 与 {V2_ENV}=on 不能同时给：第二版建在第一版上")
+
+
+def force_v2_default_on() -> None:
+    """把 ``V2Config.enabled`` 与 ``ServerConfig.v2`` 的默认值改成开着（整场测试生效），跑全量暴露接线问题。
+
+    只改默认值：显式写了 ``enabled`` 的用例照旧；配置校验只在 ``v2.enabled`` 被显式写成真时
+    才要求第一版开着，所以写了 ``v1: {enabled: false}`` 的用例不受影响。依赖「默认关着」的用例
+    打 ``v2_off`` 标记，默认被改成开时跳过（见 ``pytest_collection_modifyitems``）。
+    """
+    from server.kernel.config import ServerConfig
+    from server.kernel.config_sections import V2Config
+
+    V2Config.model_fields["enabled"].default = True
+    V2Config.model_rebuild(force=True)
+    ServerConfig.model_fields["v2"].default = V2Config()
+    ServerConfig.model_rebuild(force=True)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """启动时读一次 ``XUANPU_TEST_REQUIRE``；写错标记名立即报用法错误，不等跑完才发现。
 
@@ -114,8 +149,12 @@ def pytest_configure(config: pytest.Config) -> None:
     把本树根目录放到 ``PYTHONPATH`` 最前面，子进程就和父进程一致；在仓库根目录跑（含 CI）时两者本来就相同，不受影响。
     """
     config.stash[_REQUIRED_MARKERS] = required_markers(os.environ.get(REQUIRE_ENV, ""))
-    if v1_forced_off(os.environ.get(V1_ENV, "")):
+    v1_raw, v2_raw = os.environ.get(V1_ENV, ""), os.environ.get(V2_ENV, "")
+    check_switches(v1_raw, v2_raw)
+    if v1_forced_off(v1_raw):
         force_v1_default_off()
+    if v2_forced_on(v2_raw):
+        force_v2_default_on()
     os.environ["PYTHONPATH"] = child_pythonpath(os.environ.get("PYTHONPATH", ""), REPO_ROOT)
 
 
@@ -146,13 +185,21 @@ def _auto_mark_finance(item: pytest.Item) -> None:
         item.add_marker(pytest.mark.finance)
 
 
+def _switch_skip(item: pytest.Item, *, v1_off: bool, v2_on: bool) -> None:
+    """测试开关改了默认值时，跳过依赖原默认值的用例（``v1_on``、``v2_off`` 标记），写明原因。"""
+    if v1_off and item.get_closest_marker("v1_on") is not None:
+        item.add_marker(pytest.mark.skip(reason=f"[v1_on] {V1_ENV}=off：本用例依赖默认开着"))
+    if v2_on and item.get_closest_marker("v2_off") is not None:
+        item.add_marker(pytest.mark.skip(reason=f"[v2_off] {V2_ENV}=on：本用例依赖默认关着"))
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """给带外部服务标记的用例加跳过标记，原因写明缺哪个服务；必需的服务不可用时改为记下失败原因。"""
     required = config.stash[_REQUIRED_MARKERS]
     v1_off = v1_forced_off(os.environ.get(V1_ENV, ""))
+    v2_on = v2_forced_on(os.environ.get(V2_ENV, ""))
     for item in items:
-        if v1_off and item.get_closest_marker("v1_on") is not None:
-            item.add_marker(pytest.mark.skip(reason=f"[v1_on] {V1_ENV}=off：本用例依赖默认开着"))
+        _switch_skip(item, v1_off=v1_off, v2_on=v2_on)
         _auto_mark_postgres(item)
         _auto_mark_finance(item)
         for marker in _PROBES:

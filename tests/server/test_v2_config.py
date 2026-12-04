@@ -144,7 +144,7 @@ def test_butler_commands_only_from_active_segments() -> None:
                                                         "memory.link")
     off = V2Config(enabled=True, inquiry=InquirySection(enabled=False))
     assert off.butler_commands() == ("outbound.edit_draft", "memory.link")
-    assert V2Config().butler_commands() == ()
+    assert V2Config(enabled=False).butler_commands() == ()
 
 
 def test_unknown_key_in_segment_rejected() -> None:

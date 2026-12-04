@@ -164,7 +164,7 @@
 - [x] **Step 3: 实现**（`seal.py` 只 import 标准库与 `server/kernel/gate/ports.py`；时间自己编码成 UTC 微秒的 ISO 字串，不带时区抛 `ValueError`）：第一版的 `_static` 原样保留给 `v1`；第二版另写 `_static_v2(request) -> Verdict | None`（R1–R4、R10–R13、R8），`judge` 按 `ctx.table` 分派；R7、R9 两张表共用。
 - [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/governance/test_policy.py tests/server/governance/test_policy_v2.py tests/server/governance/test_seal.py tests/contracts/test_gate_table.py tests/contracts/test_governed_gate.py -q`；ruff；`uv run mypy server/kernel/gate/policy.py server/kernel/gate/seal.py`。
 - [x] **Step 5: 提交**：「W3-0b：判定表加第二版 R10–R13，「主人说的」只认命令总线盖的戳」。
-- [ ] **Step 6（交接）:** 回到 W3-0a 计划 Task 3，一直做到它的 Task 17 交接检查点，再回到本计划 Task 3。W3-0a Task 12 的 `TableGate` 第二版表直接调本任务的 `policy.judge`（同一分支，不 cherry-pick）。
+- [x] **Step 6（交接）:** 回到 W3-0a 计划 Task 3，一直做到它的 Task 17 交接检查点，再回到本计划 Task 3。W3-0a Task 12 的 `TableGate` 第二版表直接调本任务的 `policy.judge`（同一分支，不 cherry-pick）。
 
 ### Task 3: 治理的数据层：判定文档、留痕行与事件
 
