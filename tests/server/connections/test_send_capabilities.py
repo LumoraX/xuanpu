@@ -37,7 +37,6 @@ from tests.plugins.connections.fake_feishu import FakeFeishu
 from tests.plugins.connections.fake_google import FakeGoogle
 from tests.server.connections.conftest import (
     APP_SECRETS,
-    compose_v2,
     routed,
     state_of,
     v2_config,
@@ -173,10 +172,10 @@ async def test_commands_accept_send_kinds_only_when_on(world: World) -> None:
 # ---- 经 HTTP：第二版对外段开着时 /v2/connections 的能力行与 needs_verification ----
 
 
-def _v2_composer(transport: httpx.AsyncBaseTransport) -> Composer:
-    """第二版（含对外段）开着：真闸门 + 本线 + 补齐的假端口。"""
+def _v2_composer(transport: httpx.AsyncBaseTransport | None, *, on: bool = True) -> Composer:
+    """第二版（含对外段）显式开或关（不受测试开关改默认值的影响）：真闸门 + 本线 + 补齐的假端口。"""
     base = v2_config()
-    cfg = ServerConfig.model_validate({**base.model_dump(mode="json"), "v2": {"enabled": True}})
+    cfg = ServerConfig.model_validate({**base.model_dump(mode="json"), "v2": {"enabled": on}})
     composer = Composer(cfg.v1, server=cfg, v2=cfg.v2)
     import_event_modules()
     gate.compose(composer)
@@ -195,7 +194,7 @@ async def test_http_v2_rows_and_needs_verification(world_opener: Any,
         google, feishu, brave = FakeGoogle(), FakeFeishu(), FakeBrave()
         composer = _v2_composer(routed(google, feishu, brave))
         assert isinstance(composer.port(ChannelSenders), ConnectionChannels)
-        assert ChannelSenders not in compose_v2(None).ports()  # 第二版关着不交出
+        assert ChannelSenders not in _v2_composer(None, on=False).ports()  # 第二版关着不交出
         vault = MemorySecretVault()
         for name, value in APP_SECRETS.items():
             await vault.put("platform", name, value, actor="test")
