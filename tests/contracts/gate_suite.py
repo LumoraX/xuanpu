@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from server.kernel.errors import PermissionDeniedError
+from server.kernel.errors import ConflictError, PermissionDeniedError
 from server.kernel.gate.policy import (
     R0_REASON,
     R1_REASON,
@@ -710,3 +710,70 @@ class GateV2Contract:
             await gate.withdraw(b_butler, decision_id, reason="拟稿删了")
         with pytest.raises(DecisionNotFound):
             await gate.settle(BUTLER_A, "dec_missing", act=True, reason=SETTLE_REASON)
+
+    # ---- 安全评审补的：收回与拍板的边界，真假闸门一致 ----
+
+    async def test_withdraw_unknown_outcome_keeps_r0(self, seal_key: SealKey) -> None:
+        """放行后结果不明：那一轮不能收回（收了 R0 就解除），同一请求再判仍是 R0 拒绝。"""
+        gate = self.gate_with(seal_key)
+        request = oc(EffectClass.OWNER_DOMAIN, target=None, facts=None, key="k1")
+        first = await gate.decide(request)
+        assert first.verdict == "allow"
+        await gate.record(BUTLER_A, first.decision_id, outcome="unknown", receipt_ref=None)
+        with pytest.raises(DecisionNotWaiting):
+            await gate.withdraw(BUTLER_A, first.decision_id, reason="拟稿删了")
+        again = await gate.decide(request)
+        assert (again.verdict, again.reason) == ("deny", R0_REASON)
+
+    async def test_unknown_after_silence_act_cannot_settle_or_withdraw(
+            self, seal_key: SealKey) -> None:
+        """按久不回办了、结果不明：转去等主人看，不能再 ``settle`` 重办，也不能 ``withdraw``。"""
+        gate, clock, decision_id = await self._waiting(seal_key)
+        await clock.advance(24 * 3600)
+        await gate.settle(BUTLER_A, decision_id, act=True, reason=SETTLE_REASON)
+        await gate.record(BUTLER_A, decision_id, outcome="unknown", receipt_ref=None)
+        for act in (True, False):
+            with pytest.raises(DecisionNotWaiting):
+                await gate.settle(BUTLER_A, decision_id, act=act, reason=SETTLE_REASON)
+        with pytest.raises(DecisionNotWaiting):
+            await gate.withdraw(BUTLER_A, decision_id, reason="拟稿删了")
+
+    async def test_resolve_after_unknown_keeps_basis(self, seal_key: SealKey) -> None:
+        """结果不明那一轮主人批准（看过了）：依据保留 ``silence_rule``，不改成 ``owner_said``。"""
+        gate, clock, decision_id = await self._waiting(seal_key)
+        await clock.advance(24 * 3600)
+        await gate.settle(BUTLER_A, decision_id, act=True, reason=SETTLE_REASON)
+        await gate.record(BUTLER_A, decision_id, outcome="unknown", receipt_ref=None)
+        await gate.resolve(A, decision_id, approved=True)
+        view = await self.view(gate, A, decision_id)
+        assert (view.basis, view.resolution) == ("silence_rule", "approved")
+
+    async def test_resolve_by_non_owner_denied(self, seal_key: SealKey) -> None:
+        """管家、匠人不能拍板：``PermissionDeniedError``，判定仍在等。"""
+        gate, _, decision_id = await self._waiting(seal_key)
+        for actor in (BUTLER, ARTISAN):
+            with pytest.raises(PermissionDeniedError):
+                await gate.resolve(scope_for("own_a", actor), decision_id, approved=True)
+        assert (await self.view(gate, A, decision_id)).waiting
+
+    async def test_resolve_opposite_conflict(self, seal_key: SealKey) -> None:
+        """同样的拍板再来是空操作；反过来的拍板抛 ``ConflictError``，结论不变。"""
+        gate, _, decision_id = await self._waiting(seal_key)
+        await gate.resolve(A, decision_id, approved=True)
+        await gate.resolve(A, decision_id, approved=True)
+        with pytest.raises(ConflictError):
+            await gate.resolve(A, decision_id, approved=False)
+        assert (await self.view(gate, A, decision_id)).resolution == "approved"
+
+    async def test_settle_withdraw_only_butler(self, seal_key: SealKey) -> None:
+        """``settle``、``withdraw`` 只许管家调（开工前收口 C28）：匠人、系统、连接都 ``PermissionDeniedError``。"""
+        gate, clock, decision_id = await self._waiting(seal_key)
+        await clock.advance(24 * 3600)
+        others = (ARTISAN, Actor("system", "governance.silence"), Actor("connection", "c_1"))
+        for actor in others:
+            scope = scope_for("own_a", actor)
+            with pytest.raises(PermissionDeniedError):
+                await gate.settle(scope, decision_id, act=True, reason=SETTLE_REASON)
+            with pytest.raises(PermissionDeniedError):
+                await gate.withdraw(scope, decision_id, reason="拟稿删了")
+        assert (await self.view(gate, A, decision_id)).waiting

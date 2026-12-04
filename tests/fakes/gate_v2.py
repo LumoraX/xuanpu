@@ -206,14 +206,15 @@ def settle_record(record: DecisionRecord, decision_id: str, *, act: bool, reason
     """按契约稿第 3.5 节的顺序给假闸门的一次判定记久不回的结论（执行者与判定号已由调用方查过）。
 
     Raises:
-        DecisionNotWaiting: 已有别的结论，或不是 ``confirm``。
+        DecisionNotWaiting: 已有别的结论，或不是在等确认的 ``confirm``（含结果不明转去等主人看）。
         SilenceNotDue: 久不回不能自己办。
         ValueError: ``reason`` 空、超 200 字或形似凭据。
     """
     resolution = "silence_act" if act else "silence_skip"
     if record.resolution == resolution:
         return
-    if record.resolution is not None or record.verdict != "confirm":
+    if record.resolution is not None or record.verdict != "confirm" \
+            or record.waiting != "confirm":
         raise DecisionNotWaiting(f"判定 {decision_id} 没有在等主人定")
     assert clock is not None  # 只有第二版表会 confirm，第二版表必有时钟
     if _silence_blocked(record, clock()):
@@ -228,10 +229,11 @@ def withdraw_record(record: DecisionRecord, decision_id: str, *, reason: str) ->
     """收回假闸门里一件还在等的事（执行者与判定号已由调用方查过）。
 
     Raises:
-        DecisionNotWaiting: 不是还在等的 ``confirm``。
+        DecisionNotWaiting: 不是还在等确认的 ``confirm``（结果不明那一轮也不收：收回会解除 R0）。
         ValueError: ``reason`` 空、超 200 字或形似凭据。
     """
-    if record.verdict != "confirm" or record.resolution is not None:
+    if record.verdict != "confirm" or record.waiting != "confirm" \
+            or record.resolution is not None:
         raise DecisionNotWaiting(f"判定 {decision_id} 没有在等，收不回")
     check_summary(reason)
     record.resolution = "withdrawn"

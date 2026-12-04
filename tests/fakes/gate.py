@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ulid import ULID
 
-from server.kernel.errors import PermissionDeniedError
+from server.kernel.errors import ConflictError, PermissionDeniedError
 from server.kernel.gate.ports import (
     Basis,
     DecisionNotFound,
@@ -86,6 +86,8 @@ class DecisionRecord:
     ``withdrawn``；没有为 None。"""
     facts: GateFacts | None = None
     settle_reason: str | None = None
+    waiting: Literal["none", "confirm", "unknown_outcome"] = "none"
+    """与真闸门判定文档的 ``waiting`` 同义：等主人确认、结果不明等主人看，或不在等。"""
 
 
 def _has_external(request: GateRequest) -> bool:
@@ -163,7 +165,8 @@ class TableGate:
             v = out.verdict
             self.decisions[decision_id] = DecisionRecord(
                 owner_id, out.request, v.verdict, v.rule, basis=v.basis, grant_id=v.grant_id,
-                wait_until=v.wait_until, facts=out.request.facts)
+                wait_until=v.wait_until, facts=out.request.facts,
+                waiting="confirm" if v.verdict == "confirm" else "none")
             return GateDecision(v.verdict, v.reason, decision_id, v.basis, v.grant_id,
                                 v.wait_until)
         rule, verdict, reason = await self._judge(request)
@@ -206,6 +209,9 @@ class TableGate:
         if record.verdict != "allow" and not approved_confirm:
             raise ValueError(f"判定 {decision_id} 没放行，不能记结果")
         record.outcome, record.receipt_ref = outcome, receipt_ref
+        if outcome == "unknown":
+            # 与真闸门一致：结果不明另起一轮等主人看，清掉旧结论（不再能 settle、withdraw）
+            record.waiting, record.resolution = "unknown_outcome", None
         key = record.request.idempotency_key
         if outcome == "unknown" and key is not None:
             self._unclear[(scope.owner_id, key)] = decision_id
@@ -213,33 +219,57 @@ class TableGate:
     async def resolve(self, scope: Scope, decision_id: str, *, approved: bool) -> None:
         """主人拍板：记下结论，并解除这次判定挂起的 key。
 
-        第二版下批准记依据 ``owner_said``：主人确认过的话用主人的名义发（契约稿第 3.3 节）。
+        第二版与真闸门对齐：只有主人本人能拍板；同样的结论是空操作，已有别的结论或不在等抛
+        ``ConflictError``；批准等确认的事记依据 ``owner_said``（主人确认过的话用主人的名义发，
+        契约稿第 3.3 节），结果不明那一轮的批准保留原依据。第一版表的行为不变（旧测试依赖它）。
         """
         record = self._mine(scope, decision_id)
+        if self._v2 is not None and _v2_resolve_is_noop(scope, record, decision_id, approved):
+            return
+        if self._v2 is not None and approved and record.waiting == "confirm":
+            record.basis = "owner_said"
         record.approved = approved
         record.resolution = "approved" if approved else "rejected"
-        if self._v2 is not None and approved:
-            record.basis = "owner_said"
         key = record.request.idempotency_key
         if key is not None and self._unclear.get((scope.owner_id, key)) == decision_id:
             del self._unclear[(scope.owner_id, key)]
 
     async def settle(self, scope: Scope, decision_id: str, *, act: bool, reason: str) -> None:
         """久不回到点后管家的结论；规则与真闸门同（契约稿第 3.5 节，见 ``gate_v2.settle_record``）。"""
-        _refuse_owner(scope, "主人拍板走 resolve，久不回的结论由管家记")
+        _butler_only(scope, "久不回的结论只由管家记；主人拍板走 resolve")
         settle_record(self._mine(scope, decision_id), decision_id, act=act, reason=reason,
                       clock=self._clock)
 
     async def withdraw(self, scope: Scope, decision_id: str, *, reason: str) -> None:
         """收回一件还在等的事；主人本人不收回（用 ``resolve(approved=False)``）。"""
-        _refuse_owner(scope, "主人不要这件事用 resolve(approved=False)")
+        _butler_only(scope, "收回只由管家做；主人不要这件事用 resolve(approved=False)")
         withdraw_record(self._mine(scope, decision_id), decision_id, reason=reason)
 
 
-def _refuse_owner(scope: Scope, message: str) -> None:
-    """执行者是主人本人时抛 ``PermissionDeniedError``。"""
-    if scope.actor.kind == "owner" and scope.actor.id == scope.owner_id:
+def _butler_only(scope: Scope, message: str) -> None:
+    """执行者不是管家时抛 ``PermissionDeniedError``（开工前收口 C28）。"""
+    if scope.actor.kind != "butler":
         raise PermissionDeniedError(message)
+
+
+def _v2_resolve_is_noop(scope: Scope, record: DecisionRecord, decision_id: str,
+                        approved: bool) -> bool:
+    """第二版 ``resolve`` 的检查，与真闸门同序；交回真表示同样的结论已记过。
+
+    Raises:
+        PermissionDeniedError: 拍板的不是主人本人。
+        ConflictError: 已有别的结论，或这件事没有在等主人定。
+    """
+    if not (scope.actor.kind == "owner" and scope.actor.id == scope.owner_id):
+        raise PermissionDeniedError("只有主人本人能拍板")
+    resolution = "approved" if approved else "rejected"
+    if record.resolution is not None:
+        if record.resolution == resolution:
+            return True
+        raise ConflictError(f"判定 {decision_id} 已拍过板：{record.resolution}")
+    if record.waiting == "none":
+        raise ConflictError(f"判定 {decision_id} 没有在等主人定")
+    return False
 
 
 UNDO_WINDOW = timedelta(days=30)

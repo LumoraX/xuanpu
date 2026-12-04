@@ -44,7 +44,7 @@ class TestTableGateV2(GateV2Contract):
         record = cast("TableGate", gate).decisions[decision_id]
         assert record.owner_id == scope.owner_id
         return DecisionView(record.verdict, record.basis, record.grant_id, record.wait_until,
-                            record.verdict == "confirm" and record.resolution is None,
+                            record.waiting != "none" and record.resolution is None,
                             record.resolution)
 
     async def grant_used(self, gate: Gate, scope: Scope) -> list[str]:

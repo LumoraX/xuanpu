@@ -17,7 +17,7 @@ from server.contexts.governance.adapters.documents import RECORDS, GovernanceDoc
 from server.contexts.governance.application.gate_service import GovernedGate
 from server.contexts.governance.domain.models import Decision
 from server.kernel.errors import PermissionDeniedError
-from server.kernel.gate.policy import PolicyContext, Verdict
+from server.kernel.gate.policy import R0_REASON, PolicyContext, Verdict
 from server.kernel.gate.ports import (
     Counterparty,
     DecisionNotWaiting,
@@ -306,3 +306,19 @@ async def test_eval_gates_settle_and_withdraw() -> None:
     await late.withdraw(BUTLER_SCOPE, withdrawn, reason="拟稿删了")
     assert ((await rig.doc(settled)).resolution, (await rig.doc(withdrawn)).resolution) == (
         "silence_act", "withdrawn")
+
+
+async def test_v1_withdraw_unknown_outcome_keeps_r0() -> None:
+    """第一版表同样：放行后结果不明那一轮不能被收回，同一幂等键再判仍是 R0 拒绝。"""
+    rig = Rig(table="v1")
+    request = GateRequest(
+        scope=BUTLER_SCOPE, effect=EffectClass.OWNER_DOMAIN, action="notes.add", target=None,
+        input_labels=(OWNER_LABEL,), origin=Origin.BUTLER_DRAFTED, summary="记一笔",
+        change="create", idempotency_key="k1")
+    first = await rig.gate.decide(request)
+    await rig.gate.record(BUTLER_SCOPE, first.decision_id, outcome="unknown", receipt_ref=None)
+    with pytest.raises(DecisionNotWaiting):
+        await rig.gate.withdraw(BUTLER_SCOPE, first.decision_id, reason="拟稿删了")
+    again = await rig.gate.decide(request)
+    assert (again.verdict, again.reason) == ("deny", R0_REASON)
+    assert (await rig.doc(first.decision_id)).is_waiting

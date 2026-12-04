@@ -249,7 +249,8 @@ class GovernedGate:
         payload: dict[str, object] = {"decision_id": decision_id, "resolution": resolution}
         if self._table == "v2":
             # 第二版：主人确认过的话用主人的名义发；载荷带暂存号与动作，门后执行据此领取或作废
-            if approved:
+            # 结果不明那一轮的批准只是「看过了」，保留原依据（久不回办的仍是 silence_rule）
+            if approved and decision.waiting == "confirm":
                 updated = replace(updated, basis="owner_said")
             payload |= {"deferral_ref": decision.deferral_ref, "action": decision.action}
         async with storage.unit_of_work(scope) as uow:
@@ -260,12 +261,12 @@ class GovernedGate:
     async def settle(self, scope: Scope, decision_id: str, *, act: bool, reason: str) -> None:
         """久不回到点后管家的结论（契约稿第 3.5 节）：同一事务记结论、``SilenceSettled`` 与留痕。
 
-        检查顺序：执行者是主人本人 → ``PermissionDeniedError``；判定不存在 → ``DecisionNotFound``；
+        检查顺序：执行者不是管家（含主人本人，开工前收口 C28）→ ``PermissionDeniedError``；判定不存在 → ``DecisionNotFound``；
         同样的结论 → 空操作；不在等主人定 → ``DecisionNotWaiting``；不许久不回自己办 →
         ``SilenceNotDue``；最后 ``check_summary(reason)``。
         """
-        if _is_owner(scope):
-            raise PermissionDeniedError("主人拍板走 resolve，久不回的结论由管家记")
+        if scope.actor.kind != "butler":
+            raise PermissionDeniedError("久不回的结论只由管家记；主人拍板走 resolve")
         decision, version = await self._load(scope, decision_id)
         now = self._clock()
         if _check_settle(decision, act, now):
@@ -282,12 +283,17 @@ class GovernedGate:
             await self._append_row(uow, scope, "settled", updated)
 
     async def withdraw(self, scope: Scope, decision_id: str, *, reason: str) -> None:
-        """收回一件还在等的事（契约稿第 3.5 节）：同一事务记 ``withdrawn``、事件与留痕。"""
-        if _is_owner(scope):
-            raise PermissionDeniedError("主人不要这件事用 resolve(approved=False)")
+        """收回一件还在等主人确认的事（契约稿第 3.5 节）：同一事务记 ``withdrawn``、事件与留痕。
+
+        只收 ``confirm`` 且在等确认、还没结论的；结果不明那一轮不收（收了 ``has_unknown`` 就查不到，
+        R0 解除，同一请求能重发）。执行者不是管家（含主人本人）→ ``PermissionDeniedError``。
+        """
+        if scope.actor.kind != "butler":
+            raise PermissionDeniedError("收回只由管家做；主人不要这件事用 resolve(approved=False)")
         decision, version = await self._load(scope, decision_id)
-        if not decision.is_waiting:
-            raise DecisionNotWaiting(f"判定 {decision_id} 没有在等，收不回")
+        if decision.verdict != "confirm" or decision.waiting != "confirm" \
+                or decision.resolution is not None:
+            raise DecisionNotWaiting(f"判定 {decision_id} 没有在等确认，收不回")
         check_summary(reason)
         updated = replace(decision, resolution="withdrawn", resolved_at=self._clock())
         async with self._storage().unit_of_work(scope) as uow:
