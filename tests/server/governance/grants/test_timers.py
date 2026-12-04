@@ -101,6 +101,21 @@ async def test_weekly_schedule_due_monday_nine() -> None:
     assert len(await rig.events("governance.GrantScheduleDue")) == 1
 
 
+async def test_redelivered_due_still_rearms() -> None:
+    """到点记了 runs 却没排上下一次（排定时出错）：重投时照样排上，不会从此断掉。"""
+    rig = make_rig()
+    weekly = GrantSchedule("weekly", "09:00", 1, "把上周小结拟好发给合伙人")
+    g = await _active(rig, draft(effect="outward", actions=(MAIL,), schedule=weekly))
+    await rig.advance_to(at(7, 1))
+    await rig.scheduler.cancel(A, key=f"grants.schedule:{g.id}")  # 模拟提交后排定时失败
+    fired = [e for e in await rig.events("workflow.TimerFired")
+             if e.payload["topic"] == "grants.schedule"]
+    await rig.handler(fired[-1])
+    pending = [t for t in await rig.scheduler.pending(A) if t.topic == "grants.schedule"]
+    assert [t.at for t in pending] == [at(14, 1)]
+    assert len(await rig.events("governance.GrantScheduleDue")) == 1
+
+
 async def test_once_schedule_runs_once() -> None:
     """一次性时间表：到那天那个时刻发一次，之后不再排。"""
     rig = make_rig()

@@ -191,7 +191,9 @@ class GrantTimerHandler:
         tz = ZoneInfo((await self._profiles().profile(scope)).timezone)
         key = run_key(grant.id, at, tz)
         if any(r.get("run_key") == key for r in rec.runs):
-            return  # 同一次到点投了两次
+            # 同一次到点投了两次：不再发事件，但照样排下一次（同键再排是改期，幂等）
+            await self._timers.arm_schedule(scope, rec, after=max(at, now), tz=tz)
+            return
         runs = (*rec.runs, {"at": iso(at), "run_key": key})[-MAX_RUNS:]
         nxt = next_run(grant.scope.schedule, after=max(at, now), until=grant.scope.until, tz=tz)
         updated = replace(rec, runs=runs, next_run_at=nxt)

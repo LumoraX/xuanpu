@@ -35,6 +35,8 @@ async def mark_used(matcher: GrantMatcher, uow: UnitOfWork, scope: Scope, match:
     seen = await docs.get(scope, USES, decision_id)
     if seen is not None:
         return bool(seen.body["grant_id"] == match.grant_id)
+    if match.version is None:
+        return False  # 没带读到时的版本就比较交换不了：不记、改判 R12
     rec = await load(docs, scope, match.grant_id)
     if rec is None:
         return False
@@ -43,7 +45,7 @@ async def mark_used(matcher: GrantMatcher, uow: UnitOfWork, scope: Scope, match:
         return False
     if not await matcher.under_cap(docs, scope, rec, now):
         return False
-    expected = rec.version if match.version is None else match.version
+    expected = match.version
     try:
         # 带 match 时的版本写回：之间的收回、延期、另一次用到都会冲突
         await save(docs, scope, replace(rec, version=expected, uses_count=rec.uses_count + 1,

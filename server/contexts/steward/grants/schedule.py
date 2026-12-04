@@ -53,6 +53,11 @@ class GrantScheduleRunner:
             return
         brief = grant.scope.schedule.brief
         item = await self._commission().open(scope, brief, source_message_id=due.run_key)
+        if item.state == "closed":
+            logger.debug("定期授权这次到点已办完（委托已收口）：%s", due.run_key)
+            return
+        # 重投时再调是安全的：ScheduledTurns.run 按 source 记进度，办完的再调是空操作，
+        # 办到一半的接着办（派过的命令按进度里的幂等键不重派）
         try:
             await self._turns().run(scope, commission_id=item.id, brief=brief,
                                     source=due.run_key, labels=(grant.label,))

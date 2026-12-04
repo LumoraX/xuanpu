@@ -205,6 +205,33 @@ async def test_discard_only_proposed_owner_only() -> None:
         await rig.service.discard(A, active.id)
 
 
+async def test_unknown_condition_rejected_and_versionless_match_not_used() -> None:
+    """不认识的条件种类拒收；没带版本的命中不记用到。"""
+    from server.contexts.governance.api import GrantCondition
+    from server.kernel.gate.ports import GrantMatch
+
+    rig = make_rig()
+    with pytest.raises(GrantInvalid, match="不认识"):
+        await rig.service.propose(BUTLER, draft(conditions=(
+            GrantCondition(cast("Any", "important_only"), {}),)))
+    g = await _active(rig, draft())
+    async with rig.storage.unit_of_work(BUTLER) as uow:
+        assert not await rig.service.mark_used(uow, BUTLER, GrantMatch(g.id, g.summary, None),
+                                               decision_id="dec_v", action="outbound.respond_invite",
+                                               counterparty_ids=(ZHOU,), now=T0)
+    assert await rig.service.uses(A, g.id) == []
+
+
+async def test_extend_expired_proposal_counts_as_confirmed() -> None:
+    """作废的提议经延期生效：另发一条 ``GrantConfirmed``。"""
+    rig = make_rig()
+    g = await rig.service.propose(BUTLER, draft())
+    await rig.advance_to(T0 + timedelta(days=7))
+    await rig.service.extend(A, g.id, rig.now + timedelta(days=30))
+    confirmed = await rig.events("governance.GrantConfirmed")
+    assert [e.payload["grant_id"] for e in confirmed] == [g.id]
+
+
 def test_scope_type_has_no_money() -> None:
     """``GrantScope`` 的效应只有对外与承诺。"""
     with pytest.raises(GrantInvalid):

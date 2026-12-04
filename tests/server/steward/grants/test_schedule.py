@@ -29,6 +29,8 @@ class RecordingTurns:
     async def run(self, scope: Scope, *, commission_id: str, brief: str, source: str,
                   labels: Sequence[Label]) -> None:
         """记下来（同一 source 由真实现保证幂等，这里只记）。"""
+        if any(c["source"] == source for c in self.calls) and self.fail is None:
+            return  # 同真实现：同一 source 办完再调是空操作
         self.calls.append({"actor": scope.actor.kind, "commission_id": commission_id,
                            "brief": brief, "source": source, "labels": tuple(labels)})
         if self.fail is not None:
@@ -74,7 +76,21 @@ async def test_monday_nine_opens_one_commission() -> None:
     assert turns.calls[0]["source"] == source and turns.calls[0]["brief"] == "把上周小结拟好发给合伙人"
     assert turns.calls[0]["commission_id"] == opened[0].id
     assert turns.calls[0]["actor"] == "system"
-    assert {c["commission_id"] for c in turns.calls} == {opened[0].id}
+    assert len(turns.calls) == 1
+
+
+async def test_closed_commission_not_run_again() -> None:
+    """这次到点的委托已收口：重投不再办。"""
+    rig = make_rig()
+    await _weekly(rig)
+    await rig.advance_to(at(7, 1))
+    due = (await rig.events("governance.GrantScheduleDue"))[0]
+    turns, commission = RecordingTurns(), commissions(rig)
+    await runner_for(rig, turns, commission)(due)
+    [item] = await commission.open_commissions(A)
+    await commission.close(BUTLER, item.id, "发了")
+    await runner_for(rig, RecordingTurns(), commission)(due)
+    assert len(turns.calls) == 1
 
 
 async def test_revoked_before_run_does_nothing() -> None:

@@ -64,6 +64,8 @@ _CHANNELS: dict[str, OutboundChannel] = {
     "outbound.send_mail": "mail", "outbound.send_message": "message",
 }
 _END_OF_DAY = time(23, 59, 59)
+_LABEL_MAX = 20
+"""对象说法至多几个字（复述至多 120 字，要放得下到期日）。"""
 
 
 def owner_only(scope: Scope) -> None:
@@ -133,6 +135,8 @@ class GrantCommands:
         channel = next(iter(channels)) if len(channels) == 1 else None
         rules: list[CounterpartyRule] = []
         for name in names:
+            if len(name) > _LABEL_MAX:
+                raise GrantInvalid(f"people：称呼至多 {_LABEL_MAX} 字")
             found = await self._directory().resolve(scope, name, channel=channel)
             if len(found) != 1:
                 raise GrantInvalid(f"people：「{name}」认出 {len(found)} 位，要恰好一位"
@@ -151,8 +155,9 @@ class GrantCommands:
         service = self._service()
         now = self._clock()
         tz = await service.tz(scope)
-        due = default_until(now, service.limits) if until is None \
-            else end_of_day(until, tz, now, service.limits.max_days)
+        if until is None:
+            until = default_until(now, service.limits).astimezone(tz).date()
+        due = end_of_day(until, tz, now, service.limits.max_days)
         grant_scope = GrantScope(
             effect=service.effect_of(payload.actions), actions=tuple(payload.actions),
             counterparty_rules=await self._rules(scope, payload),

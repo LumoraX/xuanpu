@@ -88,12 +88,12 @@ async def test_create_active_and_undo_revokes() -> None:
 
 
 async def test_propose_defaults_90_days_and_summary_generated() -> None:
-    """管家复述：不填到期得现在加 90 天；传入的复述被忽略；撤回即作废。"""
+    """管家复述：不填到期得现在加 90 天那天的本地 23:59:59；传入的复述被忽略；撤回即作废。"""
     b = bench()
     result = await b.butler("grants.propose", {**ACCEPT_ZHOU, "summary": "随便都行",
                                                "source_message_id": "msg_9"})
     assert result.ok and result.data["state"] == "proposed"
-    assert result.data["until"] == (T0 + timedelta(days=90)).isoformat()
+    assert result.data["until"] == "2027-03-01T15:59:59+00:00"
     assert result.data["summary"] != "随便都行" and "老周" in result.data["summary"]
     assert result.undo is not None
     await b.undo.undo(A, result.undo.undo_id)
@@ -192,6 +192,19 @@ async def test_uses_query_and_list_one() -> None:
 
     with pytest.raises(GrantNotFound):
         await b.bus.query(A, "grants.list", {"grant_id": "grt_nope"})
+
+
+@pytest.mark.parametrize("command", ["grants.confirm", "grants.revoke", "grants.extend",
+                                     "grants.discard_proposal", "grants.create",
+                                     "grants.propose"])
+def test_butler_deny_list_blocks_grants(command: str) -> None:
+    """拒绝清单的 ``grants.`` 前缀：放进管家的命令目录在配置加载时就拒（第一道）。"""
+    from pydantic import ValidationError
+
+    from server.kernel.config_sections.steward import StewardSection
+
+    with pytest.raises(ValidationError, match=command):
+        StewardSection(butler_commands=(command,))
 
 
 def test_forms_in_grants_section() -> None:

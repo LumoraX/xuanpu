@@ -121,6 +121,8 @@ class GrantMatcher:
                                now: datetime) -> bool:
         """每个条件都成立。"""
         for cond in rec.grant.scope.conditions:
+            if cond.kind not in ("no_conflict", "working_hours", "max_per_week"):
+                return False  # 不认识的条件判不了：不成立，宁可停在门前
             if cond.kind == "no_conflict" and not await self._free(scope, facts):
                 return False
             if cond.kind == "working_hours" \

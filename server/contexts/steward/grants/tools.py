@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date  # noqa: TC003 —— pydantic 运行时要解析注解
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _FORBID = ConfigDict(extra="forbid")
 
@@ -17,6 +17,19 @@ class ConditionArg(BaseModel):
 
     kind: Literal["no_conflict", "working_hours", "max_per_week"]
     params: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _params_complete(self) -> ConditionArg:
+        """参数要写全：工作时间要 start、end、weekdays，次数要 1–50 的 n；不替主人补默认值。"""
+        p = self.params
+        if self.kind == "working_hours" and set(p) != {"start", "end", "weekdays"}:
+            raise ValueError("working_hours 要写 start、end、weekdays（主人没说就问）")
+        if self.kind == "max_per_week" and (set(p) != {"n"} or not p["n"].isdigit()
+                                            or not 1 <= int(p["n"]) <= 50):
+            raise ValueError("max_per_week 要写 1–50 的 n")
+        if self.kind == "no_conflict" and p:
+            raise ValueError("no_conflict 不带参数")
+        return self
 
 
 class ScheduleArg(BaseModel):

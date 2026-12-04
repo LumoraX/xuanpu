@@ -272,10 +272,17 @@ class GrantsService:
                 grant, state=state, scope=replace(grant.scope, until=until),
                 confirmed_at=grant.confirmed_at or now))
 
-        rec = await self._change(
-            scope, grant_id, apply,
-            lambda uow, r: uow.events.append("governance.GrantExtended", {
-                "grant_id": r.grant.id, "until": iso(until)}, label=r.grant.label))
+        before = await self.record(scope, grant_id)
+
+        def emit(uow: UnitOfWork, r: GrantRecord) -> None:
+            """延期一条；从没确认过的（作废的提议）这次算确认，另发 ``GrantConfirmed``。"""
+            if before.grant.confirmed_at is None:
+                uow.events.append("governance.GrantConfirmed", {
+                    "grant_id": r.grant.id, "until": iso(until)}, label=r.grant.label)
+            uow.events.append("governance.GrantExtended", {
+                "grant_id": r.grant.id, "until": iso(until)}, label=r.grant.label)
+
+        rec = await self._change(scope, grant_id, apply, emit)
         await self._timers.arm_active(scope, rec, now=self._clock(),
                                       tz=await self._matcher.tz(scope))
         return rec.grant

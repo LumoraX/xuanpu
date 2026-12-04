@@ -164,10 +164,11 @@ class GrantsExtension:
             if cond.kind == "no_conflict":
                 payload["no_conflict"] = True
             elif cond.kind == "working_hours":
-                payload["working_hours"] = f"{p.get('start', '09:00')}-{p.get('end', '18:00')}"
-                payload["weekdays"] = p.get("weekdays", "1-5")
+                # 入参模型已校验三键都在（ConditionArg），这里不补默认值
+                payload["working_hours"] = f"{p['start']}-{p['end']}"
+                payload["weekdays"] = p["weekdays"]
             else:
-                payload["max_per_week"] = int(p.get("n", "0") or 0)
+                payload["max_per_week"] = int(p["n"])
         if args.until is not None:
             payload["until"] = args.until.isoformat()
         if args.schedule is not None:

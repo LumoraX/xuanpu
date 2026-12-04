@@ -98,7 +98,7 @@ async def test_standing_accept_becomes_proposed_card() -> None:
     assert len(cards) == 1
     card = cards[0]
     assert (card.reading, card.state) == ("grant", "proposed")
-    assert card.until == T0 + timedelta(days=90)
+    assert card.until.isoformat() == "2027-03-01T15:59:59+00:00"  # 现在加 90 天那天的本地末刻
     assert card.counterparty == ("老周",) and "不和已有日程冲突" in card.conditions
     assert "按长期授权理解" in text and "确认" in text
     assert [c for c, _ in turn.runs] == ["grants.propose"]
@@ -177,6 +177,20 @@ async def test_context_lists_active_with_days_left() -> None:
     assert block is not None and block.title == "生效的长期授权"
     assert len(block.lines) == 1 and block.lines[0].endswith("（还剩 30 天）")
     assert block.labels == (OWNER_LABEL,)
+
+
+def test_condition_params_not_defaulted() -> None:
+    """工作时间缺键、次数不是 1–50：入参校验不过（不替主人补默认值）。"""
+    import pytest
+    from pydantic import ValidationError
+
+    for bad in ({"kind": "working_hours", "params": {"start": "09:00"}},
+                {"kind": "max_per_week", "params": {"n": "很多"}},
+                {"kind": "max_per_week", "params": {"n": "0"}},
+                {"kind": "no_conflict", "params": {"x": "1"}}):
+        with pytest.raises(ValidationError):
+            ProposeArgs.model_validate({"actions": ["outbound.respond_invite"],
+                                        "conditions": [bad]})
 
 
 def test_classify() -> None:

@@ -104,6 +104,8 @@ def _check_condition(cond: GrantCondition) -> None:
         n = params.get("n", "")
         if set(params) != {"n"} or not n.isdigit() or not 1 <= int(n) <= 50:
             raise GrantInvalid("max_per_week：n 要是 1–50 的整数")
+    elif cond.kind != "no_conflict":
+        raise GrantInvalid(f"conditions：不认识的条件 {cond.kind!r}")
     elif params:
         raise GrantInvalid("no_conflict：不带参数")
 
