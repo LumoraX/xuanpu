@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from datetime import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -50,6 +50,8 @@ class NotifyPreferences(BaseModel):
         daily_limit: 除晨报外每天主动找主人的上限，0–20，默认 3。
         email_enabled: 页面关着时发邮件，默认开。
         self_message_enabled: 发到主人自己的飞书，默认关。
+        push_enabled: 第二版（N6）：页面关着时推送到主人登记过的浏览器，默认开；推送不生效时
+            不出现在对外形状里，存储里也只在关掉时才写这个键（第一版的文档逐字不变）。
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -60,6 +62,11 @@ class NotifyPreferences(BaseModel):
     daily_limit: int = Field(default=3, ge=0, le=20)
     email_enabled: bool = True
     self_message_enabled: bool = False
+    push_enabled: bool = True
+
+    def stored(self) -> dict[str, Any]:
+        """存进文档的样子：``push_enabled`` 是缺省的开时不写（第一版写出的文档逐字不变）。"""
+        return self.model_dump(exclude={"push_enabled"} if self.push_enabled else None)
 
     def to_settings(self) -> NotifySettings:
         """换成端口里的 ``NotifySettings``（时刻是 ``time``）。"""
@@ -68,6 +75,7 @@ class NotifyPreferences(BaseModel):
             quiet_start=_parse_hhmm(self.quiet_start),
             quiet_end=_parse_hhmm(self.quiet_end),
             daily_limit=self.daily_limit,
+            push_enabled=self.push_enabled,
         )
 
 
@@ -107,7 +115,7 @@ class PreferenceStore:
             doc = await uow.documents.get(scope, COLLECTION, DOC_ID)
             old = NotifyPreferences() if doc is None else NotifyPreferences.model_validate(
                 doc.body)
-            await uow.documents.put(scope, COLLECTION, DOC_ID, new.model_dump(),
+            await uow.documents.put(scope, COLLECTION, DOC_ID, new.stored(),
                                     label=OWNER_LABEL,
                                     expected_version=None if doc is None else doc.version)
             uow.events.append("notify.SettingsChanged", {

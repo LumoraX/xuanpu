@@ -76,6 +76,14 @@ def tag_for(owner_id: str, kind: str, ref: str | None, delivery_id: str) -> str:
     return base64.urlsafe_b64encode(digest).decode("ascii")[:TAG_CHARS]
 
 
+def delivery_tag(owner_id: str, delivery_id: str, items: Sequence[Mapping[str, Any]]) -> str:
+    """一次投递的 ``tag``：静默后的合并批用投递号；单条按第一条通知的种类与 ``ref``。"""
+    if delivery_id.startswith("quiet-") or not items:
+        return delivery_id
+    first = items[0]
+    return tag_for(owner_id, str(first.get("kind", "")), first.get("ref"), delivery_id)
+
+
 def build_payload(*, owner_id: str, delivery_id: str, subscription_id: str,
                   items: Sequence[Mapping[str, Any]], locale: str) -> bytes:
     """一台设备要收的明文：白名单的键，补齐到 ``PAYLOAD_BYTES`` 字节。
@@ -84,9 +92,7 @@ def build_payload(*, owner_id: str, delivery_id: str, subscription_id: str,
     """
     batch = delivery_id.startswith("quiet-")
     text, link = message_for([str(i["kind"]) for i in items], batch=batch, locale=locale)
-    first = items[0] if items else {}
-    tag = delivery_id if batch else tag_for(owner_id, str(first.get("kind", "")),
-                                            first.get("ref"), delivery_id)
+    tag = delivery_tag(owner_id, delivery_id, items)
     data: dict[str, Any] = {
         "v": 1, "d": delivery_id, "s": subscription_id,
         "t": _TITLE["en" if _english(locale) else "zh"], "b": text, "u": link, "g": tag,
@@ -99,4 +105,4 @@ def build_payload(*, owner_id: str, delivery_id: str, subscription_id: str,
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
-__all__ = ["LINKS", "PAYLOAD_BYTES", "TAG_CHARS", "build_payload", "message_for", "tag_for"]
+__all__ = ["LINKS", "PAYLOAD_BYTES", "TAG_CHARS", "build_payload", "delivery_tag", "message_for", "tag_for"]

@@ -2,7 +2,8 @@
 
 加密用 ``pywebpush.WebPusher.encode``（RFC 8291 的 ``aes128gcm``），签名用 ``py_vapid``；HTTP 用
 ``httpx.AsyncClient``——``pywebpush`` 自带的发送走同步 ``requests``，违反「不写同步阻塞 IO、长时操作
-必须可取消」（设计稿第 7 节第 1 问）。连接 5 秒、整次 10 秒超时；不跟随重定向。
+必须可取消」（设计稿第 7 节第 1 问）。连接 5 秒、整次 10 秒超时；不跟随重定向。直接经传输层发
+（不经 ``httpx.AsyncClient``）：客户端会把完整请求地址记进 INFO 日志，而 endpoint 全文不能进日志。
 
 推送服务的回应归成一台设备的结果：
 
@@ -114,21 +115,37 @@ def classify(status: int, retry_after: int | None) -> SendResult:
     return SendResult("failed", status, None, f"http_{status}")
 
 
-def new_client(transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
-    """发推送用的客户端：连接 5 秒、读写 10 秒、不跟随重定向；测试可注入假传输。"""
-    return httpx.AsyncClient(transport=transport, follow_redirects=False,
-                             timeout=httpx.Timeout(TOTAL_TIMEOUT, connect=CONNECT_TIMEOUT))
+def new_client(transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncBaseTransport:
+    """发推送用的传输（连接池）；测试可注入假传输。用完 ``async with`` 关掉。"""
+    return transport if transport is not None else httpx.AsyncHTTPTransport()
 
 
-async def post(client: httpx.AsyncClient, target: Target, body: bytes, *, authorization: str,
-               ttl: int, urgency: str, topic: str, now: datetime) -> SendResult:
+_TIMEOUT = httpx.Timeout(TOTAL_TIMEOUT, connect=CONNECT_TIMEOUT).as_dict()
+
+
+async def _exchange(transport: httpx.AsyncBaseTransport,
+                    request: httpx.Request) -> tuple[int, str | None]:
+    """发一次请求、读完回应，交回状态码与 ``Retry-After`` 头。"""
+    response = await transport.handle_async_request(request)
+    try:
+        await response.aread()
+    finally:
+        await response.aclose()
+    return response.status_code, response.headers.get("Retry-After")
+
+
+async def post(client: httpx.AsyncBaseTransport, target: Target, body: bytes, *,
+               authorization: str, ttl: int, urgency: str, topic: str,
+               now: datetime) -> SendResult:
     """发一次 ``POST endpoint`` 并归类结果；网络错误不往外抛。"""
     headers = {"TTL": str(ttl), "Urgency": urgency, "Topic": topic,
                "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream",
                "Authorization": authorization}
+    request = httpx.Request("POST", target.endpoint, content=body, headers=headers,
+                            extensions={"timeout": _TIMEOUT})
     try:
         with anyio.fail_after(TOTAL_TIMEOUT):
-            response = await client.post(target.endpoint, content=body, headers=headers)
+            status, retry = await _exchange(client, request)
     except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
         # 连不上：请求没发出去，可以重试
         return SendResult("pending", None, None, "connect")
@@ -138,8 +155,7 @@ async def post(client: httpx.AsyncClient, target: Target, body: bytes, *, author
     except httpx.TransportError:
         # 请求发出后连接断开（协议错、读错）：同样结果不明
         return SendResult("unknown", None, None, "transport")
-    retry = retry_after_seconds(response.headers.get("Retry-After"), now)
-    return classify(response.status_code, retry)
+    return classify(status, retry_after_seconds(retry, now))
 
 
 __all__ = ["HIGH_URGENCY", "MAX_RETRY_AFTER", "SendResult", "Target", "TargetState", "classify",
