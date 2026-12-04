@@ -36,7 +36,7 @@ from server.contexts.vault.api import VaultApi, VaultArtifacts
 from server.contexts.workshop.api import WorkshopApi
 from server.kernel.commands import CommandBus
 from server.kernel.connectors.sources import WebSearch
-from server.kernel.connectors.web import WebReader
+from server.kernel.connectors.web import SearchSwitch, WebReader
 from server.kernel.models.ports import ModelGateway, UsageBudget
 from server.kernel.notify.ports import Notifier
 from server.kernel.owner.ports import OwnerProfiles
@@ -77,7 +77,8 @@ class Parts:
             profiles=composer.require(OwnerProfiles).get,
             issuer=composer.require(ScopeIssuer).get,
             policies=PolicySource(memory=memory, profiles=composer.require(OwnerProfiles).get),
-            search=ScrubbedSearch(_optional(composer, WebSearch)),
+            search=ScrubbedSearch(_optional(composer, WebSearch),
+                                  _optional(composer, SearchSwitch)),
             section=cast("InquirySection", composer.v2_section("inquiry")), clock=now)
         self.checker = Checker(search=self.deps.search, reader=_optional(composer, WebReader),
                                extractor=PageExtractor(composer.require(ModelGateway).get))

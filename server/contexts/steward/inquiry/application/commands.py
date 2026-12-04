@@ -150,7 +150,7 @@ class InquiryCommands:
             return None
         watch = payload.kind == "watch"
         now_once = not watch and (payload.urgency or "now") == "now"
-        if not watch and not (now_once and self._d.search.connected()):
+        if not watch and not (now_once and await self._d.search.connected(scope)):
             return None
         permit = await current(self._d.storage().documents, scope, self._d.clock())
         if permit is None or (watch and not permit.watch):
@@ -225,7 +225,7 @@ class InquiryCommands:
             return self._shelf(inq, "not_urgent")
         if inq.trigger != "owner_form" and not payload.inline:
             raise InvalidRequestError("管家要现在查一次的，当轮用 inquiry_check 查")
-        if not self._d.search.connected():
+        if not await self._d.search.connected(scope):
             return self._shelf(inq, "no_outside")
         if inq.trigger == "gap" and await self._gaps_today(scope) >= self._d.section.max_gap_per_day:
             return self._shelf(inq, "budget")

@@ -1,7 +1,7 @@
 """管家扩展 ``inquiry``（设计稿第 5.9 节）：要不要到外面查由代码判，查到的一律待核实。
 
-- ``on_intent``：调 ``judge_gap``，结论记进本轮进度并写（或删）本轮的出网许可；一律 ``limit_outside()``
-  （到外面查只走本线，L8 的 ``web_search`` 不给）；不急的当场记成线索（只发 ``InquiryShelved``，不出声）；没接搜索的明说「这件事我没法到外面查」；
+- ``on_intent``：调 ``judge_gap``，结论记进本轮进度并写（或删）本轮的出网许可；判成不查或随口一提时
+  ``limit_outside()``（L8 的 ``web_search`` 也不给）；不急的当场记成线索（只发 ``InquiryShelved``，不出声）；没接搜索的明说「这件事我没法到外面查」；
 - ``planner_tools``：只按本轮判定给 ``inquiry_check``（一面）与 ``inquiry_research``（要调研，本轮有委托
   才给）；染了外来内容、到点的一轮不给；
 - ``handle``：交回的文字只有数字、状态与断言号（外来的进外来账本，卡片上给主人看）；
@@ -126,11 +126,14 @@ class InquiryExtension:
         if not text.strip():
             return None
         v = await self._judge.judge(turn.scope, text, people=intent.people, tainted=turn.tainted,
-                                    search_connected=self._d.search.connected())
+                                    search_connected=await self._d.search.connected(turn.scope))
         await turn.remember("verdict", _dump(v))
         await self._permit(turn, intent, v)
-        # 到外面查只走本线（每次出网都过 scrub）：L8 的 web_search 一律不给（安全评审 S1）
-        turn.limit_outside()
+        if not v.outside and v.kind != "no_outside":
+            # 不该现在到外面查（不查、随口一提）：L8 的 web_search 也不给（安全评审 S1）。
+            # 现在要查、或搜索没接时留着它：搜索用不了时 L8 收口照实说「没法到外面查」并记待核实，
+            # 那是第一版由代码保证的；现在要查时规则让管家只用本线的工具（设计稿第 8 节 C12）
+            turn.limit_outside()
         if v.kind == "none":
             return None
         if v.kind == "no_outside":

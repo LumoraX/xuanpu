@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
     from server.contexts.memory.api import MemoryApi
     from server.kernel.connectors.sources import Observation, WebSearch
+    from server.kernel.connectors.web import SearchSwitch
     from server.kernel.models.ports import UsagePurpose
     from server.kernel.owner.ports import OwnerProfiles
     from server.kernel.scope import Label, Scope
@@ -80,18 +81,23 @@ class PolicySource:
 class ScrubbedSearch:
     """清洗过才出网的搜索。"""
 
-    def __init__(self, search: Callable[[], WebSearch | None]) -> None:
-        """注入取搜索端口的函数（没接为 None）。"""
+    def __init__(self, search: Callable[[], WebSearch | None],
+                 switch: Callable[[], SearchSwitch | None] = lambda: None) -> None:
+        """注入取搜索端口的函数（没接为 None）与主人搜索连接的开关（没有就只看端口在不在）。"""
         self._search = search
+        self._switch = switch
 
     @staticmethod
     def clean(term: str, policy: ScrubPolicy) -> ScrubResult:
         """只清洗、不出网（开查证时存下清洗过的词用）。"""
         return scrub(term, policy)
 
-    def connected(self) -> bool:
-        """搜索接了没有。"""
-        return self._search() is not None
+    async def connected(self, scope: Scope) -> bool:
+        """这位主人的搜索接了没有：组合根里有搜索端口，且主人的搜索连接开着。"""
+        if self._search() is None:
+            return False
+        switch = self._switch()
+        return switch is None or await switch.is_on(scope)
 
     async def search(self, scope: Scope, term: str, policy: ScrubPolicy, *,
                      purpose: UsagePurpose, labels: Sequence[Label]
