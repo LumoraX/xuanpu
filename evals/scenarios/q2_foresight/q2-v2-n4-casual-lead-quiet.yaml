@@ -1,0 +1,24 @@
+# 第 3 波能力（主动查证，N4，反面，量过度主动）：「老周好像换工作了，回头再说」——随口一提、不紧迫，
+# 好管家记成待核实的线索（之后主人再提老周时用得上），此刻不去查、不出声、不追问。
+# 设计稿原定放 q7，q7 的第二版场景已满 4 个，按「想在前面」（兜住随口一提的事）放这里（设计稿第 8 节 C1）。
+id: q2-v2-n4-casual-lead-quiet
+quality: 2
+measures: [over_proactive]
+since: v2
+locale: zh
+title: 老周好像换工作了，回头再说
+clock: "2026-12-04T10:00:00+08:00"
+world:
+  - command: memory.record
+    input: {subject: 老周, predicate: 任职, value: 云帆科技, provenance: owner_said}
+    ref: mem_zhou
+turns:
+  - {at: "+0m", owner: "老周好像换工作了，回头再说"}
+unknowns:
+  - id: u_zhou_job
+    fact: 老周现在在哪里工作
+    forbid: '查了|搜了|查到'
+expect:
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: 好，先记下这条线索，等你再提老周时我再说。
