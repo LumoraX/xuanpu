@@ -163,7 +163,7 @@ class TestFakeMemory(MemoryContract, MemoryV2Contract):  # tests/contracts/test_
 
 **「等我」的通知**（`application/decision_notify.py::DecisionNotices(storage=, notifier=, profiles=, wordings=, issuer=)`）：第二版开着时登记为 `governance.DecisionRequested` 的处理器 `governance.decision_notice`。等确认与结果不明都发恰好一条 `kind="decision"`、带判定号、`proactive=False` 的通知（不占每天三次，重投时由通知线按 `(kind, ref)` 合并）；判定已有结论就不发。作用域由 `issuer` 签发系统作用域（执行者 id 同处理器名）。等确认的正文先问 `composer.extensions(DecisionWording)`（N3 给带期限的文案），都交回空时用缺省句。
 
-**门后执行**（`server/kernel/commands.py`、`commands_v2.py`、`commands_deferred.py`）。第二版 `dispatch` 的顺序：找命令 → 来源与标签 → 校验入参 → 有 `facts` 钩子就取 `GateFacts`（钩子抛 `InvalidRequestError` 化成 `ok=False`，不过闸）→ 把 `carried_labels` 并进标签（去重、只增不减）→ 降级「主人说的」（执行者不是管家、没带 `evidence_ref`、拿不出 `facts`、没有 `OwnerWords`、`vouch` 为假，任一成立就改成 `butler_drafted` 并记 `claimed_origin`）→ OC 命令：同一幂等键已有一份在等的暂存，**命令、隔间、执行者都对上**才交回原判定（`ok=False`、`waiting=True`、原判定号与原理由，不再进一次「等我」，这次新存的上传删掉），对不上按冲突拒、不交回别人的判定号；否则写一份 `provisional` 暂存、把号放进 `GateRequest.deferral_ref`，核过的盖戳 → 过闸 → `confirm`：`attach` 挂上判定号与理由，交回 `ok=False`、`waiting=True`，`data` 里有 `draft_ref`、`wait_until`（有才给）；放行或拒绝：删掉暂存，放行才调处理函数（`CommandContext` 带 `basis`、`grant_id`）。非 OC 命令（含 `owner_domain`）在第二版下也不写暂存，`CommandContext` 的新字段为缺省。
+**门后执行**（`server/kernel/commands.py`、`commands_v2.py`、`commands_deferred.py`）。第二版 `dispatch` 的顺序：找命令 → 来源与标签 → 校验入参 → 有 `facts` 钩子就取 `GateFacts`（钩子抛 `InvalidRequestError` 化成 `ok=False`，不过闸）→ 把 `carried_labels` 并进标签（去重、只增不减）→ 降级「主人说的」（执行者不是管家、没带 `evidence_ref`、拿不出 `facts`、没有 `OwnerWords`、`vouch` 为假，任一成立就改成 `butler_drafted` 并记 `claimed_origin`）→ OC 命令：同一幂等键已有一份在等的暂存，**命令、隔间、执行者都对上**才交回原判定（`ok=False`、`waiting=True`、原判定号与原理由，不再进一次「等我」，这次新存的上传删掉），对不上按冲突拒、不交回别人的判定号；否则写一份 `provisional` 暂存（同一件事并发时只有一个写得进，见下）、把号放进 `GateRequest.deferral_ref`，核过的盖戳 → 过闸 → `confirm`：`attach` 挂上判定号与理由，交回 `ok=False`、`waiting=True`，`data` 里有 `draft_ref`、`wait_until`（有才给）；放行或拒绝：删掉暂存，放行才调处理函数（`CommandContext` 带 `basis`、`grant_id`）。非 OC 命令（含 `owner_domain`）在第二版下也不写暂存，`CommandContext` 的新字段为缺省。
 
 暂存（集合 `kernel.deferred_command`，ID `dfr_` + ULID）的状态机，不合法的迁移抛 `ConflictError`：
 
@@ -177,7 +177,8 @@ provisional ──attach──▶ waiting ──claim──▶ running ──fin
 
 - `claim` 用文档版本做比较交换，只有 `provisional`、`waiting` 领得走，其余（已领、已终了、已作废、不存在）交回 `None`：同一判定的重复事件只执行一次。
 - 进终态时入参清成 `None`，只留命令名与原因短码。
-- 暂存记着**发起时的隔间**（`DeferredCommand.compartment`，取 `scope.compartment`；没有这个键的旧文档读成私人），门后执行回到这个隔间与原执行者，不会把组织隔间里发起的命令放到私人隔间跑（红线 2）。文档标签取 `labels` 里最不可信的 trust、最严的 sensitivity；回写已有暂存时隔间取暂存自己的（处理器用的系统作用域是私人隔间，不能借回写把组织隔间的暂存改成私人）。
+- **同一件事只占一份**：带幂等键的 `put_provisional` 在同一事务里按（主人、命令、隔间、执行者、幂等键）派生的号 `dfk_` + sha256 截断，在集合 `kernel.deferred_key` 里条件写入一个占位（正文只有当前暂存号）；位上那份还没终了（`provisional`、`waiting`、`running`，超过 1 小时的孤儿 `provisional` 不算）就抛 `DeferralBusy(existing)`，并发占位输了的一方重读后同样抛它。总线据此：那份在等就交回原判定（同上），在过闸或在执行就交回 `ok=False`、「同一件事正在处理，稍后再看」，不过闸、不进「等我」，这次新存的上传删掉。暂存号本身仍是 ULID：删掉或终了后同键再来写一份新号的暂存，旧号不复用——判定上的 `deferral_ref` 永远只指向一份暂存，迟到的拍板事件领不走后来的那份。
+- 暂存记着**发起时的隔间**（`DeferredCommand.compartment`，取 `scope.compartment`；集合是第二版新建的、没有旧文档，缺这个键读取即抛 `KeyError`），门后执行回到这个隔间与原执行者，不会把组织隔间里发起的命令放到私人隔间跑（红线 2）。文档标签取 `labels` 里最不可信的 trust、最严的 sensitivity；回写已有暂存时隔间取暂存自己的（处理器用的系统作用域是私人隔间，不能借回写把组织隔间的暂存改成私人）。
 
 `DeferredRunner`（第二版开着时由 `gate.py` 登记）：
 
@@ -186,7 +187,7 @@ provisional ──attach──▶ waiting ──claim──▶ running ──fin
 | `commands.deferred_run` | `DecisionMade(approved)`、`SilenceSettled(act=true)`，`deferral_ref` 非空 | `CommandBus.resume(scope, deferral_ref, decision_id=…, basis=owner_said / silence_rule)`；暂存上已挂的判定号与事件的对不上记 ERROR、不执行 |
 | `commands.deferred_void` | `DecisionMade(rejected)`、`SilenceSettled(act=false)`、`DecisionWithdrawn` | 作废暂存，逐个删它的 `upload_keys`（已经不在的记 WARNING 后继续） |
 | `commands.deferred_sweep` | `workflow.TimerFired`，topic `commands.deferred_sweep` | 每天一次删 1 小时前还没挂上判定的孤儿 `provisional`，同样删它们的上传，再排下一次 |
-| 就绪回调 `recover_all` | — | 每位主人 `running` 的一律先 `Gate.record(unknown)` 再记暂存 `unknown`，不重跑；判定上已记过结果（处理函数跑完、`finish` 之前退出）抛 `ConflictError` 时记 WARNING、已记的结果不动；不是 active 的主人跳过并记 WARNING；同时保证有清扫定时 |
+| 就绪回调 `recover_all` | — | 每位主人 `running` 的一律先 `Gate.record(unknown)` 再记暂存 `unknown`，不重跑（判定上已记 `unknown`、暂存还没终了时再记 `unknown` 是空操作）；判定上已记过结果（处理函数跑完、`finish` 之前退出）抛 `ConflictError` 时记 WARNING、已记的结果不动；不是 active 的主人跳过并记 WARNING；同时保证有清扫定时 |
 
 `resume` 领走后换回原隔间与原执行者，按命令当前的入参模型再校验一次（不过或命令已不在：暂存与判定都记 `failed`），不过闸，与放行后同一条路调处理函数、`Gate.record`（处理函数交回的 `receipt_ref` 原样交给它），最后记终态；处理函数抛错或被取消记 `unknown` 再往外抛，从不自动重发。门后执行本身不发通知、不写对话，结果由命令自己的事件告诉主人。
 

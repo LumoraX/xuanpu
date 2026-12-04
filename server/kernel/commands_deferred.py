@@ -28,6 +28,11 @@
 ``provisional``；启动时把 ``running`` 的一律记 ``unknown``（做到哪一步不清楚，不重跑）。它只读事件的
 ``payload`` 字典，不 import 治理的事件模型。
 
+同一件事（同一主人、命令、隔间、执行者与幂等键）同时只能有一份没终了的暂存：``put_provisional`` 在
+集合 ``kernel.deferred_key`` 里按这五样派生的号占一个位（条件写入，只有一个并发请求写得进），位上记着
+当前那份暂存的号；那份还没终了（``provisional``、``waiting``、``running``）时抛 ``DeferralBusy``。暂存
+自己的号仍是 ``dfr_`` + ULID，删掉或终了后不复用——判定上的 ``deferral_ref`` 永远只指向一份暂存。
+
 存在主人自己的文档存储里（集合 ``kernel.deferred_command``），文档标签取 ``labels`` 里最不可信的
 ``trust``、最严的 ``sensitivity``（隔间取作用域的）；内存、SQLite、Postgres 存储都能用。时间存成
 带时区、UTC、微秒精度的 ISO 字串，按字典序比较即按时间比较。
@@ -35,6 +40,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -54,7 +61,7 @@ if TYPE_CHECKING:
     from server.kernel.events.envelope import EventEnvelope
     from server.kernel.gate.ports import Basis, Gate
     from server.kernel.scope import Scope, ScopeIssuer, Sensitivity, Trust
-    from server.kernel.storage.ports import Document, Storage
+    from server.kernel.storage.ports import Document, Storage, UnitOfWork
     from server.kernel.workflow.ports import Scheduler
 
 __all__ = [
@@ -64,6 +71,8 @@ __all__ = [
     "ORPHAN_AGE",
     "DeferredCommand",
     "DeferredRunner",
+    "KEY_COLLECTION",
+    "DeferralBusy",
     "DeferredState",
     "DeferredStore",
     "DocumentDeferredStore",
@@ -76,6 +85,9 @@ DeferredState = Literal["provisional", "waiting", "running", "done", "failed", "
 
 COLLECTION = "kernel.deferred_command"
 """暂存文档的集合名。"""
+
+KEY_COLLECTION = "kernel.deferred_key"
+"""同一件事占位的集合名：一件事一份文档，正文只有当前暂存的号。"""
 
 ORPHAN_AGE = timedelta(hours=1)
 """``provisional`` 超过这么久还没挂上判定的是孤儿（写暂存后、过闸前进程退出）。"""
@@ -98,6 +110,8 @@ _FAR_FUTURE = datetime(9999, 1, 1, tzinfo=UTC)
 _STATES: frozenset[str] = frozenset(get_args(DeferredState))
 _CLAIMABLE = frozenset({"provisional", "waiting"})
 _FINISHED = frozenset({"done", "failed", "unknown"})
+_LIVE = frozenset({"provisional", "waiting", "running"})
+"""还没终了的状态：同一件事有一份在这些状态时不再写新的。"""
 _TRUST_RANK: dict[str, int] = {"owner": 0, "verified": 1, "inferred": 2, "external": 3}
 """trust 从可信到不可信的次序。"""
 _SENSITIVITY_RANK: dict[str, int] = {"normal": 0, "private": 1, "secret": 2}
@@ -127,7 +141,8 @@ class DeferredCommand:
         created_at: 建立时间。
         updated_at: 最后一次迁移的时间。
         decision_reason: 判定理由（``attach`` 时记）；同一幂等键还在等时交回它。
-        compartment: 发起时的隔间；门后执行回到这个隔间（红线 2）。这个字段之前写的旧文档读成私人。
+        compartment: 发起时的隔间；门后执行回到这个隔间（红线 2）。集合是第二版新建的、没有旧文档，
+            文档缺这个键读取时抛 ``KeyError``。
     """
 
     id: str
@@ -148,6 +163,15 @@ class DeferredCommand:
     compartment: Compartment = Compartment.private()
 
 
+class DeferralBusy(ConflictError):  # noqa: N818 —— 与 ``VersionConflict`` 同样按语义命名
+    """同一件事已有一份没终了的暂存：``existing`` 是那一份（总线据它交回原判定或「正在处理」）。"""
+
+    def __init__(self, existing: DeferredCommand) -> None:
+        """记下占着的那份。"""
+        super().__init__(f"同一件事已有暂存 {existing.id}（{existing.state}）")
+        self.existing = existing
+
+
 class DeferredStore(Protocol):
     """暂存端口；真实现 ``DocumentDeferredStore``。"""
 
@@ -155,7 +179,11 @@ class DeferredStore(Protocol):
                               labels: Sequence[Label], origin: Origin,
                               idempotency_key: str | None, evidence_ref: str | None,
                               upload_keys: Sequence[str] = ()) -> DeferredCommand:
-        """写一份 ``provisional`` 暂存；执行者取 ``scope.actor``。"""
+        """写一份 ``provisional`` 暂存；执行者取 ``scope.actor``。
+
+        Raises:
+            DeferralBusy: 给了幂等键，同一命令、隔间、执行者与幂等键已有一份没终了的暂存。
+        """
         ...
 
     async def attach(self, scope: Scope, deferral_id: str, decision_id: str, *,
@@ -258,11 +286,17 @@ def _command_of(doc: Document) -> DeferredCommand:
 
 
 def _compartment_of(body: Mapping[str, Any]) -> Compartment:
-    """暂存的隔间；加这个字段之前写的旧文档没有它，那时只有私人隔间会写暂存，读成私人。"""
-    raw = body.get("compartment")
-    if raw is None:
-        return Compartment.private()
+    """暂存的隔间；集合是第二版新建的、没有旧文档，缺键直接抛 ``KeyError``（不兜底成私人，红线 2）。"""
+    raw = body["compartment"]
     return Compartment(raw["kind"], raw["realm_id"])
+
+
+def key_slot_id(scope: Scope, command: str, idempotency_key: str) -> str:
+    """同一件事的占位号：由主人、命令、隔间、执行者与幂等键确定性派生。"""
+    c, a = scope.compartment, scope.actor
+    raw = json.dumps([scope.owner_id, command, c.kind, c.realm_id, a.kind, a.id,
+                      idempotency_key], ensure_ascii=False)
+    return "dfk_" + hashlib.sha256(raw.encode()).hexdigest()[:32]
 
 
 class DocumentDeferredStore:
@@ -278,7 +312,13 @@ class DocumentDeferredStore:
                               labels: Sequence[Label], origin: Origin,
                               idempotency_key: str | None, evidence_ref: str | None,
                               upload_keys: Sequence[str] = ()) -> DeferredCommand:
-        """写一份 ``provisional`` 暂存；执行者取 ``scope.actor``。"""
+        """写一份 ``provisional`` 暂存；执行者取 ``scope.actor``。
+
+        给了幂等键时同一事务里占位（见模块文档）；并发占位输了重读重判。
+
+        Raises:
+            DeferralBusy: 同一件事已有一份没终了的暂存。
+        """
         now = self._clock()
         d = DeferredCommand(
             id=f"dfr_{ULID()}", decision_id=None, command=command, payload=dict(payload),
@@ -286,10 +326,46 @@ class DocumentDeferredStore:
             idempotency_key=idempotency_key, evidence_ref=evidence_ref,
             upload_keys=tuple(upload_keys), state="provisional", reason=None,
             created_at=now, updated_at=now, compartment=scope.compartment)
-        async with self._storage().unit_of_work(scope) as uow:
-            await uow.documents.put(scope, COLLECTION, d.id, _body(d),
-                                    label=doc_label(scope, d.labels), expected_version=None)
-        return d
+        label = doc_label(scope, d.labels)
+        slot_id = None if idempotency_key is None else key_slot_id(scope, command, idempotency_key)
+        for attempt in range(_RETRIES):
+            try:
+                async with self._storage().unit_of_work(scope) as uow:
+                    slot_version = None
+                    if slot_id is not None:
+                        slot_version = await self._check_slot(uow, scope, slot_id, now)
+                    await uow.documents.put(scope, COLLECTION, d.id, _body(d), label=label,
+                                            expected_version=None)
+                    if slot_id is not None:
+                        await uow.documents.put(scope, KEY_COLLECTION, slot_id,
+                                                {"deferral_id": d.id}, label=label,
+                                                expected_version=slot_version)
+                return d
+            except VersionConflict:
+                # 占位输给了并发的同一件事：重读，下一轮会看到它占着的那份
+                if attempt == _RETRIES - 1:
+                    raise
+        raise AssertionError("unreachable")
+
+    @staticmethod
+    async def _check_slot(uow: UnitOfWork, scope: Scope, slot_id: str,
+                          now: datetime) -> int | None:
+        """读占位：位上那份还没终了抛 ``DeferralBusy``；交回占位的版本（没有为 ``None``）。
+
+        超过 ``ORPHAN_AGE`` 的 ``provisional`` 是孤儿（写暂存后、过闸前进程退出），不再占位，
+        免得同一件事要等到每日清扫之后才能重来；孤儿本身仍由清扫删。
+        """
+        slot = await uow.documents.get(scope, KEY_COLLECTION, slot_id)
+        if slot is None:
+            return None
+        held = await uow.documents.get(scope, COLLECTION, slot.body["deferral_id"])
+        if held is None:
+            return slot.version
+        current = _command_of(held)
+        orphan = current.state == "provisional" and current.created_at < now - ORPHAN_AGE
+        if current.state in _LIVE and not orphan:
+            raise DeferralBusy(current)
+        return slot.version
 
     async def attach(self, scope: Scope, deferral_id: str, decision_id: str, *,
                      reason: str | None = None) -> DeferredCommand:

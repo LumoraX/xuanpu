@@ -204,6 +204,9 @@ class TableGate:
                      receipt_ref: str | None) -> None:
         """记下放行（或主人批准了的 confirm）之后动作的结果；结果不明时按 key 挂起，等主人看。"""
         record = self._mine(scope, decision_id)
+        if record.outcome == "unknown" and outcome == "unknown":
+            # 与真闸门一致：重复记「结果不明」是空操作，先于「放行了没有」（记 unknown 已清掉拍板）
+            return
         approved_confirm = record.verdict == "confirm" and record.resolution in (
             "approved", "silence_act")
         if record.verdict != "allow" and not approved_confirm:

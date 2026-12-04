@@ -208,9 +208,15 @@ class GovernedGate:
 
     async def record(self, scope: Scope, decision_id: str, *, outcome: Outcome,
                      receipt_ref: str | None) -> None:
-        """记下放行之后动作的结果；重复同样的结果是空操作，不同的冲突。"""
+        """记下放行之后动作的结果；重复同样的结果是空操作，不同的冲突。
+
+        已记 ``unknown`` 后再记 ``unknown`` 先于「放行了没有」判空操作：记 ``unknown`` 会清掉拍板
+        （``allows_effect`` 变假），重启恢复对「判定已记、暂存还没终了」的会再记一次。
+        """
         storage = self._storage()
         decision, version = await self._load(scope, decision_id)
+        if decision.outcome == "unknown" and outcome == "unknown":
+            return
         if not decision.allows_effect:
             raise ValueError(f"判定 {decision_id} 没放行，不能记结果")
         if decision.outcome is not None:

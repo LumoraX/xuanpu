@@ -15,10 +15,10 @@ from tests.contracts.gate_suite import (
     T0,
     A,
     DecisionView,
-    GateV2Contract,
     oc,
     said,
 )
+from tests.contracts.gate_suite_v2_extra import GateV2ExtraContract
 from tests.fakes.gate import R5_REASON, R6_REASON, TableGate
 from tests.fakes.gate_v2 import FakeGrants, FakeOwnerWords, FakeSilence
 from tests.fakes.models import FakeBudget
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from server.kernel.scope import Scope
 
 
-class TestTableGateV2(GateV2Contract):
+class TestTableGateV2(GateV2ExtraContract):
     """假闸门开第二版表，过第二版闸门契约。"""
 
     def make_gate(self, budget: UsageBudget, *, grants: GrantLookup | None,

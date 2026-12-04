@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -24,6 +25,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
 from server.kernel.commands import (
+    BUSY_REASON,
     CommandContext,
     CommandResult,
     CommandSpec,
@@ -192,6 +194,24 @@ class _Broken:
     async def decide(self, request: GateRequest) -> GateDecision:
         """一律抛错。"""
         raise RuntimeError("闸门的库连不上")
+
+
+class _Yielding:
+    """暂存替身：查完「同一幂等键在等的」之后让出一次，让两个并发请求都查不到对方。"""
+
+    def __init__(self, store: DeferredStore) -> None:
+        """包住真暂存。"""
+        self._store = store
+
+    def __getattr__(self, name: str) -> Any:
+        """其余方法原样转给真暂存。"""
+        return getattr(self._store, name)
+
+    async def waiting_for_key(self, scope: Scope, idempotency_key: str) -> DeferredCommand | None:
+        """查完让出一次。"""
+        found = await self._store.waiting_for_key(scope, idempotency_key)
+        await asyncio.sleep(0)
+        return found
 
 
 class DeferredContract:
@@ -488,6 +508,47 @@ class DeferredContract:
         assert await self.outcome(rig, decision_id) == "done"
         after = await self.only(rig)
         assert (after.state, after.reason) == ("unknown", "restart")
+        assert rig.handler_calls == []
+
+    async def test_recover_after_unknown_recorded_before_finish(self) -> None:
+        """处理函数抛错、判定上已记 ``unknown``、暂存 ``finish`` 前退出：重启不抛，暂存进 ``unknown``、
+        不重跑（再记一次 ``unknown`` 是空操作）。"""
+        rig = self.rig()
+        result = await self.wait(rig)
+        decision_id = cast("str", result.decision_id)
+        await self.approve(rig, decision_id)
+        deferred = await self.only(rig)
+        assert await rig.store.claim(SYSTEM, deferred.id) is not None
+        await rig.gate.record(BUTLER, decision_id, outcome="unknown", receipt_ref=None)
+        await rig.runner.recover_all()
+        after = await self.only(rig)
+        assert (after.state, after.reason) == ("unknown", "restart")
+        assert await self.outcome(rig, decision_id) == "unknown"
+        assert rig.handler_calls == []
+
+    async def test_same_key_concurrent_dispatch_one_deferral(self) -> None:
+        """同一幂等键两个请求并发：恰好一份暂存、一次判定、一次「等我」；另一个交回原判定或「正在处理」。"""
+        rig = self.rig()
+        bus = register(InMemoryCommandBus(rig.gate, deferred=cast("DeferredStore",
+                                                                  _Yielding(rig.store)),
+                                          clock=lambda: rig.clock.now, seal_key=SealKey(),
+                                          v2=True, blobs=lambda: rig.storage.blobs),
+                       rig.handler_calls)
+
+        async def send() -> CommandResult:
+            """管家拟的同一条对外消息。"""
+            return await bus.dispatch(BUTLER, "demo.send", SEND, origin=Origin.BUTLER_DRAFTED,
+                                      labels=[OWNER_LABEL], idempotency_key="k1",
+                                      on_silence="do")
+
+        first, second = await asyncio.gather(send(), send())
+        await self.only(rig)
+        assert len(await self.events(rig, "governance.GateDecided")) == 1
+        assert len(await self.events(rig, "governance.DecisionRequested")) == 1
+        waiting = [r for r in (first, second) if r.waiting]
+        assert waiting and all(r.decision_id == waiting[0].decision_id for r in waiting)
+        others = [r for r in (first, second) if not r.waiting]
+        assert all(r.reason == BUSY_REASON for r in others)
         assert rig.handler_calls == []
 
     async def test_resume_runs_in_original_compartment(self) -> None:

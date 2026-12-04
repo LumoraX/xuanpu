@@ -15,6 +15,7 @@ import pytest
 from server.kernel.commands_deferred import (
     COLLECTION,
     ORPHAN_AGE,
+    DeferralBusy,
     DocumentDeferredStore,
 )
 from server.kernel.errors import ConflictError
@@ -40,6 +41,7 @@ T = datetime(2026, 12, 3, 9, 0, tzinfo=UTC)
 BUTLER = Actor("butler", "butler")
 A = Scope(OwnerId("own_a"), Compartment.private(), BUTLER)
 B = Scope(OwnerId("own_b"), Compartment.private(), BUTLER)
+FAR = datetime(2100, 1, 1, tzinfo=UTC)
 ALL_STATES: set[DeferredState] = {"provisional", "waiting", "running", "done", "failed", "unknown", "void"}
 
 
@@ -240,20 +242,87 @@ async def test_label_strictest(store: DocumentDeferredStore, storage: Storage) -
     assert got is not None and got.labels == (OWNER_LABEL, EXTERNAL_LABEL)
 
 
-async def test_old_document_without_compartment_reads_private(
+async def test_document_without_compartment_raises(
         store: DocumentDeferredStore, storage: Storage) -> None:
-    """加隔间字段之前写的旧文档没有 ``compartment``：读成私人；新写的记下作用域的隔间。"""
+    """新写的记下作用域的隔间；集合是第二版新建的、没有旧文档，缺 ``compartment`` 键即抛 ``KeyError``。"""
     realm = Scope(OwnerId("own_a"), Compartment("realm", "rlm_1"), BUTLER)
     fresh = await put(store, realm)
     assert (await store.get(A, fresh.id)).compartment == realm.compartment  # type: ignore[union-attr]
-    old = await put(store, key="k2")
-    doc = await storage.documents.get(A, COLLECTION, old.id)
+    broken = await put(store, key="k2")
+    doc = await storage.documents.get(A, COLLECTION, broken.id)
     assert doc is not None
     body = {k: v for k, v in doc.body.items() if k != "compartment"}
     async with storage.unit_of_work(A) as uow:
-        await uow.documents.put(A, COLLECTION, old.id, body, label=doc.label,
+        await uow.documents.put(A, COLLECTION, broken.id, body, label=doc.label,
                                 expected_version=doc.version)
-    assert (await store.get(A, old.id)).compartment == Compartment.private()  # type: ignore[union-attr]
+    with pytest.raises(KeyError):
+        await store.get(A, broken.id)
+
+
+async def test_same_key_live_deferral_is_busy(store: DocumentDeferredStore) -> None:
+    """同一（命令、隔间、执行者、幂等键）已有没终了的暂存：再写抛 ``DeferralBusy``、带上那一份。"""
+    first = await put(store)
+    with pytest.raises(DeferralBusy) as busy:
+        await put(store)
+    assert busy.value.existing.id == first.id
+    await store.attach(A, first.id, "dec_1")
+    with pytest.raises(DeferralBusy) as busy:
+        await put(store)
+    assert busy.value.existing.state == "waiting"
+    await store.claim(A, first.id)
+    with pytest.raises(DeferralBusy):
+        await put(store)
+    assert [d.id for d in await store.stale(A, states=ALL_STATES, older_than=FAR)] == [first.id]
+
+
+async def test_same_key_after_end_or_drop_writes_new(store: DocumentDeferredStore) -> None:
+    """终了、作废、删掉之后同键再来：写一份新的（号是新的，旧号不复用）；别的命令或执行者不受影响。"""
+    seen: set[str] = set()
+    d = await put(store)
+    seen.add(d.id)
+    await store.claim(A, d.id, decision_id="dec_1")
+    await store.finish(A, d.id, state="done", reason=None)
+    d = await put(store)
+    seen.add(d.id)
+    await store.void(A, d.id, reason="rejected")
+    d = await put(store)
+    seen.add(d.id)
+    await store.drop(A, d.id)
+    d = await put(store)
+    seen.add(d.id)
+    assert len(seen) == 4
+    other_actor = A.as_actor(Actor("artisan", "art_1"))
+    assert (await put(store, other_actor)).id not in seen
+    other_command = await store.put_provisional(
+        A, command="demo.other", payload={}, labels=(), origin=Origin.BUTLER_DRAFTED,
+        idempotency_key="k1", evidence_ref=None)
+    assert other_command.id not in seen
+
+
+async def test_same_key_orphan_provisional_does_not_block(
+        store: DocumentDeferredStore, clock: Clock) -> None:
+    """超过 ``ORPHAN_AGE`` 的 ``provisional`` 是孤儿：同一件事能再写一份新的。"""
+    orphan = await put(store)
+    clock.now = T + ORPHAN_AGE + timedelta(seconds=1)
+    fresh = await put(store)
+    assert fresh.id != orphan.id
+
+
+async def test_same_key_concurrent_put_one_wins(store: DocumentDeferredStore) -> None:
+    """同一件事并发写两份：恰好一份写成，另一个抛 ``DeferralBusy``。"""
+    results: list[DeferredCommand | DeferralBusy] = []
+
+    async def one() -> None:
+        try:
+            results.append(await put(store))
+        except DeferralBusy as exc:
+            results.append(exc)
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(one)
+        tg.start_soon(one)
+    assert sum(isinstance(r, DeferralBusy) for r in results) == 1
+    assert len(await store.stale(A, states=ALL_STATES, older_than=FAR)) == 1
 
 
 async def test_realm_label_kept_by_private_scope_writes(

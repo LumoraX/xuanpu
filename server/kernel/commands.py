@@ -42,6 +42,7 @@ import anyio
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from server.kernel import commands_v2
+from server.kernel.commands_deferred import DeferralBusy
 from server.kernel.errors import InvalidRequestError, NotFoundError, PlatformError
 from server.kernel.forms import LOCALES, FormSpec, render_form, resolve_locale
 from server.kernel.gate.policy import OC_EFFECTS
@@ -79,6 +80,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "BUSY_REASON",
     "Change",
     "CommandBus",
     "CommandContext",
@@ -392,6 +394,10 @@ def _revalidate(spec: CommandSpec, payload: Mapping[str, Any] | None) -> BaseMod
         return None
 
 
+BUSY_REASON = "同一件事正在处理，稍后再看"
+"""同一幂等键的同一件事还在过闸或在执行时，第二个请求交回的理由。"""
+
+
 class InMemoryCommandBus:
     """进程内的命令总线。
 
@@ -525,15 +531,18 @@ class InMemoryCommandBus:
                           claimed_origin=claimed)
         deferral: DeferredCommand | None = None
         if is_oc:
-            store = self._store()
             if idempotency_key is not None:
                 same = await self._same_key(spec, scope, idempotency_key, upload_keys)
                 if same is not None:
                     return same
-            deferral = await store.put_provisional(
-                scope, command=spec.name, payload=model.model_dump(mode="json"), labels=merged,
-                origin=new_origin, idempotency_key=idempotency_key, evidence_ref=evidence_ref,
-                upload_keys=upload_keys)
+            try:
+                deferral = await self._store().put_provisional(
+                    scope, command=spec.name, payload=model.model_dump(mode="json"),
+                    labels=merged, origin=new_origin, idempotency_key=idempotency_key,
+                    evidence_ref=evidence_ref, upload_keys=upload_keys)
+            except DeferralBusy as busy:
+                # 同一件事的并发请求抢先占了位（查「在等的」时还没有它）：按它现在的状态交回
+                return await self._busy(scope, busy.existing, upload_keys)
             request = replace(request, deferral_ref=deferral.id)
             if commands_v2.vouched(request):
                 # 核过的「主人说的」：请求拼齐之后最后一步盖戳（开工前评审 R3）
@@ -555,11 +564,21 @@ class InMemoryCommandBus:
                 spec.name, scope.compartment, scope.actor):
             return CommandResult(ok=False, data={},
                                  reason="幂等键已被另一件在等主人定的事占用，换一个幂等键再试")
+        return await self._busy(scope, pending, upload_keys)
+
+    async def _busy(self, scope: Scope, held: DeferredCommand,
+                    upload_keys: tuple[str, ...]) -> CommandResult:
+        """同一件事已有一份没终了的暂存：这次新存的上传删掉（暂存记着的是第一次的，这些没人引用）。
+
+        在等主人定：交回原判定，不再进一次「等我」。还在过闸（``provisional``）或在执行（``running``）：
+        不过闸、交回「同一件事正在处理，稍后再看」。
+        """
         if upload_keys:
             await self._discard_uploads(scope, upload_keys)
-        # 同一件事还在等主人定：交回原判定，不再进一次「等我」
-        return CommandResult(ok=False, data={}, decision_id=pending.decision_id,
-                             reason=pending.decision_reason, waiting=True)
+        if held.state == "waiting":
+            return CommandResult(ok=False, data={}, decision_id=held.decision_id,
+                                 reason=held.decision_reason, waiting=True)
+        return CommandResult(ok=False, data={}, reason=BUSY_REASON)
 
     async def _discard_uploads(self, scope: Scope, keys: tuple[str, ...]) -> None:
         """删掉这次请求新存、却没被任何暂存引用的上传；已经不在的记 WARNING 后继续。"""
