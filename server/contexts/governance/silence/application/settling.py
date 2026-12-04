@@ -34,11 +34,13 @@ from server.contexts.governance.silence.domain.texts import (
 )
 from server.kernel.gate.ports import DecisionNotWaiting, SilenceNotDue
 from server.kernel.notify.ports import Notification
+from server.kernel.storage.ports import VersionConflict
 
 if TYPE_CHECKING:
     from datetime import datetime
 
     from server.contexts.governance.silence.application.deps import SilenceDeps
+    from server.contexts.governance.silence.domain.due import DueVerdict
     from server.contexts.governance.silence.domain.texts import Lang
     from server.contexts.governance.silence.domain.watch import SilenceWatch
     from server.kernel.scope import Scope
@@ -48,6 +50,7 @@ logger = logging.getLogger(__name__)
 _RESOLVED = {"act": "silence_act", "skip": "silence_skip", "withdraw": "withdrawn"}
 """结论 → 闸门上对应的了结方式（重投时闸门已记过同一结论，算成功）。"""
 _DROPPED = frozenset({"D1", "D2"})
+_GATE_RETRIES = 3
 
 
 class SilenceSettler:
@@ -130,14 +133,8 @@ class SilenceSettler:
         """按已存的结论结算（到点、重投、重启续上都走这里）；把它改成 ``settled`` 的去回报不办。"""
         verdict = watch.verdict
         assert verdict is not None  # judging 一定存了结论
-        butler = scope.as_actor(BUTLER)
-        gate = self._d.gate()
         try:
-            if verdict.kind == "withdraw":
-                await gate.withdraw(butler, watch.decision_id, reason=verdict.reason)
-            else:
-                await gate.settle(butler, watch.decision_id, act=verdict.act,
-                                  reason=verdict.reason)
+            await self._conclude(scope, watch.decision_id, verdict)
         except DecisionNotWaiting:
             if not await self._settled_as(scope, watch.decision_id, verdict.kind):
                 await self._close(scope, watch.decision_id, "owner_resolved")
@@ -151,6 +148,23 @@ class SilenceSettler:
             lambda cur: w.settled(cur, now) if cur.state == "judging" else None)
         if moved is not None and not verdict.act:
             await self.report_dropped(scope, moved)
+
+    async def _conclude(self, scope: Scope, decision_id: str, verdict: DueVerdict) -> None:
+        """以管家为执行者调 ``settle`` / ``withdraw``；判定文档被并发改了（另一个实例同时结算）就再调
+        一次——闸门对同样的结论是空操作，相反的抛 ``DecisionNotWaiting``。"""
+        butler = scope.as_actor(BUTLER)
+        gate = self._d.gate()
+        for attempt in range(_GATE_RETRIES):
+            try:
+                if verdict.kind == "withdraw":
+                    await gate.withdraw(butler, decision_id, reason=verdict.reason)
+                else:
+                    await gate.settle(butler, decision_id, act=verdict.act,
+                                      reason=verdict.reason)
+                return
+            except VersionConflict:
+                if attempt == _GATE_RETRIES - 1:
+                    raise
 
     async def _settled_as(self, scope: Scope, decision_id: str, kind: str) -> bool:
         """闸门上已按同一结论了结（重投或崩溃后续上）：算成功。"""

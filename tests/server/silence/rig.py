@@ -107,11 +107,12 @@ class SilenceRig:
                                 version=None if old is None else old.version)
 
 
-def make_rig(start: datetime = NOW) -> SilenceRig:
-    """造一套。"""
-    clock = FakeClock(start)
+def make_rig(start: datetime = NOW, *, storage: Any = None,
+             clock: FakeClock | None = None) -> SilenceRig:
+    """造一套（缺省内存存储；给了 ``storage`` 就用它，Postgres 用例用同一只钟）。"""
+    clock = clock or FakeClock(start)
     now = lambda: clock.now  # noqa: E731
-    storage = MemoryStorage(clock=now)
+    storage = storage or MemoryStorage(clock=now)
     issuer = FakeScopeIssuer()
     profiles = FakeOwnerProfiles(timezone="Asia/Shanghai")
     scheduler = FakeScheduler(clock, storage, issuer=issuer)
