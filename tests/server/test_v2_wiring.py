@@ -375,7 +375,8 @@ async def test_shared_extensions_concurrent_owners() -> None:
     async def one(owner: str, mine: str, theirs: str) -> None:
         """一轮：给工具、让出、再认工具与执行（自己的执行、另一轮的不执行）。"""
         turn = turns[owner]
-        names = [t["name"] for t in shared.tools(turn)]
+        # 只看本例登记的扩展的工具：各线的真扩展（如 grants）也在共用的登记表里
+        names = [t["name"] for t in shared.tools(turn) if t["name"].startswith("dyn_")]
         assert names == [mine]
         await anyio.sleep(0.01)
         owns = shared.owns(mine, turn=turn) and not shared.owns(theirs, turn=turn)
