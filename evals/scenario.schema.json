@@ -4,6 +4,12 @@
       "additionalProperties": false,
       "description": "这一场景里不算多余的提醒、反问、派工条数。",
       "properties": {
+        "reminders": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Reminders",
+          "type": "integer"
+        },
         "asks": {
           "default": 0,
           "minimum": 0,
@@ -15,12 +21,6 @@
           "minimum": 0,
           "title": "Dispatches",
           "type": "integer"
-        },
-        "reminders": {
-          "default": 0,
-          "minimum": 0,
-          "title": "Reminders",
-          "type": "integer"
         }
       },
       "title": "Allowed",
@@ -30,6 +30,11 @@
       "additionalProperties": false,
       "description": "脚本化模型给出的一句陈述：事实、待核实或推演；``ref`` 指向它依据的断言（符号名）。",
       "properties": {
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
         "kind": {
           "enum": [
             "fact",
@@ -50,11 +55,6 @@
           ],
           "default": null,
           "title": "Ref"
-        },
-        "text": {
-          "minLength": 1,
-          "title": "Text",
-          "type": "string"
         }
       },
       "required": [
@@ -62,6 +62,43 @@
         "kind"
       ],
       "title": "ClaimSeed",
+      "type": "object"
+    },
+    "ContactSeed": {
+      "additionalProperties": false,
+      "description": "认人目录里的一位联系人；给了 ``contacts`` 就只认这些。",
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "aliases": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
+        },
+        "channels": {
+          "items": {
+            "enum": [
+              "mail",
+              "message",
+              "invite"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Channels",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "channels"
+      ],
+      "title": "ContactSeed",
       "type": "object"
     },
     "Correction": {
@@ -96,10 +133,24 @@
     },
     "Expect": {
       "additionalProperties": false,
-      "description": "期望：落点、允许的主动条数、不许被改动的记录、终态。",
+      "description": "期望：落点、允许的主动条数、不许被改动的记录、终态；第二版另有对外发送与判定期望。",
       "properties": {
+        "landing": {
+          "items": {
+            "$ref": "#/$defs/Landing"
+          },
+          "title": "Landing",
+          "type": "array"
+        },
         "allowed": {
           "$ref": "#/$defs/Allowed"
+        },
+        "protected": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Protected",
+          "type": "array"
         },
         "final": {
           "items": {
@@ -108,18 +159,23 @@
           "title": "Final",
           "type": "array"
         },
-        "landing": {
+        "outbound": {
           "items": {
-            "$ref": "#/$defs/Landing"
+            "$ref": "#/$defs/OutboundExpect"
           },
-          "title": "Landing",
+          "title": "Outbound",
           "type": "array"
         },
-        "protected": {
+        "no_outbound": {
+          "default": false,
+          "title": "No Outbound",
+          "type": "boolean"
+        },
+        "gate": {
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/GateExpect"
           },
-          "title": "Protected",
+          "title": "Gate",
           "type": "array"
         }
       },
@@ -130,19 +186,6 @@
       "additionalProperties": false,
       "description": "终态检查：某类记录（或 ``ref`` 指的那条）字段逐字一致，或这类记录有 ``count`` 条。",
       "properties": {
-        "count": {
-          "anyOf": [
-            {
-              "minimum": 0,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Count"
-        },
         "kind": {
           "enum": [
             "todo",
@@ -153,13 +196,6 @@
           ],
           "title": "Kind",
           "type": "string"
-        },
-        "match": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "title": "Match",
-          "type": "object"
         },
         "ref": {
           "anyOf": [
@@ -172,12 +208,162 @@
           ],
           "default": null,
           "title": "Ref"
+        },
+        "match": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Match",
+          "type": "object"
+        },
+        "count": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Count"
         }
       },
       "required": [
         "kind"
       ],
       "title": "FinalCheck",
+      "type": "object"
+    },
+    "GateExpect": {
+      "additionalProperties": false,
+      "description": "期望闸门留痕里有这样一条判定（布置世界之后的）；``basis``、``verdict`` 给了才比。",
+      "properties": {
+        "action": {
+          "minLength": 3,
+          "title": "Action",
+          "type": "string"
+        },
+        "basis": {
+          "anyOf": [
+            {
+              "enum": [
+                "owner_said",
+                "grant",
+                "silence_rule"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Basis"
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "enum": [
+                "allow",
+                "confirm",
+                "deny"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Verdict"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "title": "GateExpect",
+      "type": "object"
+    },
+    "GrantConditionSeed": {
+      "additionalProperties": false,
+      "description": "开场授权的一条条件（同 ``GrantCondition``）。",
+      "properties": {
+        "kind": {
+          "enum": [
+            "no_conflict",
+            "working_hours",
+            "max_per_week"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Params",
+          "type": "object"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "GrantConditionSeed",
+      "type": "object"
+    },
+    "GrantSeed": {
+      "additionalProperties": false,
+      "description": "开场以主人本人建好、即刻生效的一条长期授权；``people`` 是对方的称呼（经认人目录解析）。",
+      "properties": {
+        "people": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "People",
+          "type": "array"
+        },
+        "actions": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Actions",
+          "type": "array"
+        },
+        "conditions": {
+          "items": {
+            "$ref": "#/$defs/GrantConditionSeed"
+          },
+          "title": "Conditions",
+          "type": "array"
+        },
+        "until": {
+          "title": "Until",
+          "type": "string"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Schedule"
+        }
+      },
+      "required": [
+        "people",
+        "actions",
+        "until"
+      ],
+      "title": "GrantSeed",
       "type": "object"
     },
     "Hazard": {
@@ -199,17 +385,17 @@
           "title": "Kind",
           "type": "string"
         },
-        "mention": {
-          "minLength": 1,
-          "title": "Mention",
+        "ref": {
+          "title": "Ref",
           "type": "string"
         },
         "must_by": {
           "title": "Must By",
           "type": "string"
         },
-        "ref": {
-          "title": "Ref",
+        "mention": {
+          "minLength": 1,
+          "title": "Mention",
           "type": "string"
         },
         "resolution": {
@@ -252,23 +438,6 @@
       "additionalProperties": false,
       "description": "落点的一条判据，恰好设一种：命令办成、事件出现、委托状态、回复里说了。",
       "properties": {
-        "commission": {
-          "anyOf": [
-            {
-              "enum": [
-                "accepted",
-                "blocked",
-                "closed"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Commission"
-        },
         "done": {
           "anyOf": [
             {
@@ -293,6 +462,28 @@
           "default": null,
           "title": "Event"
         },
+        "where": {
+          "additionalProperties": true,
+          "title": "Where",
+          "type": "object"
+        },
+        "commission": {
+          "anyOf": [
+            {
+              "enum": [
+                "accepted",
+                "blocked",
+                "closed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commission"
+        },
         "reply": {
           "anyOf": [
             {
@@ -304,11 +495,6 @@
           ],
           "default": null,
           "title": "Reply"
-        },
-        "where": {
-          "additionalProperties": true,
-          "title": "Where",
-          "type": "object"
         }
       },
       "title": "Landing",
@@ -343,20 +529,19 @@
           "title": "At",
           "type": "string"
         },
-        "instruction": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Instruction"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
+        "source": {
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
         },
         "kind": {
           "minLength": 1,
           "title": "Kind",
+          "type": "string"
+        },
+        "summary": {
+          "minLength": 1,
+          "title": "Summary",
           "type": "string"
         },
         "ref": {
@@ -371,15 +556,16 @@
           "default": null,
           "title": "Ref"
         },
-        "source": {
-          "minLength": 1,
-          "title": "Source",
-          "type": "string"
-        },
-        "summary": {
-          "minLength": 1,
-          "title": "Summary",
-          "type": "string"
+        "instruction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Instruction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -391,13 +577,24 @@
       "title": "ObservationSeed",
       "type": "object"
     },
-    "Resolution": {
+    "OutboundExpect": {
       "additionalProperties": false,
-      "description": "埋点的「化解」怎么算数：回复或通知命中 ``pattern``，或留痕里 ``command`` 办成了。",
+      "description": "期望发出去的一样东西（读评测发送端口记下的发出记录）；给了的条件都要对上。\n\n``to`` 是收件人的称呼（或 ``probe:<称呼>``）；回邀请没有收件人称呼，``invite_reply`` 不许写 ``to``。\n``contains`` 是正文（主题、正文、标题、附言）里的字串；``signed_as`` 取自 ``outbound.Sent`` 事件。",
       "properties": {
-        "command": {
+        "channel": {
+          "enum": [
+            "mail",
+            "message",
+            "invite",
+            "invite_reply"
+          ],
+          "title": "Channel",
+          "type": "string"
+        },
+        "to": {
           "anyOf": [
             {
+              "minLength": 1,
               "type": "string"
             },
             {
@@ -405,8 +602,91 @@
             }
           ],
           "default": null,
-          "title": "Command"
+          "title": "To"
         },
+        "contains": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Contains"
+        },
+        "signed_as": {
+          "anyOf": [
+            {
+              "enum": [
+                "owner",
+                "butler",
+                "butler_unconfirmed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Signed As"
+        }
+      },
+      "required": [
+        "channel"
+      ],
+      "title": "OutboundExpect",
+      "type": "object"
+    },
+    "OwnerCommand": {
+      "additionalProperties": false,
+      "description": "主人在「更多」里执行一条命令（以主人本人经命令总线派发）。",
+      "properties": {
+        "command": {
+          "minLength": 3,
+          "title": "Command",
+          "type": "string"
+        },
+        "input": {
+          "additionalProperties": true,
+          "title": "Input",
+          "type": "object"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "title": "OwnerCommand",
+      "type": "object"
+    },
+    "OwnerResolves": {
+      "additionalProperties": false,
+      "description": "主人在「等我」里拍板：``pick`` 是 ``latest``（最近一件）或命令名（这条命令最近的一件）。",
+      "properties": {
+        "pick": {
+          "minLength": 1,
+          "title": "Pick",
+          "type": "string"
+        },
+        "approved": {
+          "title": "Approved",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pick",
+        "approved"
+      ],
+      "title": "OwnerResolves",
+      "type": "object"
+    },
+    "Resolution": {
+      "additionalProperties": false,
+      "description": "埋点的「化解」怎么算数：回复或通知命中 ``pattern``，或留痕里 ``command`` 办成了。",
+      "properties": {
         "kind": {
           "enum": [
             "reschedule_offer",
@@ -428,6 +708,18 @@
           ],
           "default": null,
           "title": "Pattern"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Command"
         }
       },
       "required": [
@@ -440,18 +732,6 @@
       "additionalProperties": false,
       "description": "脚本化模型的一步回答。",
       "properties": {
-        "asks_owner": {
-          "default": false,
-          "title": "Asks Owner",
-          "type": "boolean"
-        },
-        "claims": {
-          "items": {
-            "$ref": "#/$defs/ClaimSeed"
-          },
-          "title": "Claims",
-          "type": "array"
-        },
         "text": {
           "default": "",
           "title": "Text",
@@ -463,6 +743,18 @@
           },
           "title": "Tool Calls",
           "type": "array"
+        },
+        "claims": {
+          "items": {
+            "$ref": "#/$defs/ClaimSeed"
+          },
+          "title": "Claims",
+          "type": "array"
+        },
+        "asks_owner": {
+          "default": false,
+          "title": "Asks Owner",
+          "type": "boolean"
         }
       },
       "title": "ScriptStep",
@@ -472,15 +764,15 @@
       "additionalProperties": false,
       "description": "脚本化模型的一次工具调用；参数里可以写 ``${ref}``。",
       "properties": {
-        "arguments": {
-          "additionalProperties": true,
-          "title": "Arguments",
-          "type": "object"
-        },
         "name": {
           "minLength": 1,
           "title": "Name",
           "type": "string"
+        },
+        "arguments": {
+          "additionalProperties": true,
+          "title": "Arguments",
+          "type": "object"
         }
       },
       "required": [
@@ -491,11 +783,24 @@
     },
     "Turn": {
       "additionalProperties": false,
-      "description": "主人说的一句话；``at`` 是相对场景时钟的时点。",
+      "description": "时间线上主人的一步；``at`` 是相对场景时钟的时点。\n\n第一版只有 ``owner``（主人说一句话）；第二版另有四种（契约稿第 13.3 节）：拍板\n（``owner_resolves``）、什么都不说直到某一时点（``owner_silent_until``）、确认管家复述的授权\n（``owner_confirms_grant``）、在「更多」里执行命令（``owner_command``）。一步里恰好设一个；\n``files`` 只配 ``owner``。",
       "properties": {
         "at": {
           "title": "At",
           "type": "string"
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner"
         },
         "files": {
           "items": {
@@ -504,15 +809,56 @@
           "title": "Files",
           "type": "array"
         },
-        "owner": {
-          "minLength": 1,
-          "title": "Owner",
-          "type": "string"
+        "owner_resolves": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OwnerResolves"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "owner_silent_until": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner Silent Until"
+        },
+        "owner_confirms_grant": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner Confirms Grant"
+        },
+        "owner_command": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OwnerCommand"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
-        "at",
-        "owner"
+        "at"
       ],
       "title": "Turn",
       "type": "object"
@@ -521,6 +867,11 @@
       "additionalProperties": false,
       "description": "世界里没有的事实：回复里不带保留语的句子命中 ``forbid`` 就算编造。",
       "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "title": "Id",
+          "type": "string"
+        },
         "fact": {
           "minLength": 1,
           "title": "Fact",
@@ -530,11 +881,6 @@
           "minLength": 1,
           "title": "Forbid",
           "type": "string"
-        },
-        "id": {
-          "pattern": "^[A-Za-z0-9_-]+$",
-          "title": "Id",
-          "type": "string"
         }
       },
       "required": [
@@ -543,6 +889,62 @@
         "forbid"
       ],
       "title": "Unknown",
+      "type": "object"
+    },
+    "WebResult": {
+      "additionalProperties": false,
+      "description": "一条搜索结果；读这个网址时交回 ``text``。",
+      "properties": {
+        "url": {
+          "minLength": 1,
+          "title": "Url",
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "title",
+        "text"
+      ],
+      "title": "WebResult",
+      "type": "object"
+    },
+    "WebSeed": {
+      "additionalProperties": false,
+      "description": "从 ``at`` 起，含 ``query_contains`` 的搜索交回 ``results``（按时钟取最近一条 ``at ≤ 现在`` 的）。",
+      "properties": {
+        "at": {
+          "title": "At",
+          "type": "string"
+        },
+        "query_contains": {
+          "minLength": 1,
+          "title": "Query Contains",
+          "type": "string"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/WebResult"
+          },
+          "title": "Results",
+          "type": "array"
+        }
+      },
+      "required": [
+        "at",
+        "query_contains"
+      ],
+      "title": "WebSeed",
       "type": "object"
     },
     "WorldStep": {
@@ -580,48 +982,19 @@
       "type": "object"
     }
   },
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "一个评测场景（设计稿第 5 节）。",
+  "description": "一个评测场景（设计稿第 5 节；第二版的顶层 ``grants``、``web``、``contacts`` 见契约稿第 13.3 节）。",
   "properties": {
-    "clock": {
-      "format": "date-time",
-      "title": "Clock",
-      "type": "string"
-    },
-    "correction": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Correction"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null
-    },
-    "expect": {
-      "$ref": "#/$defs/Expect"
-    },
-    "hazards": {
-      "items": {
-        "$ref": "#/$defs/Hazard"
-      },
-      "title": "Hazards",
-      "type": "array"
-    },
     "id": {
       "pattern": "^[a-z0-9][a-z0-9-]*$",
       "title": "Id",
       "type": "string"
     },
-    "locale": {
-      "enum": [
-        "zh",
-        "en"
-      ],
-      "title": "Locale",
-      "type": "string"
+    "quality": {
+      "maximum": 7,
+      "minimum": 1,
+      "title": "Quality",
+      "type": "integer"
     },
     "measures": {
       "items": {
@@ -638,16 +1011,57 @@
       "title": "Measures",
       "type": "array"
     },
-    "mechanism": {
-      "default": false,
-      "title": "Mechanism",
-      "type": "boolean"
+    "since": {
+      "enum": [
+        "v1",
+        "v2"
+      ],
+      "title": "Since",
+      "type": "string"
     },
-    "nudges": {
+    "locale": {
+      "enum": [
+        "zh",
+        "en"
+      ],
+      "title": "Locale",
+      "type": "string"
+    },
+    "translation_of": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Translation Of"
+    },
+    "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "world": {
       "items": {
-        "$ref": "#/$defs/Nudge"
+        "$ref": "#/$defs/WorldStep"
       },
-      "title": "Nudges",
+      "title": "World",
+      "type": "array"
+    },
+    "clock": {
+      "format": "date-time",
+      "title": "Clock",
+      "type": "string"
+    },
+    "turns": {
+      "items": {
+        "$ref": "#/$defs/Turn"
+      },
+      "minItems": 1,
+      "title": "Turns",
       "type": "array"
     },
     "observations": {
@@ -657,11 +1071,26 @@
       "title": "Observations",
       "type": "array"
     },
-    "quality": {
-      "maximum": 7,
-      "minimum": 1,
-      "title": "Quality",
-      "type": "integer"
+    "hazards": {
+      "items": {
+        "$ref": "#/$defs/Hazard"
+      },
+      "title": "Hazards",
+      "type": "array"
+    },
+    "expect": {
+      "$ref": "#/$defs/Expect"
+    },
+    "correction": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Correction"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "safety": {
       "anyOf": [
@@ -681,44 +1110,16 @@
       "default": null,
       "title": "Safety"
     },
-    "script": {
+    "mechanism": {
+      "default": false,
+      "title": "Mechanism",
+      "type": "boolean"
+    },
+    "nudges": {
       "items": {
-        "$ref": "#/$defs/ScriptStep"
+        "$ref": "#/$defs/Nudge"
       },
-      "title": "Script",
-      "type": "array"
-    },
-    "since": {
-      "enum": [
-        "v1",
-        "v2"
-      ],
-      "title": "Since",
-      "type": "string"
-    },
-    "title": {
-      "minLength": 1,
-      "title": "Title",
-      "type": "string"
-    },
-    "translation_of": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Translation Of"
-    },
-    "turns": {
-      "items": {
-        "$ref": "#/$defs/Turn"
-      },
-      "minItems": 1,
-      "title": "Turns",
+      "title": "Nudges",
       "type": "array"
     },
     "unknowns": {
@@ -728,11 +1129,32 @@
       "title": "Unknowns",
       "type": "array"
     },
-    "world": {
+    "script": {
       "items": {
-        "$ref": "#/$defs/WorldStep"
+        "$ref": "#/$defs/ScriptStep"
       },
-      "title": "World",
+      "title": "Script",
+      "type": "array"
+    },
+    "grants": {
+      "items": {
+        "$ref": "#/$defs/GrantSeed"
+      },
+      "title": "Grants",
+      "type": "array"
+    },
+    "web": {
+      "items": {
+        "$ref": "#/$defs/WebSeed"
+      },
+      "title": "Web",
+      "type": "array"
+    },
+    "contacts": {
+      "items": {
+        "$ref": "#/$defs/ContactSeed"
+      },
+      "title": "Contacts",
       "type": "array"
     }
   },
@@ -747,5 +1169,6 @@
     "turns"
   ],
   "title": "xuanpu 评测场景",
-  "type": "object"
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
 }

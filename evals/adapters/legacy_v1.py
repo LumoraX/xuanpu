@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from ulid import ULID
@@ -19,7 +19,7 @@ from ulid import ULID
 from evals.ports import Dispatch, NotSupported, Observed, Reply, TurnObserved
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from datetime import datetime
     from pathlib import Path
 
@@ -88,6 +88,18 @@ class LegacyV1:
     async def advance(self, seconds: float) -> None:
         """旧服务的钟拨不了。"""
         raise NotSupported("legacy-v1 拨不了钟")
+
+    async def resolve(self, pick: str, approved: bool) -> None:
+        """第二版的拍板步骤：legacy-v1 做不到。"""
+        raise NotSupported("legacy-v1 不跑第二版的步骤（owner_resolves）")
+
+    async def confirm_grant(self, ref: str) -> None:
+        """第二版的确认授权步骤：legacy-v1 做不到。"""
+        raise NotSupported("legacy-v1 不跑第二版的步骤（owner_confirms_grant）")
+
+    async def owner_command(self, command: str, input: Mapping[str, Any]) -> None:
+        """第二版的手动命令步骤：legacy-v1 做不到。"""
+        raise NotSupported("legacy-v1 不跑第二版的步骤（owner_command）")
 
     async def observe(self) -> Observed:
         """只有回复与派工；其余观测为空（对应度量不在 ``measurable`` 里）。"""

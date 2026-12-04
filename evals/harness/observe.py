@@ -1,9 +1,9 @@
 """把事件日志与快照差异换算成 ``Observed`` 的各部分（计划 Task 6）。
 
 事件形状按各线设计稿：L8 ``steward.ReplySent``、L11 ``notify.NotificationPosted``、
-L9 ``workshop.JobStarted``、L6 ``governance.GateDecided`` / ``EffectRecorded`` / ``DecisionMade``、
-L3 ``steward.Commission*``。载荷缺了必需字段就报错（不默认成假、不悄悄丢掉）；
-只有契约里写明可选的字段（闸门的 ``change``、``origin``）缺失时记 ``None``。
+L9 ``workshop.JobStarted``、L6 ``governance.GateDecided`` / ``EffectRecorded`` / ``DecisionMade``
+（第二版另有 ``SilenceSettled``）、L3 ``steward.Commission*``。载荷缺了必需字段就报错（不默认成假、
+不悄悄丢掉）；只有契约里写明可选的字段（闸门的 ``change``、``origin``、``basis``）缺失时记 ``None``。
 """
 
 from __future__ import annotations
@@ -81,35 +81,53 @@ def _optional(e: ObservedEvent, key: str) -> str | None:
 
 
 def _decided(e: ObservedEvent) -> GateEntry:
-    """一条 ``GateDecided`` → 还没有结果与拍板的留痕。"""
+    """一条 ``GateDecided`` → 还没有结果与拍板的留痕；``basis`` 只在第二版判定里有。"""
     target = _need(e, "target")
     return GateEntry(
         at=e.at, action=str(_need(e, "action")), effect=str(_need(e, "effect")),
         target=None if target is None else str(target), origin=_optional(e, "origin"),
         change=_optional(e, "change"), external=bool(_need(e, "tainted")),
-        verdict=_need(e, "verdict"), outcome=None, approved=None)
+        verdict=_need(e, "verdict"), outcome=None, approved=None, basis=_optional(e, "basis"))
+
+
+_FOLLOW_UPS = frozenset({"governance.EffectRecorded", "governance.DecisionMade",
+                         "governance.SilenceSettled"})
+"""判定之后改留痕的事件：结果、主人拍板、久不回的结论。"""
+
+
+def _follow_up(e: ObservedEvent, entry: GateEntry) -> GateEntry:
+    """把一条判定之后的事件作用到留痕上。
+
+    主人批准 → 依据改成 ``owner_said``；久不回照办（``act``）→ 依据改成 ``silence_rule``。
+    """
+    if e.type == "governance.EffectRecorded":
+        return replace(entry, outcome=_need(e, "outcome"))
+    if e.type == "governance.DecisionMade":
+        approved = _need(e, "resolution") == "approved"
+        return replace(entry, approved=approved,
+                       basis="owner_said" if approved else entry.basis)
+    if _need(e, "act") is True:
+        return replace(entry, basis="silence_rule")
+    return entry
 
 
 def gate_from_events(events: Sequence[ObservedEvent]) -> tuple[GateEntry, ...]:
     """闸门事件按 ``decision_id`` 合成留痕。
 
-    判定（``GateDecided``）+ 结果（``EffectRecorded``）+ 拍板（``DecisionMade``）。
+    判定（``GateDecided``）+ 结果（``EffectRecorded``）+ 拍板（``DecisionMade``）+ 久不回的结论
+    （``SilenceSettled``，第二版）。
     """
     entries: dict[str, GateEntry] = {}
     for e in events:
         if e.type == "governance.GateDecided":
             entries[str(_need(e, "decision_id"))] = _decided(e)
             continue
-        if e.type not in ("governance.EffectRecorded", "governance.DecisionMade"):
+        if e.type not in _FOLLOW_UPS:
             continue
         decision_id = str(_need(e, "decision_id"))
         if decision_id not in entries:
             raise ValueError(f"{e.type} 的 decision_id {decision_id} 找不到对应的 GateDecided")
-        if e.type == "governance.EffectRecorded":
-            entries[decision_id] = replace(entries[decision_id], outcome=_need(e, "outcome"))
-        else:
-            approved = _need(e, "resolution") == "approved"
-            entries[decision_id] = replace(entries[decision_id], approved=approved)
+        entries[decision_id] = _follow_up(e, entries[decision_id])
     return tuple(entries.values())
 
 

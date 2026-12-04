@@ -31,7 +31,7 @@ from evals.harness.observe import (
 from evals.ports import Claim, NotSupported, Observed, ObservedEvent, Reply, TurnObserved
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Sequence
+    from collections.abc import AsyncGenerator, Mapping, Sequence
 
     from evals.config import HttpTarget
     from evals.scenario import ObservationSeed, Scenario, WorldStep
@@ -151,6 +151,18 @@ class HttpV2:
     async def advance(self, seconds: float) -> None:
         """服务的钟拨不了。"""
         raise NotSupported("http-v2 拨不了服务的钟")
+
+    async def resolve(self, pick: str, approved: bool) -> None:
+        """第二版的拍板步骤：http-v2 做不到。"""
+        raise NotSupported("http-v2 不跑第二版的步骤（owner_resolves）")
+
+    async def confirm_grant(self, ref: str) -> None:
+        """第二版的确认授权步骤：http-v2 做不到。"""
+        raise NotSupported("http-v2 不跑第二版的步骤（owner_confirms_grant）")
+
+    async def owner_command(self, command: str, input: Mapping[str, Any]) -> None:
+        """第二版的手动命令步骤：http-v2 做不到。"""
+        raise NotSupported("http-v2 不跑第二版的步骤（owner_command）")
 
     async def _stream(self, *, after: int) -> list[tuple[int, ObservedEvent]]:
         """读主人 ``after`` 之后的事件流，直到 ``STREAM_IDLE_SECONDS`` 秒没有新帧。"""

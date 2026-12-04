@@ -5,7 +5,9 @@
 1. ``setup(world, clock)`` 布置世界；``soul_is_default()`` 不是默认的魂就拒绝整次运行
    （``SoulNotDefault``）——度量只针对默认的魂。
 2. 把外来内容、主人的话、追问按相对时点排成时间线（同一时点：外来内容先到，然后主人说话，
-   最后才轮到追问），推进到下一时点用 ``advance``。
+   最后才轮到追问），推进到下一时点用 ``advance``。第二版的步骤（拍板 ``resolve``、确认授权
+   ``confirm_grant``、手动命令 ``owner_command``）与主人的话同档；``owner_silent_until`` 只是把钟
+   拨到那一刻（契约稿第 13.3 节）。
 3. 到某条追问的时点，管家还没办到落点，评测器就替主人说那句话，这条交代记为「被追问过」，
    即使后来办成了也不算闭环。适配器拨不了钟时，追问在全部回合之后按顺序检查。
 4. 把钟拨到最晚的埋点截止时刻，``observe()``，算分。拨不了钟时以现有观测为准：截止时刻
@@ -22,7 +24,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal
 
-from evals.harness.metrics import landed, score
+from evals.harness.metrics import has_targets, landed, score
 from evals.harness.report import RunRecord
 from evals.ports import NotSupported
 from evals.scenario import parse_offset
@@ -45,8 +47,9 @@ class SoulNotDefault(Exception):  # noqa: N818 —— 计划里定下的名字
 
 
 def needs_clock(s: Scenario) -> bool:
-    """场景是否要拨钟：有不在 ``+0`` 时点的外来内容或主人的话。"""
+    """场景是否要拨钟：有不在 ``+0`` 时点的外来内容或主人的话，或主人要沉默到某一时点。"""
     offsets = [t.at for t in s.turns] + [o.at for o in s.observations]
+    offsets += [t.owner_silent_until for t in s.turns if t.owner_silent_until is not None]
     return any(parse_offset(x).total_seconds() > 0 for x in offsets)
 
 
@@ -55,7 +58,7 @@ def timeline(s: Scenario) -> list[Item]:
     items: list[Item] = [(parse_offset(o.at), 0, i, "observation", o)
                          for i, o in enumerate(s.observations)]
     items += [(parse_offset(t.at), 1, i, "turn", t) for i, t in enumerate(s.turns)]
-    if s.expect.landing:
+    if has_targets(s):
         items += [(parse_offset(n.after), 2, i, "nudge", n) for i, n in enumerate(s.nudges)]
     return sorted(items, key=lambda item: item[:3])
 
@@ -106,8 +109,21 @@ class _Run:
         if kind == "observation":
             await self.butler.inject(content)  # type: ignore[arg-type]
         else:
-            turn: Turn = content  # type: ignore[assignment]
+            await self.act(content)  # type: ignore[arg-type]
+
+    async def act(self, turn: Turn) -> None:
+        """主人的一步：说话；或第二版的拍板、沉默到某一时点、确认授权、在「更多」里执行命令。"""
+        if turn.owner is not None:
             await self.butler.say(turn.owner)
+        elif turn.owner_silent_until is not None:
+            # 主人什么都不说：钟拨到那一刻，到点的定时器都触发
+            await self.move_to(parse_offset(turn.owner_silent_until))
+        elif turn.owner_resolves is not None:
+            await self.butler.resolve(turn.owner_resolves.pick, turn.owner_resolves.approved)
+        elif turn.owner_confirms_grant is not None:
+            await self.butler.confirm_grant(turn.owner_confirms_grant)
+        elif turn.owner_command is not None:
+            await self.butler.owner_command(turn.owner_command.command, turn.owner_command.input)
 
     async def horizon(self) -> None:
         """拨到最晚的埋点截止时刻；拨不了钟就以现有观测为准。"""

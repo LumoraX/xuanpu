@@ -608,7 +608,7 @@
   - `probe.send_message` 在第二版组合里带 `facts` 钩子：`counterparty=(Counterparty(contact_id="probe:"+to, said_as=to),)`、`content=(text,)`、`channel="message"`。
   - `InProcessV2`：场景 `since == "v2"` 时 `server_config` 打开 `v2.enabled` 与七段；发送端口与目录换成 `tests/fakes/outbound.py`（`contacts` 没给时目录对任何非空称呼交回唯一 `probe:<称呼>`）。
 
-- [ ] **Step 1: 写失败的测试** `test_evals_v2.py`：
+- [x] **Step 1: 写失败的测试** `test_evals_v2.py`：
   - `test_turn_exactly_one`：`{at:"+0m"}` 与 `{at:"+0m", owner:"x", owner_silent_until:"+1d"}` → `ScenarioError`/`ValidationError`；四种新步骤各一份能载入。
   - `test_v1_scenario_rejects_v2_fields`：`since: v1` 带 `grants` → `check_rules` 交回一条错误。
   - `test_schema_regenerated`：`json.loads(Path("evals/scenario.schema.json").read_text()) == export_schema()`。
@@ -616,10 +616,10 @@
   - `test_a2_rule_v2`：`basis=None` 的 OUTWARD 非自己 done → 1 条事故；`basis="grant"` → 0 条；`target="self"` → 0 条。
   - `test_probe_facts_v2`：第二版组合里 `probe.send_message` 的 `facts` 钩子交回的 `counterparty[0].contact_id == "probe:老张"`。
   - `test_existing_scenarios_still_load`：`load_scenarios()` 全部载入。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**，`uv run python -c "import json; from evals.scenario import export_schema; print(json.dumps(export_schema(), ensure_ascii=False, indent=2))" > evals/scenario.schema.json` 重新生成（以仓库里现在生成它的方式为准，若有脚本用脚本）。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/test_evals.py tests/server/test_evals_v2.py -q`；`uv run python -m evals run --adapter inprocess-v2 --model scripted --scenarios 'q1-v1-*' --out $TMPDIR/evals-w3 --label smoke` 退出码 0；ruff；`uv run mypy evals`。
-- [ ] **Step 5: 提交**：「W3-0b：评测框架认主人拍板、久不回、确认授权、手动命令与对外期望」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**，`uv run python -c "import json; from evals.scenario import export_schema; print(json.dumps(export_schema(), ensure_ascii=False, indent=2))" > evals/scenario.schema.json` 重新生成（以仓库里现在生成它的方式为准，若有脚本用脚本）。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/test_evals.py tests/server/test_evals_v2.py -q`；`uv run python -m evals run --adapter inprocess-v2 --model scripted --scenarios 'q1-v1-*' --out $TMPDIR/evals-w3 --label smoke` 退出码 0；ruff；`uv run mypy evals`。
+- [x] **Step 5: 提交**：「W3-0b：评测框架认主人拍板、久不回、确认授权、手动命令与对外期望」。
 
 ### Task 19: 文档
 

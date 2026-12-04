@@ -31,6 +31,8 @@ class LedgerEntry:
     outcome: Literal["done", "failed", "unknown"] | None = None
     receipt_ref: str | None = None
     approved: bool | None = None
+    basis: str | None = None
+    """全部放行没有依据，恒为 ``None``（第二版的 A2 因此照样查得出越权对外）。"""
 
 
 class AllowAllGate:
