@@ -180,8 +180,8 @@ class OwnerEmbedder:
             raise ProviderCallFailed("向量服务暂时连不上，请稍后再试",
                                      failure_class="provider_transport", accepted=False) from exc
         if resp.status_code == 401:
-            await self._settings.mark_rejected(scope)
-            raise ModelKeyRejected("模型服务商拒绝了这把密钥，请重新填")
+            # 不在这里把主人的密钥标成失效：那是网关看到对话调用被拒时的事，向量这条旁路不越俎代庖
+            raise ModelKeyRejected("模型服务商拒绝了这把密钥（向量化）")
         if resp.status_code in (403, 404):
             raise EmbeddingUnavailable("这把密钥用不了向量模型")
         if resp.status_code != 200:

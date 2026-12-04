@@ -34,7 +34,7 @@ from server.contexts.memory.forms_map import map_command_specs, map_query_specs
 from server.kernel.gate.ports import Gate, UndoRegistry
 from server.kernel.models.embedding import OwnerEmbedder
 from server.kernel.models.keys import ProviderSettings
-from server.kernel.models.ports import Embedder, UsageBudget
+from server.kernel.models.ports import Embedder, EmbeddingUnavailable, UsageBudget
 from server.kernel.models.providers import ProviderEgress, TaifengEgress, load_presets
 from server.kernel.models.usage import UsageLedger
 from server.kernel.owner.ports import OwnerProfiles
@@ -122,45 +122,59 @@ class _IndexFacade:
 
 
 class _EmbedderFacade:
-    """``Embedder`` 的外壳：第一次用时造 ``OwnerEmbedder``（存储、保管库是资源）。"""
+    """``Embedder`` 的外壳：第一次用时造 ``OwnerEmbedder``（存储、保管库是资源，打开后才有）。
+
+    出口被换成了别的实现（测试、评测的假出口）时不造真实现、当作不可用：``OwnerEmbedder`` 用 ``httpx``
+    直接出网，换了出口还照发就是绕过它出了真网。要用的端口有缺（只组合了一部分模块）同样当作不可用。
+    """
+
+    _NEEDS = (Storage, SecretVault, OwnerProfiles, UsageBudget, Gate)
 
     def __init__(self, composer: Composer, section: RelationMapSection) -> None:
-        """记下要用的端口（延迟取）与配置。"""
+        """记下组合根与配置；端口用到时才取。"""
         self._composer = composer
         self._section = section
-        self._ports = (composer.require(Storage), composer.require(SecretVault),
-                       composer.require(OwnerProfiles), composer.require(UsageBudget),
-                       composer.require(Gate))
         self._real: OwnerEmbedder | None = None
 
-    def get(self) -> OwnerEmbedder:
-        """造（或取已造好的）真实现。"""
-        if self._real is None:
-            storage, vault, profiles, budget, gate = (p.get() for p in self._ports)
-            # 与组合模块 usage 同一做法：没人交出出口就用 taifeng 的真出口（只用它解析主机）
-            egress = self._composer.ports().get(ProviderEgress) or TaifengEgress()
-            now = clock_of(self._composer)
-            usage = cast("UsageSection", self._composer.config_section("usage"))
-            self._real = OwnerEmbedder(
-                settings=ProviderSettings(storage, vault, load_presets(), clock=now),  # type: ignore[arg-type]
-                ledger=UsageLedger(storage, profiles, clock=now),  # type: ignore[arg-type]
-                budget=budget, gate=gate, egress=egress,  # type: ignore[arg-type]
-                allow_private_base_url=usage.allow_private_base_url,
-                dims=self._section.vector_dims,
-                timeout_seconds=max(self._section.embed_timeout_seconds, 10.0))
+    def get(self) -> OwnerEmbedder | None:
+        """造（或取已造好的）真实现；不该出网或端口不全时为 None。"""
+        if self._real is not None:
+            return self._real
+        ports = self._composer.ports()
+        egress = ports.get(ProviderEgress)
+        if egress is not None and not isinstance(egress, TaifengEgress):
+            return None
+        if any(t not in ports for t in self._NEEDS):
+            return None
+        storage, vault, profiles, budget, gate = (ports[t] for t in self._NEEDS)
+        now = clock_of(self._composer)
+        usage = cast("UsageSection", self._composer.config_section("usage"))
+        self._real = OwnerEmbedder(
+            settings=ProviderSettings(storage, vault, load_presets(), clock=now),  # type: ignore[arg-type]
+            ledger=UsageLedger(storage, profiles, clock=now),  # type: ignore[arg-type]
+            budget=budget, gate=gate,  # type: ignore[arg-type]
+            egress=egress if egress is not None else TaifengEgress(),
+            allow_private_base_url=usage.allow_private_base_url,
+            dims=self._section.vector_dims,
+            timeout_seconds=max(self._section.embed_timeout_seconds, 10.0))
         return self._real
 
     async def available(self, scope: Scope) -> bool:
-        """转调。"""
-        return await self.get().available(scope)
+        """转调；没有真实现为假。"""
+        real = self.get()
+        return real is not None and await real.available(scope)
 
     async def model(self, scope: Scope) -> str | None:
-        """转调。"""
-        return await self.get().model(scope)
+        """转调；没有真实现为 None。"""
+        real = self.get()
+        return None if real is None else await real.model(scope)
 
     async def embed(self, scope: Scope, texts: Sequence[str], *, purpose: object) -> list[Vector]:
-        """转调。"""
-        return await self.get().embed(scope, texts, purpose=purpose)  # type: ignore[arg-type]
+        """转调；没有真实现抛 ``EmbeddingUnavailable``。"""
+        real = self.get()
+        if real is None:
+            raise EmbeddingUnavailable("这里不提供语义检索")
+        return await real.embed(scope, texts, purpose=purpose)  # type: ignore[arg-type]
 
 
 def provide_ports(composer: Composer) -> None:

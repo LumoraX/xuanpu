@@ -61,11 +61,10 @@ async def test_compatible_provider_unavailable() -> None:
     (401, ModelKeyRejected), (429, ProviderCallFailed), (503, ProviderCallFailed),
     (404, EmbeddingUnavailable)])
 async def test_errors_mapped(status: int, error: type[Exception]) -> None:
-    """401 密钥被拒（并标记）、429/5xx 暂时不可用、404 这把密钥用不了向量模型。"""
+    """401 密钥被拒（不标记主人的密钥失效）、429/5xx 暂时不可用、404 这把密钥用不了向量模型。"""
     env = Embed(FakeBudget())
     await env.seed(A)
     env.service.status = status
     with pytest.raises(error):
         await env.embedder.embed(A, ["x"], purpose=UsagePurpose.INDEXING)
-    if status == 401:
-        assert not await env.embedder.available(A)
+    assert await env.embedder.available(A)
