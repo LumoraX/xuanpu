@@ -155,7 +155,7 @@ draft ──发，放行──▶ sent | failed
 | --- | --- |
 | `GET /v2/outbound/drafts?state=&limit=` | 查询 `outbound.drafts` |
 | `GET /v2/outbound/drafts/{id}` | 按号读一份拟稿 |
-| `PUT /v2/outbound/drafts/{id}` | 命令 `outbound.edit_draft` |
+| `PUT /v2/outbound/drafts/{id}` | 命令 `outbound.edit_draft`（只转交给了的键；`subject: null` 清掉主题，正文、收件人给 `null` 由命令拒） |
 | `GET /v2/outbound/invitations?state=` | 查询 `outbound.invitations` |
 | `GET /v2/outbound/sent?limit=` | 查询 `outbound.sent`（只读，没有撤回入口） |
 

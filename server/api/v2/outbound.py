@@ -74,8 +74,12 @@ def router(composer: Composer) -> APIRouter:
 
     @api.put("/outbound/drafts/{draft_id}")
     async def edit(draft_id: str, body: EditBody, scope: ScopeDep) -> dict[str, Any]:
-        """改稿：经命令 ``outbound.edit_draft``；版本不符、已发、已丢 409。"""
-        payload = {"draft_id": draft_id, **body.model_dump(exclude_none=True)}
+        """改稿：经命令 ``outbound.edit_draft``；版本不符、已发、已丢 409。
+
+        只转交请求里给了的键：显式给 ``null`` 是清空（主题能清，正文、收件人清不了由命令拒），
+        没给的键不动。
+        """
+        payload = {"draft_id": draft_id, **body.model_dump(exclude_unset=True)}
         return result_json(await bus().dispatch(scope, "outbound.edit_draft", payload))
 
     @api.get("/outbound/invitations")

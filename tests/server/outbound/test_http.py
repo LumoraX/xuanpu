@@ -157,6 +157,21 @@ async def test_put_edits_version_conflict_409(client: httpx.AsyncClient) -> None
     assert extra.status_code == 400
 
 
+async def test_put_null_subject_clears_it(client: httpx.AsyncClient) -> None:
+    """评审 #5：``PUT {subject: null}`` 清掉主题；没给的字段不动；``body: null`` 不许清空。"""
+    r = await client.post("/v2/commands/outbound.create_draft", headers=A, json={
+        "channel": "mail", "to": "fake.contact:1", "subject": "周报", "body": "见附表。"})
+    draft_id = str(r.json()["data"]["draft_id"])
+    put = await client.put(f"/v2/outbound/drafts/{draft_id}", headers=A,
+                           json={"expected_version": 1, "subject": None})
+    assert put.status_code == 200 and put.json()["ok"] is True, put.text
+    view = (await client.get(f"/v2/outbound/drafts/{draft_id}", headers=A)).json()
+    assert (view["subject"], view["body"], view["version"]) == (None, "见附表。", 2)
+    empty = await client.put(f"/v2/outbound/drafts/{draft_id}", headers=A,
+                             json={"expected_version": 2, "body": None})
+    assert empty.json()["ok"] is False and "正文" in empty.json()["reason"]
+
+
 async def test_sent_view_no_undo_entry(world: Any) -> None:
     """验收 #15 后半：主人直接发一条消息；``SentView`` 逐字段、只读、无地址；撤回列表里 0 条 outbound。"""
     composer = _composer()
