@@ -23,6 +23,8 @@ from server.contexts.connections.domain.models import (
 )
 from server.contexts.connections.domain.rules import (
     PRIMARY_KINDS,
+    SEND_OFF,
+    SendPolicy,
     capabilities_for,
     has_oauth_tokens,
     new_connection_id,
@@ -87,19 +89,22 @@ class Disconnected:
     revoked: bool
 
 
-def _capability_row(cap: Any) -> dict[str, Any]:
-    """能力转总览里的一行。"""
-    return {"kind": cap.kind, "reads": cap.reads, "writes": cap.writes,
-            "enabled": cap.enabled, "granted": cap.granted}
+def _capability_row(cap: Any, conn: Connection, policy: SendPolicy) -> dict[str, Any]:
+    """能力转总览里的一行；第二版对外段开着时多一个 ``needs_verification``（段关着逐字同第一版）。"""
+    row = {"kind": cap.kind, "reads": cap.reads, "writes": cap.writes,
+           "enabled": cap.enabled, "granted": cap.granted}
+    if policy.active:
+        row["needs_verification"] = policy.needs_verification(conn.provider, cap.kind)
+    return row
 
 
-def _connection_row(conn: Connection) -> dict[str, Any]:
-    """连接转总览里的一行：不含密钥名、主人在对方的身份与令牌字段。"""
+def _connection_row(conn: Connection, policy: SendPolicy) -> dict[str, Any]:
+    """连接转总览里的一行：不含密钥名、主人在对方的身份与令牌字段；能力按现在的目录给。"""
     return {
         "id": conn.id, "provider": conn.provider, "account": conn.account,
         "status": conn.status, "connected_at": stamp(conn.connected_at),
         "last_ok_at": None if conn.last_ok_at is None else stamp(conn.last_ok_at),
-        "capabilities": [_capability_row(c) for c in conn.capabilities],
+        "capabilities": [_capability_row(c, conn, policy) for c in policy.shown(conn)],
     }
 
 
@@ -107,12 +112,13 @@ class ConnectionSettings:
     """连接设置的应用服务。"""
 
     def __init__(self, *, storage: Provider[Storage], vault: Provider[SecretVault],
-                 tokens: TokenService, clock: Clock) -> None:
-        """注入存储与保管库（延迟取）、令牌服务与时钟。"""
+                 tokens: TokenService, clock: Clock, policy: SendPolicy = SEND_OFF) -> None:
+        """注入存储与保管库（延迟取）、令牌服务、时钟与第二版发送能力的开关。"""
         self._storage = storage
         self._vault = vault
         self._tokens = tokens
         self._clock = clock
+        self._policy = policy
 
     # ---- 读 ----
 
@@ -122,7 +128,7 @@ class ConnectionSettings:
         conns = await _DOCS.connections(docs, scope)
         primaries, _ = await _DOCS.primaries(docs, scope)
         return {
-            "connections": [_connection_row(c) for c in conns],
+            "connections": [_connection_row(c, self._policy) for c in conns],
             "primary": {kind: getattr(primaries, kind) for kind in PRIMARY_KINDS},
             "search": await self.search_view(scope),
         }
@@ -177,6 +183,7 @@ class ConnectionSettings:
         """开或关一类能力，返回原值。
 
         连接不存在抛 ``NotFoundError``；没授权的类要打开抛 ``NeedsAuthorization``；
+        要等应用验证的（Google 发信）要打开抛 ``NeedsVerification``；
         这家没有这类能力抛 ``InvalidRequestError``。值变了才发 ``CapabilityToggled``。
 
         关掉的是日历、待办或通讯录，而这个连接正是那一类的正本：正本同事务里按断开的规则换成
@@ -188,7 +195,7 @@ class ConnectionSettings:
             """读、改、写、发事件。"""
             conn, version = await self._need(uow, scope, connection_id)
             old = next((c.enabled for c in conn.capabilities if c.kind == kind), False)
-            changed = with_capability(conn, kind, enabled)
+            changed = with_capability(conn, kind, enabled, policy=self._policy)
             if old != enabled:
                 await _DOCS.put_connection(uow.documents, scope, changed,
                                            expected_version=version)

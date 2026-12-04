@@ -92,12 +92,25 @@ class FeishuCalendar:
         except (KeyError, IndexError, TypeError) as exc:
             raise SourceUnavailable("飞书没有返回主日历", retryable=False) from exc
 
+    async def _attendee_items(self, session: FeishuSession, cid: str,
+                              eid: str) -> list[dict[str, Any]]:
+        """一条日程的参与人原样（读主人的回应、组织者要用）。"""
+        return await session.pages(f"/calendar/v4/calendars/{cid}/events/{eid}/attendees",
+                                   "items", params={"user_id_type": "open_id",
+                                                    "page_size": _PAGE})
+
     async def _attendees(self, session: FeishuSession, cid: str, eid: str) -> tuple[str, ...]:
         """一条日程的参与人标识。"""
-        items = await session.pages(f"/calendar/v4/calendars/{cid}/events/{eid}/attendees",
-                                    "items", params={"user_id_type": "open_id",
-                                                     "page_size": _PAGE})
-        return attendee_ids(items)
+        return attendee_ids(await self._attendee_items(session, cid, eid))
+
+    async def _event(self, session: FeishuSession, cid: str, item: dict[str, Any]
+                     ) -> ExternalEvent:
+        """读回的一条日程连同参与人映射成 ``ExternalEvent``（含主人的回应与组织者）。"""
+        grant = await session.grant()
+        items = await self._attendee_items(session, cid, quote(item["event_id"], safe=""))
+        return event_from_feishu(item, source_id=self.source_id, calendar_id=cid,
+                                 attendees=attendee_ids(items), attendee_items=items,
+                                 owner_ids=grant.owner_ids)
 
     async def list_events(self, scope: Scope, *, start: datetime,
                           end: datetime) -> list[ExternalEvent]:
@@ -107,10 +120,8 @@ class FeishuCalendar:
         items = await session.pages(f"/calendar/v4/calendars/{cid}/events", "items", params={
             "start_time": str(int(_aware(start).timestamp())),
             "end_time": str(int(_aware(end).timestamp())), "page_size": _PAGE})
-        out = [event_from_feishu(
-            i, source_id=self.source_id, calendar_id=cid,
-            attendees=await self._attendees(session, cid, quote(i["event_id"], safe="")))
-            for i in items if i.get("status") != "cancelled"]
+        out = [await self._event(session, cid, i)
+               for i in items if i.get("status") != "cancelled"]
         return sorted(out, key=lambda e: e.start)
 
     async def create_event(self, scope: Scope, draft: EventDraft) -> ExternalEvent:
@@ -142,12 +153,10 @@ class FeishuCalendar:
                     )["event"]
             if item.get("status") == "cancelled":
                 return None
-            attendees = await self._attendees(session, cid, eid)
+            return await self._event(session, cid, item)
         except NotFoundError:
             # 读日程或读参与人时对方说没有（读的间隙被删了）：都当没有
             return None
-        return event_from_feishu(item, source_id=self.source_id, calendar_id=cid,
-                                 attendees=attendees)
 
     async def _owned(self, session: FeishuSession,
                      external_id: str) -> tuple[str, str, tuple[str, ...], dict[str, Any]]:

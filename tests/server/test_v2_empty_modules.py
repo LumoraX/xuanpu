@@ -18,6 +18,8 @@ SEGMENT_MODULES = {"outbound": "server.composition.outbound",
                    "relation_map": "server.composition.relation_map",
                    "push": "server.composition.push",
                    "research": "server.composition.research"}
+FILLED_SEGMENTS = {"outbound"}
+"""已由各线填实的段：开着时会登记端口，空壳断言只对关着的一例成立（N1 填了 ``outbound``）。"""
 
 FILLED = frozenset({"grants", "silence"})
 """已由各线接上真实现的段（N2：grants；N3：silence）；关着时仍什么都不登记。"""
@@ -33,6 +35,8 @@ def composer_for(*, v2_on: bool, segments: dict[str, Any] | None = None) -> Comp
 @pytest.mark.parametrize("segment", list(SEGMENT_MODULES))
 def test_empty_module_registers_nothing(segment: str, v2_on: bool) -> None:
     """空壳无论开关开没开都什么都不登记：没有端口，迁移集合只有 ``core``。"""
+    if v2_on and segment in FILLED_SEGMENTS:
+        pytest.skip("这一段已由归属线填实，开着时的登记由该线自己的测试管")
     composer = composer_for(v2_on=v2_on)
     importlib.import_module(SEGMENT_MODULES[segment]).compose(composer)
     assert composer.migration_sets() == (CORE_MIGRATION_SET,)

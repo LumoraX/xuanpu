@@ -1,7 +1,8 @@
 """组合模块 ``connections``：连接（L5）：主人自己的 Google、飞书与联网搜索。
 
 交出 ``SourceDirectory``（``ConnectionDirectory``）与 ``WebSearch``（``RoutedWebSearch``），第二版开着时
-另交 ``SearchSwitch``（``ConnectionSearchSwitch``）；登记六条
+另交 ``SearchSwitch``（``ConnectionSearchSwitch``），第二版对外段开着时再交 ``ChannelSenders``
+（``ConnectionChannels``：三种发送能力的守卫发送器）；登记六条
 命令、一条查询与 ``ConnectionsExportable``；声明迁移集合 ``connections``。
 
 HTTP 客户端的开关：每家插件一个 ``make_client``（带出口白名单），登记成资源
@@ -20,6 +21,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from plugins.connections._common.http import make_client
 from plugins.connections.feishu.client import FEISHU_HOSTS, FeishuOAuth
+from plugins.connections.feishu.invites import FeishuInvites
+from plugins.connections.feishu.send import FeishuMailSender, FeishuMessageSender
 from plugins.connections.feishu.sources import (
     FeishuCalendar,
     FeishuContacts,
@@ -30,6 +33,8 @@ from plugins.connections.feishu.sources import (
     FeishuTasks,
 )
 from plugins.connections.google.client import GOOGLE_HOSTS, GoogleOAuth
+from plugins.connections.google.invites import GoogleInvites
+from plugins.connections.google.mail_send import GoogleMailSender
 from plugins.connections.google.sources import (
     GoogleCalendar,
     GoogleContacts,
@@ -56,6 +61,7 @@ from server.contexts.connections.application.gated import (
 )
 from server.contexts.connections.application.guard import ConnectionGuard
 from server.contexts.connections.application.oauth import OAuthFlow
+from server.contexts.connections.application.outbound import ConnectionChannels
 from server.contexts.connections.application.plugin_settings import PluginSettingsService
 from server.contexts.connections.application.search import (
     ConnectionSearchSwitch,
@@ -63,7 +69,9 @@ from server.contexts.connections.application.search import (
 )
 from server.contexts.connections.application.settings import ConnectionSettings
 from server.contexts.connections.application.tokens import TokenService
+from server.contexts.connections.domain.rules import SendPolicy
 from server.contexts.connections.forms import command_specs, query_specs
+from server.contexts.outbound.application.ports import ChannelSenders
 from server.kernel.connectors.sources import SourceDirectory, WebSearch
 from server.kernel.connectors.web import SearchSwitch
 from server.kernel.gate.ports import Gate, UndoRegistry
@@ -101,12 +109,15 @@ class _Live:
 
     oauth: dict[str, OAuthClient] = field(default_factory=dict)
     sources: dict[str, object] = field(default_factory=dict)
+    senders: dict[str, object] = field(default_factory=dict)
+    """第二版的发送插件（键 ``<provider>.<发送能力>``）；对外段关着时一直是空的。"""
     key_search: KeyWebSearch | None = None
 
     def clear(self) -> None:
         """收回：之后谁也拿不到已关掉的客户端。"""
         self.oauth.clear()
         self.sources.clear()
+        self.senders.clear()
         self.key_search = None
 
 
@@ -136,6 +147,7 @@ class _Builder:
     call: GateCall
     settings: ConnectionSettings
     clock: Callable[[], datetime]
+    policy: SendPolicy
 
     def build(self, google: httpx.AsyncClient, feishu: httpx.AsyncClient,
               search: httpx.AsyncClient) -> None:
@@ -166,8 +178,25 @@ class _Builder:
             provider, kind = inner.source_id.split(".", 1)
             self.live.sources[inner.source_id] = GATED[kind](inner, provider=provider,
                                                              call=self.call)
+        if self.policy.active:
+            self._build_senders(google, feishu)
         self.live.oauth.update(google=GoogleOAuth(google), feishu=FeishuOAuth(feishu))
         self.live.key_search = KeyWebSearch(search, self.settings.search_api_key, clock=now)
+
+
+    def _build_senders(self, google: httpx.AsyncClient, feishu: httpx.AsyncClient) -> None:
+        """第二版对外段：五个发送插件，按 ``<provider>.<发送能力>`` 放进发送插件映射。"""
+        grants, now = self.tokens.grant_source, self.clock
+        self.live.senders.update({
+            "google.mail_send": GoogleMailSender(google, grants("google", "mail"), clock=now),
+            "google.calendar_invite": GoogleInvites(google, grants("google", "calendar"),
+                                                    clock=now),
+            "feishu.mail_send": FeishuMailSender(feishu, grants("feishu", "mail"), clock=now),
+            "feishu.message_send": FeishuMessageSender(feishu, grants("feishu", "message"),
+                                                       clock=now),
+            "feishu.calendar_invite": FeishuInvites(feishu, grants("feishu", "calendar"),
+                                                    clock=now),
+        })
 
 
 def _http_resource(section: ConnectionsSection, transport: httpx.AsyncBaseTransport | None,
@@ -203,6 +232,8 @@ def connections_section(composer: Composer) -> ConnectionsSection:
 def compose(composer: Composer, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
     """把连接接进组合根；``transport`` 给测试注入对方平台的假传输（仍包在出口白名单里）。"""
     section = connections_section(composer)
+    policy = SendPolicy(active=composer.v2_active("outbound"),
+                        google_mail_send=section.google_mail_send)
     storage = composer.require(Storage).get
     vault = composer.require(SecretVault).get
     gate = composer.require(Gate).get
@@ -212,12 +243,14 @@ def compose(composer: Composer, *, transport: httpx.AsyncBaseTransport | None = 
     tokens = TokenService(storage=storage, vault=vault, clients=live.oauth, apps=apps,
                           clock=now, lease_seconds=section.refresh_lease_seconds)
     flow = OAuthFlow(storage=storage, vault=vault, clients=live.oauth, apps=apps, tokens=tokens,
-                     clock=now, attempt_ttl_seconds=section.attempt_ttl_seconds)
-    settings = ConnectionSettings(storage=storage, vault=vault, tokens=tokens, clock=now)
+                     clock=now, attempt_ttl_seconds=section.attempt_ttl_seconds, policy=policy)
+    settings = ConnectionSettings(storage=storage, vault=vault, tokens=tokens, clock=now,
+                                  policy=policy)
     plugin_settings = PluginSettingsService(storage=storage, vault=vault, clock=now)
-    call = GateCall(gate=gate, guard=ConnectionGuard(storage=storage, tokens=tokens, clock=now))
+    guard = ConnectionGuard(storage=storage, tokens=tokens, clock=now)
+    call = GateCall(gate=gate, guard=guard)
     builder = _Builder(live=live, tokens=tokens, apps=apps, call=call, settings=settings,
-                       clock=now)
+                       clock=now, policy=policy)
     composer.add_resource(RESOURCE, _http_resource(section, transport, builder))
     composer.provide(PluginSettingsService, plugin_settings)
     composer.provide(SourceDirectory, ConnectionDirectory(storage=storage, sources=live.sources))
@@ -227,8 +260,12 @@ def compose(composer: Composer, *, transport: httpx.AsyncBaseTransport | None = 
     if composer.v2_active():
         # 第二版：读网页挂在主人的搜索设置上（契约稿第 8.1 节，开工前评审 R6）
         composer.provide(SearchSwitch, ConnectionSearchSwitch(storage))
+    if policy.active:
+        # 第二版对外段：守卫过的发送器交给对外目录（N1 稿第 5.1 节），不过闸
+        composer.provide(ChannelSenders, ConnectionChannels(
+            storage=storage, guard=guard, senders=live.senders, policy=policy))
     for spec in command_specs(flow=lambda: flow, settings=lambda: settings,
-                              undo=composer.require(UndoRegistry).get):
+                              undo=composer.require(UndoRegistry).get, sending=policy.active):
         composer.register_command(spec)
     for query in query_specs(settings=lambda: settings):
         composer.register_query(query)

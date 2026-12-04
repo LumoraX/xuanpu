@@ -41,6 +41,10 @@ SCOPES: Mapping[str, tuple[str, ...]] = {
     "doc": ("drive:drive:readonly", "search:docs:read"),
     "message": ("im:message:readonly", "im:chat:readonly"),
     "self_message": (),  # 用应用身份（tenant_access_token）发，主人不需要授权用户范围
+    # 第二版的发送能力（N1；核实见 docs/guides/app-verification.md 第 2.1 节）
+    "mail_send": ("mail:user_mailbox.message:send",),
+    "message_send": ("im:message", "im:message.send_as_user"),
+    "calendar_invite": ("calendar:calendar",),
 }
 """能力到授权范围（核对状况见任务报告）；基础范围另加。"""
 

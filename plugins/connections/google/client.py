@@ -36,8 +36,11 @@ KIND_SCOPES: dict[str, str] = {
     "contact": _AUTH + "contacts.readonly",
     "mail": _AUTH + "gmail.readonly",
     "doc": _AUTH + "drive.readonly",
+    "mail_send": _AUTH + "gmail.send",
+    "calendar_invite": _AUTH + "calendar.events",
 }
-"""能力到授权范围；基础范围另加。"""
+"""能力到授权范围；基础范围另加。``mail_send``、``calendar_invite`` 是第二版的发送能力（N1），
+发邀请与回复用已有的 ``calendar.events``，发信的 ``gmail.send`` 要等应用验证通过才开。"""
 
 
 class GoogleOAuth:

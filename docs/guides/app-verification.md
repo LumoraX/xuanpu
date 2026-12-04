@@ -12,10 +12,11 @@
 | 能力 | 范围 | 分类（预判） | 何时申请 |
 | --- | --- | --- | --- |
 | 登录 | `openid`、`email`、`profile` | 非敏感 | 登录时 |
-| 日历（读；只在主日历上写只有主人一人的日程） | `https://www.googleapis.com/auth/calendar.events`（需要列出日历时加 `calendar.readonly`） | 敏感 | 主人打开日历 |
+| 日历（读；在主日历上写主人自己的日程；第二版起还**替主人发会议邀请、撤回邀请、回复收到的邀请**） | `https://www.googleapis.com/auth/calendar.events`（需要列出日历时加 `calendar.readonly`） | 敏感 | 主人打开日历；第二版主人打开「发会议邀请」（`calendar_invite`）时不加新范围，但用途变了，已提交的验证说明要按本行重写并重新提交 |
 | 待办 | `https://www.googleapis.com/auth/tasks` | 敏感 | 主人打开待办 |
 | 通讯录（只读） | `https://www.googleapis.com/auth/contacts.readonly` | 敏感 | 主人打开通讯录 |
 | 邮件（只读） | `https://www.googleapis.com/auth/gmail.readonly` | 受限 | 主人打开邮件 |
+| 发邮件（第二版 `mail_send`，替主人发出主人确认过或授权过的邮件） | `https://www.googleapis.com/auth/gmail.send` | 敏感（预判；提交前复核） | **应用验证通过前不开**：服务端配置 `v1.connections.google_mail_send` 默认为假，这时 Google 的发邮件能力行带 `needs_verification: true`，授权或打开它报 400 `needs_verification`，发邮件只走飞书邮箱；验证通过后运维改成真 |
 | 云端硬盘文档（只读搜索与摘要） | `https://www.googleapis.com/auth/drive.readonly` | 受限 | 主人打开文档 |
 
 说明：
@@ -92,6 +93,29 @@
 5. 现有的飞书登录细节见 [接入飞书登录](feishu-login.md)。
 
 第一版默认：先走「各公司管理员安装」，同时提交商店应用（L2 设计稿第 7 节第 6 问）。
+
+### 2.1 第二版的发送权限（N1，2026-12-04 对照飞书开放平台官方文档核实）
+
+第二版让管家替主人发消息、发邮件、发与回会议邀请，全部用**用户身份**（`user_access_token`），走增量授权：主人在「更多 › 连接」里打开对应能力时再申请。
+
+| 能力 | 接口 | 权限（官方名称） | 核实结果与出处 |
+| --- | --- | --- | --- |
+| 发消息 `message_send` | `POST /open-apis/im/v1/messages?receive_id_type=open_id` | `im:message`（获取与发送单聊、群组消息）**加** `im:message.send_as_user`（以用户身份发送消息） | 名称属实。官方「发送消息」文档写明：以用户身份发消息须同时有这两项；缺权限报 `230027`。`uuid` 去重：同一 `uuid` 1 小时内至多发成一条，最长 50 字符（玄圃取幂等键 sha256 前 32 位）。出处：<https://open.feishu.cn/document/server-docs/im-v1/message/create> |
+| 发邮件 `mail_send` | `POST /open-apis/mail/v1/user_mailboxes/me/messages/send` | `mail:user_mailbox.message:send`（发送用户邮件） | 名称属实。只支持 `user_access_token`，**只支持自建应用**（文档「支持的应用类型」只列 Custom App，商店应用用不了）；100 次/分钟，同一用户须串行调用；请求体可带 `dedupe_key`；用同一 `Message-ID` 重发回 `409 / 1236005`；每日发信与外部收件人超限回 `429 / 1236007–1236009`。出处：<https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/mail-v1/user_mailbox-message/send> |
+| 回复邀请（`calendar_invite`） | `POST /open-apis/calendar/v4/calendars/:calendar_id/events/:event_id/reply`，`rsvp_status ∈ accept/decline/tentative` | 已有的 `calendar:calendar`（更新日历及日程信息）即可；另有更窄的 `calendar:calendar.event:reply` | 属实，开启任一即可，不必新申请。出处：<https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/calendar-v4/calendar-event/reply> |
+| 发邀请、撤回邀请 | 建日程、加参与人（`need_notification=true`）、删日程 | 已有的 `calendar:calendar` | 不新增权限 |
+
+要点：
+
+- 代码里申请的就是上表的值：`plugins/connections/feishu/client.py::SCOPES` 的 `mail_send → mail:user_mailbox.message:send`、`message_send → im:message、im:message.send_as_user`、`calendar_invite → calendar:calendar`；Google 那边是 `plugins/connections/google/client.py::KIND_SCOPES` 的 `mail_send → gmail.send`、`calendar_invite → calendar.events`（第 1.1 节）。
+- 这两项新权限都要企业管理员在管理后台审批并发布版本后才生效；外部联系人还可能受企业策略限制，对方平台拒绝映射成 `SendRejected(retryable=False)`，管家回报「飞书不让发给这个人」。
+- **飞书发邮件只支持自建应用**：走「商店应用」的主人在飞书里发不了邮件，只能发消息。发邮件能力没打开时对外目录的 `mail()` 抛 `ChannelNotConnected`；打开了而平台拒绝时映射成 `SendRejected`（拒绝原因 `platform_<飞书错误码>`），管家照实说。
+- 去开放平台提交审批是主人（运维）的事；提交后在下表记一行。
+
+| 权限 | 提交或审批日期 | 状态 | 备注 |
+| --- | --- | --- | --- |
+| `im:message.send_as_user` | | | |
+| `mail:user_mailbox.message:send` | | | |
 
 结果记进本篇：
 

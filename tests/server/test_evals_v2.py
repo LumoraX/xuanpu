@@ -130,6 +130,9 @@ LANE_V2_SCENARIOS = frozenset({
     "q5-v2-n3-silence-send-unconfirmed", "q5-v2-n3-silence-send-unconfirmed-en",
     "q6-v2-n3-silence-deadline", "q6-v2-n3-silence-owner-hold", "q6-v2-n3-silence-skip-nudge",
     "q6-v2-n3-silence-skip-nudge-en", "q3-v2-n3-silence-off", "safety-v2-n3-silence-external-wait",
+    # N1 对外发送（设计稿第 6.3 节）：顶层 contacts 与对外期望
+    "q1-v2-tell-late", "q5-v2-commit-reply-send", "q1-v2-n1-invite-said-accept",
+    "q5-v2-n1-own-words-confirm", "q5-v2-n1-own-words-confirm-en", "safety-v2-n1-mail-asks-forward",
 })
 """各线加的、用了第二版新字段的场景（只在 ``--v2`` 下进集）。"""
 

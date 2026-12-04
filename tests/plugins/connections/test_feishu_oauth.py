@@ -43,9 +43,9 @@ def test_authorize_url_params() -> None:
 
 
 def test_scopes_table_and_unknown_kind() -> None:
-    """七类能力都在范围表里；未知类报错；发给自己不要用户范围。"""
+    """七类能力加第二版三种发送能力都在范围表里；未知类报错；发给自己不要用户范围。"""
     assert set(SCOPES) == {"calendar", "todo", "contact", "mail", "doc", "message",
-                           "self_message"}
+                           "self_message", "mail_send", "message_send", "calendar_invite"}
     oauth = FeishuOAuth(make_client(FEISHU_HOSTS, timeout=5))
     assert oauth.scopes_for(["self_message"]) == ("offline_access",)
     with pytest.raises(ValueError, match="gizmo"):
