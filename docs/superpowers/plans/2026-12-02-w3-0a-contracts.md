@@ -746,9 +746,9 @@ def test_filler_fills_v2_ports_when_on():
 - Modify: `docs/architecture/README.md`（加「第二版契约（W3-0a）」一段：新端口与所在文件、`v2` 开关与 `v2_active`、`XUANPU_TEST_V2`、`V2Contract` 混入类的用法——第 3 波各线做真实现时把它混进自己的 `Test*` 类）
 - Modify: `docs/guides/testing.md`（开关一节加 `XUANPU_TEST_V2`：取值、与 `XUANPU_TEST_V1=off` 不能同给、`v2_off` 标记）
 
-- [ ] **Step 1:** 写两处；`docs/guides/testing.md` 里的命令只写本线 Task 3 Step 4 实际跑过的那几条与输出。
-- [ ] **Step 2:** `uv run pytest tests/cli/test_examples_and_docs.py -q` PASS。
-- [ ] **Step 3:** 提交 `W3-0a：活文档补第二版契约与测试开关`。
+- [x] **Step 1:** 写两处；`docs/guides/testing.md` 里的命令只写本线 Task 3 Step 4 实际跑过的那几条与输出。
+- [x] **Step 2:** `uv run pytest tests/cli/test_examples_and_docs.py -q` PASS。
+- [x] **Step 3:** 提交 `W3-0a：活文档补第二版契约与测试开关`。
 
 ### Task 17: 交接检查点（不合并）
 

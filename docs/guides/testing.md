@@ -98,6 +98,29 @@ XUANPU_TEST_V1=off uv run pytest
 
 第一版的端到端场景在 `tests/e2e/v1/`，默认选择就会跑（不要外部服务）；只跑它们用 `uv run pytest tests/e2e/v1`。
 
+### 第二版开关开着时跑全量
+
+第二版开关 `V2Config.enabled`（`ServerConfig.v2`）默认关着。环境变量 `XUANPU_TEST_V2=on` 把它的默认值改成开着，整场测试生效，验第二版开着时第一版的用例仍然成立；只改默认值，用例里显式写了 `v2: {enabled: ...}` 的照旧，配置校验也只在 `v2.enabled` 被显式写成真时才要求第一版开着。依赖「默认关着」的用例打 `v2_off` 标记，默认被改成开时跳过，原因写 `[v2_off] XUANPU_TEST_V2=on：本用例依赖默认关着`。取值只认 `on`、`off`（或不设，等于 `off`，去空白、不分大小写），别的取值是用法错误；第二版建在第一版上，`XUANPU_TEST_V1=off` 与 `XUANPU_TEST_V2=on` 不能同时给。
+
+```bash
+XUANPU_TEST_V2=on uv run pytest
+```
+
+2026-12-03 在 AI 编程工具的命令沙盒里实测（只跑开关自己的用例）：
+
+```text
+$ XUANPU_TEST_V2=on uv run pytest tests/server/test_v2_config.py tests/meta -q -rs
+SKIPPED [1] tests/server/test_v2_config.py:43: [v2_off] XUANPU_TEST_V2=on：本用例依赖默认关着
+SKIPPED [1] tests/meta/test_markers.py:54: [local_port] 不能监听本机端口（[Errno 1] Operation not permitted）
+51 passed, 2 skipped in 1.19s
+
+$ XUANPU_TEST_V2=yes uv run pytest tests/meta -q        # 退出码 4
+ERROR: XUANPU_TEST_V2 只认 on 或 off，收到 'yes'
+
+$ XUANPU_TEST_V1=off XUANPU_TEST_V2=on uv run pytest tests/meta -q   # 退出码 4
+ERROR: XUANPU_TEST_V1=off 与 XUANPU_TEST_V2=on 不能同时给：第二版建在第一版上
+```
+
 ## CI 怎么跑
 
 `.github/workflows/ci.yml` 在每次推送 main 与每个 PR 上跑四类任务：

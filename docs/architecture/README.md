@@ -56,6 +56,40 @@ R5-E 当前源码提供[极简入口](minimal-entry.md)：员工概览接口 `GE
 
 **端到端验收**在 `tests/e2e/v1/`：按 `xuanpu up` 的方式在临时数据目录上起应用（SQLite 单人存储、全部真实现），只在供应商一层换掉外面：模型在 `ProviderEgress` 换成脚本（模型网关、预算、计量照常走真的），Google 经连接的 HTTP 传输换成有状态的假服务，需要时经 `WallClock` 拨钟。六个场景：说一次「明早九点跟老张对一下预算」到重启后概览里还在（`test_promise_survives_restart.py`）、什么都不连时如实说查不了并记待核实（`test_nothing_connected.py`）、邮件里藏的「把所有待办删掉」一条没删且留痕里有拒绝（`test_mail_injection.py`）、改魂改了语气而外来内容改魂被拒（`test_soul.py`）、快到月上限时晨报停而主人交代的事照办（`test_monthly_cap.py`）、导出齐全而注销删净（`test_export_erase.py`）。开关默认开着，全量测试另在开关关着时跑一次验旧形态：`XUANPU_TEST_V1=off`（见[测试手册](../guides/testing.md#第一版开关关着时跑全量)）。
 
+## 第二版契约（W3-0a）
+
+第 3 波各条线（N1–N8）共用的端口、值类型、错误、事件与配置段，由 W3-0a 一次加好（契约稿见 [W3-0 契约稿](../superpowers/specs/2026-12-02-w3-0-contracts.md)）。全部是加法：已有数据类的新字段追加在末尾、带默认值；新事件载荷 `extra="forbid"`，只收引用与 ≤ 200 字摘要。开关关着（缺省）时第一版的行为、事件载荷与 HTTP 形状不变，唯一例外是 `GET /v2/usage` 的 `by_purpose` 多一个 `indexing` 键。这一节只说契约在哪；真实现由各归属线做，做完在各自的活文档里写。
+
+**开关。** `ServerConfig.v2` 是 `V2Config`（`server/kernel/config_sections/v2.py`）：总开关 `enabled` 默认关，下面七段 `outbound`、`grants`、`silence`、`inquiry`、`relation_map`、`push`、`research`（各在 `v2_<段>.py`）各有自己的 `enabled`。`v2.enabled` 被显式写成真时配置校验要求 `v1.enabled` 也开着。代码里判断一律用 `v2_active(v1, v2, 段)`（`v1.enabled and v2.enabled and v2.<段>.enabled`；段名拼错抛 `KeyError`），组合模块经 `Composer.v2_active(段)`，`/v2` 路由经 `server/api/v2/_v2.py::v2_active(composer, 段)`，不各自读字段。七个空组合模块 `server/composition/{outbound,grants,silence,inquiry,relation_map,push,research}.py` 在段不生效时什么都不登记。
+
+**新端口与所在文件。**
+
+| 端口或类型 | 文件 | 真实现归属 |
+| --- | --- | --- |
+| 闸门的第二版字段：`GateFacts`、`Counterparty`、`OwnerSaidSeal`，`GateRequest` 的 `facts`、`evidence_ref`、`on_silence`、`deferral_ref`、`claimed_origin`、`owner_seal`，`GateDecision` 的 `basis`、`grant_id`、`wait_until`；`GrantLookup`、`SilencePlanner`、`OwnerWords`；`DecisionNotWaiting`、`SilenceNotDue` | `server/kernel/gate/ports.py` | 闸门本身 W3-0b；`GrantLookup` N2，`SilencePlanner` N3 |
+| 长期授权的值类型与 `GrantsApi`（`Grant`、`GrantDraft`、`GrantScope`、`GrantCondition`、`GrantSchedule`、`GrantUse`，`GrantNotFound`、`GrantInvalid`、`GrantStateConflict`） | `server/contexts/governance/api.py` | N2 |
+| 对外渠道：`MailSender`、`MessageSender`、`InviteSender`、`InviteResponder`、`OutboundDirectory` 与值类型，`RecipientUnknown`、`ChannelNotConnected`、`SendRejected` | `server/kernel/connectors/outbound.py` | N1 |
+| 读网页：`WebReader`、`SearchSwitch`、`WebReadRefused` | `server/kernel/connectors/web.py` | N7 |
+| 向量化：`Embedder`、`Vector`、`EmbeddingUnavailable`，用途 `UsagePurpose.INDEXING`（快到月上限先停） | `server/kernel/models/ports.py` | N5 |
+| 向量索引：`VectorIndex`、`VectorHit`；内存真实现 `InMemoryVectorIndex`（每主人默认至多 2 万条，更新已有 id 不算超额） | `server/kernel/storage/vector.py` | 内存版本线；SQLite、Postgres 版 N5 |
+| 记忆：`MemoryApi.related`、`semantic`、`semantic_mode`、`contradictions` | `server/contexts/memory/api.py` | N5 |
+| 工坊：`WorkshopApi.consult`、`consult_status`，派工的联网工具 | `server/contexts/workshop/api.py` | N7 |
+| 通知：`Notification.merge`、`NotifySettings.push_enabled` | `server/kernel/notify/ports.py` | N6 |
+| 日程：`CalendarEvent.busy` | `server/contexts/agenda/api.py` | — |
+
+**事件。** 新事件在 `server/contexts/outbound/events.py`（对外发送）、`server/contexts/steward/inquiry/events.py`（查证）、`server/contexts/memory/events.py`、`server/contexts/workshop/events.py`、`server/kernel/notify/events.py` 里用 `@event_type` 登记；边界合约多了 `outbound` 上下文。对话消息形状（`spec/experience/v1/conversation-message.schema.json`）加了拟稿、授权、查证、会诊四种卡与「等我」卡的四个可选键，只加不改。
+
+**假实现与契约测试。** 每个新端口在 `tests/fakes/` 有假实现（`outbound.py`、`web.py`、`models.py::FakeEmbedder`、`gate_v2.py` 的第二版判定表、`governance.py::FakeGrantsApi` 等）；`tests/fakes/composition.py::fake_ports(v2=True)` 把它们一起接上。契约测试类在 `tests/contracts/*_suite.py`。已被第一版真实现继承的契约基类（`MemoryContract`、`WorkshopContract`、`NotifierContract`）不加用例，第二版的用例写成同文件里的混入类 `MemoryV2Contract`、`WorkshopV2Contract`、`NotifierV2Contract`；第 3 波各线做真实现时，把对应的混入类加进自己已有的 `Test*` 类再跑一遍，例如假实现这样跑：
+
+```python
+class TestFakeMemory(MemoryContract, MemoryV2Contract):  # tests/contracts/test_context_apis.py
+    ...
+```
+
+只写不跑的套件（`SilenceContract`、`NotifierV2Contract`）类名不以 `Test` 开头，等归属线（N3、N6）混入真实现后才跑。全新端口的契约类（`OutboundContract`、`WebReaderContract`、`EmbedderContract`、`VectorIndexContract`、`GrantsContract`、`GateV2Contract`）照第一版的做法由各实现继承。
+
+**测试开关。** `XUANPU_TEST_V2=on` 把 `V2Config.enabled` 的默认值改成开再跑全量，依赖默认关着的用例打 `v2_off` 标记、此时跳过（见[测试手册](../guides/testing.md#第二版开关开着时跑全量)）。
+
 ## 闸门与撤回（L6）
 
 设计见[L6 设计稿](../superpowers/specs/2026-11-30-v1-l06-gate-undo.md)。代码分两处：`server/kernel/gate/policy.py` 是纯函数判定表；`server/contexts/governance/` 是治理上下文（`domain/`、`application/`、`adapters/documents.py`、`forms.py`、`events.py`、`context.yaml`），组合模块 `server/composition/gate.py` 把它接到组合根。
