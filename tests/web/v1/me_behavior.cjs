@@ -20,7 +20,7 @@ const ME = { ...h.loadFixture("me"), model_configured: true };
 const UNDO = { undo_id: "undo-9", expires_at: "2026-12-31T09:00:00Z" };
 const RESULT = (data, undo) => ({ ok: true, data: data || {}, undo: undo === undefined ? UNDO : undo, decision_id: null, reason: null });
 const HOME_ROUTES = {
-  "GET /v2/conversation/messages": { messages: [], has_more: false },
+  "GET /v2/conversation/messages": { items: [], next_before: null },
   "GET /v2/stream": () => h.text("", { headers: { "content-type": "text/event-stream" } }),
   "GET /v2/overview": { today: [], waiting: [], in_progress: [], notifications: [] },
   "GET /v2/stage": { events: [], last_seq: 0 },

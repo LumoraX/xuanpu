@@ -182,7 +182,8 @@ async def list_messages(request: Request) -> Response:
         if end < 0:
             raise MockError(404, "not_found", f"message {before} not found")
     start = max(0, end - limit)
-    return JSONResponse({"messages": state.messages[start:end], "has_more": start > 0})
+    items = state.messages[start:end]
+    return JSONResponse({"items": items, "next_before": items[0]["id"] if items and start > 0 else None})
 
 
 async def search_messages(request: Request) -> Response:
@@ -193,7 +194,7 @@ async def search_messages(request: Request) -> Response:
     if not query:
         raise MockError(400, "invalid_request", "q is required")
     hits = [m for m in state.messages if query in m["text"].lower()]
-    return JSONResponse({"messages": hits[-50:]})
+    return JSONResponse({"items": hits[-50:]})
 
 
 def _cursor(raw: str | None, name: str) -> int:

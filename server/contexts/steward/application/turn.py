@@ -43,7 +43,11 @@ from server.contexts.steward.application.turn_report import TurnReporter
 from server.contexts.steward.application.turn_tools import TurnState, TurnTools
 from server.contexts.steward.domain.claims import ButlerReply, verify_claims
 from server.contexts.steward.domain.labels import join_labels
-from server.contexts.steward.domain.onboarding import QUESTIONS, in_window
+from server.contexts.steward.domain.onboarding import (
+    ONBOARDING_MSG_PREFIX,
+    QUESTIONS,
+    in_window,
+)
 from server.contexts.steward.domain.wording import (
     FILING_FAILED,
     MODEL_NOT_CONFIGURED,
@@ -83,10 +87,12 @@ _RECENT_LIMIT = 20
 
 
 def asked_onboarding(prior: Sequence[Message]) -> bool:
-    """上一条管家的话里有没有认识主人的问题。"""
+    """上一条管家的话是不是头几天的基础问询（按消息 id 前缀或文案识别）。"""
     for m in reversed(prior):
         if m.role == "butler":
-            return any(question in m.text for _, question in QUESTIONS)
+            return m.id.startswith(ONBOARDING_MSG_PREFIX) or any(
+                question in m.text for _, question in QUESTIONS
+            )
     return False
 
 

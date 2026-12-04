@@ -61,11 +61,12 @@ function createTalk(opts = {}) {
     if (req.query.before) end = talk.messages.findIndex(m => m.id === req.query.before);
     if (end < 0) return h.apiError(404, "not_found", "no such message");
     const start = Math.max(0, end - limit);
-    return { messages: talk.messages.slice(start, end), has_more: start > 0 };
+    const items = talk.messages.slice(start, end);
+    return { items, next_before: items.length && start > 0 ? items[0].id : null };
   };
   const search = req => {
     const q = String(req.query.q || "").toLowerCase();
-    return { messages: talk.messages.filter(m => m.text.toLowerCase().includes(q)).slice(-50) };
+    return { items: talk.messages.filter(m => m.text.toLowerCase().includes(q)).slice(-50) };
   };
   talk.routes = {
     "GET /v2/me": () => ME,

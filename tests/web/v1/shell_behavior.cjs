@@ -10,7 +10,7 @@ const h = require("./harness.cjs");
 
 // 首页对话与事件流（Task 4 起首页挂对话与输入）：空对话、立即结束的流
 const HOME_ROUTES = {
-  "GET /v2/conversation/messages": { messages: [], has_more: false },
+  "GET /v2/conversation/messages": { items: [], next_before: null },
   "GET /v2/stream": () => h.text("", { headers: { "content-type": "text/event-stream" } }),
   // 首页概览（Task 5 起首页挂概览）：四块都空
   "GET /v2/overview": { today: [], waiting: [], in_progress: [], notifications: [] },

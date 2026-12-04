@@ -55,6 +55,7 @@ from server.contexts.connections.application.gated import (
 )
 from server.contexts.connections.application.guard import ConnectionGuard
 from server.contexts.connections.application.oauth import OAuthFlow
+from server.contexts.connections.application.plugin_settings import PluginSettingsService
 from server.contexts.connections.application.search import RoutedWebSearch
 from server.contexts.connections.application.settings import ConnectionSettings
 from server.contexts.connections.application.tokens import TokenService
@@ -208,10 +209,12 @@ def compose(composer: Composer, *, transport: httpx.AsyncBaseTransport | None = 
     flow = OAuthFlow(storage=storage, vault=vault, clients=live.oauth, apps=apps, tokens=tokens,
                      clock=now, attempt_ttl_seconds=section.attempt_ttl_seconds)
     settings = ConnectionSettings(storage=storage, vault=vault, tokens=tokens, clock=now)
+    plugin_settings = PluginSettingsService(storage=storage, vault=vault, clock=now)
     call = GateCall(gate=gate, guard=ConnectionGuard(storage=storage, tokens=tokens, clock=now))
     builder = _Builder(live=live, tokens=tokens, apps=apps, call=call, settings=settings,
                        clock=now)
     composer.add_resource(RESOURCE, _http_resource(section, transport, builder))
+    composer.provide(PluginSettingsService, plugin_settings)
     composer.provide(SourceDirectory, ConnectionDirectory(storage=storage, sources=live.sources))
     composer.provide(WebSearch, RoutedWebSearch(
         storage=storage, model=ModelWebSearch(composer.require(ModelGateway).get, clock=now),

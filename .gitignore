@@ -24,6 +24,9 @@ deploy.env
 .coverage.*
 htmlcov/
 
+# 本地开发运行数据与配置（发布环境才放用户目录）
+/data/
+
 # taifeng 运行产物
 .taifeng/
 threads/

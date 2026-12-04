@@ -140,6 +140,35 @@ test("fast frames keep the high tier", async () => {
   assert.equal(home.$('#xv1-stage [data-role="stage-note"]').hidden, true);
 });
 
+test("hidden home or long background pause does not falsely step down the tier", async () => {
+  const home = await boot({ raf: env => fn => env.window.setTimeout(fn, 80) });
+  const main = home.$("#xv1-home");
+  main.hidden = true;
+  await home.env.tick(6000);
+  assert.equal(home.stage.getAttribute("data-tier"), "high", "throttled frames while hidden do not downgrade");
+  main.hidden = false;
+  await home.env.tick(600);
+  assert.equal(home.stage.getAttribute("data-tier"), "high");
+});
+
+test("choosing a skin explicitly recovers from a slow-frame low tier when WebGL 2 is available", async () => {
+  let interval = 80;
+  const home = await boot({
+    raf: env => fn => env.window.setTimeout(fn, interval),
+    beforeStart: registerSkin("builtin:wall", { create: () => ({ cast() {}, settle() {}, play() {}, destroy() {} }) }),
+  });
+  await home.env.tick(5200);
+  assert.equal(home.stage.getAttribute("data-tier"), "low");
+  assert.equal(home.stage.getAttribute("data-skin"), "builtin:courtyard");
+  interval = 16;
+  const picker = home.$('#xv1-stage [data-role="skin-picker"]');
+  picker.value = "builtin:wall";
+  picker.dispatchEvent(new h.FakeEvent("change", { bubbles: true }));
+  await home.env.flush();
+  assert.equal(home.stage.getAttribute("data-tier"), "high");
+  assert.equal(home.stage.getAttribute("data-skin"), "builtin:wall");
+});
+
 /** 在首屏脚本跑完、主壳启动前登记一个皮肤。 */
 function registerSkin(id, skin) {
   return env => env.window.XuanpuPluginHost.register({ plugin_id: id, title: "Skin " + id, slot: "stage-skin", skin });

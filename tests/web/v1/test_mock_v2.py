@@ -92,7 +92,7 @@ async def test_proposal_cards_apply_through_the_real_contracts(client: httpx.Asy
     """对话里有改魂、改名字两张提议卡；照卡上的提议调 PUT /v2/soul、PUT /v2/butler/profile 真改了。"""
     await _login(client)
     page = (await client.get("/v2/conversation/messages", params={"limit": 50})).json()
-    cards = {c["kind"]: c for m in page["messages"] for c in m["cards"]}
+    cards = {c["kind"]: c for m in page["items"] for c in m["cards"]}
     soul_card, profile_card = cards["soul_proposal"], cards["profile_proposal"]
     await client.put("/v2/soul", json={"text": soul_card["text"]})
     assert (await client.get("/v2/soul")).json()["text"] == soul_card["text"]
@@ -321,10 +321,10 @@ async def test_message_working_then_reply_and_same_receipt(client: httpx.AsyncCl
     assert replies[0]["data"]["payload"]["reply_to"] == receipt["owner_message"]["id"]
     assert "steward.CommissionClosed" in [f["event"] for f in frames]
     latest = (await client.get("/v2/conversation/messages", params={"limit": 5})).json()
-    ids = [m["id"] for m in latest["messages"]]
+    ids = [m["id"] for m in latest["items"]]
     assert receipt["owner_message"]["id"] in ids
     assert replies[0]["data"]["payload"]["message_id"] in ids
-    final = next(m for m in latest["messages"]
+    final = next(m for m in latest["items"]
                  if m["id"] == replies[0]["data"]["payload"]["message_id"])
     assert [c["kind"] for c in final["cards"]] == ["result"]
 
@@ -349,12 +349,12 @@ async def test_history_pages_through_2000_without_duplicates(client: httpx.Async
     """2000 条历史：从最新一页往上逐页取完，条数一致、无重复、旧→新有序；搜索能找到最早那条。"""
     await _login(client)
     page = (await client.get("/v2/conversation/messages", params={"limit": 50})).json()
-    collected = list(page["messages"])
-    while page["has_more"]:
-        oldest = page["messages"][0]["id"]
+    collected = list(page["items"])
+    while page["next_before"]:
+        oldest = page["next_before"]
         page = (await client.get("/v2/conversation/messages",
                                  params={"before": oldest, "limit": 50})).json()
-        collected = page["messages"] + collected
+        collected = page["items"] + collected
     ids = [m["id"] for m in collected]
     assert len(ids) == 2000 and len(set(ids)) == 2000
     stamps = [m["at"] for m in collected]
@@ -362,7 +362,7 @@ async def test_history_pages_through_2000_without_duplicates(client: httpx.Async
     seed = json.loads((FIXTURES / "messages-seed.json").read_text(encoding="utf-8"))
     needle = seed["early"][0]
     found = (await client.get("/v2/conversation/search", params={"q": needle["text"][:6]})).json()
-    assert needle["id"] in [m["id"] for m in found["messages"]]
+    assert needle["id"] in [m["id"] for m in found["items"]]
     unknown = await client.get("/v2/conversation/messages", params={"before": "m-nope"})
     assert unknown.status_code == 404
 

@@ -34,6 +34,7 @@ from server.contexts.steward.application.commissions import CommissionReports
 from server.contexts.steward.application.conversation import ConversationService
 from server.contexts.steward.application.filing import Filing
 from server.contexts.steward.application.followups import FollowUps
+from server.contexts.steward.application.heartbeat import HeartbeatService
 from server.contexts.steward.application.soul_service import SoulService
 from server.contexts.steward.application.turn import TurnRunner
 from server.contexts.steward.commission.api import CommissionApi
@@ -42,6 +43,7 @@ from server.contexts.vault.api import VaultApi
 from server.contexts.workshop.api import WorkshopApi
 from server.kernel.commands import CommandBus
 from server.kernel.connectors.sources import SourceDirectory, WebSearch
+from server.kernel.events.ports import PresenceTracker
 from server.kernel.events.registry import UnknownEventType, registered
 from server.kernel.gate.ports import UndoRegistry
 from server.kernel.models.ports import ModelGateway, UsageBudget
@@ -57,6 +59,7 @@ if TYPE_CHECKING:
     from server.composition import Composer
     from server.kernel.config_sections.steward import StewardSection
     from server.kernel.events.envelope import EventEnvelope
+    from server.kernel.scope import Scope
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +76,17 @@ def _optional_web_search(composer: Composer) -> Callable[[], WebSearch | None]:
             logger.info("组合根里没有 WebSearch，这一轮到外面不可用")
             return None
         return cast("WebSearch", port)
+
+    return get
+
+
+def _optional_presence(composer: Composer) -> Callable[[], PresenceTracker | None]:
+    """在线状态的延迟取法：组合根里有就用，没有返回 None。"""
+
+    def get() -> PresenceTracker | None:
+        """当前组合根里的在线状态跟踪器；没有交回 None。"""
+        port = composer.ports().get(PresenceTracker)
+        return None if port is None else cast("PresenceTracker", port)
 
     return get
 
@@ -109,28 +123,41 @@ def compose(composer: Composer) -> None:
                           section=section, clock=now)
     reports = CommissionReports(docs, commission=commission, workshop=workshop, model=model,
                                 notifier=notifier, issuer=issuer, section=section, clock=now)
+    scheduler = composer.require(Scheduler).get
     brief = BriefService(
-        docs, storage=storage, scheduler=composer.require(Scheduler).get, notifier=notifier,
+        docs, storage=storage, scheduler=scheduler, notifier=notifier,
         profiles=profiles, budget=composer.require(UsageBudget).get, model=model,
         agenda=agenda, governance=composer.require(GovernanceApi).get, followups=followups,
         attention=attention, issuer=issuer, section=section, clock=now)
+    heartbeat = HeartbeatService(
+        docs, souls=souls, storage=storage, memory=composer.require(MemoryApi).get, model=model,
+        scheduler=scheduler, notifier=notifier, profiles=profiles, issuer=issuer,
+        section=section, clock=now, presence=_optional_presence(composer))
     runner = _turn_runner(composer, section, docs=docs, souls=souls, attention=attention,
                           followups=followups)
+
+    async def on_first_message(scope: Scope) -> None:
+        """主人第一条消息后排好晨报与管家心跳。"""
+        await brief.ensure_scheduled(scope)
+        await heartbeat.ensure_scheduled(scope)
+
     service = ConversationService(
         docs, lambda: runner, blobs=storage, clock=now,
         ack_window_seconds=section.ack_window_seconds, issuer=issuer,
-        on_first_message=brief.ensure_scheduled)
+        on_first_message=on_first_message)
     composer.provide(ConversationApi, service)
     _register(composer, docs=docs, souls=souls, service=service)
     composer.add_worker(WORKER, service.run)
 
     async def ready(_: Composer) -> None:
-        """启动时：把没办完的对话重新排队，给每位主人排好晨报。"""
+        """启动时：把没办完的对话重新排队，给每位主人排好晨报与管家心跳。"""
         await service.recover()
         await brief.ensure_all()
+        await heartbeat.ensure_all()
 
     composer.on_ready(ready)
-    _subscribe_all(composer, brief=brief, followups=followups, reports=reports)
+    _subscribe_all(composer, brief=brief, followups=followups, reports=reports,
+                   heartbeat=heartbeat)
 
 
 def _turn_runner(composer: Composer, section: StewardSection, *, docs: StewardDocuments,
@@ -168,10 +195,13 @@ def _register(composer: Composer, *, docs: StewardDocuments, souls: SoulService,
 
 
 def _subscribe_all(composer: Composer, *, brief: BriefService, followups: FollowUps,
-                   reports: CommissionReports) -> None:
-    """事件处理器：晨报、跟进、匠人回报。"""
+                   reports: CommissionReports, heartbeat: HeartbeatService) -> None:
+    """事件处理器：晨报、管家心跳、跟进、匠人回报。"""
     _subscribe(composer, "workflow.TimerFired", brief.on_timer, "steward.brief")
     _subscribe(composer, "notify.SettingsChanged", brief.on_settings_changed, "steward.brief")
+    _subscribe(composer, "workflow.TimerFired", heartbeat.on_timer, "steward.heartbeat")
+    _subscribe(composer, "notify.SettingsChanged", heartbeat.on_settings_changed,
+               "steward.heartbeat")
     _subscribe(composer, "steward.CommissionOverdue", followups.on_commission_overdue,
                "steward.followups")
     _subscribe(composer, "agenda.CommitmentDue", followups.on_commitment_due,

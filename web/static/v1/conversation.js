@@ -1,4 +1,4 @@
-// 一场对话：首屏取最新一页，滚到顶向上翻页直到 has_more=false；按 id 合并去重、按 at 排序；顶部搜索并定位；流里来 ReplySent 时补上新消息；卡片交给 cards.js。没有「新对话」「清空」。
+// 一场对话：首屏取最新一页，滚到顶向上翻页直到 next_before=null；按 id 合并去重、按 at 排序；顶部搜索并定位；流里来 ReplySent 时补上新消息；卡片交给 cards.js。没有「新对话」「清空」。
 //
 // 与输入框的联系：XV1.conversation.channel(document) 给出同一页上共享的 {view, composer}；
 //   view.addPending({text, files}) -> {resolve(receipt), fail(retry)}：输入框发出后立即画主人原话与「发送中」，
@@ -134,8 +134,9 @@
     try {
       const page = await fetchPage(view, null);
       if (view.disposed) return;
-      merge(view, page.messages || []);
-      view.hasMore = Boolean(page.has_more);
+      merge(view, page.items || []);
+      view.nextBefore = page.next_before || null;
+      view.hasMore = Boolean(view.nextBefore);
       view.loaded = true;
     } catch (err) {
       if (view.disposed) return;
@@ -155,10 +156,11 @@
       const box = view.root;
       const fromBottom = box.scrollHeight - box.scrollTop;
       try {
-        const page = await fetchPage(view, view.order[0].id);
+        const page = await fetchPage(view, view.nextBefore || view.order[0].id);
         if (view.disposed) return false;
-        merge(view, page.messages || [], true);
-        view.hasMore = Boolean(page.has_more);
+        merge(view, page.items || [], true);
+        view.nextBefore = page.next_before || null;
+        view.hasMore = Boolean(view.nextBefore);
         box.scrollTop = Math.max(0, box.scrollHeight - fromBottom);
         return true;
       } catch (err) {
@@ -178,11 +180,12 @@
     const follow = nearBottom(view);
     let page = await fetchPage(view, null);
     for (let i = 0; !view.disposed; i++) {
-      const messages = page.messages || [];
+      const messages = page.items || [];
       const overlaps = messages.some(m => view.byId.has(m.id));
       merge(view, messages, i > 0);
-      if (overlaps || !page.has_more || !messages.length || !view.order.length || i >= CATCH_UP_PAGES) break;
-      page = await fetchPage(view, messages[0].id);
+      const nextBefore = page.next_before || null;
+      if (overlaps || !nextBefore || !messages.length || !view.order.length || i >= CATCH_UP_PAGES) break;
+      page = await fetchPage(view, nextBefore);
     }
     if (!view.disposed && follow) scrollToBottom(view);
   }
@@ -243,7 +246,7 @@
     view.resultsBox.hidden = false;
     try {
       const found = await view.deps.api.get("/v2/conversation/search", { q });
-      if (!view.disposed && seq === view.searchSeq) drawResults(view, found.messages || []);
+      if (!view.disposed && seq === view.searchSeq) drawResults(view, found.items || []);
     } catch (err) {
       root.console.error("xv1: search failed", err);
       if (!view.disposed && seq === view.searchSeq) view.searchStatus.textContent = view.deps.t("search_failed");
@@ -330,7 +333,7 @@
     const doc = deps.document;
     const view = {
       root: rootEl, deps, doc, t: deps.t, byId: new Map(), order: [], arrival: 0, headArrival: 0,
-      loaded: false, hasMore: false, failed: false, disposed: false, olderPromise: null, catchUp: null, catchUpAgain: false,
+      loaded: false, hasMore: false, nextBefore: null, failed: false, disposed: false, olderPromise: null, catchUp: null, catchUpAgain: false,
     };
     view.cardContext = {
       api: deps.api, t: deps.t, document: doc, formatDateTime: deps.formatDateTime, now: () => Date.now(),

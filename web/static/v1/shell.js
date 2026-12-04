@@ -35,6 +35,7 @@
     { name: "setup", path: "/setup", auth: true },
     { name: "verify", path: "/verify-email", auth: true },
     { name: "reset", path: "/reset-password", auth: true },
+    { name: "space", prefix: "/space", lazy: "space.js" },
     { name: "more", prefix: "/more", lazy: "more.js" },
     { name: "me", prefix: "/me", lazy: "me/index.js" },
   ];
@@ -88,7 +89,7 @@
     const line = el(doc, "div", "xv1-brandline");
     line.append(brand, badge);
     const nav = el(doc, "nav", "xv1-nav");
-    for (const [href, key] of [["/more", "nav_more"], ["/me", "nav_me"]]) {
+    for (const [href, key] of [["/space", "nav_space"], ["/more", "nav_more"], ["/me", "nav_me"]]) {
       const link = el(doc, "a", null, t(key));
       link.setAttribute("href", href);
       link.setAttribute("data-xv1-link", "");

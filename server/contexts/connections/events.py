@@ -70,3 +70,23 @@ class SearchChanged(BaseModel):
 
     enabled: bool
     provider: Literal["search-model", "search-key"]
+
+
+@event_type("connections.PluginSettingsSaved")
+class PluginSettingsSaved(BaseModel):
+    """独立插件 Settings 已保存；事件仅记插件名与字段名，绝不记任何配置值或密钥。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plugin_id: str
+    plain_fields: list[str]
+    secret_fields_updated: list[str]
+
+
+@event_type("connections.PluginSettingsRemoved")
+class PluginSettingsRemoved(BaseModel):
+    """独立插件 Settings 已移除。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plugin_id: str

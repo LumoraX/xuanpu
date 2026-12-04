@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuanpu.dev/spec/forms/plugin_settings.v1.schema.json",
+  "title": "xuanpu plugin settings form v1",
+  "description": "第三方/独立插件的声明式 Settings 渲染表单（已按一种语言渲染）。支持严格类型、语义格式与安全正则双端校验，敏感字段永不回显明文。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plugin_id", "title", "description", "fields"],
+  "properties": {
+    "plugin_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    "title": {"type": "string", "minLength": 1},
+    "description": {"type": "string"},
+    "fields": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/field"}
+    }
+  },
+  "$defs": {
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type",
+        "label",
+        "description",
+        "group",
+        "env",
+        "required",
+        "secret",
+        "configured",
+        "default",
+        "value",
+        "format",
+        "pattern",
+        "pattern_message",
+        "minimum",
+        "maximum",
+        "multiple_of",
+        "min_length",
+        "max_length",
+        "enum",
+        "min_items",
+        "max_items",
+        "unique_items"
+      ],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "type": {"enum": ["integer", "number", "string", "boolean", "array"]},
+        "label": {"type": "string", "minLength": 1},
+        "description": {"type": "string"},
+        "group": {"type": ["string", "null"]},
+        "env": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,127}$"},
+        "required": {"type": "boolean"},
+        "secret": {"type": "boolean"},
+        "configured": {"type": "boolean"},
+        "default": {},
+        "value": {},
+        "format": {
+          "enum": ["email", "uri", "hostname", "ipv4", "uuid", "date", "date-time", null]
+        },
+        "pattern": {"type": ["string", "null"]},
+        "pattern_message": {"type": ["string", "null"]},
+        "minimum": {"type": ["number", "null"]},
+        "maximum": {"type": ["number", "null"]},
+        "multiple_of": {"type": ["number", "null"]},
+        "min_length": {"type": ["integer", "null"], "minimum": 0},
+        "max_length": {"type": ["integer", "null"], "minimum": 0},
+        "enum": {
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "min_items": {"type": ["integer", "null"], "minimum": 0},
+        "max_items": {"type": ["integer", "null"], "minimum": 0},
+        "unique_items": {"type": "boolean"}
+      }
+    }
+  }
+}

@@ -19,6 +19,7 @@
   const SKIN_NAME = /^[a-z][a-z0-9-]{0,62}$/;
   const MEASURE_MS = 5000;
   const SLOW_FRAME_MS = 50;
+  const MAX_MEASURED_GAP_MS = 500;
   const FLAT_LIMIT = 30;
   const NEXT_TIER = { high: "low", low: "flat", flat: "flat" };
   const SKIN_LABELS = { "builtin:courtyard": "stage_skin_courtyard", "builtin:control-center": "stage_skin_control_center" };
@@ -295,18 +296,29 @@
     root.queueMicrotask(() => { view.renderQueued = false; render(view); });
   }
 
-  /** 量开场 5 秒的平均帧时间；超过 50 毫秒降一档并说明。挂载换了（gen 变了）就停。 */
+  /** 舞台此刻可见（标签页在前台且首页没被切页隐藏）；不可见时不量帧，免得节流误判成卡顿。 */
+  function isStageVisible(view) {
+    if (view.doc.visibilityState === "hidden") return false;
+    if (view.el && typeof view.el.closest === "function" && view.el.closest("[hidden]")) return false;
+    return true;
+  }
+
+  /** 量开场 5 秒可见期间的平均帧时间；超过 50 毫秒降一档并说明。隐藏、后台或单次长停顿（如切标签、下载模块）不计入。 */
   function measure(view, gen) {
-    let start = null;
+    let last = null;
+    let activeMs = 0;
     let frames = 0;
     const step = () => {
       if (view.disposed || gen !== view.gen) return;
       const now = view.env.now();
-      if (start === null) start = now;
-      else frames += 1;
-      const elapsed = now - start;
-      if (elapsed < MEASURE_MS) { view.env.raf(step); return; }
-      if (frames && elapsed / frames > SLOW_FRAME_MS) {
+      if (!isStageVisible(view)) { last = null; view.env.raf(step); return; }
+      if (last !== null) {
+        const dt = now - last;
+        if (dt > 0 && dt < MAX_MEASURED_GAP_MS) { activeMs += dt; frames += 1; }
+      }
+      last = now;
+      if (activeMs < MEASURE_MS) { view.env.raf(step); return; }
+      if (frames && activeMs / frames > SLOW_FRAME_MS) {
         view.tier = NEXT_TIER[view.tier];
         view.notes.tier = view.t("stage_note_slow");
         render(view);
@@ -430,8 +442,12 @@
     if (view.disposed) return;
     view.offChange = Stage.onChange(reason => {
       if (view.disposed) return;
-      if (reason === "mode") syncTianyan(view);
-      else schedule(view);
+      if (reason === "mode") { syncTianyan(view); return; }
+      if (reason === "skin" && view.hasWebgl2 && view.tier !== "high") {
+        view.tier = "high";
+        view.notes.tier = "";
+      }
+      schedule(view);
     });
     render(view);
     syncTianyan(view);
@@ -444,9 +460,21 @@
     closeTianyan(view);
     if (view.unsubscribe) view.unsubscribe();
     if (view.offChange) view.offChange();
+    if (view.offResize) view.offResize();
     destroyScene(view);
     if (root.XuanpuStage) root.XuanpuStage.forget();
     view.el.replaceChildren();
+  }
+
+  /** 窗口尺寸变化时刷新皮肤可选状态；原先因窗口偏窄没挂上的皮肤变得可用时自动切上。 */
+  function onResize(view) {
+    if (view.disposed || !root.XuanpuStage) return;
+    drawPicker(view);
+    const chosen = root.XuanpuStage.chosen();
+    const listed = root.XuanpuStage.skins().find(skin => skin.id === chosen);
+    if (view.tier === "high" && chosen && chosen !== view.activeId && listed && listed.available && !view.broken.has(chosen)) {
+      schedule(view);
+    }
   }
 
   /** 挂到 #xv1-stage（见文件头）；返回 {unmount}。 */
@@ -455,13 +483,19 @@
     const view = {
       deps, doc, t: deps.t, el: rootEl, env: deviceEnv(doc), preferences: (deps.me && deps.me.preferences) || {},
       state: XV1.stageModel.empty(), loaded: false, pending: [], lastSeq: 0, played: new Set(), broken: new Set(),
-      tier: "high", notes: { tier: "", skin: "", data: "" }, scene: null, activeId: null, gen: 0, renderQueued: false,
-      replaying: false, replayScene: null, tianyan: null, tianyanBox: null, tianyanGen: 0, disposed: false,
-      unsubscribe: null, offChange: null,
+      hasWebgl2: true, tier: "high", notes: { tier: "", skin: "", data: "" }, scene: null, activeId: null, gen: 0,
+      renderQueued: false, replaying: false, replayScene: null, tianyan: null, tianyanBox: null, tianyanGen: 0,
+      disposed: false, unsubscribe: null, offChange: null, offResize: null,
     };
     rootEl.classList.add("xv1-stage-host");
     buildDom(view);
-    if (!view.env.webgl2()) { view.tier = "low"; view.notes.tier = view.t("stage_note_no_webgl2"); }
+    view.hasWebgl2 = Boolean(view.env.webgl2());
+    if (!view.hasWebgl2) { view.tier = "low"; view.notes.tier = view.t("stage_note_no_webgl2"); }
+    if (typeof root.addEventListener === "function") {
+      const handler = () => onResize(view);
+      root.addEventListener("resize", handler);
+      view.offResize = () => { if (typeof root.removeEventListener === "function") root.removeEventListener("resize", handler); };
+    }
     const Stage = root.XuanpuStage;
     if (!Stage) throw new Error("xv1: stage-skins.js (XuanpuStage) is not loaded");
     Stage.configure({ prefs: accountPrefs(view) });

@@ -212,6 +212,78 @@
     return box;
   }
 
+  /** 渲染单张独立插件 Settings 卡片并绑定保存动作。 */
+  function pluginCard(view, schema, index) {
+    const { ctx, kit } = view;
+    const { doc, t } = ctx;
+    const card = kit.el(doc, "div", "xv1-card xv1-more-card");
+    card.setAttribute("data-plugin-card", String(schema.plugin_id));
+    card.appendChild(kit.el(doc, "h4", null, schema.title || schema.plugin_id));
+    if (schema.description) card.appendChild(kit.el(doc, "p", "xv1-muted xv1-me-hint", schema.description));
+    const formView = XV1.pluginSettings.render(doc, schema, t, index);
+    const submit = kit.el(doc, "button", "xv1-button xv1-button--primary", t("plugin_settings_save"));
+    submit.setAttribute("type", "submit");
+    const status = kit.status(doc, "plugin-settings-status");
+    const foot = kit.el(doc, "div", "xv1-me-foot");
+    foot.append(submit, status);
+    formView.node.appendChild(foot);
+    formView.node.addEventListener("submit", event => {
+      event.preventDefault();
+      const got = formView.read();
+      if (!got.ok) { status.textContent = t("more_fix_fields"); return; }
+      formView.clearSecrets();
+      submit.disabled = true;
+      status.textContent = t("more_submitting");
+      kit.report((async () => {
+        try {
+          const updated = await ctx.api.put(
+            "/v2/plugin-settings/" + encodeURIComponent(schema.plugin_id) + "?locale=" + encodeURIComponent(ctx.locale || "zh"),
+            { values: got.values },
+          );
+          if (!ctx.alive()) return;
+          status.textContent = t("plugin_settings_saved");
+          if (updated && updated.plugin_id) card.replaceWith(pluginCard(view, updated, index));
+        } catch (err) {
+          if (!ctx.alive()) return;
+          if (err && err.body && err.body.error && err.body.error.field_errors) {
+            formView.applyServerErrors(err.body.error.field_errors);
+          }
+          status.textContent = kit.errorText(t, err);
+        } finally {
+          submit.disabled = false;
+        }
+      })());
+    });
+    card.appendChild(formView.node);
+    return card;
+  }
+
+  /** 按需拉取已登记的独立插件 Settings（后端无此接口或无插件时静默跳过）。 */
+  async function loadPluginSettings(view) {
+    const { ctx, kit } = view;
+    if (!ctx.loader || typeof ctx.loader.load !== "function") return;
+    let res;
+    try {
+      res = await ctx.api.get("/v2/plugin-settings", { locale: ctx.locale || "zh" });
+    } catch {
+      return;
+    }
+    if (!ctx.alive()) return;
+    const list = (res && Array.isArray(res.plugins)) ? res.plugins : [];
+    if (list.length === 0) return;
+    try {
+      await ctx.loader.load("plugin-settings.js");
+    } catch {
+      return;
+    }
+    if (!ctx.alive() || !XV1.pluginSettings) return;
+    const block = kit.section(ctx.doc, ctx.t("plugin_settings_title"), "plugin-settings");
+    list.forEach((schema, i) => block.appendChild(pluginCard(view, schema, i)));
+    if (view.pluginBlock && view.pluginBlock.parentNode) view.pluginBlock.replaceWith(block);
+    else view.host.appendChild(block);
+    view.pluginBlock = block;
+  }
+
   /** 画全部：回调说明、已连的、连上新的、正本、搜索。 */
   function draw(view, data) {
     const { ctx, kit } = view;
@@ -234,6 +306,7 @@
     const parts = [list, primaryBlock(view, data), searchBlock(view, data.search)];
     if (view.callback === undefined) view.callback = callbackBlock(view, view.query, data);
     if (view.callback) parts.unshift(view.callback);
+    if (view.pluginBlock) parts.push(view.pluginBlock);
     view.host.replaceChildren(...parts);
   }
 
@@ -252,10 +325,11 @@
     const kit = ctx.kit;
     const data = await kit.load(ctx, host, () => ctx.api.get("/v2/connections"));
     if (!data || !ctx.alive()) return null;
-    const view = { ctx, kit, host, query: ctx.route ? ctx.route.query : null, callback: undefined };
+    const view = { ctx, kit, host, query: ctx.route ? ctx.route.query : null, callback: undefined, pluginBlock: null };
     view.status = kit.status(ctx.doc);
     view.actions = kit.el(ctx.doc, "div", "xv1-me-actions");
     draw(view, data);
+    kit.report(loadPluginSettings(view));
     return null;
   }
 

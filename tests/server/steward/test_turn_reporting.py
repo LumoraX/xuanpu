@@ -157,23 +157,15 @@ async def test_search_with_external_input_carries_external_label() -> None:
     assert any(label.trust == "external" for label in web.labels[0])
 
 
-async def test_onboarding_one_question_and_unknown_person() -> None:
-    """验收 13：头 3 天每条回复至多一句认识问题，第 4 天没有；不认识的人说「还不了解」。"""
+async def test_onboarding_not_hard_inserted_and_unknown_person() -> None:
+    """业务回复不硬插入头几天问询（交由事件驱动的管家模型自主决定）；不认识的人仍说「还不了解」。"""
     r = rig()
-    outward = QUESTIONS[3][1]
-    texts: list[str] = []
-    for day_turns in (2, 1, 1):
-        for _ in range(day_turns):
-            out = await turn(r, "嗯", [model_reply(understand()), answer("好的。")])
-            texts.append(out.reply.text)
-            assert out.asks_owner
-        await r.w.clock.advance(86400 - 60)
-    assert all(_questions(t) == 1 for t in texts)
-    assert sum(outward in t for t in texts) == 1
-    profile = await r.souls.profile(A)
-    assert profile.outward_asked_at is not None
+    out = await turn(r, "嗯", [model_reply(understand()), answer("好的。")])
+    assert out.reply.text == "好的。"
+    assert _questions(out.reply.text) == 0
+    assert not out.asks_owner
 
-    await r.w.clock.advance(3 * 3600)  # 第 4 天：窗口已过
+    await r.w.clock.advance(4 * 86400)  # 第 4 天：窗口已过
     out = await turn(r, "李四最近怎么样", [
         model_reply(understand(people=["李四"])),
         answer("李四挺好的。", claims=[{"text": "李四挺好的", "kind": "fact"}]),

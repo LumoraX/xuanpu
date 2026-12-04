@@ -89,8 +89,8 @@ V1_SHELL_PAGES: tuple[str, ...] = (
 )
 """第一版主壳精确匹配的页面（根路径另行处理）；与 ``web/static/v1/shell.js`` 的路由表一致。"""
 
-V1_SHELL_PREFIXES: tuple[str, ...] = ("/more", "/me")
-"""第一版主壳按前缀匹配的页面：自身与其下任意子路径（「更多」的各栏、「我」的各页）。"""
+V1_SHELL_PREFIXES: tuple[str, ...] = ("/space", "/more", "/me")
+"""第一版主壳按前缀匹配的页面：自身与其下任意子路径（「空间」工作台、「更多」的各栏、「我」的各页）。"""
 
 
 def _register_v1_shell(app: FastAPI, page: Path) -> None:
