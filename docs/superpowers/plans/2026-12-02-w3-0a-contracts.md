@@ -321,12 +321,12 @@ async def test_address_never_in_receipt_ref(self):
 
 **Interfaces:**
 - Consumes: Task 1 无；第一版的 `Gate`、`GateRequest`、`EffectClass.SEARCH`、`Observation`、`UsagePurpose`。
-- Produces（契约稿第 8.1 节）：`WebReader.read(scope, url, *, purpose, labels=None) -> Observation`；`WebReadRefused(PlatformError)`：`code = "web_read_refused"`、`__init__(self, reason: WebReadReason, *, status: int | None = None, message: str | None = None)`，实例属性 `reason`、`status`；`WebReadReason = Literal["off", "gate_denied", "scheme", "private_address", "too_large", "timeout", "needs_script", "not_text", "http_error"]`；常量 `MAX_BYTES = 2_000_000`、`TIMEOUT_SECONDS = 10.0`、`SUMMARY_CHARS = 8000`；`SearchSwitch.is_on(scope) -> bool`（开工前评审 R6）。
+- Produces（契约稿第 8.1 节）：`WebReader.read(scope, url, *, purpose, labels=None) -> Observation`；`WebReadRefused(PlatformError)`：`code = "web_read_refused"`、`status = 502`（错误信封的类属性）、`__init__(self, reason: WebReadReason, *, http_status: int | None = None, message: str | None = None)`，实例属性 `reason`、`http_status`（实施中改名：原稿的实例属性 `status` 与错误信封撞名，见契约稿第 8.1 节与第 16 节）；`WebReadReason = Literal["off", "gate_denied", "scheme", "private_address", "too_large", "timeout", "needs_script", "not_text", "http_error"]`；常量 `MAX_BYTES = 2_000_000`、`TIMEOUT_SECONDS = 10.0`、`SUMMARY_CHARS = 8000`；`SearchSwitch.is_on(scope) -> bool`（开工前评审 R6）。
 - 真开关：`ConnectionSearchSwitch(storage: Provider[Storage])`（`server/contexts/connections/application/search.py`）：`is_on` 读与 `RoutedWebSearch.search` 同一份 `SearchSettings` 与 `by_provider`，`enabled` 为假 → 假；`provider == "search-key"` 且没有那条连接 → 假；其余真；不出网、不过闸。
-- 假实现：`FakeSearchSwitch(on: bool = True)`（`.on` 可改）；`FakeWebReader(pages: Mapping[str, Observation | WebReadRefused], *, gate: Gate | None = None, switch: SearchSwitch | None = None)`：给了 `switch` 且 `is_on` 为假 → 先于一切抛 `WebReadRefused("off")`（不过闸、不记 `.reads`）；然后先拒非 `http(s)`（`scheme`）与字面地址 `10.*`、`127.*`、`169.254.*`、`192.168.*`（`private_address`）；给了 `gate` 时过闸（`SEARCH`、`action="web.read"`、`change="none"`、`purpose` 原样、`labels` 原样，不放行 → `gate_denied`）；查不到页面 → `WebReadRefused("http_error", status=404)`；`.reads: list[str]`。
+- 假实现：`FakeSearchSwitch(on: bool = True)`（`.on` 可改）；`FakeWebReader(pages: Mapping[str, Observation | WebReadRefused], *, gate: Gate | None = None, switch: SearchSwitch | None = None)`：给了 `switch` 且 `is_on` 为假 → 先于一切抛 `WebReadRefused("off")`（不过闸、不记 `.reads`）；然后先拒非 `http(s)`（`scheme`）与字面地址 `10.*`、`127.*`、`169.254.*`、`192.168.*`（`private_address`）；给了 `gate` 时过闸（`SEARCH`、`action="web.read"`、`change="none"`、`purpose` 原样、`labels` 原样，不放行 → `gate_denied`）；查不到页面 → `WebReadRefused("http_error", http_status=404)`；`.reads: list[str]`。
 - 契约：`WebReaderContract`，钩子 `make_reader(pages: Mapping[str, PageFixture], *, gate: Gate, switch: SearchSwitch) -> WebReader`（套件默认给 `FakeSearchSwitch(on=True)`）；`PageFixture(text: str, size_bytes: int = 1000, delay_seconds: float = 0.0, redirect_to: str | None = None)`。假实现的测试类把 `PageFixture` 翻译成 `Observation` 或 `WebReadRefused`（`size_bytes > MAX_BYTES` → `too_large`；`delay_seconds > TIMEOUT_SECONDS` → `timeout`；`redirect_to` 落在内网 → `private_address`）；N7 的真实现把它翻译成 `httpx.MockTransport`。
 
-- [ ] **Step 1: 写失败的测试**（`WebReaderContract`，闸门 `TableGate(FakeBudget(state))`）
+- [x] **Step 1: 写失败的测试**（`WebReaderContract`，闸门 `TableGate(FakeBudget(state))`）
 
 ```python
 async def test_web_read_off_when_owner_search_disconnected(self):
@@ -348,14 +348,14 @@ async def test_result_trust_external(self):
     assert len(obs.summary) == 8000                                # 正文 9000 字时截到 8000
 async def test_gate_denied_when_verification_near_cap(self):
     # FakeBudget("near_cap")：VERIFICATION → reason == "gate_denied"；OWNER_TASK → 读到
-async def test_refused_is_platform_error(self): ...               # WebReadRefused.code == "web_read_refused"
+async def test_refused_is_platform_error(self): ...               # code == "web_read_refused"、status == 502；查不到 → http_status == 404
 ```
 
-  `test_search_switch.py`（真开关，内存存储）：`test_on_by_default`（默认设置 → 真）；`test_off_when_search_disabled`（`connections.set_search{enabled: false}` 之后 → 假）；`test_off_when_key_provider_without_connection`（`provider="search-key"`、没有 search-key 连接 → 假；连上之后 → 真；`connections.disconnect` 之后 → 假）；`test_provided_only_when_v2`（`v2_active()` 时端口表里有 `SearchSwitch`，关着没有）。
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_web_fake.py tests/server/connections/test_search_switch.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.connectors.web`。
-- [ ] **Step 3:** 实现。
-- [ ] **Step 4:** 再跑 PASS；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：读网页端口与假实现、契约测试（协议、内网与元数据地址、大小与超时、过闸）`。
+  `test_search_switch.py`（真开关，内存存储）：`test_on_by_default`（默认设置 → 真）；`test_off_when_search_disabled`（`connections.set_search{enabled: false}` 之后 → 假）；`test_off_when_key_provider_without_connection`（`provider="search-key"`、没有 search-key 连接 → 假；连上之后 → 真；连接文档被直接删掉、设置仍是 search-key → 假；经 `connections.disconnect` 断开 → 真，因为现有的 `disconnect` 把设置回落到 search-model，`RoutedWebSearch` 照样能搜，开关与它共用 `search_route`、逐字一致）；`test_provided_only_when_v2`（`v2_active()` 时端口表里有 `SearchSwitch`，关着没有）。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_web_fake.py tests/server/connections/test_search_switch.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.connectors.web`。
+- [x] **Step 3:** 实现。
+- [x] **Step 4:** 再跑 PASS；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：读网页端口与假实现、契约测试（协议、内网与元数据地址、大小与超时、过闸）`。
 
 ### Task 7: 向量化端口与内存向量索引
 
