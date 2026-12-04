@@ -35,7 +35,13 @@ from tests.fakes.secrets import MemorySecretVault
 from tests.plugins.connections.fake_brave import FakeBrave
 from tests.plugins.connections.fake_feishu import FakeFeishu
 from tests.plugins.connections.fake_google import FakeGoogle
-from tests.server.connections.conftest import APP_SECRETS, routed, state_of, v2_config
+from tests.server.connections.conftest import (
+    APP_SECRETS,
+    compose_v2,
+    routed,
+    state_of,
+    v2_config,
+)
 
 if TYPE_CHECKING:
     from server.contexts.connections.domain.models import CapabilityKind, OAuthProvider
@@ -189,6 +195,7 @@ async def test_http_v2_rows_and_needs_verification(world_opener: Any,
         google, feishu, brave = FakeGoogle(), FakeFeishu(), FakeBrave()
         composer = _v2_composer(routed(google, feishu, brave))
         assert isinstance(composer.port(ChannelSenders), ConnectionChannels)
+        assert ChannelSenders not in compose_v2(None).ports()  # 第二版关着不交出
         vault = MemorySecretVault()
         for name, value in APP_SECRETS.items():
             await vault.put("platform", name, value, actor="test")
@@ -211,5 +218,15 @@ async def test_http_v2_rows_and_needs_verification(world_opener: Any,
                                       json={"capabilities": ["mail_send"]})
             assert refused.status_code == 400
             assert refused.json()["error"]["code"] == "needs_verification"
+            # 资源打开时造好了发送插件：打开邀请后取得到守卫过的发邀请器
+            channels = composer.port(ChannelSenders)
+            assert await channels.invite_sender(A, source_id="google.calendar") is None
+            more = await http.post("/v2/connections/google/start", headers=headers,
+                                   json={"capabilities": ["calendar_invite"]})
+            assert (await http.get("/v2/connections/google/callback", headers=headers, params={
+                "code": "code-google-own_a-zq9",
+                "state": state_of(more.json()["data"]["authorize_url"])})).status_code == 303
+            inviter = await channels.invite_sender(A, source_id="google.calendar")
+            assert inviter is not None and inviter.channel_id == "google.calendar_invite"
     finally:
         await opened.platform.close()

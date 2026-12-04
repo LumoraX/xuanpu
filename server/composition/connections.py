@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from plugins.connections._common.http import make_client
 from plugins.connections.feishu.client import FEISHU_HOSTS, FeishuOAuth
+from plugins.connections.feishu.invites import FeishuInvites
+from plugins.connections.feishu.send import FeishuMailSender, FeishuMessageSender
 from plugins.connections.feishu.sources import (
     FeishuCalendar,
     FeishuContacts,
@@ -31,6 +33,8 @@ from plugins.connections.feishu.sources import (
     FeishuTasks,
 )
 from plugins.connections.google.client import GOOGLE_HOSTS, GoogleOAuth
+from plugins.connections.google.invites import GoogleInvites
+from plugins.connections.google.mail_send import GoogleMailSender
 from plugins.connections.google.sources import (
     GoogleCalendar,
     GoogleContacts,
@@ -174,8 +178,25 @@ class _Builder:
             provider, kind = inner.source_id.split(".", 1)
             self.live.sources[inner.source_id] = GATED[kind](inner, provider=provider,
                                                              call=self.call)
+        if self.policy.active:
+            self._build_senders(google, feishu)
         self.live.oauth.update(google=GoogleOAuth(google), feishu=FeishuOAuth(feishu))
         self.live.key_search = KeyWebSearch(search, self.settings.search_api_key, clock=now)
+
+
+    def _build_senders(self, google: httpx.AsyncClient, feishu: httpx.AsyncClient) -> None:
+        """第二版对外段：五个发送插件，按 ``<provider>.<发送能力>`` 放进发送插件映射。"""
+        grants, now = self.tokens.grant_source, self.clock
+        self.live.senders.update({
+            "google.mail_send": GoogleMailSender(google, grants("google", "mail"), clock=now),
+            "google.calendar_invite": GoogleInvites(google, grants("google", "calendar"),
+                                                    clock=now),
+            "feishu.mail_send": FeishuMailSender(feishu, grants("feishu", "mail"), clock=now),
+            "feishu.message_send": FeishuMessageSender(feishu, grants("feishu", "message"),
+                                                       clock=now),
+            "feishu.calendar_invite": FeishuInvites(feishu, grants("feishu", "calendar"),
+                                                    clock=now),
+        })
 
 
 def _http_resource(section: ConnectionsSection, transport: httpx.AsyncBaseTransport | None,
