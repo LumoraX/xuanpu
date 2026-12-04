@@ -16,10 +16,12 @@ KIND_CONTENT_TYPES: dict[str, str] = {
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "png": "image/png",
     "html": "text/html",
+    "json": "application/json",
 }
 """成果种类到内容类型。"""
 
-Kind = Literal["docx", "md", "xlsx", "png", "html"]
+Kind = Literal["docx", "md", "xlsx", "png", "html", "json"]
+"""成果种类；``json`` 只对名片 ``produces`` 含它的匠人生效（第 3 波 N7，验收里查）。"""
 
 
 class ManifestEntry(BaseModel):
