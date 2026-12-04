@@ -30,6 +30,7 @@ from server.contexts.steward.mapping.wording import (
     predicate_name,
     provenance_text,
     relation_line,
+    strictest,
     trusted,
 )
 from server.contexts.steward.proactive.rules import stable_id
@@ -238,8 +239,7 @@ class RelationMapExtension:
                             if x.id in ids)
             evidence = interest_evidence(rows)
             if evidence is not None:
-                labels = [*(r.label for r in path), evidence.label]
-                label = next((lb for lb in labels if lb.trust == "external"), evidence.label)
+                label = strictest([*(r.label for r in path), evidence.label])
                 return evidence, (await self._name(scope, a), await self._name(scope, b)), label
         return None
 
@@ -255,7 +255,7 @@ class RelationMapExtension:
                 if e.name != fact.subject and fact.subject not in e.aliases:
                     continue
                 for old in await mem.find(scope, subject=e.id, limit=200):
-                    if old.predicate != predicate or not trusted(old.label.trust) \
+                    if old.predicate != predicate or not trusted(old.label.trust, old.label.sensitivity) \
                             or old.value in fact.value or fact.value in old.value:
                         continue
                     out.append(clip(

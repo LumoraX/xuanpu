@@ -231,6 +231,9 @@ class MapCommands:
         if doc is None:
             raise NotFoundError("没有这处矛盾")
         pairs = [p.split("@", 1) for p in payload.restore.split(",") if p]
+        if any(assertion_id not in doc.assertion_ids for assertion_id, _ in pairs):
+            # 只能恢复这处矛盾里的断言：反向命令不是还原任意断言的后门
+            raise InvalidRequestError("要恢复的断言不在这处矛盾里")
         for assertion_id, revision_id in pairs:
             await svc.ledger.restore(scope, assertion_id, revision_id=revision_id, state="active")
         if not pairs and doc.dismissed_values is not None:

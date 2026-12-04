@@ -43,7 +43,8 @@ def test_off_registers_nothing(v2: bool, on: bool) -> None:
     assert not set(composer.queries()) & set(DECLARED["queries"])
     assert "memory.vector_index" not in handler_names(composer)
     assert "memory_vector" not in composer.migration_sets()
-    assert "memory_vector" not in [e.name for e in composer.exportables()]
+    # 向量的注销不看段：开过又关的主人照样删干净
+    assert "memory_vector" in [e.name for e in composer.exportables()]
     service = composer.port(MemoryApi)
     assert isinstance(service, MemoryService) and service.projection is None
 
@@ -56,7 +57,7 @@ def test_on_matches_context_yaml() -> None:
     subscribed = {b.type for b in composer._events if b.name == "memory.vector_index"}
     assert subscribed == set(DECLARED["subscribes"])
     assert DECLARED["migration_set"] in composer.migration_sets()
-    assert DECLARED["exportables"][0] in [e.name for e in composer.exportables()]
+    assert "memory_vector" in [e.name for e in composer.exportables()]
     assert composer.provided(Embedder) and composer.provided(VectorIndex)
     service = composer.port(MemoryApi)
     assert isinstance(service, MemoryService)

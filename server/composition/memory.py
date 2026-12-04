@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, cast
 from server.composition._clock import clock_of
 from server.contexts.memory import events as _events  # noqa: F401 —— 导入即登记事件类型
 from server.contexts.memory.adapters.export import MemoryExportable
+from server.contexts.memory.adapters.vector_export import VectorExportable
 from server.contexts.memory.api import MemoryApi
 from server.contexts.memory.application import Limits
 from server.contexts.memory.application.commands import MemoryCommands
@@ -70,6 +71,17 @@ def _map_options(composer: Composer) -> dict[str, Any]:
         batches_per_run=lane.index_batches_per_run)}
 
 
+def _vector_index(composer: Composer, mapped: bool) -> Callable[[], Any]:
+    """向量索引的取法：段开着用组合根交出的端口；关着用一个不登记的外壳（只删不建）。"""
+    from server.composition.relation_map import IndexFacade, provide_ports, section_of
+
+    if mapped:
+        provide_ports(composer)
+        return composer.require(VectorIndex).get
+    facade = IndexFacade(composer, section_of(composer))
+    return lambda: facade
+
+
 def compose(composer: Composer) -> None:
     """把记忆接进组合根。"""
     section = cast("MemorySection", composer.config_section("memory"))
@@ -78,11 +90,12 @@ def compose(composer: Composer) -> None:
     issuer = composer.require(ScopeIssuer).get
     now = clock_of(composer)
     mapped = composer.v2_active("relation_map")
+    index = _vector_index(composer, mapped)
     service = MemoryService(
         storage=storage, clock=now,
         limits=Limits(max_entities=section.max_entities, max_assertions=section.max_assertions),
         vault=_optional_vault(composer), sources=composer.require(SourceDirectory).get,
-        **(_map_options(composer) if mapped else {}))
+        **(_map_options(composer) if mapped else {"erase_index": index}))
     composer.provide(MemoryApi, service)
     commands = MemoryCommands(service=lambda: service, undo=undo)
     for spec in command_specs(commands):
@@ -90,6 +103,8 @@ def compose(composer: Composer) -> None:
     for query in query_specs(lambda: service):
         composer.register_query(query)
     composer.register_exportable(MemoryExportable(storage=storage, relation_map=mapped))
+    # 向量的注销不看段开没开：开过又关的主人注销时照样删干净（表不在就没什么可删）
+    composer.register_exportable(VectorExportable(index))  # 三份实现与外壳都另交 erase
     composer.on_event(FORGOTTEN_EVENT, DiscardForgotten(undo=undo, issuer=issuer),
                       DISCARD_ACTOR)
     composer.migration_set("memory")

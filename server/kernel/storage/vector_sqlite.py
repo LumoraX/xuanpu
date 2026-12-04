@@ -141,8 +141,13 @@ class SqliteVectorIndex:
         return [(r[0], r[1]) for r in await cur.fetchall()]
 
     async def erase(self, scope: Scope) -> None:
-        """删掉这位主人的全部向量与缓存。"""
+        """删掉这位主人的全部向量与缓存；库里还没有向量表（从没开过语义索引）就没什么可删。"""
         self._db.check_owner(scope.owner_id)
+        cur = await self._db.reader.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'xp_vectors'")
+        if await cur.fetchone() is None:
+            self._cache.drop_owner(scope.owner_id)
+            return
         async with self._db.write() as tx:
             await tx.execute("DELETE FROM xp_vectors WHERE owner_id = ?", (scope.owner_id,))
         self._cache.drop_owner(scope.owner_id)

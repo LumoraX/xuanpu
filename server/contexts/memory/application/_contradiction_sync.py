@@ -122,19 +122,21 @@ class ContradictionSync:
         values = found.values if found is not None else tuple(a.current.value for a in rows)
         await self._resolve(uow, scope, d, kept=None, dismissed=values_digest(values))
 
-    async def strip(self, uow: UnitOfWork, scope: Scope, subject_id: str, predicate: str,
-                    assertion_id: str) -> None:
-        """一条断言被忘掉：从这一组的矛盾（含已了结的）里拿掉它的 id，投影里不留它。"""
-        for d in await self._maps.contradictions(uow.documents, scope, {
-                "subject_id": subject_id, "predicate": predicate}):
+    async def strip(self, uow: UnitOfWork, scope: Scope, assertion_id: str) -> None:
+        """一条断言被忘掉：从全部矛盾（不分主语与隔间，含已了结的）里拿掉它的 id，投影里不留它。
+
+        合并搬过主语的断言可能还在原主语的矛盾里，所以按 id 扫全部。卷进来的说法变了，「都对」的
+        值指纹一并清掉（忘掉之后指纹也不该还能对出那组值）。
+        """
+        for d in await self._maps.contradictions(uow.documents, scope, every=True):
             if assertion_id in d.assertion_ids:
                 kept = None if d.kept_assertion_id == assertion_id else d.kept_assertion_id
                 await self._maps.put_contradiction(uow, scope, replace(
                     d, assertion_ids=tuple(i for i in d.assertion_ids if i != assertion_id),
-                    kept_assertion_id=kept))
+                    kept_assertion_id=kept, dismissed_values=None))
 
     async def entity_forgotten(self, uow: UnitOfWork, scope: Scope, entity_id: str) -> None:
         """忘掉实体：以它为主语的矛盾全删（断言已删光，矛盾留着没有意义）。"""
         for d in await self._maps.contradictions(uow.documents, scope,
-                                                 {"subject_id": entity_id}):
+                                                 {"subject_id": entity_id}, every=True):
             await self._maps.delete_contradiction(uow, scope, d.id)

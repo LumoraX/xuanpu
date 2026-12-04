@@ -173,3 +173,27 @@ class TestRelationMapContract(StewardExtensionContract):
     def sample_call(self) -> tuple[str, dict[str, Any]]:
         """查一个名字。"""
         return TOOL, {"target": "王总", "hops": 2}
+
+
+async def test_wording_skips_secret_old_value() -> None:
+    """secret 的旧值不进口径提醒的文字（阻塞 1）。"""
+    r = Rig()
+    secret = Label(Compartment.private(), "owner", "secret")
+    await r.say("张三", "birthday", "三月七日", label=secret)
+    text = await _ext(r).on_intent(Turn(), _intent(  # type: ignore[arg-type]
+        ["张三"], [FactDraft(subject="张三", predicate="生日", value="五月一日")]))
+    assert text is None or "三月七日" not in text
+
+
+async def test_interest_label_is_strictest() -> None:
+    """利害候选的标签取路上最严的（敏感度也算，应修 6）。"""
+    r = Rig()
+    private = Label(Compartment.private(), "verified", "private")
+    await r.say("周总", "任职", "恒通物流", provenance="verified", label=VERIFIED)
+    await r.say("赵总", "任职", "云帆科技", provenance="verified", label=VERIFIED)
+    await r.say("恒通物流与云帆科技", "关系", "正在打合同官司", provenance="verified",
+                label=private)
+    turn = Turn()
+    await _ext(r).on_intent(turn, _intent(["周总", "赵总"]))  # type: ignore[arg-type]
+    (c,) = [c for c in turn.candidates if c.kind == "interest"]
+    assert c.label.sensitivity == "private"

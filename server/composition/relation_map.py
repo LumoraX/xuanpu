@@ -19,7 +19,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 from server.composition._clock import clock_of
-from server.contexts.memory.adapters.vector_export import VectorExportable
 from server.contexts.memory.api import MemoryApi
 from server.contexts.memory.application.map_commands import MapCommands
 from server.contexts.memory.application.service import MemoryService
@@ -64,7 +63,7 @@ def section_of(composer: Composer) -> RelationMapSection:
     return cast("RelationMapSection", composer.v2_section(SEGMENT))
 
 
-class _IndexFacade:
+class IndexFacade:
     """``VectorIndex`` 的外壳：第一次用时按核心存储的后端造真实现（存储是资源，打开后才有）。"""
 
     def __init__(self, composer: Composer, section: RelationMapSection) -> None:
@@ -182,7 +181,7 @@ def provide_ports(composer: Composer) -> None:
     if not composer.v2_active(SEGMENT) or composer.provided(VectorIndex):
         return
     section = section_of(composer)
-    composer.provide(VectorIndex, _IndexFacade(composer, section))
+    composer.provide(VectorIndex, IndexFacade(composer, section))
     composer.provide(Embedder, _EmbedderFacade(composer, section))
 
 
@@ -192,8 +191,6 @@ def compose(composer: Composer) -> None:
         return
     provide_ports(composer)
     composer.migration_set("memory_vector")
-    index = composer.require(VectorIndex)
-    composer.register_exportable(VectorExportable(index.get))  # type: ignore[arg-type]
     memory = composer.require(MemoryApi)
 
     def service() -> MemoryService:

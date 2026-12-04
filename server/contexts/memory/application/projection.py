@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
     from server.contexts.memory.application import Clock, Provider
     from server.contexts.memory.application.entities import Entities
-    from server.contexts.memory.application.vector_marks import VectorMarks
+    from server.contexts.memory.application.vector_marks import AssertionVectors, VectorMarks
     from server.contexts.memory.domain.model import AssertionRecord, EntityRecord
     from server.contexts.memory.domain.relations import EdgeBy, NodeKind
     from server.kernel.scope import Scope
@@ -65,8 +65,15 @@ class MapProjection:
     """关系、矛盾、向量标记三样投影的钩子。"""
 
     def __init__(self, *, storage: Provider[Storage], clock: Clock, entities: Entities,
-                 vectors: VectorMarks | None = None) -> None:
-        """注入存储（延迟取）、时钟、实体服务与可选的向量标记钩子。"""
+                 vectors: VectorMarks | None = None, erase_only: bool = False,
+                 dropper: AssertionVectors | None = None) -> None:
+        """注入存储（延迟取）、时钟、实体服务与可选的向量标记钩子。
+
+        ``erase_only``：段关着时的最小删除钩子——不建任何投影，只在撤回、忘掉断言与忘掉实体时把开段那些
+        日子留下的边、矛盾里的 id、向量与标记删干净（``dropper`` 删向量与标记）。
+        """
+        self.erase_only = erase_only
+        self.dropper = dropper
         self._storage = storage
         self._entities = entities
         self._docs = MemoryDocuments()
@@ -82,14 +89,18 @@ class MapProjection:
                                 old: AssertionRecord | None,
                                 new: AssertionRecord | None) -> None:
         """一条断言新记、改、证实、撤回、恢复、搬主语或忘掉之后：同步边、矛盾与向量标记。"""
+        if self.erase_only:
+            gone = old if new is None else new
+            if gone is not None and (new is None or new.state != "active"):
+                await self._erase(uow, scope, gone)
+            return
         if old is not None and old.current.predicate == "works_at":
             self.books.invalidate(scope)  # 名字节点可能少了一个
         await self._sync_edges(uow, scope, old, new)
         groups = {(r.current.subject_id, r.current.predicate) for r in (old, new)
                   if r is not None and is_single_valued(r.current.predicate)}
         if new is None and old is not None and is_single_valued(old.current.predicate):
-            await self.contradictions.strip(uow, scope, old.current.subject_id,
-                                            old.current.predicate, old.id)
+            await self.contradictions.strip(uow, scope, old.id)
         for subject_id, predicate in sorted(groups):
             await self.contradictions.recheck(uow, scope, subject_id, predicate)
         if self.vectors is not None:
@@ -106,12 +117,15 @@ class MapProjection:
         want_ids = {relation_id(live.current.subject_id, p, o): (p, o, k)
                     for p, o, k in wants} if live is not None else {}
         subjects = {r.current.subject_id for r in (old, new) if r is not None}
+        # 拿掉断言（撤回、忘掉）时不分隔间：忘掉实体会连带别的隔间里它的断言
+        every = live is None
         held = [e for e in await self.maps.edges(uow.documents, scope,
-                                                 {"subject_id": {"$in": sorted(subjects)}})
+                                                 {"subject_id": {"$in": sorted(subjects)}},
+                                                 every=every)
                 if rec.id in e.assertion_ids]
         for e in held:
             if e.id not in want_ids:
-                await self._drop_support(uow, scope, e, rec.id)
+                await self._drop_support(uow, scope, e, rec.id, every=every)
         held_ids = {e.id for e in held}
         for edge_id, (predicate, object_id, kind) in want_ids.items():
             if edge_id not in held_ids and live is not None:
@@ -197,11 +211,12 @@ class MapProjection:
             await self.reverse(uow, scope, [a.current.value])
 
     async def _drop_support(self, uow: UnitOfWork, scope: Scope, e: Edge,
-                            assertion_id: str) -> None:
+                            assertion_id: str, *, every: bool = False) -> None:
         """从边上拿掉一条断言；空了就删边（主人断开过的推演边留着，只是不再有断言）。"""
         ids = tuple(i for i in e.assertion_ids if i != assertion_id)
         if ids or e.state == "suppressed":
-            await self._refresh(uow, scope, e.id, {}, ids=ids, dropped=assertion_id)
+            await self._refresh(uow, scope, e.id, {}, ids=ids, dropped=assertion_id,
+                                every=every)
             return
         await self.maps.delete_edge(uow, scope, e.id)
         uow.events.append("memory.RelationUnlinked",
@@ -210,9 +225,9 @@ class MapProjection:
 
     async def _refresh(self, uow: UnitOfWork, scope: Scope, edge_id: str,
                        known: Mapping[str, AssertionRecord], *, ids: Sequence[str] | None = None,
-                       dropped: str | None = None) -> None:
+                       dropped: str | None = None, every: bool = False) -> None:
         """按撑起的断言重算边的出处与标签后写回。"""
-        e = await self.maps.edge(uow.documents, scope, edge_id)
+        e = await self.maps.edge(uow.documents, scope, edge_id, every=every)
         if e is None:
             return
         ids = tuple(ids if ids is not None else e.assertion_ids)
@@ -224,11 +239,22 @@ class MapProjection:
             e = replace(e, provenance=prov, label=strictest(s.current.label for s in supports))
         await self.maps.put_edge(uow, scope, replace(e, assertion_ids=ids))
 
+    async def _erase(self, uow: UnitOfWork, scope: Scope, rec: AssertionRecord) -> None:
+        """最小删除：边上拿掉它、矛盾里拿掉它、删它的向量与标记（不分隔间）。"""
+        for e in await self.maps.edges(uow.documents, scope,
+                                       {"subject_id": rec.current.subject_id}, every=True):
+            if rec.id in e.assertion_ids:
+                await self._drop_support(uow, scope, e, rec.id, every=True)
+        await self.contradictions.strip(uow, scope, rec.id)
+        if self.dropper is not None and await self.maps.mark(uow.documents, scope,
+                                                             rec.id) is not None:
+            await self.dropper.drop(uow, scope, rec.id)
+
     # ---- 实体 ----
 
     async def entity_named(self, uow: UnitOfWork, scope: Scope, e: EntityRecord) -> None:
         """实体新建、改名、加别名、拆出来之后：以前提到这些名字的断言补上提及边。"""
-        if e.id != SELF_ID:
+        if e.id != SELF_ID and not self.erase_only:
             await self.books.add(scope, [(n, e.id) for n in (e.name, *e.aliases)], kind=e.kind)
             await self.reverse(uow, scope, [e.name, *e.aliases])
 
@@ -252,6 +278,8 @@ class MapProjection:
                              entity_ids: Sequence[str]) -> None:
         """合并、拆开、改名之后：指向这些实体的边按撑起它们的断言重算一遍。"""
         self.books.invalidate(scope)
+        if self.erase_only:
+            return
         for entity_id in entity_ids:
             for e in await self.maps.edges(uow.documents, scope, {"object_id": entity_id}):
                 for a in await self._supports(uow.documents, scope, e.assertion_ids, {}):
@@ -261,7 +289,8 @@ class MapProjection:
         """忘掉实体：以它为主语或客体的边全删（含主人断开过的）。"""
         self.books.invalidate(scope)
         for field in ("subject_id", "object_id"):
-            for e in await self.maps.edges(uow.documents, scope, {field: entity_id}):
+            for e in await self.maps.edges(uow.documents, scope, {field: entity_id},
+                                           every=True):
                 if await self.maps.delete_edge(uow, scope, e.id) and e.state == "active":
                     uow.events.append(
                         "memory.RelationUnlinked",

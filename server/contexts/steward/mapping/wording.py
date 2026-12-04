@@ -4,13 +4,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from server.kernel.scope import Label
+
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from datetime import datetime
 
     from server.contexts.memory.api import Assertion, Provenance, Relation
 
 __all__ = ["MAX_LINE", "PREDICATE_TEXT", "SINGLE_VALUED_WORDS", "assertion_line", "clip",
-           "month", "predicate_name", "provenance_text", "relation_line", "trusted"]
+           "month", "predicate_name", "provenance_text", "relation_line", "strictest",
+           "trusted"]
 
 MAX_LINE = 200
 EXTERNAL_MAX = 60
@@ -28,6 +32,17 @@ SINGLE_VALUED_WORDS: dict[str, str] = {
     "department": "department", "部门": "department", "city": "city", "城市": "city",
     "birthday": "birthday", "生日": "birthday", "gender": "gender", "性别": "gender"}
 """领会出的事实谓词 → 单值谓词（口径检查用）。"""
+
+
+_TRUST_RANK = {"owner": 0, "verified": 1, "inferred": 2, "external": 3}
+_SENSITIVITY_RANK = {"normal": 0, "private": 1, "secret": 2}
+
+
+def strictest(labels: Sequence[Label]) -> Label:
+    """最严的标签：可信度、敏感度各取最严（管家侧不 import 记忆内部的同名函数）。"""
+    trust = max((lb.trust for lb in labels), key=_TRUST_RANK.__getitem__)
+    sensitivity = max((lb.sensitivity for lb in labels), key=_SENSITIVITY_RANK.__getitem__)
+    return Label(labels[0].compartment, trust, sensitivity)
 
 
 def clip(text: str, limit: int = MAX_LINE) -> str:

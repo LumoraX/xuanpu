@@ -125,8 +125,13 @@ class PostgresVectorIndex:
         return [(r[0], r[1]) for r in rows]
 
     async def erase(self, scope: Scope) -> None:
-        """删掉这位主人的全部向量与缓存。"""
+        """删掉这位主人的全部向量与缓存；库里还没有向量表（没跑过 ``memory_vector`` 迁移）就没什么可删。"""
         self._db.check_owner(scope.owner_id)
+        async with self._db.read(scope.owner_id) as conn:
+            exists = await conn.fetchval("SELECT to_regclass($1) IS NOT NULL", self._table)
+        if not exists:
+            self._cache.drop_owner(scope.owner_id)
+            return
         async with self._db.write(scope.owner_id) as tx:
             await tx.execute(f"DELETE FROM {self._table} WHERE owner_id = $1",  # noqa: S608
                              scope.owner_id)

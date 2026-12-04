@@ -135,14 +135,16 @@ class MapDocs:
         self._page = page_size
 
     async def _all(self, store: DocumentStore, scope: Scope, collection: str, *,
-                   where: Mapping[str, Any] | None = None) -> list[Document]:
-        """按条件查出全部（只留与作用域同一隔间的）。"""
+                   where: Mapping[str, Any] | None = None,
+                   every: bool = False) -> list[Document]:
+        """按条件查出全部：只留与作用域同一隔间的；``every`` 为真时不分隔间（删除路径用）。"""
         out: list[Document] = []
         after: str | None = None
         while True:
             page = await store.query(scope, collection, where=where, limit=self._page,
                                      after=after)
-            out.extend(d for d in page.items if d.label.compartment == scope.compartment)
+            out.extend(d for d in page.items
+                       if every or d.label.compartment == scope.compartment)
             if page.next_after is None:
                 return out
             after = page.next_after
@@ -165,17 +167,19 @@ class MapDocs:
 
     # ---- 边 ----
 
-    async def edge(self, store: DocumentStore, scope: Scope, edge_id: str) -> Edge | None:
-        """按 id 读一条边（别的隔间的当作没有）。"""
+    async def edge(self, store: DocumentStore, scope: Scope, edge_id: str, *,
+                   every: bool = False) -> Edge | None:
+        """按 id 读一条边（别的隔间的当作没有；``every`` 为真时不分隔间）。"""
         doc = await store.get(scope, RELATIONS, edge_id)
-        if doc is None or doc.label.compartment != scope.compartment:
+        if doc is None or (not every and doc.label.compartment != scope.compartment):
             return None
         return _edge_from(doc)
 
     async def edges(self, store: DocumentStore, scope: Scope,
-                    where: Mapping[str, Any]) -> list[Edge]:
-        """按条件查边。"""
-        return [_edge_from(d) for d in await self._all(store, scope, RELATIONS, where=where)]
+                    where: Mapping[str, Any], *, every: bool = False) -> list[Edge]:
+        """按条件查边（``every`` 为真时不分隔间）。"""
+        return [_edge_from(d) for d in await self._all(store, scope, RELATIONS, where=where,
+                                                       every=every)]
 
     async def put_edge(self, uow: UnitOfWork, scope: Scope, e: Edge) -> None:
         """写一条边；新边记进两头的节点文档。"""
@@ -237,9 +241,11 @@ class MapDocs:
         return _ctr_from(doc)
 
     async def contradictions(self, store: DocumentStore, scope: Scope,
-                             where: Mapping[str, Any] | None = None) -> list[ContradictionDoc]:
-        """按条件查矛盾。"""
-        return [_ctr_from(d) for d in await self._all(store, scope, CONTRADICTIONS, where=where)]
+                             where: Mapping[str, Any] | None = None, *,
+                             every: bool = False) -> list[ContradictionDoc]:
+        """按条件查矛盾（``every`` 为真时不分隔间）。"""
+        return [_ctr_from(d) for d in await self._all(store, scope, CONTRADICTIONS, where=where,
+                                                      every=every)]
 
     async def put_contradiction(self, uow: UnitOfWork, scope: Scope,
                                 c: ContradictionDoc) -> None:
@@ -265,11 +271,22 @@ class MapDocs:
         page = await store.query(scope, VECTOR_MARKS, where=where, limit=limit, after=after)
         return [_mark_from(d) for d in page.items], page.next_after
 
-    async def put_mark(self, uow: UnitOfWork, scope: Scope, m: VectorMark) -> None:
-        """写一条向量标记。"""
-        await self._put(uow, scope, VECTOR_MARKS, m.id, {
-            "revision_id": m.revision_id, "text_sha": m.text_sha, "model": m.model,
-            "state": m.state, "subject_id": m.subject_id}, m.label)
+    async def mark_versioned(self, store: DocumentStore, scope: Scope,
+                             assertion_id: str) -> tuple[VectorMark, int] | None:
+        """读一条向量标记与它的文档版本（乐观锁用）。"""
+        doc = await store.get(scope, VECTOR_MARKS, assertion_id)
+        return None if doc is None else (_mark_from(doc), doc.version)
+
+    async def put_mark(self, uow: UnitOfWork, scope: Scope, m: VectorMark, *,
+                       expected_version: int | None = None) -> None:
+        """写一条向量标记；给了 ``expected_version`` 就按它改（被删或被改过抛 ``VersionConflict``）。"""
+        body = {"revision_id": m.revision_id, "text_sha": m.text_sha, "model": m.model,
+                "state": m.state, "subject_id": m.subject_id}
+        if expected_version is None:
+            await self._put(uow, scope, VECTOR_MARKS, m.id, body, m.label)
+            return
+        await uow.documents.put(scope, VECTOR_MARKS, m.id, body, label=m.label,
+                                expected_version=expected_version)
 
     async def delete_mark(self, uow: UnitOfWork, scope: Scope, assertion_id: str) -> bool:
         """删一条向量标记。"""

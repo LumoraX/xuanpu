@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal
 
+from server.contexts.memory.adapters.map_docs import MapDocs
 from server.contexts.memory.application import Limits
 from server.contexts.memory.application.entities import Entities
 from server.contexts.memory.application.imports import Imports
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from server.kernel.connectors.sources import SourceDirectory
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import DocumentStore, Storage
+    from server.kernel.storage.vector import VectorIndex
 
 __all__ = ["MemoryService"]
 
@@ -58,13 +60,17 @@ class MemoryService:
                  limits: Limits | None = None, vault: Provider[VaultApi] | None = None,
                  sources: Provider[SourceDirectory] | None = None,
                  relation_map: bool = False, max_hops: int = 3,
-                 vectors: VectorDeps | None = None) -> None:
+                 vectors: VectorDeps | None = None,
+                 erase_index: Provider[VectorIndex] | None = None) -> None:
         """注入存储（延迟取）、时钟、每位主人的上限（缺省设计稿 5.9 的上限）、资料库与来源目录。
 
         资料库与来源目录只有导入要用；没给时导入抛 ``RuntimeError`` 说明缺哪个。
         ``relation_map`` 为真（第二版 ``relation_map`` 段生效）时在账本事务里维护关系版图的投影；
         为假时 ``related``、``contradictions`` 现算，账本事务与第一版逐字相同。``vectors`` 给了（且投影开着）
         时维护语义索引的标记、``semantic`` 走混合检索；没给时 ``semantic`` 退回文字检索。
+
+        段关着时账本仍挂一个最小删除钩子（``MapProjection(erase_only=True)``）：开段那些日子留下的边、
+        矛盾里的 id、向量与标记，在撤回、忘掉时照样删干净（``erase_index`` 是删向量用的索引）。
         """
         limits = limits if limits is not None else Limits()
         self.storage = storage
@@ -85,6 +91,14 @@ class MemoryService:
             self.entities_svc.projection = self.projection
             self.ledger.projection = self.projection
             self.lifecycle.projection = self.projection
+        else:
+            dropper = None if erase_index is None else AssertionVectors(
+                index=erase_index, entities=self.entities_svc, maps=MapDocs())
+            eraser = MapProjection(storage=storage, clock=clock, entities=self.entities_svc,
+                                   erase_only=True, dropper=dropper)
+            self.entities_svc.projection = eraser
+            self.ledger.projection = eraser
+            self.lifecycle.projection = eraser
         self.vector_hooks: AssertionVectors | None = None
         self.semantic_search: SemanticSearch | None = None
         if self.projection is not None and vectors is not None:

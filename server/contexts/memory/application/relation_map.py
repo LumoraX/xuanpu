@@ -27,6 +27,7 @@ from server.contexts.memory.domain.relations import (
     strictest,
     weakest,
 )
+from server.kernel.scope import Label
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
@@ -195,14 +196,21 @@ class RelationReader:
         records = [await self._live(store, scope, i) for i in ids]
         if any(r is None for r in records):
             return None
+        ent_labels = []
         for e in path:
             for end in (e.subject_id, e.object_id):
+                if not end.startswith("ent_"):
+                    continue
+                found = await self._entities.lookup(store, scope, end)
                 # 名册里多出的名字（事务回滚了的实体）认出来的边：实体不在就不出
-                if end.startswith("ent_") and await self._entities.lookup(store, scope, end) is None:
+                if found is None:
                     return None
+                # 实体名也给人看、可能进模型：外来导入建的实体，名字的标签算进这条路
+                ent_labels.append(Label(scope.compartment, found.label.trust,
+                                        found.label.sensitivity))
         last = path[-1]
         prov = weakest(e.provenance for e in path)
-        label = strictest([*(e.label for e in path),
+        label = strictest([*(e.label for e in path), *ent_labels,
                            *(r.current.label for r in records if r is not None)])
         return Relation(
             subject_id=seed, subject_name=await self.node_name(store, scope, seed, path),

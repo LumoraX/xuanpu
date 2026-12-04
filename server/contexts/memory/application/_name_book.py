@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import time
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -31,6 +31,8 @@ __all__ = ["BOOK_TTL_SECONDS", "NameBook", "NameBooks"]
 
 BOOK_TTL_SECONDS = 60.0
 """名册在进程里最多用多久就重建。"""
+MAX_BOOKS = 256
+"""进程里至多留几本名册（最久未用的先丢）：注销了的主人的名字不会一直留在内存里。"""
 
 
 @dataclass
@@ -88,7 +90,7 @@ class NameBooks:
         self._storage = storage
         self._now = now
         self._docs = MemoryDocuments()
-        self._books: dict[tuple[str, str], tuple[float, NameBook]] = {}
+        self._books: OrderedDict[tuple[str, str], tuple[float, NameBook]] = OrderedDict()
 
     def invalidate(self, scope: Scope) -> None:
         """作废这位主人的全部名册（名字变了）。"""
@@ -109,9 +111,17 @@ class NameBooks:
         key = (scope.owner_id, compartment_key(scope.compartment))
         cached = self._books.get(key)
         if cached is not None and self._now() - cached[0] < BOOK_TTL_SECONDS:
+            self._books.move_to_end(key)
             return cached[1]
         book = await self._build(scope)
         self._books[key] = (self._now(), book)
+        self._books.move_to_end(key)
+        # 过期的与超出上限的（最久未用）都丢掉
+        now = self._now()
+        for old in [k for k, (at, _) in self._books.items() if now - at >= BOOK_TTL_SECONDS]:
+            del self._books[old]
+        while len(self._books) > MAX_BOOKS:
+            self._books.popitem(last=False)
         return book
 
     async def _build(self, scope: Scope) -> NameBook:

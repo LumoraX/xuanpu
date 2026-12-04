@@ -30,6 +30,7 @@ from server.kernel.errors import PlatformError, QuotaExceededError
 from server.kernel.models.call_parts import ModelCallDenied
 from server.kernel.models.ports import BudgetExceeded, EmbeddingUnavailable, UsagePurpose
 from server.kernel.scope import Label
+from server.kernel.storage.ports import VersionConflict
 
 if TYPE_CHECKING:
     from server.contexts.memory.adapters.map_docs import MapDocs, VectorMark
@@ -244,13 +245,20 @@ class VectorSweep:
         try:
             async with storage.unit_of_work(scope) as uow:
                 for (mark, text), vector in zip(todo, vectors, strict=True):
-                    current = await self._maps.mark(uow.documents, scope, mark.id)
-                    if current is None or current.text_sha != text_sha(text):
-                        continue  # 这期间又改了：留着脏的，下一批再算
+                    marked = await self._maps.mark_versioned(uow.documents, scope, mark.id)
+                    if marked is None or marked[0].text_sha != text_sha(text):
+                        continue  # 这期间被忘掉或又改了：不存，下一批再算
+                    current, version = marked
+                    # 先按读到的版本改标记（期间被删、被改就冲突回滚），再存向量：忘掉不会被这一轮复活
+                    await self._maps.put_mark(uow, scope, replace(current, state="indexed",
+                                                                  model=model),
+                                              expected_version=version)
                     await self._deps.index().upsert(scope, NS_ASSERTION, mark.id, vector,
                                                     model=model, label=mark.label)
-                    await self._maps.put_mark(uow, scope, replace(current, state="indexed",
-                                                                  model=model))
         except QuotaExceededError as exc:
             return "full", exc.code
+        except VersionConflict:
+            # 与忘掉、改正并发：整批回滚，脏标记留着下一轮再算（不是吞错：没有任何东西写进去）
+            logger.info("建语义索引这批与改动并发，下一轮再算：owner=%s",
+                        owner_tag(scope.owner_id))
         return None
