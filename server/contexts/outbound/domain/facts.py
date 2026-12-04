@@ -63,6 +63,7 @@ def check_sendable(d: OutboundDraft | None, channel: OutboundChannel, *, owner: 
     """发送前的三种拒绝（不过闸，钩子抛 ``InvalidRequestError``，契约稿第 11.4 节）。
 
     - 执行者不是主人本人却没带拟稿：管家对外一律先拟稿；
+    - 拟稿正在发（被别的发送占住）：不再发一次；
     - 拟稿不是 ``draft``：在等的说「已经在等你定」，防止同一份稿两次进「等我」；
     - 拟稿的渠道与命令不符。
     """
@@ -72,6 +73,8 @@ def check_sendable(d: OutboundDraft | None, channel: OutboundChannel, *, owner: 
         return
     if d.channel != channel:
         raise InvalidRequestError(f"这份拟稿的渠道是 {d.channel}，不是 {channel}")
+    if d.sending_key is not None:
+        raise InvalidRequestError("这份拟稿正在发，不再发一次")
     if d.state == "pending":
         raise InvalidRequestError("这份已经在等你定")
     if d.state != "draft":

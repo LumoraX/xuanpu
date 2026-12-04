@@ -11,6 +11,9 @@
       └──主人丢稿──▶ discarded
 
 ``pending`` 回到 ``draft`` 时，那次判定记进 ``superseded``：它即使之后被批准也不再执行这份稿。
+
+发送处理函数调发送端口之前先 ``claim``：在拟稿上记下占住它的幂等键（按文档版本比较并设置），同一份稿
+只有一路能发；占住后改不了、丢不了，直到 ``sent`` / ``failed``。
 """
 
 from __future__ import annotations
@@ -106,7 +109,8 @@ class DraftLimits:
 
 @dataclass(frozen=True)
 class OutboundDraft:
-    """一份对外拟稿。字段见 N1 稿第 5.2 节；``superseded`` 是作废过的判定号。"""
+    """一份对外拟稿。字段见 N1 稿第 5.2 节；``superseded`` 是作废过的判定号；``sending_key`` 是占住它
+    正在发的那次发送的幂等键（没在发为 ``None``）。"""
 
     id: str
     version: int
@@ -133,6 +137,7 @@ class OutboundDraft:
     created_at: datetime
     updated_at: datetime
     superseded: tuple[str, ...] = ()
+    sending_key: str | None = None
 
 
 def strictest(labels: Iterable[Label]) -> Label:
@@ -258,8 +263,23 @@ def butler_edited_since(d: OutboundDraft, version: int) -> bool:
     return d.version > version and d.edited_by == "butler"
 
 
+def _not_sending(d: OutboundDraft, what: str) -> None:
+    """正在发的稿不许 ``what``；抛 ``DraftConflict``。"""
+    if d.sending_key is not None:
+        raise DraftConflict(f"拟稿 {d.id} 正在发，{what}")
+
+
+def claim(d: OutboundDraft, key: str, *, now: datetime) -> OutboundDraft:
+    """发之前占住：只有 ``draft`` / ``pending`` 且没被别的发送占住的稿能占。"""
+    if d.state not in ("draft", "pending"):
+        raise DraftConflict(f"拟稿 {d.id} 现在是 {d.state}，不能再发")
+    _not_sending(d, "不能再发一次")
+    return replace(d, sending_key=key, updated_at=now)
+
+
 def discard(d: OutboundDraft, *, now: datetime) -> OutboundDraft:
-    """丢稿（主人丢、主人拒绝）。"""
+    """丢稿（主人丢、主人拒绝）；正在发的丢不了。"""
+    _not_sending(d, "丢不了")
     return _move(d, "discarded", now=now)
 
 
@@ -286,6 +306,7 @@ def edit(d: OutboundDraft, *, expected_version: int, by: EditedBy, changes: Mapp
     """
     if d.state not in ("draft", "pending"):
         raise DraftConflict(f"拟稿 {d.id} 现在是 {d.state}，改不了")
+    _not_sending(d, "改不了")
     if expected_version != d.version:
         raise DraftConflict(f"拟稿 {d.id} 的版本是 {d.version}，不是 {expected_version}")
     stray = set(changes) - EDITABLE_FIELDS
@@ -312,6 +333,7 @@ __all__ = [
     "back_to_draft",
     "butler_edited_since",
     "check_draft",
+    "claim",
     "discard",
     "edit",
     "mark_failed",

@@ -13,6 +13,9 @@
 之后最后一次改稿是管家改的（主人没看过的内容），作废这次判定、不发——即使订阅还没把拟稿记成在等、
 ``edit_draft`` 没来得及收回。主人改过的照发最新一版（稿第 5.2 节）。
 
+同一份稿只发一次（全分支评审 #2）：记账按幂等键去重挡不住两次不同键的发送，所以调发送端口之前先
+``claim``——在拟稿上按文档版本比较并设置记下这次的幂等键；没占到、或看到已被占住的不发。
+
 主人不带 ``draft_id`` 直接发（「更多」里）：处理函数当场建稿再发（验收 #11）。发送端口不过闸，只在这里
 与 ``invites.py``（已放行的命令里）调。
 """
@@ -41,9 +44,11 @@ from server.contexts.outbound.application.commands import (
 )
 from server.contexts.outbound.application.inputs import SendInput
 from server.contexts.outbound.domain.draft import (
+    DraftConflict,
     DraftRecipient,
     OutboundDraft,
     butler_edited_since,
+    claim,
     mark_failed,
     mark_sent,
     new_draft,
@@ -64,6 +69,7 @@ from server.kernel.connectors.outbound import (
 )
 from server.kernel.errors import InvalidRequestError
 from server.kernel.scope import OWNER_LABEL
+from server.kernel.storage.ports import VersionConflict
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -85,6 +91,9 @@ if TYPE_CHECKING:
 
 MISSING_VERSION = "管家发送要带 draft_version（拟稿版本），批准才绑得住那一版"
 """管家发送没带版本时的理由。"""
+
+IN_FLIGHT = "这份拟稿正在发，不再发一次"
+"""没占到拟稿时的理由。"""
 
 BUTLER_EDITED = "这次批准之后管家又改过这份拟稿，主人没看过新的一版，不发"
 """门后执行时发现管家改过稿的理由。"""
@@ -242,6 +251,29 @@ async def _bound_problem(ports: OutboundPorts, scope: Scope, draft: OutboundDraf
     return None
 
 
+async def _claim(ports: OutboundPorts, scope: Scope, draft_id: str, channel: OutboundChannel,
+                 ctx: CommandContext) -> OutboundDraft | str:
+    """发之前占住拟稿（比较并设置）；交回占住后的稿，或不发的原因。"""
+    key = ctx.idempotency_key or ctx.decision_id
+    try:
+        async with ports.storage().unit_of_work(scope) as uow:
+            docs = OutboundDocuments(uow.documents)
+            stored = await docs.draft(scope, draft_id)
+            if stored is None:
+                return "没有这份拟稿"
+            if stored.value.sending_key is not None:
+                return IN_FLIGHT
+            problem = _not_ready(stored.value, channel, ctx)
+            if problem is not None:
+                return problem
+            held = claim(stored.value, key, now=ports.clock())
+            await docs.put_draft(scope, held, expected=stored.version)
+    except (VersionConflict, DraftConflict):
+        # 读到之后、写回之前被别的发送占住或改过：输家不发
+        return IN_FLIGHT
+    return held
+
+
 async def _record_failure(ports: OutboundPorts, scope: Scope, draft: OutboundDraft,
                           ctx: CommandContext, *, outcome: str, code: str) -> None:
     """没发出去或结果不明：拟稿 ``failed`` 与 ``SendFailed`` 同一事务。"""
@@ -339,11 +371,12 @@ def send_handler(ports: OutboundPorts, channel: OutboundChannel) -> Callable[
         if isinstance(draft, CommandResult):
             return draft
         problem = await _bound_problem(ports, scope, draft, m, ctx)
-        if problem is None:
-            problem = _not_ready(draft, channel, ctx)
         if problem is not None:
             return refused(problem, draft_id=draft.id)
-        return await send_draft(ports, scope, draft, ctx)
+        held = await _claim(ports, scope, draft.id, channel, ctx)
+        if isinstance(held, str):
+            return refused(held, draft_id=draft.id)
+        return await send_draft(ports, scope, held, ctx)
 
     return handle
 

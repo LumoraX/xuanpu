@@ -133,7 +133,8 @@ def draft_body(d: OutboundDraft) -> dict[str, Any]:
         "state": d.state, "decision_id": d.decision_id, "wait_until": _opt_stamp(d.wait_until),
         "on_silence": d.on_silence, "sign_as": d.sign_as, "sent_id": d.sent_id,
         "edited_by": d.edited_by, "created_at": stamp(d.created_at),
-        "updated_at": stamp(d.updated_at), "superseded": list(d.superseded)}
+        "updated_at": stamp(d.updated_at), "superseded": list(d.superseded),
+        "sending_key": d.sending_key}
 
 
 def draft_of(doc: Document) -> OutboundDraft:
@@ -151,7 +152,9 @@ def draft_of(doc: Document) -> OutboundDraft:
         state=b["state"], decision_id=b["decision_id"], wait_until=_opt_time(b["wait_until"]),
         on_silence=b["on_silence"], sign_as=b["sign_as"], sent_id=b["sent_id"],
         label=doc.label, edited_by=b["edited_by"], created_at=_time(b["created_at"]),
-        updated_at=_time(b["updated_at"]), superseded=tuple(b["superseded"]))
+        updated_at=_time(b["updated_at"]), superseded=tuple(b["superseded"]),
+        # 加这个字段之前写下的拟稿没有它：那时不会有占住的发送，就是 None
+        sending_key=b.get("sending_key"))
 
 
 def invitation_body(inv: ReceivedInvitation) -> dict[str, Any]:
