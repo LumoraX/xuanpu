@@ -24,6 +24,7 @@ from server.contexts.governance.grants.domain.conditions import (
 )
 from server.contexts.governance.grants.domain.model import (
     GrantLimits,
+    check_schedule_effect,
     check_scope,
     move,
     with_schedule_cap,
@@ -108,7 +109,8 @@ def test_schedule_only_outward_and_on_before_until() -> None:
     """时间表只给对外的授权；一次性日期不晚于到期那天。"""
     weekly = GrantSchedule("weekly", "09:00", 1, "把上周小结发给合伙人")
     with pytest.raises(GrantInvalid, match="schedule"):
-        check(scope(schedule=weekly))
+        check_schedule_effect(scope(schedule=weekly))
+    check_schedule_effect(scope(effect="outward", actions=(MAIL,), schedule=weekly))
     check(scope(effect="outward", actions=(MAIL,), schedule=weekly))
     late = GrantSchedule("once", "09:00", 0, "催老李", on=date(2027, 1, 5))
     with pytest.raises(GrantInvalid, match="schedule"):

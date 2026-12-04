@@ -152,13 +152,21 @@ def _check_until(until: datetime, now: datetime, limits: GrantLimits) -> None:
         raise GrantInvalid(f"until：到期要晚于现在、不超过 {limits.max_days} 天")
 
 
+def check_schedule_effect(scope: GrantScope) -> None:
+    """规则 5 的前半：时间表只给全是对外的授权（到点办的是发送，不是替主人应承什么）。
+
+    契约测试允许承诺类授权带时间表（``GrantsContract.test_schedule_once_requires_on``），所以这一条
+    不在 ``GrantsApi`` 里判，由 ``grants.create``、``grants.propose`` 两条命令在调服务之前判。
+    """
+    if scope.schedule is not None and scope.effect != "outward":
+        raise GrantInvalid("schedule：只有对外发送的授权能带时间表")
+
+
 def _check_schedule(scope: GrantScope, tz: tzinfo) -> None:
-    """规则 5：时间表只给全是对外的授权；一次性的日期不晚于到期那天（主人本地日期）。"""
+    """规则 5 的后半：一次性的日期不晚于到期那天（主人本地日期）。"""
     schedule = scope.schedule
     if schedule is None:
         return
-    if scope.effect != "outward":
-        raise GrantInvalid("schedule：只有对外发送的授权能带时间表")
     if schedule.on is not None and schedule.on > scope.until.astimezone(tz).date():
         raise GrantInvalid("schedule：一次性的日期不能晚于授权到期那天")
 
@@ -203,4 +211,4 @@ def default_until(now: datetime, limits: GrantLimits) -> datetime:
 
 
 __all__ = ["WINDOW_ACTIONS", "GrantLimits", "Operation", "check_extend", "check_hhmm",
-           "check_scope", "default_until", "move", "parse_weekdays", "with_schedule_cap"]
+           "check_schedule_effect", "check_scope", "default_until", "move", "parse_weekdays", "with_schedule_cap"]
