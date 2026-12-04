@@ -139,3 +139,27 @@ class ToolDrivenExecutor:
         self.tools.append(tools)
         result = await self.script(tools, req)
         return replace(result, sources=tools.sources(), touched_external=tools.touched_external)
+
+
+def finding(url: str, at: datetime = T1, **changes: Any) -> dict[str, Any]:
+    """``findings.json`` 里的一条。"""
+    from urllib.parse import urlsplit
+
+    item = {"statement": "宁拓储能 2025 年营收 12.3 亿元", "value_key": "营收=12.3亿", "url": url,
+            "host": urlsplit(url).hostname, "title": "宁拓", "fetched_at": at.isoformat(),
+            "trust": "external"}
+    return {**item, **changes}
+
+
+def research_delivery(items: list[dict[str, Any]], *, cited: Sequence[str] = (),
+                      report_name: str = "报告.md") -> RunResult:
+    """一份调研交付：三节齐全的报告（出处列 ``cited``）加 ``findings.json``。"""
+    import json
+
+    from tests.server.workshop.support import deliver
+
+    sources = "\n".join(f"[{i}] {url}" for i, url in enumerate(cited, 1)) or "无"
+    report = f"# 结论\n营收 12.3 亿\n# 发现\n- 营收 [1]\n# 出处\n{sources}\n".encode()
+    findings = json.dumps({"version": 1, "question": "宁拓营收", "findings": items,
+                           "not_found": []}, ensure_ascii=False).encode()
+    return deliver((report_name, "md", report), ("findings.json", "json", findings))

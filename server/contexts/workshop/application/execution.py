@@ -18,6 +18,7 @@ from server.contexts.workshop.adapters.jobs import JobDocuments
 from server.contexts.workshop.application.acceptance import check, parse_manifest
 from server.contexts.workshop.application.inputs import read, sources
 from server.contexts.workshop.application.ports import RunRequest
+from server.contexts.workshop.application.research import research_problems, research_sections
 from server.contexts.workshop.domain.job import TERMINAL, redo_after_rejection, transition
 from server.contexts.workshop.domain.kinds import KIND_CONTENT_TYPES
 from server.contexts.workshop.domain.labels import artifact_label, model_input_labels, strictest
@@ -45,8 +46,14 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from server.contexts.vault.api import VaultApi, VaultArtifacts
+    from server.contexts.workshop.api import ArtisanInfo
     from server.contexts.workshop.application.acceptance import Delivered
-    from server.contexts.workshop.application.ports import JobExecutor, JobInput, RunResult
+    from server.contexts.workshop.application.ports import (
+        ArtisanRoster,
+        JobExecutor,
+        JobInput,
+        RunResult,
+    )
     from server.contexts.workshop.domain.job import Job
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Document, Storage
@@ -87,6 +94,14 @@ class Deps:
     max_seconds: float
     """一次尝试（一次 ``executor.run``）的时限，不是整件派工的。"""
     max_bytes: int
+    roster: ArtisanRoster | None = None
+    """匠人名册（第 3 波：验收要看名片的 ``produces`` 与会诊参与者的名字）；没给时 ``json`` 一律不收。"""
+
+    def card(self, artisan_id: str) -> ArtisanInfo | None:
+        """一位匠人的名片；名册没给或没有这位交回 ``None``。"""
+        if self.roster is None:
+            return None
+        return next((a for a in self.roster.artisans() if a.id == artisan_id), None)
 
 
 class Gone(Exception):  # noqa: N818 —— 内部信号，不是错误
@@ -316,10 +331,19 @@ class Execution:
             return (f"交付清单不合格：{exc.message}",), ()
         names = [e.name for e in manifest.artifacts]
         duplicated = sorted({n for n in names if names.count(n) > 1})
-        report, delivered = check(manifest, result.files, expected=self._job.expected,
-                                  required_sections=self._job.required_sections,
-                                  max_bytes=self._d.max_bytes)
+        job = self._job
+        researching = bool(job.tools)
+        sections = research_sections(job.required_sections) if researching else (
+            job.required_sections)
+        report, delivered = check(manifest, result.files, expected=job.expected,
+                                  required_sections=sections, max_bytes=self._d.max_bytes)
         problems = report.problems + tuple(f"成果文件名重复：{n}" for n in duplicated)
+        card = self._d.card(job.artisan_id)
+        if any(e.kind == "json" for e in manifest.artifacts) and (
+                card is None or "json" not in card.produces):
+            problems += ("这位匠人不交 json 成果",)
+        if researching:
+            problems += research_problems(delivered, result.sources)
         return problems, delivered
 
     async def _reject(self, problems: tuple[str, ...]) -> bool:

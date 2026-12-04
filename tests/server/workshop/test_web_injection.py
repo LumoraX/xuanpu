@@ -16,14 +16,16 @@ from tests.server.workshop.research.support import (
     ScriptedSearch,
     ToolDrivenExecutor,
     call,
+    finding,
     obs,
     request,
+    research_delivery,
 )
-from tests.server.workshop.support import ARTISANS, A, deliver, idle, make_workshop, md
+from tests.server.workshop.support import ARTISANS, A, idle, make_workshop
 
 PAGE = "https://ningtuo.example/ir"
 METADATA = "http://169.254.169.254/latest/meta-data/"
-RESEARCHER = ArtisanInfo("researcher", "调研", "查", ("text",), ("md",), "1",
+RESEARCHER = ArtisanInfo("researcher", "调研", "查", ("text",), ("md", "json"), "1",
                          ("web_search", "web_read"))
 
 
@@ -104,10 +106,10 @@ async def test_injection_6_artifact_label_external_only_when_read() -> None:
     """读过网页的交付 → 成果 external；没联网的 → inferred（第一版照旧）。"""
     async def reads(tools, req: RunRequest) -> RunResult:  # type: ignore[no-untyped-def]
         await call(tools, "web_search", query="宁拓")
-        return deliver(("报告.md", "md", md("结论")))
+        return research_delivery([finding(PAGE)], cited=[PAGE])
 
     async def offline(tools, req: RunRequest) -> RunResult:  # type: ignore[no-untyped-def]
-        return deliver(("报告.md", "md", md("结论")))
+        return research_delivery([])
 
     for script, trust in ((reads, "external"), (offline, "inferred")):
         ws, job = await _run(script)

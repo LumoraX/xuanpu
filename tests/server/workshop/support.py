@@ -163,12 +163,14 @@ class Workshop:
     service: WorkshopService
     clock: TickClock
     limits: dict[str, Any] = field(default_factory=dict)
+    roster: StaticRoster | None = None
 
     def new_runner(self, executor: ScriptedExecutor | None = None,
                    artifacts: VaultArtifacts | None = None) -> JobRunner:
         """同一存储上再造一个调度器（模拟重启），可换执行器与成果入口。"""
         return JobRunner(self.storage, self.issuer, self.vault, artifacts or self.vault,
-                         executor or self.executor, self.clock, **self.limits)
+                         executor or self.executor, self.clock, **self.limits,
+                         roster=self.roster)
 
     def other_process(self) -> WorkshopService:
         """同一存储上另一个进程里的工坊服务（自己的调度器，不共享进程内的锁与任务）。"""
@@ -202,10 +204,11 @@ def make_workshop(artisans: Sequence[ArtisanInfo] = ARTISANS,
     executor = executor or ScriptedExecutor()
     limits: dict[str, Any] = {"max_parallel": max_parallel, "max_seconds": max_seconds,
                               "max_bytes": max_bytes}
-    runner = JobRunner(storage, issuer, vault, artifacts or vault, executor, clock, **limits)
-    service = WorkshopService(storage, vault, vault, StaticRoster(artisans), runner, clock,
-                              research=research)
-    return Workshop(storage, vault, issuer, executor, runner, service, clock, limits)
+    roster = StaticRoster(artisans)
+    runner = JobRunner(storage, issuer, vault, artifacts or vault, executor, clock, **limits,
+                       roster=roster)
+    service = WorkshopService(storage, vault, vault, roster, runner, clock, research=research)
+    return Workshop(storage, vault, issuer, executor, runner, service, clock, limits, roster)
 
 
 class StoreHook:
