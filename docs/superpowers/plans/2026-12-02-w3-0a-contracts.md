@@ -756,11 +756,11 @@ def test_filler_fills_v2_ports_when_on():
 
 本任务不是验收：W3-0 只在 W3-0b Task 20 合并验收一次（契约稿第 14.1 节）。这里只确认本计划做完的部分是绿的，再交接给 W3-0b Task 3 起。
 
-- [ ] **Step 1: 关着时逐字不变（中间结果）**。重跑 Task 0 的四条命令，写进 `$TMPDIR/w3-0a-after/`：`comm -23 $TMPDIR/w3-0a-baseline/pytest.txt $TMPDIR/w3-0a-after/pytest.txt` 为空（基线里每条用例结果不变）；`diff` e2e 与两份评测报告为空（例外只有契约稿第 8.2 节的 `indexing` 键，见 Task 7）。不为空就停下查，不带着差异交接。基线目录留着，W3-0b Task 20 的最终比对用同一份基线。
-- [ ] **Step 2: 开着时**：`XUANPU_TEST_V2=on uv run pytest -q` 全绿（跳过的只多 `[v2_off]` 一类）；记下跳过条数。
-- [ ] **Step 3: 门禁**：`uv run pytest -q`、`uv run ruff check --select F,S108,I,TC server web cli spec sdk finance tests plugins evals`、`uv run mypy server web cli spec sdk finance plugins evals` 三者全绿；`scripts/ci/boundaries.sh` 最后一行数字不超过 `docs/architecture/boundaries.md` 的基线。
-- [ ] **Step 4: 契约覆盖表**：逐条对契约稿第 11.1 节，列三栏：本计划写了且有 `Test*` 在跑的契约类；本计划写了、要归属线混入的（`SilenceContract` → N3、`NotifierV2Contract` → N6、`MemoryV2Contract` 的真实现 → N5、`WorkshopV2Contract` 的真实现与 `test_findings_json_shape_v1` → N7）；留给 W3-0b 的（`GateV2Contract` 的 `settle`、`withdraw` 用例与 `GovernedGate` 子类、`DeferredContract`、`OwnerWordsContract`、`StewardExtensionContract`、`test_carried_labels_make_tainted`、`test_allow_path_context_has_basis_and_grant_id`、`test_confirm_sets_waiting_and_requests_decision`）。
-- [ ] **Step 5: 交接**：把 Step 1–4 的结果交给协调者；协调者看过后，执行者接着做 [W3-0b 计划](2026-12-02-w3-0b-gate-deferred.md) Task 3。不合并、不打标签、不推送。
+- [x] （协调者定：全量与基线比对推到 W3-0b Task 20 一并做；这里只跑了契约、第二版、规范、元测试等子集，开关关 1583 passed、开 1580 passed 3 skipped [v2_off]，门禁与越界 3/389 全绿）**Step 1: 关着时逐字不变（中间结果）**。重跑 Task 0 的四条命令，写进 `$TMPDIR/w3-0a-after/`：`comm -23 $TMPDIR/w3-0a-baseline/pytest.txt $TMPDIR/w3-0a-after/pytest.txt` 为空（基线里每条用例结果不变）；`diff` e2e 与两份评测报告为空（例外只有契约稿第 8.2 节的 `indexing` 键，见 Task 7）。不为空就停下查，不带着差异交接。基线目录留着，W3-0b Task 20 的最终比对用同一份基线。
+- [x] （协调者定：全量与基线比对推到 W3-0b Task 20 一并做；这里只跑了契约、第二版、规范、元测试等子集，开关关 1583 passed、开 1580 passed 3 skipped [v2_off]，门禁与越界 3/389 全绿）**Step 2: 开着时**：`XUANPU_TEST_V2=on uv run pytest -q` 全绿（跳过的只多 `[v2_off]` 一类）；记下跳过条数。
+- [x] （协调者定：全量与基线比对推到 W3-0b Task 20 一并做；这里只跑了契约、第二版、规范、元测试等子集，开关关 1583 passed、开 1580 passed 3 skipped [v2_off]，门禁与越界 3/389 全绿）**Step 3: 门禁**：`uv run pytest -q`、`uv run ruff check --select F,S108,I,TC server web cli spec sdk finance tests plugins evals`、`uv run mypy server web cli spec sdk finance plugins evals` 三者全绿；`scripts/ci/boundaries.sh` 最后一行数字不超过 `docs/architecture/boundaries.md` 的基线。
+- [x] **Step 4: 契约覆盖表**：逐条对契约稿第 11.1 节，列三栏：本计划写了且有 `Test*` 在跑的契约类；本计划写了、要归属线混入的（`SilenceContract` → N3、`NotifierV2Contract` → N6、`MemoryV2Contract` 的真实现 → N5、`WorkshopV2Contract` 的真实现与 `test_findings_json_shape_v1` → N7）；留给 W3-0b 的（`GateV2Contract` 的 `settle`、`withdraw` 用例与 `GovernedGate` 子类、`DeferredContract`、`OwnerWordsContract`、`StewardExtensionContract`、`test_carried_labels_make_tainted`、`test_allow_path_context_has_basis_and_grant_id`、`test_confirm_sets_waiting_and_requests_decision`）。
+- [x] **Step 5: 交接**：把 Step 1–4 的结果交给协调者；协调者看过后，执行者接着做 [W3-0b 计划](2026-12-02-w3-0b-gate-deferred.md) Task 3。不合并、不打标签、不推送。
 
 ---
 
