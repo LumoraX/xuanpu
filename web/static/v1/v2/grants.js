@@ -211,7 +211,7 @@
       const headers = { "Idempotency-Key": newKey() };
       run(p, () => api.post("/v2/commands/grants.discard_proposal", { grant_id: p.id }, { headers }), () => { p.discarded = true; say(p, p.t("v2_grant_discarded")); });
     } else if (action === "revoke") {
-      P.confirm(p, origin, "v2_grant_confirm_revoke", () => run(p, () => api.del(path(p)), () => { say(p, p.t("v2_grant_state_revoked")); }));
+      P.confirm(p, origin, "v2_grant_confirm_revoke", () => run(p, () => api.del(path(p)), () => { say(p, p.t("v2_grant_revoked")); }));
     } else if (action === "extend" || action === "renew") {
       if (p.dates) closeDates(p); else openDates(p, action);
     } else if (action === "uses") toggleUses(p);

@@ -8,7 +8,8 @@
 
 - Python 测试：``httpx.AsyncClient(transport=httpx.ASGITransport(app=...))``，不监听端口；
   ASGITransport 要等响应写完才交回，所以测事件流时给 ``stream_idle_exit``，让流空闲一阵就收；
-- 单独起：``python -m tests.web.v1.mock_v2 --port 8765 [--messages 2000] [--real-clock]``；
+- 单独起：``python -m tests.web.v1.mock_v2 --port 8765 [--messages 2000] [--real-clock] [--v2]``；
+  ``--v2`` 挂上第二版各线的假路由（``tests/web/v2/mock_lines.py``，经 ``extra_routes`` 钩子）；
 - ``POST /__mock/config``（JSON）运行时改 ``ack_delay``、``reply_delay``、``overview``，只给验收用；
 - 演示账号：``me.json`` 里的邮箱，口令 ``DEMO_PASSWORD``；开通链接 ``/setup#token=setup-demo``、
   邀请链接 ``/signup#token=invite-demo``（各用一次）；「发出」的邮件在 ``GET /__mock/outbox``；
@@ -45,8 +46,10 @@ from tests.web.v1._mock_state import (
 from web import static_dir as default_static_dir
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
     from datetime import datetime
 
+    from starlette.routing import BaseRoute
     from starlette.types import ASGIApp, Receive, Scope, Send
 
 __all__ = ["DEMO_PASSWORD", "create_app", "main"]
@@ -181,7 +184,9 @@ def routes() -> list[Route]:
 def create_app(*, fixtures_dir: Path = FIXTURES_DIR, static_dir: Path | None = None,
                reply_delay: float = 0.2, ack_delay: float = 0.2, messages: int = 2000,
                keepalive: float = 15.0, stream_idle_exit: float | None = None,
-               clock_base: datetime | None = DEFAULT_BASE) -> Starlette:
+               clock_base: datetime | None = DEFAULT_BASE,
+               extra_routes: Callable[[MockState], Sequence[BaseRoute]] | None = None,
+               ) -> Starlette:
     """造一个假服务。
 
     Args:
@@ -193,6 +198,8 @@ def create_app(*, fixtures_dir: Path = FIXTURES_DIR, static_dir: Path | None = N
         keepalive: 流空闲多久发一行保活。
         stream_idle_exit: 流空闲多久自己收口；None 表示一直挂着（只在测试里给）。
         clock_base: 假时钟起点；None 用真实时间。
+        extra_routes: 挂载钩子：拿到摆好夹具的状态，交回要排在第一版路由之前的路由
+            （同一路径先到先得，可覆盖第一版的处理）；第二版界面的假路由经它挂上。
     """
     config = MockConfig(ack_delay=ack_delay, reply_delay=reply_delay, keepalive=keepalive,
                         stream_idle_exit=stream_idle_exit)
@@ -200,7 +207,8 @@ def create_app(*, fixtures_dir: Path = FIXTURES_DIR, static_dir: Path | None = N
                       message_total=messages)
     state.load()
     handlers: dict[Any, Any] = {MockError: _mock_error, HTTPException: _http_error}
-    app = Starlette(routes=routes(), exception_handlers=handlers)
+    extra = list(extra_routes(state)) if extra_routes is not None else []
+    app = Starlette(routes=[*extra, *routes()], exception_handlers=handlers)
     app.state.mock = state
     app.state.static_dir = static_dir or default_static_dir()
     app.add_middleware(RequireSession, state=state)
@@ -218,10 +226,17 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--ack-delay", type=float, default=0.2)
     parser.add_argument("--reply-delay", type=float, default=0.2)
     parser.add_argument("--real-clock", action="store_true", help="use wall-clock time")
+    parser.add_argument("--v2", action="store_true", help="mount the second-version line routes")
     args = parser.parse_args(argv)
+    extra = None
+    if args.v2:
+        # 只在命令行开第二版时才引入第二版假路由，第一版的测试不依赖它
+        from tests.web.v2.mock_lines import extra_routes
+
+        extra = extra_routes("v2")
     app = create_app(messages=args.messages, ack_delay=args.ack_delay,
                      reply_delay=args.reply_delay,
-                     clock_base=None if args.real_clock else DEFAULT_BASE)
+                     clock_base=None if args.real_clock else DEFAULT_BASE, extra_routes=extra)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
 

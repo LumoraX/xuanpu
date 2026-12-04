@@ -130,6 +130,7 @@
     v2_grant_date_save: "就到这天",
     v2_grant_date_range: "要选 {min} 到 {max} 之间的一天。",
     v2_grant_confirmed: "已确认，从现在起生效。",
+    v2_grant_revoked: "收回了，这类事以后又会每次问你。",
     v2_grant_extended: "已延到 {date}。",
     v2_grant_discarded: "好，这条提议不用了。",
     v2_grant_uses_item: "{time} · {action}",

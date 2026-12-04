@@ -147,6 +147,10 @@ test("acceptance 12: revoke asks inside the card first; only the card's OK sends
   assert.equal(deletes.length, 1);
   assert.equal(deletes[0].path, "/v2/grants/g2");
   assert.equal(line(box, "grant-state"), "已收回。");
+  // 走查发现：结果说明曾与状态行同一句「已收回。」，页面上写两遍、读屏也读两遍
+  const said = box.querySelector('[role="status"]').textContent;
+  assert.equal(said, "收回了，这类事以后又会每次问你。");
+  assert.equal(box.textContent.split("已收回。").length - 1, 1, "the state is said once");
   assert.deepEqual(actionsOf(box), []);
   assert.equal(errors(home), 0);
 });

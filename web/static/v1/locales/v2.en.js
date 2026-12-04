@@ -129,6 +129,7 @@
     v2_grant_date_save: "Use this day",
     v2_grant_date_range: "Pick a day between {min} and {max}.",
     v2_grant_confirmed: "Confirmed — in effect from now.",
+    v2_grant_revoked: "Revoked. I'll ask you about this kind of thing every time again.",
     v2_grant_extended: "Extended to {date}.",
     v2_grant_discarded: "OK, this proposal is dropped.",
     v2_grant_uses_item: "{time} · {action}",
