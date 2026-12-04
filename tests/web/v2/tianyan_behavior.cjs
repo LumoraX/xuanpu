@@ -71,6 +71,21 @@ test("a consult with three jobs is one group with three branches that merge agai
   assert.equal(home.env.logsAt("error").length, 0);
 });
 
+test("relay_from as the server sends it (a list of job ids) draws one edge per id", async () => {
+  const home = await boot();
+  await toggle(home);
+  await feed(home, home.streams[1], [
+    [1, "steward.CommissionOpened", { commission_id: "c-201", brief: "brief" }],
+    [2, "workshop.JobStarted", { job_id: "job-a", artisan_id: "a-1", relay_from: [], attempt: 1 }],
+    [3, "workshop.JobStarted", { job_id: "job-b", artisan_id: "a-2", relay_from: [], attempt: 1 }],
+    [4, "workshop.JobStarted", { job_id: "job-c", artisan_id: "a-3", relay_from: ["job-a", "job-b"], attempt: 1 }],
+  ]);
+  const graph = home.$('#xv1-stage [data-commission="c-201"] [data-graph]');
+  const edges = h.plain(graph.querySelectorAll("[data-from]").map(n => n.getAttribute("data-from") + ">" + n.getAttribute("data-to")));
+  assert.ok(edges.includes("job:job-a>job:job-c") && edges.includes("job:job-b>job:job-c"), edges.join(" "));
+  assert.ok(!edges.some(e => e.includes("job-a,job-b")), edges.join(" "));
+});
+
 test("before the conclusion the merge says not yet; a failed consult says so", async () => {
   const home = await boot();
   await toggle(home);

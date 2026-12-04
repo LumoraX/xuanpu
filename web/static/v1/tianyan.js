@@ -48,7 +48,8 @@
           if (!payload.job_id) break;
           addNode("job:" + payload.job_id, "job", payload.job_id);
           if (firstStep === null) firstStep = "job:" + payload.job_id;
-          if (payload.relay_from) edges.push({ from: "job:" + payload.relay_from, to: "job:" + payload.job_id });
+          // relay_from 服务端是号的列表（workshop.events.JobStarted），旧夹具是单个号：两种都认
+          for (const from of [].concat(payload.relay_from || [])) if (from) edges.push({ from: "job:" + from, to: "job:" + payload.job_id });
           break;
         case "workshop.JobAccepted":
           if (!payload.job_id) break;
