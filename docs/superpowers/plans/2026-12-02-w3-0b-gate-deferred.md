@@ -428,16 +428,16 @@
 - Consumes（来自 W3-0a Task 13）：`spec/experience/v1/conversation-message.schema.json` 的新卡片（四种新卡全部字段 `required`）、`tests/fakes/experience_samples.py` 的新样例。
 - Produces：`DecisionCard` 末尾加 `wait_until: datetime | None = None`、`on_silence: str | None = None`、`basis: str | None = None`、`draft_ref: str | None = None`；新卡 `DraftCard`、`GrantCard`、`InquiryCard`、`ConsultCard`（字段照契约稿第 6.3 节，kind 依次 `draft`、`grant`、`inquiry`、`consult`）；`Card` 联合加这四种；`_card_json` 对 `DecisionCard` 的四个新字段为空不出键，对四种新卡总是输出全部键（空为 `null`、`0` 或 `[]`，契约稿第 6.3 节）；`ConcernKind` 加 `"contradiction"`、`"interest"`，`IMPACT` 各 `0.75`、`0.8`；`ConcernRaised.kind` 同加两值。
 
-- [ ] **Step 1: 写失败的测试**：
+- [x] **Step 1: 写失败的测试**：
   - `test_decision_card_v1_json`：`DecisionCard("dec_1","发给老张")` 的 JSON `== {"kind":"decision","decision_id":"dec_1","summary":"发给老张"}`。
   - `test_decision_card_v2_json`：带 `wait_until=T`、`on_silence="do"` → 多这两个键、没有 `basis`、`draft_ref` 键；往返相等。
   - `test_new_cards_roundtrip_and_schema`：四种新卡各一张（含只填必填字段的，验证有默认值的键也出现）→ `message_json` 过 `conversation-message.schema.json` 校验（用 `jsonschema`，照 `tests/server/experience_v1` 的写法）→ `message_from_body(message_body(m)) == m`。
   - `test_unknown_kind_still_raises`：`{"kind":"poll"}` → `ValueError`。
   - `test_concern_kinds`：`score(Candidate(…, kind="interest", urgency=1))` `== 0.8`；`ConcernRaised(kind="contradiction", …)` 校验通过。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/steward tests/server/experience_v1 -q`；ruff；mypy。
-- [ ] **Step 5: 提交**：「W3-0b：对话卡片加拟稿、授权、查证、会诊四种与两种关注」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/steward tests/server/experience_v1 -q`；ruff；mypy。
+- [x] **Step 5: 提交**：「W3-0b：对话卡片加拟稿、授权、查证、会诊四种与两种关注」。
 
 ### Task 12: 管家扩展点的协议与登记表
 

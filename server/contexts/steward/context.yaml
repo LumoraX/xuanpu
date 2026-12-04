@@ -25,6 +25,10 @@ events:
   - steward.FollowUpNudged
   - steward.SoulChanged
   - steward.ProfileChanged
+  - steward.InquiryOpened
+  - steward.InquiryProgressed
+  - steward.InquiryResolved
+  - steward.InquiryShelved
 subscribes:
   - workshop.JobAccepted
   - workshop.JobBlocked

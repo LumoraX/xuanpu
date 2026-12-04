@@ -10,7 +10,7 @@ from server.contexts.steward.domain.claims import Claim
 from server.kernel.scope import Compartment, Label
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
 Role = Literal["owner", "butler"]
 
@@ -39,6 +39,11 @@ class DecisionCard:
 
     decision_id: str
     summary: str
+    # 第二版的四个可选字段（契约稿第 6.3 节）：为空不出键，第一版的卡片 JSON 逐字不变
+    wait_until: datetime | None = None
+    on_silence: str | None = None
+    basis: str | None = None
+    draft_ref: str | None = None
 
 
 @dataclass(frozen=True)
@@ -75,8 +80,59 @@ class ProfileProposalCard:
     outward_mode: str | None
 
 
+@dataclass(frozen=True)
+class DraftCard:
+    """管家拟好、等主人过目的对外发送稿（N1 产）；``to`` 只写称呼，不含地址。"""
+
+    draft_id: str
+    channel: Literal["mail", "message", "invite", "invite_reply"]
+    to: tuple[str, ...]
+    subject: str | None
+    preview: str
+    sign_as: Literal["owner", "butler", "butler_unconfirmed"]
+    decision_id: str | None = None
+
+
+@dataclass(frozen=True)
+class GrantCard:
+    """一条长期授权的复述与状态（N2 产）。"""
+
+    grant_id: str
+    state: Literal["proposed", "active", "revoked", "expired"]
+    summary: str
+    counterparty: tuple[str, ...]
+    actions: tuple[str, ...]
+    conditions: tuple[str, ...]
+    until: datetime
+    reading: Literal["preference", "grant"]
+
+
+@dataclass(frozen=True)
+class InquiryCard:
+    """一次查证（N4 产）：查到的一律待核实，出处是（标题，链接）。"""
+
+    inquiry_id: str
+    question: str
+    state: Literal["open", "resolved", "shelved", "failed"]
+    findings: tuple[str, ...]
+    sources: tuple[tuple[str, str], ...]
+    agreeing_sources: int = 0
+
+
+@dataclass(frozen=True)
+class ConsultCard:
+    """管家请几位匠人会诊（本线的 consult_artisans 产）。"""
+
+    consult_id: str
+    question: str
+    artisan_ids: tuple[str, ...]
+    state: Literal["running", "concluded", "failed"]
+    conclusion: str | None = None
+    disagreements: tuple[str, ...] = ()
+
+
 Card = (ResultCard | DecisionCard | ConcernCard | UndoCard | SoulProposalCard
-        | ProfileProposalCard)
+        | ProfileProposalCard | DraftCard | GrantCard | InquiryCard | ConsultCard)
 
 
 @dataclass(frozen=True)
@@ -98,6 +154,44 @@ class Message:
     reply_to: str | None = None
 
 
+def _decision_json(card: DecisionCard) -> dict[str, Any]:
+    """等我卡的 JSON：第二版的四个可选字段为空就不出键。"""
+    data: dict[str, Any] = {"kind": "decision", "decision_id": card.decision_id,
+                            "summary": card.summary}
+    if card.wait_until is not None:
+        data["wait_until"] = card.wait_until.isoformat()
+    for key in ("on_silence", "basis", "draft_ref"):
+        value = getattr(card, key)
+        if value is not None:
+            data[key] = value
+    return data
+
+
+def _v2_card_json(card: DraftCard | GrantCard | InquiryCard | ConsultCard) -> dict[str, Any]:
+    """第二版四种新卡的 JSON：总是输出全部键（空为 null、0 或 []，schema 全部 required）。"""
+    match card:
+        case DraftCard():
+            return {"kind": "draft", "draft_id": card.draft_id, "channel": card.channel,
+                    "to": list(card.to), "subject": card.subject, "preview": card.preview,
+                    "sign_as": card.sign_as, "decision_id": card.decision_id}
+        case GrantCard():
+            return {"kind": "grant", "grant_id": card.grant_id, "state": card.state,
+                    "summary": card.summary, "counterparty": list(card.counterparty),
+                    "actions": list(card.actions), "conditions": list(card.conditions),
+                    "until": card.until.isoformat(), "reading": card.reading}
+        case InquiryCard():
+            return {"kind": "inquiry", "inquiry_id": card.inquiry_id,
+                    "question": card.question, "state": card.state,
+                    "findings": list(card.findings),
+                    "sources": [list(pair) for pair in card.sources],
+                    "agreeing_sources": card.agreeing_sources}
+        case ConsultCard():
+            return {"kind": "consult", "consult_id": card.consult_id,
+                    "question": card.question, "artisan_ids": list(card.artisan_ids),
+                    "state": card.state, "conclusion": card.conclusion,
+                    "disagreements": list(card.disagreements)}
+
+
 def _card_json(card: Card) -> dict[str, Any]:
     """卡片的对外 JSON（按 kind 分派）。"""
     match card:
@@ -105,8 +199,7 @@ def _card_json(card: Card) -> dict[str, Any]:
             return {"kind": "result", "title": card.title,
                     "artifact_ids": list(card.artifact_ids)}
         case DecisionCard():
-            return {"kind": "decision", "decision_id": card.decision_id,
-                    "summary": card.summary}
+            return _decision_json(card)
         case ConcernCard():
             return {"kind": "concern", "summary": card.summary,
                     "options": list(card.options)}
@@ -118,25 +211,76 @@ def _card_json(card: Card) -> dict[str, Any]:
         case ProfileProposalCard():
             return {"kind": "profile_proposal", "summary": card.summary, "name": card.name,
                     "outward_mode": card.outward_mode}
+        case DraftCard() | GrantCard() | InquiryCard() | ConsultCard():
+            return _v2_card_json(card)
+
+
+def _optional_time(value: str | None) -> datetime | None:
+    """可选的 ISO 时刻还原；缺键（None）就是 None。"""
+    return None if value is None else datetime.fromisoformat(value)
+
+
+def _decision_from_json(data: Mapping[str, Any]) -> DecisionCard:
+    """等我卡的还原：第二版的四个键缺了就是 None。"""
+    return DecisionCard(
+        data["decision_id"], data["summary"],
+        wait_until=_optional_time(data.get("wait_until")),
+        on_silence=data.get("on_silence"), basis=data.get("basis"),
+        draft_ref=data.get("draft_ref"))
+
+
+def _draft_from_json(data: Mapping[str, Any]) -> DraftCard:
+    """拟稿卡的还原。"""
+    return DraftCard(data["draft_id"], data["channel"], tuple(data["to"]), data["subject"],
+                     data["preview"], data["sign_as"], decision_id=data["decision_id"])
+
+
+def _grant_from_json(data: Mapping[str, Any]) -> GrantCard:
+    """授权卡的还原。"""
+    return GrantCard(data["grant_id"], data["state"], data["summary"],
+                     tuple(data["counterparty"]), tuple(data["actions"]),
+                     tuple(data["conditions"]), datetime.fromisoformat(data["until"]),
+                     data["reading"])
+
+
+def _inquiry_from_json(data: Mapping[str, Any]) -> InquiryCard:
+    """查证卡的还原。"""
+    return InquiryCard(data["inquiry_id"], data["question"], data["state"],
+                       tuple(data["findings"]),
+                       tuple((title, url) for title, url in data["sources"]),
+                       agreeing_sources=data["agreeing_sources"])
+
+
+def _consult_from_json(data: Mapping[str, Any]) -> ConsultCard:
+    """会诊卡的还原。"""
+    return ConsultCard(data["consult_id"], data["question"], tuple(data["artisan_ids"]),
+                       data["state"], conclusion=data["conclusion"],
+                       disagreements=tuple(data["disagreements"]))
+
+
+_CARD_PARSERS: Mapping[str, Callable[[Mapping[str, Any]], Card]] = {
+    "result": lambda d: ResultCard(d["title"], tuple(d["artifact_ids"])),
+    "decision": _decision_from_json,
+    "concern": lambda d: ConcernCard(d["summary"], tuple(d["options"])),
+    "undo": lambda d: UndoCard(d["undo_id"], d["summary"],
+                               datetime.fromisoformat(d["expires_at"])),
+    "soul_proposal": lambda d: SoulProposalCard(d["summary"], d["text"]),
+    "profile_proposal": lambda d: ProfileProposalCard(d["summary"], d["name"],
+                                                      d["outward_mode"]),
+    "draft": _draft_from_json,
+    "grant": _grant_from_json,
+    "inquiry": _inquiry_from_json,
+    "consult": _consult_from_json,
+}
 
 
 def _card_from_json(data: Mapping[str, Any]) -> Card:
     """按 kind 还原卡片；未知 kind 抛 ``ValueError``。"""
     kind = data["kind"]
-    if kind == "result":
-        return ResultCard(data["title"], tuple(data["artifact_ids"]))
-    if kind == "decision":
-        return DecisionCard(data["decision_id"], data["summary"])
-    if kind == "concern":
-        return ConcernCard(data["summary"], tuple(data["options"]))
-    if kind == "undo":
-        return UndoCard(data["undo_id"], data["summary"],
-                        datetime.fromisoformat(data["expires_at"]))
-    if kind == "soul_proposal":
-        return SoulProposalCard(data["summary"], data["text"])
-    if kind == "profile_proposal":
-        return ProfileProposalCard(data["summary"], data["name"], data["outward_mode"])
-    raise ValueError(f"未知的卡片类型：{kind!r}")
+    parser = _CARD_PARSERS.get(kind)
+    if parser is None:
+        raise ValueError(f"未知的卡片类型：{kind!r}")
+    return parser(data)
 
 
 def _claim_json(c: Claim) -> dict[str, Any]:

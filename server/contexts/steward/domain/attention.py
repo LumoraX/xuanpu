@@ -11,7 +11,9 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
     from datetime import datetime
 
-ConcernKind = Literal["conflict", "stall", "deadline", "prep", "outside_unavailable", "decision"]
+# 第二版加 contradiction（记忆里的矛盾）、interest（主人关心的事有新动静）；第一版不产这两种
+ConcernKind = Literal["conflict", "stall", "deadline", "prep", "outside_unavailable", "decision",
+                      "contradiction", "interest"]
 
 # 各类事的影响分，数值是产品定的口径
 IMPACT: Mapping[ConcernKind, float] = {
@@ -21,6 +23,8 @@ IMPACT: Mapping[ConcernKind, float] = {
     "outside_unavailable": 0.7,
     "prep": 0.6,
     "stall": 0.5,
+    "contradiction": 0.75,
+    "interest": 0.8,
 }
 
 

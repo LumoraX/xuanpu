@@ -61,7 +61,8 @@ class ConcernRaised(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     concern_id: str
-    kind: Literal["conflict", "stall", "deadline", "prep", "outside_unavailable", "decision"]
+    kind: Literal["conflict", "stall", "deadline", "prep", "outside_unavailable", "decision",
+                  "contradiction", "interest"]
     score: float
     surfaced: bool
     ref: str | None
