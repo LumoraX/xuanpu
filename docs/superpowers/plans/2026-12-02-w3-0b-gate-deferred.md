@@ -302,7 +302,7 @@
   - 文档标签：`Label(scope.compartment, 最不可信的 trust, 最严的 sensitivity)`（trust 次序 owner < verified < inferred < external；sensitivity normal < private < secret）；`actor` 存 `{kind, id}`；`labels` 存成字典列表。
   - 迁移：`attach` 只从 `provisional` → `waiting`（已 `running`/终态/`void` 时原样交回，取舍 4）；`claim` 从 `provisional`/`waiting` → `running`（比较交换；输了、终态、`void` 交回 `None`；`decision_id` 给了而暂存上已有且不同抛 `ConflictError`；暂存上没有就补上）；`finish` 只从 `running`；`void` 从 `provisional`/`waiting`（其余交回 `False`）；`drop` 只删 `provisional`；其余非法迁移抛 `ConflictError`；进 `done|failed|unknown|void` 时 `payload=None`。
 
-- [ ] **Step 1: 写失败的测试**（`MemoryStorage`、假时钟）：
+- [x] **Step 1: 写失败的测试**（`MemoryStorage`、假时钟）：
   - `test_provisional_attach_claim_finish`：走完一遍，`get` 的 `state` 依次 `provisional`、`waiting`、`running`、`done`；`done` 后 `payload is None`、`command` 仍在。
   - `test_claim_once`：两次 `claim` → 第一次交回暂存、第二次 `None`；`anyio` 并发两个 `claim` → 恰好一个非 `None`。
   - `test_claim_from_provisional_fills_decision`：`claim(…, decision_id="dec_1")` → `state == "running"`、`decision_id == "dec_1"`；之后 `attach(…, "dec_1")` 原样交回不抛。
@@ -313,10 +313,10 @@
   - `test_stale`：`provisional` 建于 `T`，`stale(states={"provisional"}, older_than=T+1h+1s)` 交回它，`older_than=T+59m` 不交回。
   - `test_isolation`：主人 B `get` 主人 A 的号 → `None`。
   - `test_label_strictest`：`labels=(OWNER_LABEL, EXTERNAL_LABEL)` → 文档标签 `trust == "external"`。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**；ruff；`uv run mypy server/kernel/commands_deferred.py`；`bash scripts/ci/boundaries.sh` 不超基线。
-- [ ] **Step 5: 提交**：「W3-0b：门后执行的暂存与它的状态机」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**；ruff；`uv run mypy server/kernel/commands_deferred.py`；`bash scripts/ci/boundaries.sh` 不超基线。
+- [x] **Step 5: 提交**：「W3-0b：门后执行的暂存与它的状态机」。
 
 ### Task 8: 命令总线的第二版派发
 
