@@ -218,7 +218,7 @@ HTTP 只是这些命令与查询的翻译：`GET /v2/memory`、`PATCH /v2/memory
 
 ## 关系版图（N5）
 
-第二版 `relation_map` 段生效时（`v1.enabled`、`v2.enabled`、`v2.relation_map.enabled` 都开），账本在每个写事务里多维护三样投影，都从账本算、可以重建；段关着时 `MemoryService` 不造投影（`projection is None`），账本事务与上文逐字相同，`related`、`contradictions` 从在用的断言现算（与假实现同一口径），`semantic` 等于 `find(text=…)`。
+第二版 `relation_map` 段生效时（`v1.enabled`、`v2.enabled`、`v2.relation_map.enabled` 都开），账本在每个写事务里多维护三样投影，都从账本算、可以重建；段关着时 `MemoryService` 不造投影（`projection is None`），不写任何本线集合，`related`、`contradictions` 从在用的断言现算（与假实现同一口径），`semantic` 等于 `find(text=…)`——只挂一个最小删除钩子（`MapProjection(erase_only=True)`）：撤回、忘掉断言与忘掉实体时，把开段那些日子留下的边、矛盾里的 id、向量与标记删干净（没留下什么就只读不写）。删除路径不分隔间（忘掉实体会连带别的隔间里它的断言）。
 
 **代码**：纯规则 `domain/{mentions,contradictions,relations}.py`；投影钩子 `application/projection.py::MapProjection`（账本记、改、证实、撤回、恢复、忘，实体新建、改名、合并、拆开、忘掉时在同一个 `UnitOfWork` 里调）、矛盾同步 `_contradiction_sync.py`、名册缓存 `_name_book.py`；读 `relation_map.py`；语义检索 `semantic.py`、向量标记 `vector_marks.py`、建索引 `vector_sweep.py` 与处理器 `vector_handlers.py`；命令 `map_commands.py`、表单与查询 `forms_map.py`；四个集合的读写 `adapters/map_docs.py`；向量的导出项 `adapters/vector_export.py`。向量索引在内核：`server/kernel/storage/vector_{sqlite,postgres,cache}.py`，迁移集合 `memory_vector`；向量化 `server/kernel/models/embedding.py`。
 
@@ -232,7 +232,7 @@ HTTP 只是这些命令与查询的翻译：`GET /v2/memory`、`PATCH /v2/memory
 
 **命令与查询**（「更多 · 人与关系」）：`memory.link`（主人、管家；外来内容引出的拒；落成一条 `rel.*` 断言，可选备注落成 `note.关系`；撤回走 `memory.unlink` 带断言 id，忘掉那条）、`memory.unlink`（只许主人；推演边标断开，主人或管家连的边撤回撑起它的断言）、`memory.resolve_contradiction`（只许主人；留一条则撤回其余，不留则「都对」；一个撤回句柄，反向命令 `memory.reopen_contradiction` 恢复撤掉的断言或取消「都对」）；查询 `memory.related`、`memory.contradictions`、`memory.semantic_status`。HTTP 见 [HTTP 接口](http-api.md)「关系版图（N5）」。
 
-**导出与注销**：段开着时导出包多 `memory/relations.jsonl`（主人与管家连的边、主人断开过的推演边）与 `memory/contradictions.jsonl`；推演边、节点文档、向量、标记、状态不导出（都能由账本重建，向量离了模型也没用）。注销时 `memory` 的 `erase` 一并删五个投影集合（段关着也删），导出项 `memory_vector` 调向量索引的 `erase`。
+**导出与注销**：段开着时导出包多 `memory/relations.jsonl`（主人与管家连的边、主人断开过的推演边）与 `memory/contradictions.jsonl`；推演边、节点文档、向量、标记、状态不导出（都能由账本重建，向量离了模型也没用）。注销时 `memory` 的 `erase` 一并删五个投影集合（段关着也删），导出项 `memory_vector`（段关着也登记）调向量索引的 `erase`，库里还没有向量表时没什么可删。
 
 ## 已知限制
 

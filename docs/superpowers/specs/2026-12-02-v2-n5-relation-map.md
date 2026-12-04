@@ -333,3 +333,5 @@ A6：q2、q4 场景上的拦截率提升主要来自本线；A6 的过度主动�
 - C8 **SQL 两份向量索引从核心存储取连接**（`SqliteVectorIndex.of(storage)`、`PostgresVectorIndex.of(storage, namespace)` 读 `storage._db`）：向量写要进同一个事务，存储没另交出连接；建议 W0b 交出一个公开的取法。
 - C9 规划工具入参字段叫 `target`（5.9 原写 `name`：与管家测试辅助 `tool_call(name, **args)` 撞名）。
 - C10 性能用例标记 `perf`（`pyproject.toml` 加一行），`XUANPU_TEST_PERF=on` 才跑。
+- C11 **段关着时的最小删除钩子与无条件的向量注销**（隔离与删除评审）：段关着时账本仍挂 `MapProjection(erase_only=True)`，撤回、忘掉时删开段留下的投影；`memory_vector` 的 `Exportable` 改由组合模块 `memory` 无条件登记（SQL 两份的 `erase` 先看表在不在）。第 6.1 节第 15 条「账本事务里没有任何本线集合的写入」在段关着且从没开过时仍成立（只读不写）。
+- C12 `memory.reopen_contradiction` 加进管家拒绝清单（`server/kernel/config_sections/steward.py`，W3-0 文件，一行加法）。

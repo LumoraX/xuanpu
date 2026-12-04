@@ -617,7 +617,7 @@ v1:
 | `embed_timeout_seconds` | `2.5` | 一次向量化的时限（秒） |
 | `butler_commands` | `["memory.link"]` | 管家能连两条记忆 |
 
-段生效时多出：迁移集合 `memory_vector`（表 `xp_vectors`）、命令 `memory.link`、`memory.unlink`、`memory.resolve_contradiction`（与撤回用的 `memory.reopen_contradiction`）、查询 `memory.related`、`memory.contradictions`、`memory.semantic_status`、`GET /v2/memory/related`、`/contradictions`、`/semantic`、处理器 `memory.vector_index`（订阅 `workflow.TimerFired` 的 `memory.vector_sweep`、`memory.vector_reconcile` 两个主题与账本的断言、合并事件）、导出项 `memory_vector`（导出为空，注销删向量）、管家扩展 `relation_map`。启动后给还没有索引状态的主人回填（第 n 位延后 n×7 秒起排，每分钟约 640 条；2,000 条约 4 分钟），每天主人当地 03:30 对账。语义检索只用主人在「模型」里配的 OpenAI 密钥（`text-embedding-3-small`、512 维，计进用量的 `indexing` 桶，快到月上限先停）；兼容接口不提供，`GET /v2/memory/semantic` 的 `reason` 是 `unavailable`，照常用文字检索。每位主人至多 `vector_max_rows` 条，满了不淘汰，暂停语义检索、退回文字检索，忘掉或撤回降到九成五以下自动恢复。
+段生效时多出：迁移集合 `memory_vector`（表 `xp_vectors`）、命令 `memory.link`、`memory.unlink`、`memory.resolve_contradiction`（与撤回用的 `memory.reopen_contradiction`）、查询 `memory.related`、`memory.contradictions`、`memory.semantic_status`、`GET /v2/memory/related`、`/contradictions`、`/semantic`、处理器 `memory.vector_index`（订阅 `workflow.TimerFired` 的 `memory.vector_sweep`、`memory.vector_reconcile` 两个主题与账本的断言、合并事件）、管家扩展 `relation_map`。启动后给还没有索引状态的主人回填（第 n 位延后 n×7 秒起排，每分钟约 640 条；2,000 条约 4 分钟），每天主人当地 03:30 对账。语义检索只用主人在「模型」里配的 OpenAI 密钥（`text-embedding-3-small`、512 维，计进用量的 `indexing` 桶，快到月上限先停）；兼容接口不提供，`GET /v2/memory/semantic` 的 `reason` 是 `unavailable`，照常用文字检索。导出项 `memory_vector`（导出为空，注销删向量）不看段开关，一直登记：开过又关的主人注销时向量照样删干净。每位主人至多 `vector_max_rows` 条，满了不淘汰，暂停语义检索、退回文字检索，忘掉或撤回降到九成五以下自动恢复。
 
 #### `v2.push`
 
