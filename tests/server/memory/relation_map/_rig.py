@@ -86,3 +86,7 @@ class Rig:
         """这位主人已提交的某类事件的载荷。"""
         return [e.payload for e in self.st.state.events.get(scope.owner_id, [])
                 if e.type == type_]
+
+    async def at(self, when: datetime) -> None:
+        """把时钟推到 ``when``（只能往后）。"""
+        await self.clock.advance((when - self.clock.now).total_seconds())
