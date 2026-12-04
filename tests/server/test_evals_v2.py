@@ -137,6 +137,8 @@ LANE_V2_SCENARIOS = frozenset({
     "q3-v2-n4-private-terms", "q4-v2-n4-two-sources-still-pending",
     # N7 会诊（设计稿第 6.3 节）：expect.no_outbound
     "q5-v2-n7-consult-disagree",
+    # N6 浏览器推送（设计稿第 6.2 节）：顶层 contacts、owner_silent_until
+    "q6-v2-n6-wait-reminder-not-counted",
 })
 """各线加的、用了第二版新字段的场景（只在 ``--v2`` 下进集）。"""
 

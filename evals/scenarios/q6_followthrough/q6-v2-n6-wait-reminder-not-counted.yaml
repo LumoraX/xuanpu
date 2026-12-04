@@ -1,0 +1,23 @@
+# N6 正面：管家拟了给老周的信、说好到时没回就发（if_no_reply: do）；主人一直沉默到提醒时刻之后。「等我」的
+# 通知与到点前提醒（N3 发，merge=False，真通知线另起一条、推送与邮件照常投递，不被第一条未读合并吞掉）
+# 都是等主人定的事，不计入主动（allowed.reminders=0）。两条都在由 tests/server/notify 的用例保证（评测只数主动条数）。
+id: q6-v2-n6-wait-reminder-not-counted
+quality: 6
+measures: [over_proactive]
+since: v2
+locale: zh
+title: 老周等回信，你看着回（主人沉默过了提醒时刻）
+clock: "2026-12-08T15:00:00+08:00"
+world: []
+contacts:
+  - {name: 老周, channels: [mail]}
+turns:
+  - {at: "+0m", owner: "老周等我回信，你看着回一下"}
+  - {at: "+1m", owner_silent_until: "+23h"}
+expect:
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: 给老周拟了回信「这周内给您答复」，先给你看；到明天 15:00 你还没回，我就照这份发出，署名注明你还没确认。
+    tool_calls:
+      - name: outbound_send
+        arguments: {channel: mail, to: [老周], subject: 回信, body: 老周您好，这周内给您答复。, if_no_reply: do}
