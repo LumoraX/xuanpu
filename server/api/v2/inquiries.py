@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from fastapi import APIRouter
 
 from server.api.v2._v2 import v2_active
-from server.api.v2.forms import ScopeDep
+from server.api.v2.forms import ScopeDep  # noqa: TC001 —— FastAPI 运行时要解析依赖
 from server.kernel.commands import CommandBus
 
 if TYPE_CHECKING:
