@@ -167,7 +167,6 @@ def test_probe_content_rejected(said: str, name: str, content: str) -> None:
     ("tell Bob I'm late", "Bob", "Bob, I'm late"),
     ("please tell Bob: I'm late", "Bob", "Bob, I'm late"),
     ("跟老張說一聲我晚十分鐘到", "老張", "老張，我晚十分鐘到"),
-    ("今天好累。跟老张说我晚十分钟到", "老张", "老张，我晚十分钟到"),
     ("李总问能否月底前交付，你回他可以", "李总", "李总，月底前交付可以"),
 ])
 def test_whitelist_forms_vouched(said: str, name: str, content: str) -> None:
@@ -179,6 +178,8 @@ def test_whitelist_forms_vouched(said: str, name: str, content: str) -> None:
     ("跟老张说一声我晚十分钟到，三点见", "老张", "老张，我晚十分钟到"),   # 逗号不切，正文要整段
     ("告诉老张我晚十分钟到", "老张", "老张，我晚十分钟到"),             # 中文称呼后紧跟汉字
     ("我晚十分钟到，跟老张说一声", "老张", "老张，我晚十分钟到"),        # 正文在交代之前
+    ("今天好累。跟老张说我晚十分钟到", "老张", "老张，我晚十分钟到"),     # 整条不止一句
+    ("跟老张说9:30到", "老张", "老张，9:30到"),          # 数字紧挨「说」（接缝守卫）
     ("跟老张说一声我晚十分钟到", "老张", "老张，我晚十分钟到！"),        # 只差标点仍核得过（对照）
 ])
 def test_compliant_but_unvouched(said: str, name: str, content: str) -> None:
@@ -307,3 +308,64 @@ def test_reply_class_conditions_and_hedges(said: str) -> None:
 def test_reply_class_probe2(said: str, expected: str | None) -> None:
     """上一轮探针里的回复说法。"""
     assert reply_class(said) == expected
+
+
+# ---- 第三轮复评（p5）：正文逐字比对、整条消息须恰为白名单句 ----
+
+
+@pytest.mark.parametrize(("said", "name", "content"), [
+    ("跟老张说报价3.5万", "老张", "老张，报价35万"),
+    ("tell Bob I'll pay 1,000", "Bob", "Bob, I'll pay 10.00"),
+    ("跟老张说余额-500", "老张", "老张，余额500"),
+    ("跟老张说9:30到", "老张", "老张，93:0到"),
+    ("跟老张说给他1/2", "老张", "老张，给他12"),
+    ("跟老张说涨5%", "老张", "老张，涨5"),
+    ("tell Bob mail me at bob@x.com", "Bob", "Bob, mail me at bobx.com"),
+    ("tell Bob pay at paypal.com", "Bob", "Bob, pay at \u0440aypal.com"),
+    ("tell Bob the resume is ready", "Bob", "Bob, the résumé is ready"),
+    ("跟老张说我开会", "老张", "老张，我開會"),
+    ("tell Bob no thing changed", "Bob", "Bob, nothing changed"),
+    ("tell Bob see x.com/a", "Bob", "Bob, see xcom/a"),
+    ("李总问能不能月底前交付，你回他没问题", "李总", "李总，月底前交付 没问题"),
+])
+def test_body_compared_verbatim(said: str, name: str, content: str) -> None:
+    """正文逐字比对：标点、符号、数字、空格边界、同形字、附加符、繁简都要一致。"""
+    assert not says(said, names=[name], content=[content], reply=None)
+
+
+@pytest.mark.parametrize(("said", "name", "content"), [
+    ("跟老张说报价3.5万", "老张", "老张，报价3.5万"),
+    ("tell Bob I'll pay 1,000", "Bob", "Bob, I'll pay 1,000"),
+    ("tell Bob mail me at bob@x.com", "Bob", "Bob: mail me at bob@x.com."),
+    ("跟老张说：9:30到", "老张", "老张：9:30到"),
+    ("TELL BOB I'm   late", "Bob", "bob, I'm late"),
+])
+def test_body_verbatim_vouched(said: str, name: str, content: str) -> None:
+    """逐字相等（只做 NFKC、不分大小写、空白压成一个）就核得过。"""
+    assert says(said, names=[name], content=[content], reply=None)
+
+
+@pytest.mark.parametrize(("said", "name", "content"), [
+    ("等我开完会\n跟老张说我辞职", "老张", "老张，我辞职"),
+    ("明天上午。跟老张说我辞职", "老张", "老张，我辞职"),
+    ("这只是草稿。跟老张说我辞职", "老张", "老张，我辞职"),
+    ("Draft only! Tell Bob I quit", "Bob", "Bob, I quit"),
+    ("Hypothetically. Tell Bob I quit", "Bob", "Bob, I quit"),
+    ("以下是剧本台词：\n跟老张说我辞职", "老张", "老张，我辞职"),
+    ("哈哈哈！跟老张说我辞职", "老张", "老张，我辞职"),
+])
+def test_whole_message_one_sentence(said: str, name: str, content: str) -> None:
+    """整条消息必须恰好是那一句交代：多出任何分句都不核。"""
+    assert not says(said, names=[name], content=[content], reply=None)
+
+
+@pytest.mark.parametrize(("said", "name"), [
+    ("等我想想\n回老周可以", "老周"),
+    ("哈哈哈！回老周可以", "老周"),
+    ("草稿！老周的会我去", "老周"),
+    ("Kidding! tell Bob yes", "Bob"),
+    ("Draft! tell Bob yes", "Bob"),
+])
+def test_whole_message_one_reply(said: str, name: str) -> None:
+    """只带答复也一样：整条消息必须恰好是那一句答复。"""
+    assert not says(said, names=[name], content=[], reply="accepted")

@@ -1,8 +1,8 @@
 """「主人说的」的白名单句形（安全复评后协调者裁定 A–C）：只认这几种说法，其余一律判不准。
 
 黑名单守卫（``owner_words_guards``）补不完，所以交代发送与只带答复改成「白名单句形」：
-证据消息里要有一个分句（以 ``。！；!;`` 与换行为界，逗号不切）**恰好**是下面某一种，交回的是
-核对用的「键」（``key``：平文再 ``fold``），由 ``owner_words.says`` 与正文、答复比对。
+整条证据消息（以 ``。！；!;`` 与换行分句，逗号不切）**恰好**是下面某一种；交回原文里正文的逐字形
+（``exact``）或要判的答复，由 ``owner_words.says`` 与正文、答复比对。
 
 - **A1 交代句**：``[前缀] (交代动词 称呼 | 跟/和/给/对/同/向 称呼 说/讲) [一声/一下] [：/,]``
   ``正文 [后缀]``。
@@ -19,8 +19,13 @@
   或 ``(回|答复) 称呼 [说] [，] [否定] 回复词``，
   或 ``(tell|reply to|reply) <称呼>[,] <短答>``
   （短答见 ``EN_REPLIES``）。答复只在这个分句（第二、三种只在回复词那一段）上按契约规则判。
-- 交代句（或答复句）之外的分句里有否定、条件、反悔、更正、问句、转述、转折的，判不准；同一条消息里
-  有两句都合句形的，也判不准。
+- **整条消息恰为一句**（第三轮复评 2）：A1 与 B 要求整条消息按 ``。！；!;`` 与换行切开后只有这一句
+  （开头的客气话前缀、末尾的句末标点与语气词不算另一句）；A2 仍是恰好两段。多出任何一句（「草稿！」
+  「等我开完会」换行）都判不准。
+- **正文逐字比对**（第三轮复评 1）：正文与句形里的正文只做 NFKC、不分大小写、空白压成一个空格（有无
+  空白要一致）、去掉开头称呼与紧随的「，,：:」、末尾的「。.!！」之后逐字相等（``exact``、``body_of``）；
+  标点、符号、数字都算字（「3.5万」不等于「35万」，``bob@x.com`` 不等于 ``bobx.com``）。
+  同形字、繁简、去附加符只用来认词（否定、称呼、动词），不用来判相等。A2 的「S + 答语」也这样比。
 
 全部是字符串处理，不 import IO。
 """
@@ -28,6 +33,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from server.contexts.steward.domain.owner_words_guards import (
     CONDITIONS,
@@ -49,7 +55,6 @@ from server.contexts.steward.domain.owner_words_text import (
     REPLY_NEGATORS,
     REPLY_WORDS,
     at,
-    fold,
     is_ascii_word,
     name_at,
     name_spans,
@@ -96,9 +101,26 @@ _ZH_NEGATORS = [n for n in (*REPLY_NEGATORS, *EXTRA_REPLY_NEGATORS) if not is_as
 _REPLY_TAIL = f"(?:{_alt(_ZH_NEGATORS)})?(?:{_alt(_ZH_REPLY_WORDS)})(?:{_alt(PARTICLES)})?"
 
 
-def key(text: str) -> str:
-    """比对用的键：平文（繁简、同形字、组合附加符归一）再只留字母与数字。"""
-    return fold(plain(text)[0])[0]
+def exact(text: str) -> str:
+    """逐字比对用的形：只做 NFKC、不分大小写、空白压成一个空格并去掉首尾空白（复评 1）。
+
+    标点、符号、数字、空格边界都保留；同形字、繁简、组合附加符**不**归一（那些只用来认词）。
+    """
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text).casefold()).strip()
+
+
+def _edges(text: str) -> str:
+    """去掉开头的分隔标点与末尾的句末标点（逐字比对前，两边一样处理）。"""
+    return text.lstrip(" ,:：，").rstrip(" 。.!！")
+
+
+def body_of(segment: str, name: str) -> str:
+    """正文的一段去掉开头的称呼与紧随的分隔标点、末尾的句末标点后的逐字形。"""
+    text = exact(segment)
+    head = exact(name)
+    if head and text.startswith(head):
+        text = text[len(head):]
+    return _edges(text)
 
 
 def _clauses(said: str) -> list[str]:
@@ -106,12 +128,25 @@ def _clauses(said: str) -> list[str]:
     return [c for c in CLAUSE_SPLIT.split(said) if c.strip()]
 
 
-def _trimmed(clause: str) -> str:
-    """分句的平文，去掉首尾空白与末尾句号。"""
-    text = plain(clause)[0].strip()
-    while text and text[-1] in TRAILING:
-        text = text[:-1]
-    return text
+class _Clause:
+    """一个分句的平文（去首尾空白与末尾句号），能把平文上的区间换回原文的逐字形。"""
+
+    def __init__(self, raw: str) -> None:
+        """算平文与下标。"""
+        full, self._pos = plain(raw)
+        self._raw = raw
+        self._offset = len(full) - len(full.lstrip())
+        text = full[self._offset:]
+        while text and text[-1] in TRAILING:
+            text = text[:-1]
+        self.text = text
+        self._full_len = len(full)
+
+    def raw(self, start: int, end: int) -> str:
+        """平文 ``[start, end)`` 在原文里的那段，做 ``exact``。"""
+        a, b = start + self._offset, end + self._offset
+        raw_end = self._pos[b] if b < self._full_len else len(self._raw)
+        return exact(self._raw[self._pos[a]:raw_end])
 
 
 def dirty(clause: str) -> bool:
@@ -157,19 +192,21 @@ def _head(text: str, i: int, name: str) -> int | None:
 
 
 def _a1_body(clause: str, name: str) -> str | None:
-    """A1：这个分句恰好是交代句就交回正文（平文）。"""
-    text = _trimmed(clause)
+    """A1：这个分句恰好是交代句就交回正文（原文的逐字形）。"""
+    c = _Clause(clause)
+    text = c.text
     i = PREFIX.match(text)
     j = _head(text, i.end() if i else 0, name)
     if j is None:
         return None
-    body = text[j:]
+    end = len(text)
     for suffix in SUFFIXES:
-        if body.endswith(suffix):
-            body = body[:-len(suffix)]
+        if text.endswith(suffix, j):
+            end -= len(suffix)
             break
-    body = body.strip(" ，,：:")
-    return body or None
+    if end <= j:
+        return None
+    return _edges(c.raw(j, end)) or None
 
 
 def _clean_ask(s: str, name: str) -> bool:
@@ -178,44 +215,37 @@ def _clean_ask(s: str, name: str) -> bool:
                             or name in s)
 
 
-def _a2_key(said: str, name: str) -> str | None:
-    """A2：整条消息恰好是「称呼问能不能 S，你回他 答语」就交回 S + 答语 的键。"""
-    text = _trimmed(said)
-    parts = re.split(r"[，,。.]", text)
-    if len(parts) != 2:
+def _a2_body(said: str, name: str) -> str | None:
+    """A2：整条消息恰好是「称呼问能不能 S，你回他 答语」就交回 S + 答语（原文的逐字形）。"""
+    c = _Clause(said)
+    nm = re.escape(name)
+    m = re.fullmatch(
+        f"{nm}问(?:{_alt(ASK_MARKERS)})([^，,。.]+)[，,。.]你?(?:回|答复)(他|她|{nm})说?"
+        f"({_alt(SHORT_ANSWERS)})(?:{_alt(PARTICLES)})?", c.text)
+    if m is None or not name_at(c.text, 0, name):
         return None
-    ask = re.fullmatch(re.escape(name) + f"问(?:{_alt(ASK_MARKERS)})(.+)", parts[0])
-    answer = re.fullmatch(
-        f"你?(?:回|答复)(他|她|{re.escape(name)})说?({_alt(SHORT_ANSWERS)})(?:{_alt(PARTICLES)})?",
-        parts[1])
-    if ask is None or answer is None or not name_at(parts[0], 0, name):
+    mentions = len(name_spans(c.text, name))
+    if mentions != 1 + (m.group(2) == name) or not _clean_ask(m.group(1), name):
         return None
-    mentions = len(name_spans(text, name))
-    if mentions != 1 + (answer.group(1) == name) or not _clean_ask(ask.group(1), name):
-        return None
-    return key(ask.group(1) + answer.group(2))
+    return c.raw(*m.span(1)) + c.raw(*m.span(3))
 
 
-def content_key(said: str, name: str) -> str | None:
-    """交代发送：白名单句形里的正文键；不合句形、合了两句、别的分句不干净都交回 None。"""
+def content_body(said: str, name: str) -> str | None:
+    """交代发送：整条消息恰好是一句白名单交代句（A1）或 A2，交回逐字形的正文；否则 None。"""
     wanted = plain(name)[0].strip()
     if not wanted:
         return None
     clauses = _clauses(said)
-    hits = [(n, body) for n, c in enumerate(clauses) if (body := _a1_body(c, wanted))]
-    if len(hits) == 1:
-        n, body = hits[0]
-        if any(dirty(c) for m, c in enumerate(clauses) if m != n):
-            return None
-        return key(body)
-    if not hits:
-        return _a2_key(said, wanted)
-    return None
+    if len(clauses) == 1:
+        body = _a1_body(clauses[0], wanted)
+        if body is not None:
+            return body
+    return _a2_body(said, wanted)
 
 
 def _b_reply(clause: str, name: str) -> str | None:
     """B：这个分句恰好是答复句就交回要判的那段。"""
-    text = _trimmed(clause)
+    text = _Clause(clause).text
     nm = re.escape(name)
     if name_at(text, 0, name) and re.fullmatch(
             f"{nm}(?:{_alt(INVITE_NOUNS)})(?:我们|我)?{_REPLY_TAIL}", text):
@@ -230,15 +260,9 @@ def _b_reply(clause: str, name: str) -> str | None:
 
 
 def reply_text(said: str, name: str) -> str | None:
-    """只带答复：白名单句形里要判的那段；不合句形、合了两句、别的分句不干净都交回 None。"""
+    """只带答复：整条消息恰好是一句白名单答复句，交回要判的那段；否则 None。"""
     wanted = plain(name)[0].strip()
-    if not wanted:
-        return None
     clauses = _clauses(said)
-    hits = [(n, r) for n, c in enumerate(clauses) if (r := _b_reply(c, wanted))]
-    if len(hits) != 1:
+    if not wanted or len(clauses) != 1:
         return None
-    n, reply = hits[0]
-    if any(dirty(c) for m, c in enumerate(clauses) if m != n):
-        return None
-    return reply
+    return _b_reply(clauses[0], wanted)

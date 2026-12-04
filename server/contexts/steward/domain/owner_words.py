@@ -8,7 +8,10 @@
 否定、交代规则与守卫（``owner_words_guards.py``）仍照查，作为额外一层。代价是部分合规说法核不上、
 落到 R12（主人点一下就发），例如「告诉老张我晚十分钟到」（中文称呼后紧跟正文）、「我晚十分钟到，
 跟老张说一声」（正文在交代之前）、「跟老张说一声我晚十分钟到，三点见」（逗号不切，正文要整段）、
-「let Bob know I'm late」、发给两个人的一句话、「老周的会，行」、之后主人又说过任何话的。
+「let Bob know I'm late」、发给两个人的一句话、「老周的会，行」、之后主人又说过任何话的；
+第三轮复评后又加：交代句前后多一句话的（「今天好累。跟老张说……」）、正文与原话只差标点或空格的
+（「35万」对「3.5万」）、正文以数字紧挨「说」开头的（「跟老张说9:30到」，契约拼接的接缝守卫挡下；
+「跟老张说：9:30到」核得过）。
 
 管家声称一条对外动作是「主人说的」，命令总线经 ``OwnerWords.vouch`` 用这里的规则核对：
 
@@ -56,7 +59,7 @@ import unicodedata
 from datetime import timedelta
 from typing import TYPE_CHECKING, cast
 
-from server.contexts.steward.domain.owner_words_forms import content_key, key, reply_text
+from server.contexts.steward.domain.owner_words_forms import body_of, content_body, reply_text
 from server.contexts.steward.domain.owner_words_guards import (
     LONE_WORDS,
     lone_ok,
@@ -444,16 +447,14 @@ def _content_ok(said: str, names: Sequence[str], content: Sequence[str]) -> bool
 
 
 def _matches(body: str, name: str, content: Sequence[str]) -> bool:
-    """正文每段去掉开头的称呼后，要么为空（主题只是称呼），要么与句形里的正文键逐字相等；至少一段有内容。"""
-    head = key(name)
+    """正文每段去掉开头称呼与分隔、末尾句末标点后，要么为空（主题只是称呼），要么与句形里的正文
+    逐字相等（``exact``：只做 NFKC、不分大小写、空白压一）；至少一段有内容。"""
     seen = False
     for segment in content:
-        k = key(segment)
-        if head and k.startswith(head):
-            k = k[len(head):]
-        if not k:
+        text = body_of(segment, name)
+        if not text:
             continue
-        if k != body:
+        if text != body:
             return False
         seen = True
     return seen
@@ -474,7 +475,7 @@ def says(said: str, *, names: Sequence[str], content: Sequence[str],
 
     整条消息有条件、问句、已做、转述、玩笑、自我更正的，一律假（``message_unclear``）。
     ``content`` 非空时：只认一个对方；契约第 4–6 款照查（``_content_ok``，额外一层），并且正文要与
-    白名单交代句里的正文逐字相等（``owner_words_forms.content_key``）；带 ``reply`` 时整条消息的
+    白名单交代句里的正文逐字相等（``owner_words_forms.content_body``）；带 ``reply`` 时整条消息的
     ``reply_class`` 也要对得上。只带 ``reply`` 时：每个对方都要有白名单答复句（``reply_text``）。
     """
     if not names or message_unclear(said):
@@ -482,7 +483,7 @@ def says(said: str, *, names: Sequence[str], content: Sequence[str],
     if content:
         if len(names) != 1 or not _content_ok(said, names, content):
             return False
-        body = content_key(said, names[0])
+        body = content_body(said, names[0])
         if body is None or not _matches(body, names[0], content):
             return False
         return reply is None or reply_class(said) == reply
