@@ -15,6 +15,14 @@ ALLOWED_PREFIXES = (
     "server.kernel.scope",
     "server.kernel.errors",
     "server.kernel.models.ports",
+    # 第 3 波 N7 读网页（plugins/connections/web）：读网页端口、过闸请求类型，httpx 的底层 httpcore
+    # （连接时的地址钩子）、anyio（限时与工作线程），正文抽取 trafilatura 与它带来的 lxml
+    "server.kernel.connectors.web",
+    "server.kernel.gate.ports",
+    "httpcore",
+    "anyio",
+    "trafilatura",
+    "lxml",
 )
 FORBIDDEN_TEXT = ("subprocess", "os.getenv", "os.environ", "environ[", "SecretVault")
 
