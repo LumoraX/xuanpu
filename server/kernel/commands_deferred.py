@@ -23,6 +23,11 @@
   ``provisional``；``finish`` 只从 ``running``。
 - 进 ``done``、``failed``、``unknown``、``void`` 时 ``payload`` 清成 ``None``，只留命令名与原因。
 
+门后执行的处理器 ``DeferredRunner``（契约稿第 4.3 节）：拍板或久不回到点的事件经
+``CommandBus.resume`` 恰好执行一次；拒绝、久不回不办、收回让暂存作废并删掉上传；每天清一次孤儿
+``provisional``；启动时把 ``running`` 的一律记 ``unknown``（做到哪一步不清楚，不重跑）。它只读事件的
+``payload`` 字典，不 import 治理的事件模型。
+
 存在主人自己的文档存储里（集合 ``kernel.deferred_command``），文档标签取 ``labels`` 里最不可信的
 ``trust``、最严的 ``sensitivity``（隔间取作用域的）；内存、SQLite、Postgres 存储都能用。时间存成
 带时区、UTC、微秒精度的 ISO 字串，按字典序比较即按时间比较。
@@ -30,6 +35,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, Protocol, get_args
@@ -38,23 +44,32 @@ from ulid import ULID
 
 from server.kernel.errors import ConflictError
 from server.kernel.gate.ports import Origin
-from server.kernel.scope import Actor, Compartment, Label
-from server.kernel.storage.ports import NotFound, VersionConflict
+from server.kernel.scope import Actor, Compartment, Label, OwnerId, OwnerInactive
+from server.kernel.storage.ports import BlobRef, NotFound, VersionConflict
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
 
-    from server.kernel.scope import Scope, Sensitivity, Trust
+    from server.kernel.commands import CommandBus
+    from server.kernel.events.envelope import EventEnvelope
+    from server.kernel.gate.ports import Basis, Gate
+    from server.kernel.scope import Scope, ScopeIssuer, Sensitivity, Trust
     from server.kernel.storage.ports import Document, Storage
+    from server.kernel.workflow.ports import Scheduler
 
 __all__ = [
     "COLLECTION",
+    "DEFERRED_SWEEP_KEY",
+    "DEFERRED_SWEEP_TOPIC",
     "ORPHAN_AGE",
     "DeferredCommand",
+    "DeferredRunner",
     "DeferredState",
     "DeferredStore",
     "DocumentDeferredStore",
 ]
+
+logger = logging.getLogger(__name__)
 
 DeferredState = Literal["provisional", "waiting", "running", "done", "failed", "unknown", "void"]
 """暂存的状态。"""
@@ -64,6 +79,21 @@ COLLECTION = "kernel.deferred_command"
 
 ORPHAN_AGE = timedelta(hours=1)
 """``provisional`` 超过这么久还没挂上判定的是孤儿（写暂存后、过闸前进程退出）。"""
+
+DEFERRED_SWEEP_TOPIC = "commands.deferred_sweep"
+"""孤儿清理定时的 topic。"""
+
+DEFERRED_SWEEP_KEY = "commands.deferred_sweep"
+"""孤儿清理定时的 key（每位主人一个）。"""
+
+SWEEP_EVERY = timedelta(days=1)
+"""孤儿清理的间隔。"""
+
+_ACTOR_ID = "commands.deferred"
+"""门后执行的处理器签发系统作用域时用的执行者 id。"""
+
+_FAR_FUTURE = datetime(9999, 1, 1, tzinfo=UTC)
+"""「早于它」等于「全部」：重启时找全部 ``running`` 用。"""
 
 _STATES: frozenset[str] = frozenset(get_args(DeferredState))
 _CLAIMABLE = frozenset({"provisional", "waiting"})
@@ -419,3 +449,180 @@ class DocumentDeferredStore:
                 if attempt == _RETRIES - 1:
                     raise
         raise AssertionError("unreachable")
+
+
+def _run_target(envelope: EventEnvelope) -> tuple[str, str, Basis] | None:
+    """执行分支认的事件：交回（暂存号，判定号，依据）；不归执行分支的交回 ``None``。
+
+    ``DecisionMade(approved)`` → ``owner_said``；``SilenceSettled(act=true)`` → ``silence_rule``。
+    第一版的 ``DecisionMade`` 没有 ``deferral_ref`` 这个键，同样不归这里。
+    """
+    payload = envelope.payload
+    ref = payload.get("deferral_ref")
+    if not ref:
+        return None
+    if envelope.type == "governance.DecisionMade" and payload["resolution"] == "approved":
+        return ref, payload["decision_id"], "owner_said"
+    if envelope.type == "governance.SilenceSettled" and payload["act"] is True:
+        return ref, payload["decision_id"], "silence_rule"
+    return None
+
+
+def _void_target(envelope: EventEnvelope) -> tuple[str, str] | None:
+    """作废分支认的事件：交回（暂存号，作废原因短码）；不归作废分支的交回 ``None``。"""
+    payload = envelope.payload
+    ref = payload.get("deferral_ref")
+    if not ref:
+        return None
+    if envelope.type == "governance.DecisionMade" and payload["resolution"] == "rejected":
+        return ref, "rejected"
+    if envelope.type == "governance.SilenceSettled" and payload["act"] is False:
+        return ref, "silence_skip"
+    if envelope.type == "governance.DecisionWithdrawn":
+        return ref, "withdrawn"
+    return None
+
+
+class DeferredRunner:
+    """门后执行的处理器（契约稿第 4.3 节）：执行、作废、清孤儿、重启恢复。
+
+    组合模块把 ``run_branch`` 绑到 ``commands.deferred_run``、``void_branch`` 绑到
+    ``commands.deferred_void``（两者订阅同样的治理事件、各取所需），``on_timer`` 绑到
+    ``commands.deferred_sweep``，``recover_all`` 作就绪回调。事件至少投递一次；``claim`` 保证只执行
+    一次，``void`` 只作废还没执行的，重复事件都是空操作。
+    """
+
+    def __init__(self, *, store: DeferredStore, bus: Callable[[], CommandBus],
+                 gate: Callable[[], Gate], storage: Callable[[], Storage],
+                 issuer: Callable[[], ScopeIssuer], scheduler: Callable[[], Scheduler],
+                 clock: Callable[[], datetime]) -> None:
+        """注入暂存、命令总线、闸门、存储、签发器、定时器（后五样取用时再解析）与时钟。"""
+        self._store = store
+        self._bus = bus
+        self._gate = gate
+        self._storage = storage
+        self._issuer = issuer
+        self._scheduler = scheduler
+        self._clock = clock
+
+    async def _scope(self, owner_id: str) -> Scope:
+        """这位主人的系统作用域；主人不是 active 时抛 ``OwnerInactive``（事件留着，恢复后重投）。"""
+        return await self._issuer().system(OwnerId(owner_id), actor_id=_ACTOR_ID)
+
+    async def run_branch(self, envelope: EventEnvelope) -> None:
+        """拍板批准或久不回按说好的办：经 ``CommandBus.resume`` 执行；别的事件什么都不做。
+
+        暂存上已挂的判定号与事件的对不上时记 ERROR、不执行：这条事件不属于这份暂存，重投也不会变，
+        抛出去只会让分发器一直重试、卡住这位主人后面的门后执行。处理函数自己抛的错照常往外抛
+        （``resume`` 已记 ``unknown``，重投时领不到、不会重发）。
+        """
+        target = _run_target(envelope)
+        if target is None:
+            return
+        deferral_id, decision_id, basis = target
+        scope = await self._scope(envelope.owner_id)
+        current = await self._store.get(scope, deferral_id)
+        if current is not None and current.decision_id not in (None, decision_id):
+            logger.error("暂存 %s 挂的判定与事件 %s 的判定 %s 对不上，不执行",
+                         deferral_id, envelope.event_id, decision_id)
+            return
+        await self._bus().resume(scope, deferral_id, decision_id=decision_id, basis=basis)
+
+    async def void_branch(self, envelope: EventEnvelope) -> None:
+        """拒绝、久不回不办、收回：作废暂存并删掉它的上传；别的事件什么都不做。"""
+        target = _void_target(envelope)
+        if target is None:
+            return
+        deferral_id, reason = target
+        await self._void(await self._scope(envelope.owner_id), deferral_id, reason=reason)
+
+    async def _void(self, scope: Scope, deferral_id: str, *, reason: str) -> None:
+        """作废一份还没执行的暂存；作废了就逐个删 ``upload_keys``（已经不在的记 WARNING 后继续）。"""
+        if not await self._store.void(scope, deferral_id, reason=reason):
+            return
+        voided = await self._store.get(scope, deferral_id)
+        if voided is None:
+            raise NotFound(f"暂存 {deferral_id} 刚作废却读不到")
+        blobs = self._storage().blobs
+        for key in voided.upload_keys:
+            try:
+                await blobs.delete(scope, BlobRef(key, 0, ""))
+            except NotFound:
+                # 对象已经没了（别处删过）：要删的本来就不在，记下来继续删别的
+                logger.warning("作废暂存 %s 时上传 %s 已不在", deferral_id, key)
+
+    async def on_timer(self, envelope: EventEnvelope) -> None:
+        """清理定时到点：删 1 小时前还没挂上判定的孤儿 ``provisional``，再排下一次（清失败也排）。"""
+        if envelope.payload["topic"] != DEFERRED_SWEEP_TOPIC:
+            return
+        scope = await self._scope(envelope.owner_id)
+        try:
+            await self.sweep(scope)
+        finally:
+            await self._schedule_next(scope)
+
+    async def sweep(self, scope: Scope) -> int:
+        """删这位主人的孤儿 ``provisional``，交回删了几份。
+
+        读到之后刚被挂上判定或领走的（``ConflictError``）、刚被删掉的（``NotFound``）不再是孤儿，
+        记 INFO 跳过。
+        """
+        orphans = await self._store.stale(scope, states={"provisional"},
+                                          older_than=self._clock() - ORPHAN_AGE)
+        dropped = 0
+        for orphan in orphans:
+            try:
+                await self._store.drop(scope, orphan.id)
+            except (ConflictError, NotFound):
+                logger.info("暂存 %s 读到后已不是孤儿，跳过", orphan.id)
+                continue
+            dropped += 1
+        return dropped
+
+    async def _schedule_next(self, scope: Scope) -> None:
+        """排下一次清理：一天之后。"""
+        await self._scheduler().schedule(scope, key=DEFERRED_SWEEP_KEY,
+                                         at=self._clock() + SWEEP_EVERY,
+                                         topic=DEFERRED_SWEEP_TOPIC, payload={})
+
+    async def ensure_sweep(self, scope: Scope) -> None:
+        """保证这位主人有一个待触发的清理定时。"""
+        if not await self._scheduler().pending(scope, topic=DEFERRED_SWEEP_TOPIC):
+            await self._schedule_next(scope)
+
+    async def recover_all(self) -> None:
+        """启动时：每位主人 ``running`` 的暂存一律记 ``unknown``、不重跑，并保证有清理定时。
+
+        主人不是 active 的跳过并记 WARNING。
+        """
+        skipped: list[str] = []
+        async for owner in self._storage().owners():
+            try:
+                scope = await self._scope(owner)
+            except OwnerInactive:
+                skipped.append(owner)
+                continue
+            await self.recover(scope)
+            await self.ensure_sweep(scope)
+        if skipped:
+            logger.warning("门后执行的重启恢复跳过了不是 active 的主人：%s", "、".join(skipped))
+
+    async def recover(self, scope: Scope) -> None:
+        """把这位主人 ``running`` 的暂存记 ``unknown``：先在判定上记结果不明，再记暂存的终态。
+
+        先记判定：若记完判定、记暂存之前又退出，下次重启再记一遍同样的 ``unknown`` 是空操作。
+        判定上已记过结果（处理函数跑完、``record`` 提交了、``finish`` 之前退出）时 ``record`` 抛
+        ``ConflictError``：记 WARNING（含判定号），已记的结果不动，暂存照样进 ``unknown``。
+        """
+        for running in await self._store.stale(scope, states={"running"},
+                                               older_than=_FAR_FUTURE):
+            if running.decision_id is None:
+                logger.warning("暂存 %s 在执行中却没有判定号，只记暂存 unknown", running.id)
+            else:
+                try:
+                    await self._gate().record(scope, running.decision_id, outcome="unknown",
+                                              receipt_ref=None)
+                except ConflictError:
+                    logger.warning("暂存 %s 的判定 %s 已记过结果，不改；暂存记 unknown",
+                                   running.id, running.decision_id)
+            await self._store.finish(scope, running.id, state="unknown", reason="restart")

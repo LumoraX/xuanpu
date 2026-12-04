@@ -249,6 +249,16 @@ class CommandBus(Protocol):
         """
         ...
 
+    async def resume(self, scope: Scope, deferral_id: str, *,
+                     decision_id: str | None = None,
+                     basis: Basis | None = None) -> CommandResult:
+        """门后执行一份暂存（只给门后执行的处理器用）：不过闸、不重新判定。
+
+        ``decision_id``、``basis`` 由触发事件带来（``DecisionMade(approved)`` → ``owner_said``，
+        ``SilenceSettled(act)`` → ``silence_rule``）。
+        """
+        ...
+
     async def query(self, scope: Scope, name: str, params: Mapping[str, Any]) -> Any:
         """执行一条查询。"""
         ...
@@ -362,6 +372,16 @@ def _target_of(spec: CommandSpec, model: BaseModel) -> str | None:
         return spec.target
     value = getattr(model, spec.target_field)
     return None if value is None else str(value)
+
+
+def _revalidate(spec: CommandSpec, payload: Mapping[str, Any] | None) -> BaseModel | None:
+    """门后执行前用命令当前的入参模型再校验暂存的入参；不过（或入参已清空）交回 ``None``。"""
+    if payload is None:
+        return None
+    try:
+        return spec.input_model.model_validate(dict(payload))
+    except ValidationError:
+        return None
 
 
 class InMemoryCommandBus:
@@ -528,6 +548,67 @@ class InMemoryCommandBus:
                                  idempotency_key=request.idempotency_key,
                                  basis=decision.basis, grant_id=decision.grant_id)
         return await self._run(spec, scope, model, context)
+
+    async def resume(self, scope: Scope, deferral_id: str, *,
+                     decision_id: str | None = None,
+                     basis: Basis | None = None) -> CommandResult:
+        """门后执行（契约稿第 4.3 节）：领走 → 换回原执行者 → 再校验入参 → 调处理函数、留痕 → 记终态。
+
+        领不到（已执行、已作废、已终了、不存在）交回 ``ok=False``、``reason="already_handled"``，
+        什么都不做——同一判定的重复事件只执行一次。入参按命令当前的模型再校验不过（升级改了模型）
+        或命令已不在：暂存与判定都记 ``failed``，交回 ``ok=False`` 与原因短码。处理函数抛错（或被
+        取消）时暂存记 ``unknown`` 再往外抛（判定上的 ``unknown`` 由 ``_run`` 记），从不自动重发。
+
+        Raises:
+            RuntimeError: 第一版总线（没有暂存）。
+            ConflictError: ``decision_id`` 与暂存上已挂的不同。
+            ValueError: 暂存没有判定号，或原执行者是主人本人（主人本人的对外在 R10 直接放行，
+                不会停在门前）；暂存记 ``failed``。
+        """
+        if not self._v2:
+            raise RuntimeError("第一版命令总线没有门后执行")
+        store = self._store()
+        claimed = await store.claim(scope, deferral_id, decision_id=decision_id)
+        if claimed is None:
+            return CommandResult(ok=False, data={}, reason="already_handled")
+        if claimed.decision_id is None or claimed.actor.kind == "owner":
+            await store.finish(scope, deferral_id, state="failed", reason="bad_deferral")
+            raise ValueError(f"暂存 {deferral_id} 没有判定号或原执行者是主人本人，不能门后执行")
+        actor_scope = scope.as_actor(claimed.actor)
+        spec = self._commands.get(claimed.command)
+        model = None if spec is None else _revalidate(spec, claimed.payload)
+        if spec is None or model is None:
+            reason = "command_missing" if spec is None else "payload_invalid"
+            await store.finish(scope, deferral_id, state="failed", reason=reason)
+            await self._gate.record(actor_scope, claimed.decision_id, outcome="failed",
+                                    receipt_ref=None)
+            return CommandResult(ok=False, data={}, decision_id=claimed.decision_id,
+                                 reason=reason)
+        context = CommandContext(labels=claimed.labels, origin=claimed.origin,
+                                 decision_id=claimed.decision_id,
+                                 idempotency_key=claimed.idempotency_key, basis=basis,
+                                 deferred=True)
+        return await self._run_deferred(spec, actor_scope, model, context, scope, deferral_id)
+
+    async def _run_deferred(self, spec: CommandSpec, actor_scope: Scope, model: BaseModel,
+                            context: CommandContext, scope: Scope,
+                            deferral_id: str) -> CommandResult:
+        """门后执行的最后两步：与放行后相同地调处理函数、留痕，再给暂存记终态。"""
+        store = self._store()
+        try:
+            result = await self._run(spec, actor_scope, model, context)
+        except Exception:
+            # 对外的处理函数抛错：可能已经发出去了，暂存记结果不明，等人看
+            await store.finish(scope, deferral_id, state="unknown", reason="handler_error")
+            raise
+        except BaseException:
+            # 被取消：做到哪一步不清楚，屏蔽取消把「不明」记下来再往上抛
+            with anyio.CancelScope(shield=True):
+                await store.finish(scope, deferral_id, state="unknown", reason="cancelled")
+            raise
+        await store.finish(scope, deferral_id, state="done" if result.ok else "failed",
+                           reason=None if result.ok else "handler_failed")
+        return result
 
     def _store(self) -> DeferredStore:
         """第二版的暂存（构造时已保证有）。"""

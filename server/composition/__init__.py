@@ -31,7 +31,9 @@
 
 第二版（W3-0 契约稿第 12.2 节）：``Composer.v2`` 是第二版配置，``v2_active(段)`` 判断生效、
 ``v2_section(段)`` 取配置段；``extend(种类, 扩展)`` / ``extensions(种类)`` 是扩展登记表，各线往里
-登记、用的一方按登记先后现取，收尾之后不再收。
+登记、用的一方按登记先后现取，收尾之后不再收。第二版开着时 ``Composer`` 造一把「主人说的」盖戳钥匙
+（``seal_key()``），只交给 ``_wire`` 造的命令总线与 ``server/composition/gate.py`` 造的真闸门，不进端口表；
+``_wire`` 造的总线是第二版的（带暂存 ``DeferredStore``、时钟、``OwnerWords`` 与这把钥匙）。
 
 ``compose_all(..., overrides={端口类型: 实现})`` 让测试与评测在任何模块组合之前先交出某些端口，之后
 模块对这些端口的 ``provide`` / ``provide_platform`` / ``add_resource(provides=...)`` 一律跳过（打一条
@@ -54,10 +56,13 @@ import anyio
 
 from server.composition._parts import Lazy, MissingPort, PortNotReady, Resource, _Resolver
 from server.composition._platform import PLATFORM_PORTS, platform_port_impls
+from server.kernel.clock import WallClock
 from server.kernel.commands import CommandBus, CommandSpec, InMemoryCommandBus, QuerySpec
+from server.kernel.commands_deferred import DeferredStore
 from server.kernel.config_sections.v2 import V2Config, v2_active
 from server.kernel.events.ports import EventHandlerRegistry
-from server.kernel.gate.ports import Gate
+from server.kernel.gate.ports import Gate, OwnerWords
+from server.kernel.gate.seal import SealKey
 from server.kernel.scope import ScopeIssuer
 from server.kernel.storage.migrations.runner import all_sets
 from server.kernel.storage.ports import Storage
@@ -139,6 +144,8 @@ class Composer(_Resolver):
         self._finished = False
         self._wired = False
         self._running = False
+        # 「主人说的」的盖戳钥匙：只给命令总线与真闸门，不进端口表（开工前评审 R3）
+        self._seal_key: SealKey | None = SealKey() if self.v2_active() else None
 
     @property
     def enabled(self) -> bool:
@@ -380,6 +387,16 @@ class Composer(_Resolver):
         """
         return v2_active(self.v1, self.v2, segment)
 
+    def seal_key(self) -> SealKey:
+        """第二版的盖戳钥匙（``__init__`` 造的那一把）；只给命令总线与 ``gate.py`` 的真闸门。
+
+        Raises:
+            RuntimeError: 第二版没开。
+        """
+        if self._seal_key is None:
+            raise RuntimeError("第二版没开，没有「主人说的」盖戳钥匙")
+        return self._seal_key
+
     def v2_section(self, name: str) -> LaneSection:
         """第二版某一段的配置（``v2.<name>``）；不认识的段名抛 ``KeyError``。"""
         return self.v2.segment(name)
@@ -408,6 +425,10 @@ class Composer(_Resolver):
         has_bus = CommandBus in self._ports or CommandBus in promised
         if (self._commands or self._queries or self.enabled) and not has_bus:
             self.require(Gate)
+            if self.v2_active():
+                # 收尾时自己造第二版总线：要暂存与时钟（OwnerWords 可缺，缺了一律降级）
+                self.require(DeferredStore)
+                self.require(WallClock)
         if self._events:
             self.require(EventHandlerRegistry)
         if self.enabled:
@@ -440,7 +461,7 @@ class Composer(_Resolver):
         if Gate in self._ports or CommandBus in self._ports:
             bus = self._ports.get(CommandBus)
             if bus is None:
-                bus = InMemoryCommandBus(cast("Gate", self._ports[Gate]))
+                bus = self._make_bus()
                 self._ports[CommandBus] = bus
             for spec in self._commands.values():
                 cast("CommandBus", bus).register(spec)
@@ -450,6 +471,17 @@ class Composer(_Resolver):
             registry = cast("EventHandlerRegistry", self._ports[EventHandlerRegistry])
             for binding in self._events:
                 registry.on(binding.type, binding.handler, name=binding.name)
+
+
+    def _make_bus(self) -> InMemoryCommandBus:
+        """造命令总线：第二版开着时带暂存、「主人说的」核对、时钟与组合根的盖戳钥匙。"""
+        gate = cast("Gate", self._ports[Gate])
+        if not self.v2_active():
+            return InMemoryCommandBus(gate)
+        return InMemoryCommandBus(
+            gate, deferred=cast("DeferredStore", self._ports[DeferredStore]),
+            owner_words=cast("OwnerWords | None", self._ports.get(OwnerWords)),
+            clock=cast("WallClock", self._ports[WallClock]), seal_key=self.seal_key(), v2=True)
 
 
 def lane_modules() -> list[str]:

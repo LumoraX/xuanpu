@@ -3,6 +3,9 @@
 接上真闸门 ``GovernedGate``、撤回登记处 ``GovernedUndo``、治理入口 ``GovernanceService``；登记
 治理的两条命令与三条查询；``memory.AssertionForgotten`` 留痕、每日清理的事件处理器与就绪回调。
 不交出 ``CommandBus``：组合根收尾时用这里交出的 ``Gate`` 造总线，撤回登记处到那时才取总线。
+
+第二版开着时（W3-0 契约稿第 3.3、4.3 节）：真闸门用第二版表与组合根的盖戳钥匙（与总线同一把），
+授权、久不回两段开着时注入它们的端口；交出暂存 ``DeferredStore``，登记门后执行的六个绑定与重启恢复。
 """
 
 from __future__ import annotations
@@ -24,8 +27,9 @@ from server.contexts.governance.application.handlers import ForgottenTrail, Swee
 from server.contexts.governance.application.undo_service import GovernedUndo
 from server.contexts.governance.forms import command_specs, query_specs
 from server.kernel.commands import CommandBus
+from server.kernel.commands_deferred import DeferredRunner, DeferredStore, DocumentDeferredStore
 from server.kernel.events.registry import UnknownEventType, registered
-from server.kernel.gate.ports import Gate, UndoRegistry
+from server.kernel.gate.ports import Gate, GrantLookup, SilencePlanner, UndoRegistry
 from server.kernel.models.ports import UsageBudget
 from server.kernel.notify.ports import Notifier
 from server.kernel.owner.ports import OwnerProfiles
@@ -34,6 +38,9 @@ from server.kernel.storage.ports import Storage
 from server.kernel.workflow.ports import Scheduler
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from datetime import datetime
+
     from server.composition import Composer
     from server.kernel.config_sections.gate import GateSection
 
@@ -70,6 +77,44 @@ def _compose_decision_notices(composer: Composer) -> None:
     composer.on_event("governance.DecisionRequested", notices.on_requested, HANDLER_NAME)
 
 
+RUN_EVENTS = ("governance.DecisionMade", "governance.SilenceSettled")
+"""执行分支订阅的事件（只办 ``approved``、``act=true``）。"""
+
+VOID_EVENTS = ("governance.DecisionMade", "governance.SilenceSettled",
+               "governance.DecisionWithdrawn")
+"""作废分支订阅的事件（只办 ``rejected``、``act=false``、收回）。"""
+
+
+def _make_gate(composer: Composer, now: Callable[[], datetime]) -> GovernedGate:
+    """真闸门：第二版开着时用第二版表与组合根的钥匙，授权、久不回按段开关注入。"""
+    storage = composer.require(Storage).get
+    budget = composer.require(UsageBudget).get
+    if not composer.v2_active():
+        return GovernedGate(storage=storage, budget=budget, clock=now)
+    grants = composer.require(GrantLookup).get if composer.v2_active("grants") else None
+    silence = composer.require(SilencePlanner).get if composer.v2_active("silence") else None
+    return GovernedGate(storage=storage, budget=budget, clock=now, grants=grants,
+                        silence=silence, table="v2", seal_key=composer.seal_key())
+
+
+def _compose_deferred(composer: Composer, now: Callable[[], datetime]) -> None:
+    """第二版的门后执行：交出暂存，登记执行、作废、清孤儿三个处理器与重启恢复。"""
+    storage = composer.require(Storage).get
+    store = DocumentDeferredStore(storage, clock=now)
+    composer.provide(DeferredStore, store)
+    runner = DeferredRunner(
+        store=store, bus=lambda: cast("CommandBus", composer.port(CommandBus)),
+        gate=composer.require(Gate).get, storage=storage,
+        issuer=composer.require(ScopeIssuer).get, scheduler=composer.require(Scheduler).get,
+        clock=now)
+    for event in RUN_EVENTS:
+        composer.on_event(event, runner.run_branch, "commands.deferred_run")
+    for event in VOID_EVENTS:
+        composer.on_event(event, runner.void_branch, "commands.deferred_void")
+    composer.on_event("workflow.TimerFired", runner.on_timer, "commands.deferred_sweep")
+    composer.on_ready(lambda c: runner.recover_all())
+
+
 def compose(composer: Composer) -> None:
     """把治理接进组合根。"""
     section = cast("GateSection", composer.config_section("gate"))
@@ -78,7 +123,7 @@ def compose(composer: Composer) -> None:
     scheduler = composer.require(Scheduler).get
     profiles = composer.require(OwnerProfiles).get
     now = clock_of(composer)
-    gate = GovernedGate(storage=storage, budget=composer.require(UsageBudget).get, clock=now)
+    gate = _make_gate(composer, now)
     undo = GovernedUndo(storage=storage, bus=lambda: cast("CommandBus", composer.port(CommandBus)),
                         clock=now, timeout_seconds=section.undo_timeout_seconds)
     gov = GovernanceService(storage=storage, undo=undo)
@@ -91,6 +136,7 @@ def compose(composer: Composer) -> None:
         composer.register_query(query)
     if composer.v2_active():
         _compose_decision_notices(composer)
+        _compose_deferred(composer, now)
     sweeper = Sweeper(storage=storage, issuer=issuer, scheduler=scheduler, profiles=profiles,
                       clock=now, hour=section.sweep_hour)
     if _forgotten_event_known():
