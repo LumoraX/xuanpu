@@ -112,10 +112,11 @@
   }
 
   /** 画小标题（渠道与徽标）、版本、收件人、主题、正文、署名。 */
+  const CHANNELS = ["mail", "message", "invite", "invite_reply"];
   function drawText(p, m) {
     const { t, doc } = p;
     const label = p.box.firstChild;
-    label.replaceChildren(m.channel ? t("v2_draft_label", { channel: t("v2_channel_" + m.channel) }) : t("v2_draft_label_plain"));
+    label.replaceChildren(CHANNELS.includes(m.channel) ? t("v2_draft_label", { channel: t("v2_channel_" + m.channel) }) : t("v2_draft_label_plain"));
     if (m.trust === "external") {
       const badge = kit().el(doc, "span", "xv1-draft-badge", t("v2_draft_external"));
       badge.setAttribute("data-role", "trust-badge");

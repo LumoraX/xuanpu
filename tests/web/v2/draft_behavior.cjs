@@ -372,6 +372,14 @@ test("outside text stays text: an <img onerror> body leaves no img in the DOM", 
   assert.ok(h.allText(box).includes(evil));
 });
 
+test("an unknown channel from the server does not break the card: plain label, no error thrown", async () => {
+  const view = { ...m.fixture("drafts").drafts.find(d => d.id === "drf_3"), id: "drf_x", channel: "fax" };
+  const home = await boot({ locale: "zh", seed: [m.cardMessage("m-x", [draftCard("drf_x", { channel: "message" })])], routes: extraDrafts({ drf_x: view }) });
+  const box = draftIn(home, "m-x");
+  assert.ok(box, "card drawn");
+  assert.equal(box.querySelector(".xv1-msg-card-label").textContent.startsWith(home.t("v2_draft_label_plain")), true);
+});
+
 test("stream events refetch: outbound.Sent for this draft redraws it as sent; other ids do nothing", async () => {
   const home = await boot({ locale: "zh", seed: [m.cardMessage("m-1", [draftCard("drf_3", { channel: "message" })])] });
   const { env, lines } = home;
