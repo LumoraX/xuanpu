@@ -33,6 +33,7 @@ from server.contexts.vault.forms import query_specs as vault_queries
 from server.contexts.workshop import events as _events  # noqa: F401 —— 导入即登记事件类型
 from server.contexts.workshop.adapters.roster import PackageRoster
 from server.contexts.workshop.adapters.sandbox_runner import SandboxJobExecutor
+from server.contexts.workshop.adapters.scrub_policy import ScrubPolicySource
 from server.contexts.workshop.adapters.web_tools import WebToolLimits, WebToolsFactory
 from server.contexts.workshop.api import WorkshopApi
 from server.contexts.workshop.application.consult import JOB_EVENTS, ConsultCoordinator
@@ -44,6 +45,7 @@ from server.contexts.workshop.forms import query_specs as workshop_queries
 from server.kernel.connectors.sources import WebSearch
 from server.kernel.gate.ports import UndoRegistry
 from server.kernel.models.ports import ModelGateway
+from server.kernel.owner.ports import OwnerProfiles
 from server.kernel.runtime import DockerSandboxProvider, LocalSandboxProvider
 from server.kernel.scope import ScopeIssuer
 from server.kernel.storage.ports import Storage
@@ -191,20 +193,16 @@ class _Built:
         同 W3-0 的做法（段开着而端口没人提供时传空并记 WARNING）：只接工坊、不接连接的组合里，
         带联网工具的派工照常跑，匠人拿不到工具，照技能约定写「没法到外面查」的卡点。
         """
-        needed = (WebSearch, WebPageReader, MemoryApi)
+        needed = (WebSearch, WebPageReader, MemoryApi, OwnerProfiles)
         missing = [t.__name__ for t in needed if not composer.provided(t)]
         if missing:
             logger.warning("v2.research 开着，但没有 %s：匠人联网代理不接", "、".join(missing))
             return
-
-        async def people(scope: Scope) -> list[str]:
-            """已知人名与别名（清洗匠人搜索词用）。"""
-            found = await composer.port(MemoryApi).entities(scope, kind="person", limit=500)
-            return [n for e in found for n in (e.name, *e.aliases)]
-
+        policy = ScrubPolicySource(memory=lambda: composer.port(MemoryApi),
+                                   profiles=lambda: composer.port(OwnerProfiles))
         self._web = WebToolsFactory(
             search=lambda: composer.port(WebSearch), reader=lambda: composer.port(WebPageReader),
-            people=people, limits=WebToolLimits(research.web_search_per_job,
+            policy=policy, limits=WebToolLimits(research.web_search_per_job,
                                                 research.web_read_per_job,
                                                 research.web_read_text_chars))
 

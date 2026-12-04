@@ -8,10 +8,12 @@ from typing import TYPE_CHECKING, Any
 
 from server.contexts.workshop.adapters.web_tools import (
     ArtisanWebTools,
+    ScrubIncomplete,
     WebToolLimits,
     WebToolsFactory,
 )
 from server.contexts.workshop.application.ports import RunRequest
+from server.contexts.workshop.domain.search_terms import ScrubPolicy
 from server.kernel.connectors.sources import Observation
 from server.kernel.errors import PermissionDeniedError
 from server.kernel.gate.ports import EffectClass, GateRequest, Origin
@@ -96,15 +98,22 @@ class Net:
     search: ScriptedSearch = field(default_factory=ScriptedSearch)
     reader: LinkedReader = field(default_factory=lambda: LinkedReader({}))
     people: list[str] = field(default_factory=list)
+    owner_names: list[str] = field(default_factory=list)
+    private_values: list[str] = field(default_factory=list)
+    incomplete: bool = False
 
     def factory(self, *, search_per_job: int = 8, read_per_job: int = 12) -> WebToolsFactory:
-        """按这套外网造联网工具工厂。"""
-        async def people(scope: Scope) -> list[str]:
-            """已知人名。"""
-            return list(self.people)
+        """按这套外网造联网工具工厂（清洗依据取自 ``people`` 等字段；``incomplete`` 时取不全）。"""
+        async def policy(scope: Scope, owner_text: str) -> ScrubPolicy:
+            """这次的清洗依据。"""
+            if self.incomplete:
+                raise ScrubIncomplete("取不全")
+            return ScrubPolicy(owner_text=owner_text, known_people=list(self.people),
+                               owner_names=list(self.owner_names),
+                               private_values=list(self.private_values))
 
         return WebToolsFactory(search=lambda: self.search, reader=lambda: self.reader,
-                               people=people, limits=WebToolLimits(search_per_job, read_per_job,
+                               policy=policy, limits=WebToolLimits(search_per_job, read_per_job,
                                                                    8000))
 
 

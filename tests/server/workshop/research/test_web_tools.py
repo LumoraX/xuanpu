@@ -149,3 +149,25 @@ async def test_links_followed_one_hop_and_domain_quota() -> None:
     refused = await call(tools, "web_read", url="https://ningtuo.example/l1")
     assert refused.is_error and "至多读 2 页" in refused.output
     assert not (await call(tools, "web_read", url=P1)).is_error  # 搜到的不受链接上限
+
+
+async def test_private_things_from_materials_never_leave() -> None:
+    """事项资料里的手机号、住址、主人没提过的人名、主人自己的名字、私事词：都不出现在出网的搜索词里。"""
+    net = _net(people=["陈静"], owner_names=["王小明"], private_values=["朝阳区望京西园 3 区"])
+    tools = net.factory().for_request(request("查一下宁拓储能的融资情况"))
+    for q in ("宁拓 融资 138-0013-8000", "宁拓 融资 陈 静", "王小明 宁拓 融资",
+              "宁拓 融资 朝阳区望京西园3区", "宁拓 融资 陈静 住院"):
+        await call(tools, "web_search", query=q)
+    sent = " ".join(net.search.queries)
+    for leaked in ("138", "8000", "陈", "静", "王小明", "望京", "住院"):
+        assert leaked not in sent, (leaked, net.search.queries)
+    assert all("宁拓" in q and "融资" in q for q in net.search.queries)
+
+
+async def test_scrub_policy_incomplete_means_no_search() -> None:
+    """清洗依据取不全：这次不搜（同 N4 的 C14），出网 0 次。"""
+    net = _net()
+    net.incomplete = True
+    tools = net.factory().for_request(request())
+    refused = await call(tools, "web_search", query="宁拓 营收")
+    assert refused.is_error and "取不全" in refused.output and net.search.queries == []

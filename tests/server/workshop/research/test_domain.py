@@ -106,3 +106,19 @@ def test_research_ports_and_timeout_bounds() -> None:
                 {"web_read_timeout_seconds": 61}):
         with pytest.raises(ValidationError):
             ResearchSection.model_validate(bad)
+
+
+
+@pytest.mark.parametrize("query", [
+    "宁拓 融资 138-0013-8000", "王小明 的太太 住院", "陈 静 宁拓", "朝阳区望京西园3区 房价",
+    "宁拓 2025 营收", "帮我查 宁拓 老板 电话", "ｊｏｈｎ smith 宁拓", "身份证 110101199003077777"])
+def test_scrub_same_as_steward(query: str) -> None:
+    """工坊的 ``scrub`` 与管家（N4）那份对同一组输入结果相同。"""
+    from server.contexts.steward.domain import search_terms as steward
+    from server.contexts.workshop.domain import search_terms as mine
+
+    args = {"owner_text": "帮我查一下宁拓的老板电话", "known_people": ["陈静", "John Smith"],
+            "owner_names": ["王小明"], "private_values": ["朝阳区望京西园 3 区"]}
+    ours = mine.scrub(query, mine.ScrubPolicy(**args))  # type: ignore[arg-type]
+    theirs = steward.scrub(query, steward.ScrubPolicy(**args))  # type: ignore[arg-type]
+    assert (ours.query, ours.removed) == (theirs.query, theirs.removed)
