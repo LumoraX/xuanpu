@@ -28,6 +28,7 @@ modules =
     server.contexts.governance
     server.contexts.memory
     server.contexts.organization
+    server.contexts.outbound
     server.contexts.steward
     server.contexts.vault
     server.contexts.workshop
@@ -36,6 +37,7 @@ ignore_imports =
     server.contexts.** -> server.contexts.*.events
     server.contexts.** -> server.contexts.steward.commission.api
     server.contexts.** -> server.contexts.steward.commission.events
+    server.contexts.** -> server.contexts.steward.inquiry.events
 
 [importlinter:contract:kernel_no_contexts]
 name = kernel 不依赖 contexts

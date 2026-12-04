@@ -507,7 +507,7 @@ def test_settings_push_enabled_default_true():
 - Produces（契约稿第 10.2 节表格，字段逐字）：`outbound.DraftCreated`、`DraftEdited`、`DraftDiscarded`、`Sent`、`SendFailed`、`InviteCancelled`、`InvitationSeen`、`InvitationAnswered`；`steward.InquiryOpened`、`InquiryProgressed`、`InquiryResolved`、`InquiryShelved`。取值类字段一律 `Literal`：`origin ∈ {owner_said, butler_drafted, external_derived}`、`by ∈ {owner, butler}`、`basis ∈ {owner_said, grant, silence_rule}`、`signed_as ∈ {owner, butler, butler_unconfirmed}`、`outcome ∈ {failed, unknown}`、`my_response` 同 Task 5（可空）、`response ∈ {accepted, declined, tentative}`；`InquiryOpened.question: str = Field(max_length=120)`。包 `__init__.py` 只有一句 docstring（「对外发送（N1）」「查证（N4）」）。
 - 不建 `api.py`：契约稿第 10.2 节只让本线建 `__init__.py` 与 `events.py`。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 OUTBOUND_INQUIRY = ["outbound.DraftCreated", "outbound.DraftEdited", "outbound.DraftDiscarded",
@@ -528,10 +528,10 @@ def test_inquiry_question_max_120(): ...        # 121 字被拒
 # 外加 OUTBOUND_INQUIRY 每个一条合法样本、多一个键被拒（并进同一个参数化用例）
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_v2_events.py -v`，预期 FAIL：`KeyError`/`not registered: outbound.DraftCreated`。
-- [ ] **Step 3:** 实现事件与 `.importlinter`。
-- [ ] **Step 4:** 再跑 PASS；`scripts/ci/boundaries.sh` 最后一行的 `BROKEN_CONTRACTS`、`VIOLATIONS` 不超过 `docs/architecture/boundaries.md` 的基线；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：对外发送与查证的事件登记，边界合约加 outbound 上下文`。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_v2_events.py -v`，预期 FAIL：`KeyError`/`not registered: outbound.DraftCreated`。
+- [x] **Step 3:** 实现事件与 `.importlinter`。
+- [x] **Step 4:** 再跑 PASS；`scripts/ci/boundaries.sh` 最后一行的 `BROKEN_CONTRACTS`、`VIOLATIONS` 不超过 `docs/architecture/boundaries.md` 的基线；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：对外发送与查证的事件登记，边界合约加 outbound 上下文`。
 
 ### Task 11: 治理的公开类型、长期授权与授权契约
 
