@@ -1,4 +1,4 @@
-"""闸门与撤回的端口（规范第 7.1 节，真实现归 L6）。
+"""闸门与撤回的端口（规范第 7.1 节；第 3 波加法见 W3-0 契约稿第 3.1 节）。
 
 副作用必经闸门：命令总线把每次 ``dispatch`` 拼成一条 ``GateRequest`` 交给 ``Gate.decide``，
 放行才动手，做完用 ``Gate.record`` 留痕。主人自己地盘里的改动登记进 ``UndoRegistry``，
@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
     # 命令总线在运行时依赖本模块；这里只在类型检查时引用它的结果类型，避免循环导入
     from server.kernel.commands import CommandResult
+    from server.kernel.storage.ports import UnitOfWork
 
 Change = Literal["create", "modify", "delete", "none"]
 """这次动作对已有东西做什么。"""
@@ -66,6 +67,67 @@ class Origin(StrEnum):
     """只由外面读来的内容引出。"""
 
 
+Basis = Literal["owner_said", "grant", "silence_rule"]
+"""判定的依据：主人亲口说的（或主人拍板批准的）、长期授权、久不回的规则（ADR 0035 第 2 条）。"""
+
+SilenceIntent = Literal["do", "skip"]
+"""管家先说好的「到时还没回我打算怎么办」：做，或不做。"""
+
+
+@dataclass(frozen=True)
+class Counterparty:
+    """这次动作的对方。
+
+    Attributes:
+        contact_id: ``OutboundDirectory`` 认得的 id（契约稿第 7 节）；记忆实体是 ``"ent_…"``。
+        said_as: 主人怎么叫他（「老张」）；核对「主人说的」与授权的对象用。
+    """
+
+    contact_id: str
+    said_as: str
+
+
+@dataclass(frozen=True)
+class GateFacts:
+    """命令声明的、由代码从入参算出的事实；判定 R10–R12 只看它，不看入参原样。
+
+    Attributes:
+        counterparty: 这次动作的对方。
+        content: 对方会看到的文字（主题、正文、附言）；不含地址。
+        reply: 回复邀请时的答复。
+        window: 这件事占的时间（会议的起止），授权条件用。
+        deadline: 这件事的期限（会议开始、对方要求的时间）；久不回用。
+        answers: 回应的外来条目。邀请：日程合并视图的外部引用 ``"ext:<source_id>:<external_id>"``
+            （与 ``AgendaApi.list_events`` 交回的 ``CalendarEvent.id`` 同形）；邮件、消息：来源条目的
+            ``external_id``。
+        draft_ref: 拟稿 id；「等我」里给主人看的就是它。
+        channel: 渠道：邮件、消息或邀请。
+        carried_labels: 被发送的东西自带的标签（拟稿建稿、改稿时累积的）；命令总线把它并进
+            ``input_labels``，只增不减。
+    """
+
+    counterparty: tuple[Counterparty, ...] = ()
+    content: tuple[str, ...] = ()
+    reply: Literal["accepted", "declined", "tentative"] | None = None
+    window: tuple[datetime, datetime] | None = None
+    deadline: datetime | None = None
+    answers: str | None = None
+    draft_ref: str | None = None
+    channel: Literal["mail", "message", "invite"] | None = None
+    carried_labels: tuple[Label, ...] = ()
+
+
+@dataclass(frozen=True)
+class OwnerSaidSeal:
+    """命令总线核过「主人说的」之后盖的戳；闸门用同一把 ``SealKey`` 验，别处造不出。
+
+    Attributes:
+        mac: ``HMAC-SHA256(钥匙, seal_digest(请求))``，32 字节；不落库、不进事件与留痕。
+    """
+
+    mac: bytes
+
+
 @dataclass(frozen=True)
 class GateRequest:
     """交给闸门判定的一次动作。
@@ -82,6 +144,12 @@ class GateRequest:
         touches: 碰到的受保护对象（魂、授权、设置）。
         purpose: 用途；``MODEL_CALL``、``SEARCH`` 必填。
         idempotency_key: 同一件事的再次判定用它认出来。
+        facts: 命令声明的事实（第 3 波）；判定 R10–R12 只看它。
+        evidence_ref: 主人那条消息的 id；管家声称 ``owner_said`` 时必带。
+        on_silence: 管家先说好的「到时还没回我打算怎么办」。
+        deferral_ref: 门后执行的暂存号，由命令总线填。
+        claimed_origin: 被命令总线或闸门降级前声称的来源，留痕用。
+        owner_seal: 命令总线核过「主人说的」后盖的戳；只有命令总线能填，闸门验不过就降级。
     """
 
     scope: Scope
@@ -95,15 +163,87 @@ class GateRequest:
     touches: frozenset[Protected] = frozenset()
     purpose: UsagePurpose | None = None
     idempotency_key: str | None = None
+    facts: GateFacts | None = None
+    evidence_ref: str | None = None
+    on_silence: SilenceIntent | None = None
+    deferral_ref: str | None = None
+    claimed_origin: Origin | None = None
+    owner_seal: OwnerSaidSeal | None = None
 
 
 @dataclass(frozen=True)
 class GateDecision:
-    """闸门的判定：放行、等主人定、拒绝，带一句理由与判定号。"""
+    """闸门的判定：放行、等主人定、拒绝，带一句理由与判定号。
+
+    第 3 波追加：``basis`` 是放行的依据（主人说的、长期授权、久不回的规则），``grant_id`` 是用到的
+    授权号，``wait_until`` 是久不回时等到几点；第一版的判定这三项都为空。
+    """
 
     verdict: Literal["allow", "confirm", "deny"]
     reason: str
     decision_id: str
+    basis: Basis | None = None
+    grant_id: str | None = None
+    wait_until: datetime | None = None
+
+
+@dataclass(frozen=True)
+class GrantMatch:
+    """长期授权的一次命中。
+
+    Attributes:
+        grant_id: 授权号。
+        summary: 给主人看的一句话（「老周约的会，工作时间不冲突就接」）；进判定理由。
+        version: ``match`` 时授权文档的版本；``mark_used`` 比较交换用。
+    """
+
+    grant_id: str
+    summary: str
+    version: int | None = None
+
+
+class GrantLookup(Protocol):
+    """长期授权的查找（真实现：N2，``server/contexts/governance/grants/``）。"""
+
+    async def match(self, request: GateRequest, *, now: datetime) -> GrantMatch | None:
+        """找一条此刻能覆盖这次请求的有效授权；没有交回 ``None``。"""
+        ...
+
+    async def mark_used(self, uow: UnitOfWork, scope: Scope, match: GrantMatch, *,
+                        decision_id: str, action: str, counterparty_ids: tuple[str, ...],
+                        now: datetime) -> bool:
+        """在闸门写判定的同一个 ``uow`` 里记一次用到；交回 ``False`` 表示授权刚刚不再适用。"""
+        ...
+
+
+@dataclass(frozen=True)
+class SilencePlan:
+    """久不回的规划。
+
+    Attributes:
+        wait_until: 到这时主人还没回，由管家判断做不做。
+        remind_at: 到点前再提醒一次的时刻；太近为 ``None``。
+    """
+
+    wait_until: datetime
+    remind_at: datetime | None
+
+
+class SilencePlanner(Protocol):
+    """久不回能不能等、等到几点（真实现：N3，``server/contexts/governance/silence/``）。"""
+
+    async def plan(self, request: GateRequest, *, now: datetime) -> SilencePlan | None:
+        """这件事能等主人多久；不许久不回自己办时交回 ``None``。"""
+        ...
+
+
+class OwnerWords(Protocol):
+    """「这是主人亲口说的」的代码核对（真实现：W3-0，在管家上下文，契约稿第 3.4 节）。"""
+
+    async def vouch(self, scope: Scope, evidence_ref: str, facts: GateFacts, *,
+                    now: datetime) -> bool:
+        """核对 ``evidence_ref`` 指的那条主人消息是否说清了 ``facts``；判不准一律交回 ``False``。"""
+        ...
 
 
 class Gate(Protocol):
@@ -170,3 +310,15 @@ class UndoExpired(ConflictError):  # noqa: N818 —— 与存储端口的 NotFou
     """撤回句柄已过期（超过 30 天）。"""
 
     code = "undo_expired"
+
+
+class DecisionNotWaiting(ConflictError):  # noqa: N818 —— 与存储端口的 NotFound 同一种命名
+    """判定已拍板、已了结，或不是 ``confirm``：没有在等的事可了结或收回。"""
+
+    code = "decision_not_waiting"
+
+
+class SilenceNotDue(ConflictError):  # noqa: N818 —— 与存储端口的 NotFound 同一种命名
+    """久不回还不能自己办：没有 ``wait_until``、没到点，或这类事不许久不回自己办。"""
+
+    code = "silence_not_due"

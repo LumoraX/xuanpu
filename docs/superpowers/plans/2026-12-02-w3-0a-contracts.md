@@ -57,7 +57,7 @@
 - Produces（契约稿第 3.1 节原样）：`Basis = Literal["owner_said", "grant", "silence_rule"]`；`SilenceIntent = Literal["do", "skip"]`；`Counterparty(contact_id: str, said_as: str)`；`GateFacts(counterparty=(), content=(), reply=None, window=None, deadline=None, answers=None, draft_ref=None, channel=None, carried_labels=())`；`OwnerSaidSeal(mac: bytes)`（冻结 dataclass；开工前评审 R3，盖戳、验戳在 W3-0b Task 2 的 `seal.py`）；`GateRequest` 末尾加 `facts: GateFacts | None = None`、`evidence_ref: str | None = None`、`on_silence: SilenceIntent | None = None`、`deferral_ref: str | None = None`、`claimed_origin: Origin | None = None`、`owner_seal: OwnerSaidSeal | None = None`；`GateDecision` 末尾加 `basis: Basis | None = None`、`grant_id: str | None = None`、`wait_until: datetime | None = None`；`GrantMatch(grant_id, summary, version: int | None = None)`；`GrantLookup.match(request, *, now) -> GrantMatch | None`、`GrantLookup.mark_used(uow, scope, match, *, decision_id, action, counterparty_ids, now) -> bool`；`SilencePlan(wait_until, remind_at)`；`SilencePlanner.plan(request, *, now) -> SilencePlan | None`；`OwnerWords.vouch(scope, evidence_ref, facts, *, now) -> bool`；`DecisionNotWaiting(ConflictError)`（`code="decision_not_waiting"`）、`SilenceNotDue(ConflictError)`（`code="silence_not_due"`）。
 - **不在本任务加** `Gate.settle`、`Gate.withdraw`：加进 `Gate` 协议会让 `GovernedGate`、`evals/adapters/_allow_all.py`、`evals/adapters/_pinned.py`、`TableGate` 立刻不符合协议、mypy 变红。W3-0b Task 5 在同一个提交里给 `Gate` 加这两个方法并补齐全部实现者（含假闸门 `TableGate` 的 `settle`、`withdraw` 与它们的契约用例；契约稿第 3.1 节，开工前收口 C1）。本计划不用局部协议过渡。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 V1_FIELDS = ["scope", "effect", "action", "target", "input_labels", "origin", "summary",
@@ -92,10 +92,10 @@ def test_new_errors_codes():
     assert issubclass(SilenceNotDue, ConflictError) and SilenceNotDue.code == "silence_not_due"
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_gate_ports_v2.py -v`，预期 FAIL：`ImportError: cannot import name 'GateFacts'`。
-- [ ] **Step 3:** 照 Interfaces 加类型。`GateFacts` 用到的 `datetime`、`Label` 已在运行时导入（16、22 行）；`UnitOfWork` 只在 `TYPE_CHECKING` 下导入（`GrantLookup` 是协议，`get_type_hints` 不解析它）。模块 docstring 第一行改成「闸门与撤回的端口（规范第 7.1 节；第 3 波加法见 W3-0 契约稿第 3.1 节）」。
-- [ ] **Step 4:** 再跑 Step 2，PASS；`uv run pytest tests/contracts/test_gate_table.py tests/contracts/test_governed_gate.py tests/contracts/test_commands.py -q` PASS（第一版不受影响）；两条门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：闸门端口加第二版的事实、依据、授权查找、久不回规划与「主人说的」核对类型`。接着做 Task 2。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_gate_ports_v2.py -v`，预期 FAIL：`ImportError: cannot import name 'GateFacts'`。
+- [x] **Step 3:** 照 Interfaces 加类型。`GateFacts` 用到的 `datetime`、`Label` 已在运行时导入（16、22 行）；`UnitOfWork` 只在 `TYPE_CHECKING` 下导入（`GrantLookup` 是协议，`get_type_hints` 不解析它）。模块 docstring 第一行改成「闸门与撤回的端口（规范第 7.1 节；第 3 波加法见 W3-0 契约稿第 3.1 节）」。
+- [x] **Step 4:** 再跑 Step 2，PASS；`uv run pytest tests/contracts/test_gate_table.py tests/contracts/test_governed_gate.py tests/contracts/test_commands.py -q` PASS（第一版不受影响）；两条门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：闸门端口加第二版的事实、依据、授权查找、久不回规划与「主人说的」核对类型`。接着做 Task 2。
 
 ### Task 2: 第二版开关与七个配置段
 
