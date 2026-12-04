@@ -115,6 +115,7 @@
   - [N6 浏览器推送](superpowers/specs/2026-12-02-v2-n6-web-push.md)；实施计划：[N6 浏览器推送实施计划](superpowers/plans/2026-12-04-v2-n6.md)（已合入主线）（现状见[通知](architecture/notify.md)的「推送渠道」）
   - [N7 调研匠人与会诊](superpowers/specs/2026-12-02-v2-n7-research.md)；实施计划：[N7 调研匠人与会诊实施计划](superpowers/plans/2026-12-04-v2-n7.md)（已合入主线）
   - [N8 第二版界面](superpowers/specs/2026-12-02-v2-n8-web.md)
+  - C1 联网搜索的私事清洗收口（协调者开的收口线，收 N4 遗留 C12 与 N7-A7）：管家自带的 `web_search` 出网前走 N4 同一个 `scrub`，模型自带搜索套固定模板；实施计划：[C1 实施计划](superpowers/plans/2026-12-04-v2-c1-search-scrub.md)
 
 ### 内容工作台计划
 
