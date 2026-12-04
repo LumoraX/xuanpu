@@ -27,6 +27,7 @@ from server.kernel.errors import ConflictError
 from server.kernel.gate.policy import R12_REASON
 from server.kernel.models.ports import BudgetExceeded
 from server.kernel.scope import EXTERNAL_LABEL, OWNER_LABEL, Label
+from tests.fakes.scope import scope_for
 from tests.server.steward.turn_rig import A, rig, say
 
 if TYPE_CHECKING:
@@ -152,7 +153,7 @@ async def test_handle_validates_first() -> None:
     exts = StewardExtensions([alpha])
     turn = _handle(await _state())
     exts.tools(turn)
-    assert exts.owns("alpha_note") and not exts.owns("reply")
+    assert exts.owns("alpha_note", turn=turn) and not exts.owns("reply", turn=turn)
     out = await exts.handle(turn, ToolCall("c0", "alpha_note", {}, None))
     assert "text" in out
     assert alpha.handle_calls == []
@@ -276,3 +277,36 @@ async def test_on_intent_texts() -> None:
     exts = StewardExtensions([Beta(), Alpha()])
     intent = Intent.trivial("x")
     assert await exts.on_intent(_handle(await _state()), intent) == ["alpha 看过了"]
+
+
+@dataclass
+class PerOwner(Alpha):
+    """按本轮主人给不同工具的扩展：own_a 只有 ``dyn_a``，别人只有 ``dyn_b``。"""
+
+    name: str = "dyn"
+
+    def planner_tools(self, turn: TurnHandle) -> Sequence[PlannerTool]:
+        """工具表随本轮主人变。"""
+        tool = "dyn_a" if turn.scope.owner_id == "own_a" else "dyn_b"
+        return [PlannerTool(tool, "记一笔", NoteArgs)]
+
+
+async def test_concurrent_turns_keep_own_tool_tables() -> None:
+    """同一个登记表、两位主人的两轮交错：各自只认、只执行本轮给出的工具（红线 2）。"""
+    shared = PerOwner()
+    exts = StewardExtensions([shared])
+    turn_a = _handle(await _state())
+    r = rig()
+    msg_b = await say(r, "别的主人的一句")
+    b_scope = scope_for("own_b")
+    turn_b = _handle(TurnState(scope=b_scope, message=msg_b,
+                               progress=TurnProgress(r.docs, b_scope, msg_b.id)))
+    exts.tools(turn_a)
+    exts.tools(turn_b)          # 第二轮给工具在第一轮执行之前
+    assert exts.owns("dyn_a", turn=turn_a) and not exts.owns("dyn_b", turn=turn_a)
+    assert exts.owns("dyn_b", turn=turn_b) and not exts.owns("dyn_a", turn=turn_b)
+    out = await exts.handle(turn_a, ToolCall("c0", "dyn_a", {"text": "x"}, None))
+    assert out == "记好了" and shared.handle_calls == ["dyn_a"]
+    # 本轮没给出的工具名（另一轮的）不执行
+    assert "没有" in await exts.handle(turn_a, ToolCall("c1", "dyn_b", {"text": "x"}, None))
+    assert shared.handle_calls == ["dyn_a"]

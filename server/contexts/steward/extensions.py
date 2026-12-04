@@ -242,6 +242,14 @@ class TurnHandle:
             raise ValueError(f"候选种类不认识：{candidate.kind!r}")
         self._state.candidates.append(candidate)
 
+    def _bind_tools(self, owned: dict[str, tuple[StewardExtension, PlannerTool]]) -> None:
+        """记下本轮最近一次给出的扩展工具归谁（只给 ``StewardExtensions`` 用）。"""
+        self._state.extension_tools = owned
+
+    def _owned_tools(self) -> Mapping[str, tuple[StewardExtension, PlannerTool]]:
+        """本轮最近一次给出的扩展工具归谁（只给 ``StewardExtensions`` 用）。"""
+        return self._state.extension_tools
+
     def _prefix(self) -> str:
         """``remember`` 的种类前缀（扩展名）。"""
         if not self._extension:
@@ -326,15 +334,16 @@ class StewardExtensions:
         for name in names:
             if not TOOL_NAME.fullmatch(name):
                 raise ValueError(f"扩展名不合形状：{name!r}")
+        # 实例只存登记好的扩展，没有每轮可变的状态：哪个工具归谁放在本轮状态里（各轮共用一个
+        # 登记表时，两位主人的两轮并发也不会互相覆盖工具表，红线 2）
         self._extensions = tuple(ordered)
-        self._owned: dict[str, tuple[StewardExtension, PlannerTool]] = {}
 
     def rules(self) -> str:
         """各扩展非空的规则按名字顺序用换行拼起来。"""
         return "\n".join(r for ext in self._extensions if (r := ext.rules()))
 
     def tools(self, turn: TurnHandle) -> list[dict[str, Any]]:
-        """这一轮各扩展的工具描述 ``{"name", "description", "input_schema"}``；记下谁归谁。
+        """这一轮各扩展的工具描述 ``{"name", "description", "input_schema"}``；谁归谁记进本轮状态。
 
         Raises:
             ValueError: 工具名缺「<扩展名>_」前缀、不合 ``TOOL_NAME``、撞内置名或互相撞名。
@@ -344,23 +353,26 @@ class StewardExtensions:
             for tool in ext.planner_tools(turn.for_extension(ext.name)):
                 _check_tool(ext.name, tool.name, owned)
                 owned[tool.name] = (ext, tool)
-        self._owned = owned
+        turn._bind_tools(owned)
         return [{"name": t.name, "description": t.description,
                  "input_schema": t.input_model.model_json_schema()}
                 for _, t in owned.values()]
 
-    def owns(self, tool: str) -> bool:
-        """这个工具名是否是上一次 ``tools()`` 给出的扩展工具。"""
-        return tool in self._owned
+    def owns(self, tool: str, *, turn: TurnHandle) -> bool:
+        """这个工具名是否是本轮最近一次 ``tools()`` 给出的扩展工具（只看 ``turn`` 这一轮）。"""
+        return tool in turn._owned_tools()
 
     async def handle(self, turn: TurnHandle, call: ToolCall) -> str:
         """分派一个扩展工具：先校验入参，再交给扩展；平台错误化成一句（只带错误码）。
 
         Raises:
             ModelNotConfigured, BudgetExceeded: 照常往外抛。
-            KeyError: 不是扩展工具（调用方应先问 ``owns``）。
+        本轮没给出的工具名（含别的轮给出的）不执行，交回「没有工具」。
         """
-        ext, tool = self._owned[call.name]
+        found = turn._owned_tools().get(call.name)
+        if found is None:
+            return f"没有工具 {call.name}。"
+        ext, tool = found
         try:
             args = tool.input_model.model_validate(call.arguments or {})
         except ValidationError as exc:

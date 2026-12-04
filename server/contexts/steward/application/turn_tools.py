@@ -68,7 +68,11 @@ if TYPE_CHECKING:
     from server.contexts.steward.commission.api import CommissionApi
     from server.contexts.steward.domain.attention import Candidate
     from server.contexts.steward.domain.messages import Card, Message
-    from server.contexts.steward.extensions import StewardExtensions
+    from server.contexts.steward.extensions import (
+        PlannerTool,
+        StewardExtension,
+        StewardExtensions,
+    )
     from server.contexts.workshop.api import WorkshopApi
     from server.kernel.commands import CommandResult
     from server.kernel.scope import Scope, Trust
@@ -113,6 +117,10 @@ class TurnState:
     """没有主人消息的一轮（``ScheduledTurns.run``）：``message`` 不是主人的话，不当主人原话用。"""
     extension_known: set[str] = field(default_factory=set)
     """各扩展上下文块里说到的断言；收口核对出处时算「已知」。"""
+    extension_tools: dict[str, tuple[StewardExtension, PlannerTool]] = field(
+        default_factory=dict)
+    """本轮最近一次给出的扩展工具归谁（``StewardExtensions.tools`` 写、``owns``/``handle`` 读）；
+    放在本轮状态里，登记表实例被各轮共用时两轮的工具表也不串。"""
 
     @property
     def tainted(self) -> bool:
@@ -321,8 +329,9 @@ class TurnTools:
         """执行 ``understand``、``reply`` 以外的工具，交回给规划看的结果；扩展的工具交给扩展。"""
         if self._extensions is not None:
             extensions = self._extensions()
-            if extensions.owns(call.name):
-                return await extensions.handle(TurnHandle(state, self._actions), call)
+            turn = TurnHandle(state, self._actions)
+            if extensions.owns(call.name, turn=turn):
+                return await extensions.handle(turn, call)
         handlers: dict[str, Callable[[TurnState, ToolCall], Awaitable[str]]] = {
             READ_EXTERNAL: self._read_external,
             SEARCH_CONVERSATION: self._search,
