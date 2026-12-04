@@ -221,18 +221,28 @@ class InvitationAutoReply:
             labels=[OWNER_LABEL], origin=Origin.BUTLER_DRAFTED,
             idempotency_key=f"{ACTOR_ID}:{inv.id}")
         if result.waiting and result.decision_id is not None:
-            await self._remember(scope, inv.id, result.decision_id)
+            await note_reply_pending(self._ports, scope, inv.id, result.decision_id)
 
-    async def _remember(self, scope: Scope, invitation_id: str, decision_id: str) -> None:
-        """停在门前：把判定号记在仍在等的邀请上（过期时据此收回）。"""
-        async with self._ports.storage().unit_of_work(scope) as uow:
-            docs = OutboundDocuments(uow.documents)
-            stored = await docs.invitation(scope, invitation_id)
-            if stored is None or stored.value.state != "needs_action":
-                return
-            await docs.put_invitation(scope, replace(stored.value, decision_id=decision_id,
-                                                     updated_at=self._ports.clock()),
-                                      expected=stored.version)
+
+async def note_reply_pending(ports: OutboundPorts, scope: Scope, invitation_id: str,
+                             decision_id: str) -> bool:
+    """回邀请停在门前：把判定号记在仍在等的邀请上（过期时据此收回，验收 #14）。
+
+    系统按授权派的（``InvitationAutoReply``）与管家派的（``OutboundApi.note_reply_pending``）共用。
+    邀请不是这位主人的（按作用域读不到）、已不在 ``needs_action`` 都不记，交回 ``False``；
+    已记着同一个判定号是空操作（交回 ``True``）。
+    """
+    async with ports.storage().unit_of_work(scope) as uow:
+        docs = OutboundDocuments(uow.documents)
+        stored = await docs.invitation(scope, invitation_id)
+        if stored is None or stored.value.state != "needs_action":
+            return False
+        if stored.value.decision_id == decision_id:
+            return True
+        await docs.put_invitation(scope, replace(stored.value, decision_id=decision_id,
+                                                 updated_at=ports.clock()),
+                                  expected=stored.version)
+    return True
 
 
 class InvitationTimer:
@@ -311,4 +321,5 @@ __all__ = [
     "InvitationAutoReply",
     "InvitationScanner",
     "InvitationTimer",
+    "note_reply_pending",
 ]

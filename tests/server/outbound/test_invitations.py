@@ -23,14 +23,16 @@ from server.contexts.outbound.application.invitations import (
     InvitationTimer,
 )
 from server.contexts.outbound.application.ports import OutboundPorts
+from server.contexts.outbound.application.views import OutboundReader
 from server.contexts.outbound.forms import command_specs, query_specs
 from server.kernel.commands import InMemoryCommandBus
 from server.kernel.commands_deferred import DocumentDeferredStore
 from server.kernel.config_sections.v2_outbound import OutboundSection
 from server.kernel.connectors.outbound import Recipient
 from server.kernel.connectors.sources import ExternalEvent
+from server.kernel.gate.ports import Origin
 from server.kernel.gate.seal import SealKey
-from server.kernel.scope import Actor
+from server.kernel.scope import OWNER_LABEL, Actor
 from server.kernel.storage.memory import MemoryStorage
 from tests.fakes.agenda import FakeAgenda
 from tests.fakes.gate import FakeOwnerWords, FakeSilence, FakeUndo, TableGate
@@ -364,3 +366,28 @@ async def test_answered_elsewhere_closes() -> None:
     await w.scanner.scan(A)
     assert (await w.only()).state == "closed"
     assert len(await w.fresh("outbound.InvitationSeen")) == 1
+
+
+async def test_14_butler_reply_waiting_withdrawn_after_start() -> None:
+    """验收 #14 管家路径：管家派的回邀请停在门前，经 ``note_reply_pending`` 记下判定号；
+    日程开始后的第一次扫描收回这 1 件、邀请 ``expired``。"""
+    w = World()
+    start = T + timedelta(hours=2)
+    w.calendar.add("ev1", start, organizer="zhou@example.com")
+    await w.scanner.scan(A)
+    inv = await w.only()
+    result = await w.bus.dispatch(
+        BUTLER, "outbound.respond_invite",
+        {"invitation_id": inv.id, "response": "accepted", "said_as": "老周"},
+        labels=[OWNER_LABEL], origin=Origin.BUTLER_DRAFTED, on_silence="skip")
+    assert result.waiting and result.decision_id is not None
+    api = OutboundReader(w.ports)
+    assert await api.note_reply_pending(scope_for("own_b"), inv.id, result.decision_id) is False
+    assert await api.note_reply_pending(BUTLER, inv.id, result.decision_id) is True
+    assert (await w.only()).decision_id == result.decision_id
+    await w.clock.advance(3 * 3600)
+    await w.scanner.scan(A)
+    assert w.gate.decisions[result.decision_id].resolution == "withdrawn"
+    expired = await w.only()
+    assert expired.state == "expired"
+    assert await api.note_reply_pending(BUTLER, inv.id, "dec_other") is False

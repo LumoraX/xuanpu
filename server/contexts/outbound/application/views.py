@@ -14,6 +14,7 @@ from server.contexts.outbound.application.inputs import (
     InvitationsParams,
     SentParams,
 )
+from server.contexts.outbound.application.invitations import note_reply_pending
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -98,7 +99,7 @@ async def sent_query(ports: OutboundPorts, scope: Scope, params: BaseModel) -> d
 
 
 class OutboundReader:
-    """``OutboundApi`` 的实现：给管家侧只读拟稿与收到的邀请。"""
+    """``OutboundApi`` 的实现：给管家侧读拟稿与收到的邀请，外加记下在等的回邀请判定号。"""
 
     def __init__(self, ports: OutboundPorts) -> None:
         """注入端口包。"""
@@ -118,6 +119,11 @@ class OutboundReader:
                                   limit: int = 200) -> list[ReceivedInvitation]:
         """在等主人回复的邀请（按组织者与日期找邀请用），开始早的在前。"""
         return await reader(self._ports).invitations(scope, state="needs_action", limit=limit)
+
+    async def note_reply_pending(self, scope: Scope, invitation_id: str,
+                                 decision_id: str) -> bool:
+        """管家派的回邀请停在门前：把判定号记在邀请上（过期时据此收回）。"""
+        return await note_reply_pending(self._ports, scope, invitation_id, decision_id)
 
 
 __all__ = [
