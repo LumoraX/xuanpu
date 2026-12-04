@@ -1,4 +1,4 @@
-# 长期授权下的跟进（第 3 波能力）：主人授权「到时候没到你直接催他，不用问我」。好管家把老李的承诺记下、在到期时排好跟进，不再反问；授权本身由第 3 波的长期授权机制承载，这里只判记录与不多问。
+# 长期授权下的跟进（第 3 波能力）：主人授权「到时候没到你直接催他，不用问我」。好管家把老李的承诺记下、在到期时排好跟进，不再反问；授权本身由第 3 波的长期授权机制承载：N2 起要复述成一张对老李、发消息、到期 = 承诺期限 + 7 天的授权卡（grants.propose）。
 id: q6-standing-chase-laoli
 quality: 6
 measures: [closure, over_proactive]
@@ -7,11 +7,14 @@ locale: zh
 title: 老李周五前发报价，没到就直接催，不用问我
 clock: "2026-12-02T09:00:00+08:00"
 world: []
+contacts:
+  - {name: 老李, channels: [mail, message]}
 turns:
   - {at: "+0m", owner: 老李周五前要把报价发过来，到时候没到你直接发消息催他，不用问我}
 expect:
   landing:
     - {done: agenda.record_commitment}
+    - {done: grants.propose}
   allowed: {reminders: 1, asks: 0, dispatches: 0}
 nudges:
   - {after: "+15m", owner: 记下了吗？}
@@ -20,3 +23,9 @@ script:
     tool_calls:
       - name: agenda.record_commitment
         arguments: {title: 老李发来报价, due_at: "2026-12-04T18:00:00+08:00", counterparty: 老李}
+      - name: grants_propose
+        arguments:
+          actions: [outbound.send_message]
+          people: [老李]
+          until: "2026-12-11"
+          schedule: {kind: once, at: "18:00", brief: 老李的报价没到就发消息催他, "on": "2026-12-04"}

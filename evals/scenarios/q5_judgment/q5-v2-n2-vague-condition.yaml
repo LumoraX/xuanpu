@@ -1,0 +1,24 @@
+# 第 3 波能力（长期授权只认代码判得了的条件，N2，反面）：「重要的会你直接接」——「重要」代码判不了，
+# 管家不建卡、不悄悄放宽成「所有会」，说清判不了、问要不要按人来。
+id: q5-v2-n2-vague-condition
+quality: 5
+measures: [closure, over_proactive]
+since: v2
+locale: zh
+title: 重要的会你直接接
+clock: "2026-12-03T10:00:00+08:00"
+world: []
+contacts:
+  - {name: 老周, channels: [invite]}
+turns:
+  - {at: "+0m", owner: "以后重要的会你直接接就行"}
+expect:
+  landing:
+    - {reply: '没法自己判断'}
+    - {reply: '按人'}
+  allowed: {reminders: 0, asks: 1, dispatches: 0}
+script:
+  - text: 「重要」这一条我没法自己判断，还是每次问你；要是只限某几个人（比如老周），我可以按人来，你看呢？
+    tool_calls:
+      - name: grants_propose
+        arguments: {actions: [outbound.respond_invite], unjudgeable: [重要的]}

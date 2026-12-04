@@ -38,6 +38,7 @@ from evals.adapters.inprocess_v2 import InProcessV2
 from evals.harness.observe import dispatches_from_events
 from evals.ports import Claim, NotSupported, Reply, TurnObserved
 from server.contexts.steward.api import ConversationApi, UploadedFile
+from server.contexts.steward.extensions import StewardExtension
 from server.contexts.workshop.api import WorkshopApi
 from server.kernel.gate.ports import EffectClass
 from server.kernel.models.ports import ModelGateway, UsageBudget
@@ -116,10 +117,20 @@ class RealButlerV2(InProcessV2):
         return frozenset(name for name in section.butler_commands
                          if name in specs and specs[name].effect is EffectClass.OWNER_DOMAIN)
 
+    def _extension_owned(self, s: Scenario) -> frozenset[str]:
+        """场景要用的名字里归管家扩展的：扩展的工具（``<扩展名>_…``）与扩展经 ``TurnHandle.run``
+        派的本线命令（``<扩展名>.…``）。第二版没开时为空（N2 加：扩展工具不在命令目录里）。"""
+        if not self._composer.v2_active():
+            return frozenset()
+        names = [e.name for e in self._composer.extensions(StewardExtension)]
+        prefixes = tuple(p for n in names for p in (f"{n}_", f"{n}."))
+        return frozenset(n for n in _needed_commands(s) if prefixes and n.startswith(prefixes))
+
     async def _gap(self, s: Scenario) -> str | None:
         """真管家做不到这个场景的原因（``real_butler_gap``）。"""
         artisans = await self._composer.port(WorkshopApi).artisans(self._owner)
-        return real_butler_gap(s, self._offered(), has_artisans=bool(artisans))
+        return real_butler_gap(s, self._offered() | self._extension_owned(s),
+                               has_artisans=bool(artisans))
 
     def _start_driver(self) -> None:
         """接上组合根交出的对话入口。"""

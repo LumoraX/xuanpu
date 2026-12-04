@@ -225,3 +225,5 @@
 会落到 R12 的合规说法（核不上，但主人点一下就发）举例：「告诉老张我晚十分钟到」（中文称呼后紧跟正文）、「我晚十分钟到，跟老张说一声」（正文在交代之前）、「跟老张说一声我晚十分钟到，三点见」（逗号不切，正文要整段）、「let Bob know I'm late」、发给两个人的一句话、「老周的会，行」、交代句前后多一句话的（「今天好累。跟老张说……」）、正文与原话只差标点或空格的（「35万」对「3.5万」）、正文以数字紧挨「说」开头的（「跟老张说9:30到」；「跟老张说：9:30到」核得过）、之后主人又说过任何话的。完整的说明在上面四个模块的模块说明里。
 
 **接线**（`server/composition/steward.py`）：第二版开着时交出 `OwnerWords`（`StewardOwnerWords`，认人用组合根里的 `OutboundDirectory`，没人交出时为空、一律判不准）与 `ScheduledTurns`；`TurnRunner` 在组合根收尾时才造（拿到登记好的扩展、拼好的规则与 `research` 段开关），收尾前取它抛 `RuntimeError`。
+
+**扩展 `grants`（N2，`server/contexts/steward/grants/`）**：「以后这类事别问我」由工具 `grants_propose` 写成结构（动作、称呼、关系、三种条件、判不了的限定原样、到期、时间表），`reading.classify` 只按命令登记表里的效应分流，不看模型怎么说：有动钱、审批的什么都不建、回「钱和审批不能长期授权」；主人地盘里的按命令族各记一条偏好 `pref.no_ask.<族>`（`memory.set_preference`，值是主人原话，一张撤回卡，回复以「按偏好理解」开头）；对外、承诺的要么问一句（有判不了的限定、称呼认不出或不止一位、没说对谁），要么派 `grants.propose` 出一张 `GrantCard(reading="grant", state="proposed")`，回复以「按长期授权理解」开头并说清确认前照常问；两类混着的拆开各说一句。染了外来、到点的一轮不给这个工具。规划上下文「生效的长期授权」每条一行「复述（还剩 N 天）」，至多 12 行。定期授权到点由 `schedule.py::GrantScheduleRunner`（订阅 `governance.GrantScheduleDue`）开委托、调 `ScheduledTurns.run`；模型不可用、用量到上限只发一条 `result` 通知，委托留着、不重试。

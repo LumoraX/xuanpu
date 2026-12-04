@@ -551,7 +551,9 @@ v1:
 | `default_days` | `90` | 主人没写到期时默认多少天 |
 | `max_days` | `365` | 到期最长多少天 |
 | `expiry_notice_days` | `7` | 到期前多少天提醒主人 |
-| `butler_commands` | `[]` | 无 |
+| `butler_commands` | `[]` | 无（管家只经扩展工具 `grants_propose` 复述成卡；确认、收回、延期只许主人） |
+
+段生效时多出：命令 `grants.*` 六条与查询 `grants.list`、`grants.uses`（「更多 · 长期授权」一栏）、`/v2/grants*` 六条接口、`workflow.TimerFired` 处理器 `governance.grants`（主题 `grants.expire`、`grants.expiry_notice`、`grants.schedule`、`grants.proposal_expire`）、`governance.GrantScheduleDue` 处理器 `steward.grants`、管家扩展 `grants`。不用跑迁移（只用文档集合 `governance.grant`、`governance.grant_use`）。按称呼给授权要先接上对外渠道（N1 的认人目录），没接时建授权报 `grant_invalid`「对外渠道还没接」。
 
 #### `v2.silence`
 

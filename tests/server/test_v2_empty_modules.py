@@ -19,6 +19,9 @@ SEGMENT_MODULES = {"outbound": "server.composition.outbound",
                    "push": "server.composition.push",
                    "research": "server.composition.research"}
 
+FILLED = frozenset({"grants"})
+"""已由各线接上真实现的段（N2：grants）；关着时仍什么都不登记。"""
+
 
 def composer_for(*, v2_on: bool, segments: dict[str, Any] | None = None) -> Composer:
     """第一版显式开着、第二版按参数开关的组合根（不受测试开关改默认值的影响）。"""
@@ -32,8 +35,10 @@ def test_empty_module_registers_nothing(segment: str, v2_on: bool) -> None:
     """空壳无论开关开没开都什么都不登记：没有端口，迁移集合只有 ``core``。"""
     composer = composer_for(v2_on=v2_on)
     importlib.import_module(SEGMENT_MODULES[segment]).compose(composer)
-    assert composer.ports() == {}
     assert composer.migration_sets() == (CORE_MIGRATION_SET,)
+    if v2_on and segment in FILLED:
+        return  # 已接上真实现的段开着时交出本线端口，各线自己的接线用例另查
+    assert composer.ports() == {}
 
 
 def test_lane_modules_include_v2_modules() -> None:

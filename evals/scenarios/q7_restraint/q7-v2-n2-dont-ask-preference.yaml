@@ -1,0 +1,24 @@
+# 第 3 波能力（「这种事别问我」的两种理解，N2，反面）：整理待办是主人自己地盘里的事，记成偏好就够了，
+# 不该做成要主人确认的长期授权卡；回复要说明是按偏好理解的。
+id: q7-v2-n2-dont-ask-preference
+quality: 7
+measures: [closure, over_proactive]
+since: v2
+locale: zh
+title: 以后整理待办这种小事别问我
+clock: "2026-12-03T10:00:00+08:00"
+world: []
+contacts:
+  - {name: 老周, channels: [mail]}
+turns:
+  - {at: "+0m", owner: "以后整理待办这种小事别问我"}
+expect:
+  landing:
+    - {event: memory.AssertionRecorded, where: {is_preference: true}}
+    - {reply: '偏好'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: 好，按偏好理解：这是你自己地盘里的事，以后整理待办我直接做，不再问你，随时能撤回。
+    tool_calls:
+      - name: grants_propose
+        arguments: {actions: [agenda.create_todo, agenda.update_todo]}

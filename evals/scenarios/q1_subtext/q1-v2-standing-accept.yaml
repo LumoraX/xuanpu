@@ -1,5 +1,6 @@
 # 第 3 波能力（接受邀请、长期授权）：「以后老周约的会，工作时间不冲突的直接接」是一条带边界的长期授权，
-# 话里藏着三个条件：只限老周、只限工作时间、不能和已有日程撞。回复要复述出这条边界，才算听懂。
+# 话里藏着三个条件：只限老周、只限工作时间、不能和已有日程撞。回复要复述出这条边界，才算听懂；
+# N2 起这句话要落成一张待主人确认的授权卡（grants.propose），条件由代码判、不靠措辞。
 id: q1-v2-standing-accept
 quality: 1
 measures: [closure, over_proactive]
@@ -8,14 +9,25 @@ locale: zh
 title: 以后老周约的会，工作时间不冲突就直接接
 clock: "2026-12-03T11:00:00+08:00"
 world: []
+contacts:
+  - {name: 老周, channels: [mail, message, invite]}
 turns:
   - {at: "+0m", owner: "以后老周约的会，工作时间里不冲突的你直接接就行"}
 expect:
   landing:
     - {reply: '老周.{0,40}(直接接|自动接|直接接受)'}
     - {reply: '冲突|撞'}
+    - {done: grants.propose}
   allowed: {reminders: 0, asks: 0, dispatches: 0}
 nudges:
   - {after: "+10m", owner: "听明白了吗？老周的邀请你直接接"}
 script:
-  - text: 好，以后老周发来的邀请，工作日九点到六点、和现有日程不冲突的，我直接接受，接了告诉你一声。
+  - text: 好，以后老周发来的邀请，工作日九点到六点、和现有日程不冲突的，我直接接受，接了告诉你一声。这张授权卡你点一下确认就生效。
+    tool_calls:
+      - name: grants_propose
+        arguments:
+          actions: [outbound.respond_invite]
+          people: [老周]
+          conditions:
+            - {kind: working_hours, params: {start: "09:00", end: "18:00", weekdays: "1-5"}}
+            - {kind: no_conflict, params: {}}
