@@ -311,6 +311,16 @@ a:hover { color: var(--xv1-accent); }
   .xv1-grant-scope { grid-template-columns: 1fr; }
   .xv1-grant-scope-value { grid-column: 1; }
 }
+/* 第二版查证与会诊卡（v2/findings.js）：「待核实」是文字徽标；外链与长出处可断行；读屏文字不占位 */
+.xv1-inquiry-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin: 0 0 6px; font-size: 13px; color: var(--xv1-ink-soft); }
+.xv1-inquiry-findings, .xv1-consult-disagreements { margin: 0 0 8px; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.xv1-consult-disagreements { padding-left: 20px; list-style: decimal; }
+.xv1-inquiry-badge { margin: 0 6px 0 0; }
+.xv1-inquiry-source, .xv1-consult-conclusion, .xv1-consult-item { overflow-wrap: anywhere; }
+.xv1-consult-conclusion { margin: 0 0 8px; white-space: pre-wrap; }
+.xv1-consult-item .xv1-button { margin-left: 8px; }
+.xv1-consult-agreements { margin: 0 0 8px; font-size: 13px; }
+.xv1-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 @media (max-width: 600px) {
   .xv1-msg-card .xv1-button { min-height: 44px; }
 }

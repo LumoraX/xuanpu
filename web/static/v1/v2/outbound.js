@@ -2,12 +2,12 @@
 //
 // XV1.v2.outbound：
 //   panel(source, ctx, opts) -> 元素（div[data-card=draft]，role=group，以小标题与主题 aria-labelledby）：
-//     source：拟稿号（字符串，经 ctx.live 取 DraftView），或一份 DraftView（先照它画；之后本稿的事件来了、或在面板上办了事才开始现取）。
-//     ctx：卡片上下文 { api, t, document, live（XV1.v2.live 的实例；缺时按 api/stream 取同页实例）, stream?, now, timezone, ownerName }。
+//     source：拟稿号（经 ctx.live 取），或一份 DraftView（先照它画；本稿事件来了或办了事才现取）。
+//     ctx：卡片上下文 { api, t, document, live?, stream?, now, timezone, ownerName }。
 //     opts：{ card?: DraftCard 快照（没有视图前照它画；sign_as 定「同意时」的署名）,
-//             decision?: 同一件事的判定（卡片或 /v2/decisions 的一项）：等待行、依据行与判定按钮画进面板，订阅它的收尾事件,
-//             decide?: 缺省真；假时不画在等稿的「发出 / 不发」（概览「等我」那一项自己有按钮），只留「改一改」 }。
-//     元素上挂 xv1Dispose()：撤下现取与事件订阅（面板从页面上拿掉时调；对话里的卡不必调）。
+//             decision?: 同一件事的判定：等待行、依据行与判定按钮画进面板，订阅收尾事件,
+//             decide?: 缺省真；假时不画在等稿的「发出 / 不发」（概览自己有按钮） }。
+//     元素上挂 xv1Dispose()：撤下现取与事件订阅。
 //   card(card, ctx, decision?)：登记给 XV1.cards 的 draft 渲染器，即 panel(card.draft_id, ctx, { card, decision })。
 //   signLine(t, signAs, name) -> 文字：署名行（N1 第 5.4 节的句子）；signature(t, signAs, name) -> 署名本身或 null（主人的名义）。
 //   LIMITS = { subject: 200, body: 20000 }。
@@ -15,8 +15,8 @@
 //   draft → 发出（POST /v2/commands/outbound.send_{渠道} {draft_id, draft_version}，带 Idempotency-Key）、改一改、不要了（卡内确认后 discard_draft）；
 //   pending → 发出 / 不发（POST /v2/decisions/{decision_id} {approved}）、改一改；sent 的邀请 → 撤回邀请（卡内确认后 cancel_invite）；
 //   其余只写状态。invite_reply 没有视图：只照快照画，配判定的「照这样回 / 先不回」。404 收起按钮；网络错误留快照、给「重试」。
-// 改稿：PUT /v2/outbound/drafts/{id} {expected_version, subject?, body?}，只带改了的项；409 draft_conflict 留住主人写的字、重取视图，
-//   给「用我的改动再存一次」（带新版本号）与「放弃我的改动」；Esc 等于放弃，焦点回「改一改」。外来文字一律 textContent。
+// 改稿：PUT /v2/outbound/drafts/{id} {expected_version, subject?, body?}，只带改了的项；409 留字、重取，给「再存一次」与「放弃」；
+//   Esc 等于放弃，焦点回「改一改」。外来文字一律 textContent。
 (function (root) {
   "use strict";
   const XV1 = root.XV1 = root.XV1 || {};
@@ -30,15 +30,8 @@
   const cancelled = new Set();
 
   const kit = () => XV1.cards.kit;
+  const { live, follow, dispose, say, failText, run, confirm, newKey } = XV1.v2.panel;
 
-  /** 新的 Idempotency-Key：有 randomUUID 用它，没有（非安全上下文）用随机字节拼。 */
-  function newKey() {
-    const c = root.crypto;
-    if (c && typeof c.randomUUID === "function") return c.randomUUID();
-    return Array.from(c.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
-  }
-
-  /** 字数按码点算（与服务端的 len 一致）。 */
   const count = text => [...String(text)].length;
 
   /** 署名本身（N1 第 5.4 节）；主人的名义没有署名，给 null。 */
@@ -70,14 +63,14 @@
     };
   }
 
-  /** 卡上称呼这份拟稿用的名字（按钮可读名里的对象）：主题，没有就收件人，再没有就正文开头。 */
+  /** 按钮可读名里的对象：主题，没有就收件人，再没有就正文开头。 */
   function objectName(p, m) {
     if (m.subject) return m.subject;
     if (m.to.length) return m.to.join(p.t("v2_draft_names_sep"));
     return String(m.body || "").slice(0, 40);
   }
 
-  /** 同意（或主人自己发）时的署名：快照说署管家的就署管家，其余是主人的名义（「代发、还没确认」只属于到点自己发）。 */
+  /** 同意（或主人自己发）时的署名：快照说署管家的就署管家，其余是主人的名义。 */
   function approveSign(p) {
     return p.snap && p.snap.sign_as === "butler" ? "butler" : "owner";
   }
@@ -203,42 +196,6 @@
     if (p.editor) syncEditor(p, m);
   }
 
-  /** 卡片上下文里的现时取用实例。 */
-  function live(p) {
-    if (!p.live) p.live = p.ctx.live || XV1.v2.live.of({ api: p.ctx.api, stream: p.ctx.stream || null, document: p.doc });
-    return p.live;
-  }
-
-  /** 开始现取（只开一次）；已在看时作废缓存重取。 */
-  function follow(p, refetch) {
-    if (p.channelOnly || p.disposed) return;
-    if (p.watching) { if (refetch) live(p).invalidate("draft", p.id); return; }
-    p.watching = true;
-    p.offs.push(live(p).watch("draft", p.id, view => {
-      if (detached(p)) return;
-      p.view = view;
-      p.phase = "ok";
-      render(p);
-    }, reason => {
-      if (detached(p)) return;
-      p.phase = reason === "gone" ? "gone" : "failed";
-      render(p);
-    }));
-  }
-
-  /** 面板到过页面、现在又不在了：撤下订阅，之后的回调不再画。 */
-  function detached(p) {
-    if (p.box.isConnected) { p.seen = true; return false; }
-    if (p.seen) { dispose(p); return true; }
-    return false;
-  }
-
-  /** 撤下全部订阅。 */
-  function dispose(p) {
-    p.disposed = true;
-    for (const off of p.offs.splice(0)) off();
-  }
-
   /** 从视图起的面板：本稿或它的判定有事件来了才开始现取。 */
   function listenLazily(p) {
     const on = (type, key, value) => p.offs.push(live(p).listen(type, envelope => {
@@ -247,43 +204,6 @@
     }));
     for (const type of DRAFT_EVENTS) on(type, "draft_id", () => p.id);
     for (const type of DECISION_EVENTS) on(type, "decision_id", () => model(p).decisionId);
-  }
-
-  /** 把一行结果写进状态行（role=status）或告警行（role=alert）。 */
-  function say(p, text, alert) {
-    p.status.textContent = alert ? "" : text;
-    if (alert) {
-      if (!p.alert) {
-        p.alert = kit().el(p.doc, "p", "xv1-msg-card-status xv1-draft-alert");
-        p.alert.setAttribute("role", "alert");
-        p.status.before(p.alert);
-      }
-      p.alert.textContent = text;
-    } else if (p.alert) { p.alert.remove(); p.alert = null; }
-  }
-
-  /** 接口错误说给主人听：4xx 带理由，其余「没办成」。 */
-  function failText(p, err) {
-    if (err instanceof XV1.ApiError && err.status < 500 && err.message) return p.t("decision_not_done", { reason: err.message });
-    return p.t("card_failed");
-  }
-
-  /** 办一件事（发请求期间按钮都不可点），办完重取视图。 */
-  async function run(p, request) {
-    p.busy = true;
-    render(p);
-    say(p, "");
-    let result = null;
-    let error = null;
-    try { result = await request(); } catch (err) { error = err; }
-    p.busy = false;
-    if (error) {
-      if (!(error instanceof XV1.ApiError)) root.console.warn("xv1: draft action failed: " + p.id, error);
-      say(p, failText(p, error), true);
-    } else if (result && result.ok === false) say(p, p.t("decision_not_done", { reason: String(result.reason || p.t("card_failed")) }), true);
-    render(p);
-    if (!error) follow(p, true);
-    return error ? null : result;
   }
 
   /** 发命令：带 Idempotency-Key；没拿到结论（断网、5xx）前重试沿用同一个。 */
@@ -329,25 +249,6 @@
     }
   }
 
-  /** 卡内二次确认：焦点进「确定」；取消时收起、焦点回原来那个按钮。 */
-  function confirm(p, origin, textKey, onYes) {
-    const action = origin.getAttribute("data-action");
-    const back = () => { const b = p.actions.querySelector('[data-action="' + action + '"]'); if (b) b.focus(); };
-    const box = kit().el(p.doc, "div", "xv1-draft-confirm");
-    box.setAttribute("data-role", "confirm");
-    box.append(textLine(p, "confirm-text", p.t(textKey)));
-    const yes = kit().button(p.doc, p.t("v2_confirm_ok"), "xv1-button--primary");
-    const no = kit().button(p.doc, p.t("v2_confirm_cancel"));
-    yes.setAttribute("data-action", "confirm");
-    no.setAttribute("data-action", "confirm-cancel");
-    yes.addEventListener("click", () => { box.remove(); onYes(); });
-    no.addEventListener("click", () => { box.remove(); back(); });
-    box.addEventListener("keydown", event => { if (event.key === "Escape") { box.remove(); back(); } });
-    box.append(yes, no);
-    p.confirm.replaceChildren(box);
-    yes.focus();
-  }
-
   /** 一个带标签的输入框或文本框。 */
   function field(p, tag, labelKey, value) {
     const wrap = kit().el(p.doc, "label", "xv1-field xv1-draft-field");
@@ -379,7 +280,7 @@
     body.input.focus();
   }
 
-  /** 编辑框下面的按钮：平时「保存」「放弃我的改动」，冲突后「用我的改动再存一次」（还能改时）与「放弃我的改动」。 */
+  /** 编辑框的按钮：平时「保存」「放弃」，冲突后「再存一次」（还能改时）与「放弃」。 */
   function syncEditor(p, m) {
     const e = p.editor;
     const editable = m.state === "draft" || m.state === "pending";
@@ -459,12 +360,13 @@
     if (!id) throw new TypeError("outbound: panel needs a draft id or a DraftView");
     const box = kit().groupFrame(ctx, "draft", "v2_draft_label_plain");
     const p = {
-      ctx, t: ctx.t, doc: ctx.document, id, snap, decision: o.decision || null, decide: o.decide !== false,
+      kind: "draft", ctx, t: ctx.t, doc: ctx.document, id, snap, decision: o.decision || null, decide: o.decide !== false,
       view: first, phase: first ? "ok" : "loading", name: ctx.ownerName || "", box, offs: [], keys: {},
       channelOnly: (first ? first.channel : snap && snap.channel) === "invite_reply",
       subjectId: box.firstChild.getAttribute("id") + "-subject",
     };
-    if (p.channelOnly) p.phase = "ok";
+    if (p.channelOnly) { p.phase = "ok"; p.noLive = true; }
+    p.redraw = () => { render(p); };
     p.text = kit().el(p.doc, "div", "xv1-draft-text");
     p.wait = kit().el(p.doc, "div", "xv1-draft-wait");
     p.state = textLine(p, "draft-state", "", "xv1-msg-card-meta xv1-draft-state");

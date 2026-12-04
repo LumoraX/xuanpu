@@ -2,8 +2,7 @@
 //
 // XV1.v2.grants：
 //   panel(source, ctx, opts) -> 元素（div[data-card=grant]，role=group，以小标题与复述 aria-labelledby）：
-//     source：授权号（字符串，经 ctx.live 的 grant 种类取：整表一次 GET /v2/grants?state=all），
-//       或一份 GrantView（先照它画、不发请求；本条的事件来了、或在面板上办了事才开始现取）。
+//     source：授权号（经 ctx.live 整表取 GET /v2/grants?state=all），或一份 GrantView（照它画；本条事件来了或办了事才现取）。
 //     ctx：卡片上下文 { api, t, document, live?, stream?, now, timezone, formatDateTime }。
 //     opts：{ card?: GrantCard 快照（没有视图前照它画；reading 只在快照上） }。
 //     元素上挂 xv1Dispose()：撤下现取与事件订阅。
@@ -23,6 +22,14 @@
   const NAME_MAX = 20;
   const TAGS = { zh: "zh-CN", en: "en" };
   const kit = () => XV1.cards.kit;
+  const P = XV1.v2.panel;
+  const { live, follow, dispose, say, failText, newKey } = P;
+
+  /** 办一件事：成功时回来的 GrantView 先画上，再作废缓存重取。 */
+  const run = (p, request, onOk) => P.run(p, request, result => {
+    if (result && result.data && result.data.id === p.id) { p.view = result.data; p.phase = "ok"; }
+    onOk(result);
+  });
 
   /** 某一刻在主人时区里的本地日期 YYYY-MM-DD。 */
   function localDay(ms, timezone) {
@@ -183,44 +190,6 @@
     drawActions(p, m);
   }
 
-  /** 卡片上下文里的现时取用实例。 */
-  function live(p) {
-    if (!p.live) p.live = p.ctx.live || XV1.v2.live.of({ api: p.ctx.api, stream: p.ctx.stream || null, document: p.doc });
-    return p.live;
-  }
-
-  /** 面板到过页面、现在又不在了：撤下订阅。 */
-  function detached(p) {
-    if (p.box.isConnected) { p.seen = true; return false; }
-    if (p.seen) { dispose(p); return true; }
-    return false;
-  }
-
-  /** 撤下全部订阅。 */
-  function dispose(p) {
-    p.disposed = true;
-    for (const off of p.offs.splice(0)) off();
-  }
-
-  /** 开始现取（只开一次）；refetch 时作废整表重取（缓存里那份是旧的才作废，免得和事件流的作废重复取）。 */
-  function follow(p, refetch) {
-    if (p.disposed) return;
-    const l = live(p);
-    if (refetch && (p.watching || l.peek("grant", p.id))) l.invalidate("grant", p.id);
-    if (p.watching) return;
-    p.watching = true;
-    p.offs.push(l.watch("grant", p.id, view => {
-      if (detached(p)) return;
-      p.view = view;
-      p.phase = "ok";
-      render(p);
-    }, reason => {
-      if (detached(p)) return;
-      p.phase = reason === "gone" ? "gone" : "failed";
-      render(p);
-    }));
-  }
-
   /** 从视图起的面板：本条的事件来了才开始现取（等同一事件的其余订阅者先作废，再看缓存）。 */
   function listenLazily(p) {
     for (const type of EVENTS) {
@@ -230,53 +199,6 @@
         Promise.resolve().then(() => { follow(p, true); });
       }));
     }
-  }
-
-  /** 把一行结果写进状态行（role=status）或告警行（role=alert）。 */
-  function say(p, text, alert) {
-    p.status.textContent = alert ? "" : text;
-    if (alert) {
-      if (!p.alert) {
-        p.alert = kit().el(p.doc, "p", "xv1-msg-card-status xv1-draft-alert");
-        p.alert.setAttribute("role", "alert");
-        p.status.before(p.alert);
-      }
-      p.alert.textContent = text;
-    } else if (p.alert) { p.alert.remove(); p.alert = null; }
-  }
-
-  /** 接口错误说给主人听：4xx 带理由，其余「没办成」。 */
-  function failText(p, err) {
-    if (err instanceof XV1.ApiError && err.status < 500 && err.message) return p.t("decision_not_done", { reason: err.message });
-    return p.t("card_failed");
-  }
-
-  /** 办一件事（期间按钮都不可点）；成功时回来的 GrantView 先画上，再作废缓存重取。 */
-  async function run(p, request, onOk) {
-    p.busy = true;
-    render(p);
-    say(p, "");
-    let result = null;
-    let error = null;
-    try { result = await request(); } catch (err) { error = err; }
-    p.busy = false;
-    if (error) {
-      if (!(error instanceof XV1.ApiError)) root.console.warn("xv1: grant action failed: " + p.id, error);
-      say(p, failText(p, error), true);
-    } else if (result && result.ok === false) say(p, p.t("decision_not_done", { reason: String(result.reason || p.t("card_failed")) }), true);
-    else {
-      if (result && result.data && result.data.id === p.id) { p.view = result.data; p.phase = "ok"; }
-      onOk(result);
-    }
-    render(p);
-    if (!error) follow(p, true);
-  }
-
-  /** 新的 Idempotency-Key。 */
-  function newKey() {
-    const c = root.crypto;
-    if (c && typeof c.randomUUID === "function") return c.randomUUID();
-    return Array.from(c.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
   }
 
   const path = (p, tail) => "/v2/grants/" + encodeURIComponent(p.id) + (tail || "");
@@ -289,29 +211,10 @@
       const headers = { "Idempotency-Key": newKey() };
       run(p, () => api.post("/v2/commands/grants.discard_proposal", { grant_id: p.id }, { headers }), () => { p.discarded = true; say(p, p.t("v2_grant_discarded")); });
     } else if (action === "revoke") {
-      confirm(p, origin, () => run(p, () => api.del(path(p)), () => { say(p, p.t("v2_grant_state_revoked")); }));
+      P.confirm(p, origin, "v2_grant_confirm_revoke", () => run(p, () => api.del(path(p)), () => { say(p, p.t("v2_grant_state_revoked")); }));
     } else if (action === "extend" || action === "renew") {
       if (p.dates) closeDates(p); else openDates(p, action);
     } else if (action === "uses") toggleUses(p);
-  }
-
-  /** 卡内二次确认：焦点进「确定」；取消时收起、焦点回原来那个按钮。 */
-  function confirm(p, origin, onYes) {
-    const action = origin.getAttribute("data-action");
-    const back = () => { const b = p.actions.querySelector('[data-action="' + action + '"]'); if (b) b.focus(); };
-    const box = kit().el(p.doc, "div", "xv1-draft-confirm");
-    box.setAttribute("data-role", "confirm");
-    box.append(textLine(p, "p", "confirm-text", p.t("v2_grant_confirm_revoke")));
-    const yes = kit().button(p.doc, p.t("v2_confirm_ok"), "xv1-button--primary");
-    const no = kit().button(p.doc, p.t("v2_confirm_cancel"));
-    yes.setAttribute("data-action", "confirm");
-    no.setAttribute("data-action", "confirm-cancel");
-    yes.addEventListener("click", () => { box.remove(); onYes(); });
-    no.addEventListener("click", () => { box.remove(); back(); });
-    box.addEventListener("keydown", event => { if (event.key === "Escape") { box.remove(); back(); } });
-    box.append(yes, no);
-    p.confirm.replaceChildren(box);
-    yes.focus();
   }
 
   /** 延期 / 续到的可选范围与默认：最早明天、最晚今天加 365 天，默认原到期加 90 天（夹在范围里）。 */
@@ -410,7 +313,8 @@
     const id = first ? first.id : (typeof source === "string" ? source : snap && snap.grant_id);
     if (!id) throw new TypeError("grants: panel needs a grant id or a GrantView");
     const box = kit().groupFrame(ctx, "grant", "v2_grant_label");
-    const p = { ctx, t: ctx.t, doc: ctx.document, id, snap, view: first, phase: first ? "ok" : "loading", box, offs: [] };
+    const p = { kind: "grant", ctx, t: ctx.t, doc: ctx.document, id, snap, view: first, phase: first ? "ok" : "loading", box, offs: [] };
+    p.redraw = () => { render(p); };
     p.summaryId = box.firstChild.getAttribute("id") + "-summary";
     p.text = kit().el(p.doc, "div", "xv1-grant-text");
     p.state = textLine(p, "p", "grant-state", "", "xv1-msg-card-meta xv1-grant-state");

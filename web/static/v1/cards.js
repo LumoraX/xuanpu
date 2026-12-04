@@ -9,7 +9,7 @@
 //   只调 draft 的渲染器 fn(draft, ctx, decision)，不再单独画那张 decision 卡；draft 没有登记渲染器时照旧逐张画。
 // XV1.cards.register(kind, fn, {replace}) 登记一种卡片的渲染器 fn(card, ctx, paired?)（第二版的 v2/*.js 加载时登记）；
 //   已有同名渲染器时抛错，除非 replace 为真。
-// XV1.cards.kit：给 v2/*.js 用的帮手 { el, button, frame, groupFrame, statusLine, watchDecision, settledText }。
+// XV1.cards.kit：给 v2/*.js 用的帮手 { el, button, frame, groupFrame, statusLine, watchDecision, settledText, openArtifact(ctx, id, slot, status) }。
 //   ctx = { api, t, document, formatDateTime(iso), now() -> 毫秒, sendText(text), viewer?,
 //           stream, live（XV1.v2.live 的实例）, prefill(text), ownerName, timezone }
 // decision 卡是第二版形状（带 wait_until / on_silence / basis / draft_ref 任一个键）时：外框 role=group 带 aria-labelledby，
@@ -428,6 +428,6 @@
 
   XV1.cards = {
     viewable, render, renderAll, register, artifactViewer: null,
-    kit: { el, button, frame, groupFrame, statusLine, watchDecision, settledText },
+    kit: { el, button, frame, groupFrame, statusLine, watchDecision, settledText, openArtifact },
   };
 })(globalThis);
