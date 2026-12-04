@@ -176,25 +176,37 @@ class _Built:
         self._section = section
         self._research = research
         self._web: WebToolsFactory | None = None
-        if research is not None:
-            memory = composer.require(MemoryApi).get
-
-            async def people(scope: Scope) -> list[str]:
-                """已知人名与别名（清洗匠人搜索词用）。"""
-                found = await memory().entities(scope, kind="person", limit=500)
-                return [n for e in found for n in (e.name, *e.aliases)]
-
-            self._web = WebToolsFactory(
-                search=composer.require(WebSearch).get,
-                reader=composer.require(WebPageReader).get, people=people,
-                limits=WebToolLimits(research.web_search_per_job, research.web_read_per_job,
-                                     research.web_read_text_chars))
         self._storage = composer.require(Storage)
         self._issuer = composer.require(ScopeIssuer)
         self._scheduler = composer.require(Scheduler)
         self._gateway = composer.require(ModelGateway)
         self._now = clock_of(composer)
         self._parts: _Parts | None = None
+        if research is not None:
+            composer.on_finish(lambda c: self._wire_web(c, research))
+
+    def _wire_web(self, composer: Composer, research: ResearchSection) -> None:
+        """收尾时接匠人联网代理：搜索、读网页、记忆都有人交出才接；缺了记 WARNING、不给联网工具。
+
+        同 W3-0 的做法（段开着而端口没人提供时传空并记 WARNING）：只接工坊、不接连接的组合里，
+        带联网工具的派工照常跑，匠人拿不到工具，照技能约定写「没法到外面查」的卡点。
+        """
+        needed = (WebSearch, WebPageReader, MemoryApi)
+        missing = [t.__name__ for t in needed if not composer.provided(t)]
+        if missing:
+            logger.warning("v2.research 开着，但没有 %s：匠人联网代理不接", "、".join(missing))
+            return
+
+        async def people(scope: Scope) -> list[str]:
+            """已知人名与别名（清洗匠人搜索词用）。"""
+            found = await composer.port(MemoryApi).entities(scope, kind="person", limit=500)
+            return [n for e in found for n in (e.name, *e.aliases)]
+
+        self._web = WebToolsFactory(
+            search=lambda: composer.port(WebSearch), reader=lambda: composer.port(WebPageReader),
+            people=people, limits=WebToolLimits(research.web_search_per_job,
+                                                research.web_read_per_job,
+                                                research.web_read_text_chars))
 
     def get(self) -> _Parts:
         """造（或取已造好的）全套真实现。"""

@@ -130,3 +130,12 @@ async def test_export_and_erase_consults() -> None:
     await exporter.erase(A)
     assert await storage.documents.query(A, "workshop.consult", limit=10) is not None
     assert (await storage.documents.query(A, "workshop.consult", limit=10)).items == []
+
+
+def test_on_without_search_composes_and_warns(caplog: pytest.LogCaptureFixture) -> None:
+    """段生效但只接工坊（没有搜索、读网页）：照样组合成功，记 WARNING，联网代理不接。"""
+    composer = compose_all(config(v2=True), modules=["server.composition.workshop",
+                                                     "tests.fakes.composition_filler"],
+                           overrides={JobExecutor: ConsultExecutor({})})
+    assert WebPageReader not in composer.ports()
+    assert any("匠人联网代理不接" in r.message for r in caplog.records)

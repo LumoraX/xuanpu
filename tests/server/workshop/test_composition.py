@@ -78,10 +78,11 @@ def test_change_kinds_never_create_over_existing() -> None:
 
 
 async def test_roster_is_repo_plugins_by_default() -> None:
-    """缺省名册是仓库里的 plugins/artisans：三位匠人。"""
+    """缺省名册是仓库里的 plugins/artisans：三位匠人；第二版 research 段生效时多调研匠人（N7）。"""
     composer = _compose(executor=ScriptedExecutor())
     artisans = await composer.port(WorkshopApi).artisans(A)
-    assert [a.id for a in artisans] == ["document", "report", "sheet"]
+    v2 = ["researcher"] if composer.v2_active("research") else []
+    assert [a.id for a in artisans] == sorted(["document", "report", "sheet", *v2])
 
 
 def _with(**sections: Any) -> ServerConfig:
