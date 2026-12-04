@@ -140,8 +140,9 @@ class SilenceSettler:
                 await self._close(scope, watch.decision_id, "owner_resolved")
                 return
         except SilenceNotDue as exc:
-            await self._not_due(scope, watch, exc)
-            return
+            if not await self._settled_as(scope, watch.decision_id, verdict.kind):
+                await self._not_due(scope, watch, exc)
+                return
         now = self._d.clock()
         moved = await update_watch(
             self._d.storage(), scope, watch.decision_id,
@@ -167,14 +168,20 @@ class SilenceSettler:
                     raise
 
     async def _settled_as(self, scope: Scope, decision_id: str, kind: str) -> bool:
-        """闸门上已按同一结论了结（重投或崩溃后续上）：算成功。"""
+        """闸门上已按同一结论了结（重投、并发的另一个实例或崩溃后续上）：算成功。"""
         found = await self._docs.decision(self._d.storage().documents, scope, decision_id)
         return found is not None and found[0].resolution == _RESOLVED[kind]
 
     async def _not_due(self, scope: Scope, watch: SilenceWatch, exc: SilenceNotDue) -> None:
-        """时钟回拨：退回 ``waiting``、按原时刻重登到点定时，记一条只含判定号与错误码的 WARNING。"""
-        logger.warning("久不回到点结算被拒（%s），退回等待：%s", exc.code, watch.decision_id)
+        """闸门说不能自己办。还没到点（时钟回拨）：退回 ``waiting``、按原时刻重登到点定时；已过了点
+        还被拒（这类事闸门不许久不回自己办）：关掉盯守，这件留在「等我」里一直等主人定。都记一条只含
+        判定号与错误码的 WARNING。"""
         now = self._d.clock()
+        if watch.wait_until is None or now >= watch.wait_until:
+            logger.warning("久不回结算被闸门挡下（%s），不再自己办：%s", exc.code, watch.decision_id)
+            await self._close(scope, watch.decision_id, "blocked")
+            return
+        logger.warning("久不回到点结算被拒（%s），退回等待：%s", exc.code, watch.decision_id)
         back = await update_watch(
             self._d.storage(), scope, watch.decision_id,
             lambda cur: w.back_to_waiting(cur, now) if cur.state == "judging" else None)

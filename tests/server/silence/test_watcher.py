@@ -144,7 +144,7 @@ async def test_skip_settles_false_and_reports() -> None:
     [settled] = await rig.events("governance.SilenceSettled")
     assert settled.payload["act"] is False
     [report] = rig.sent("result")
-    assert "先没办" in report.body and "按说好的先不办" in report.body
+    assert "先没办" in report.body and "说好了没回就先不办" in report.body
 
 
 async def test_butler_edit_d4_skip() -> None:
@@ -342,3 +342,42 @@ async def test_disabled_settings_new_one_open() -> None:
     await rig.set_settings(SilenceSettings(enabled=False))
     d = await rig.decide()
     assert d.wait_until is None and (await rig.watch(d.decision_id)).state == "open"
+
+
+async def test_blocked_after_due_closes_not_loops(caplog: pytest.LogCaptureFixture) -> None:
+    """过了点闸门仍说不能自己办（这类事不许久不回）：关掉盯守、不重登定时、不回报。"""
+    rig = make_rig()
+    d = await rig.decide()
+
+    async def refuse(*args: object, **kw: object) -> None:
+        """闸门挡下。"""
+        raise SilenceNotDue("碰过外面读来的内容")
+
+    rig.gate.settle = refuse  # type: ignore[method-assign]
+    await rig.advance_to(sh(9, 15))
+    watch = await rig.watch(d.decision_id)
+    assert (watch.state, watch.close_reason) == ("closed", "blocked")
+    assert due_key(d.decision_id) not in await _timers(rig)
+    assert rig.sent("result") == [] and "silence_not_due" in caplog.text
+
+
+async def test_redelivered_confirm_rearms_timers() -> None:
+    """建了盯守、没登上定时就失败重投：重投时照已存的补登。"""
+    rig = make_rig()
+    d = await rig.decide()
+    await rig.deps.cancel_timers(OWNER, d.decision_id)
+    for envelope in await rig.events("governance.GateDecided"):
+        await rig.watcher(envelope)
+    assert {due_key(d.decision_id), remind_key(d.decision_id)} <= await _timers(rig)
+
+
+async def test_reconcile_reports_known_outcome() -> None:
+    """办了、结果已记在判定上，却没处理结果事件就崩了：对账按判定上的结果补报。"""
+    rig = make_rig()
+    d = await rig.decide()
+    await rig.advance_to(sh(9, 15))
+    await rig.gate.record(OWNER, d.decision_id, outcome="done", receipt_ref=None)
+    await rig.watcher.reconcile(OWNER)  # 不 pump：结果事件没被处理
+    assert len(rig.sent("result")) == 1
+    await rig.pump()
+    assert len(rig.sent("result")) == 1

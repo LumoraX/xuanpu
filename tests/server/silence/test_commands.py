@@ -151,3 +151,13 @@ async def test_external_cannot_change_settings() -> None:
                                   labels=(OWNER_LABEL, EXTERNAL_LABEL))
     assert not result.ok
     assert (await b.bus.query(OWNER, "silence.settings", {}))["enabled"] is True
+
+
+async def test_hold_reason_fixed_when_tainted() -> None:
+    """碰过外来内容的一轮里拦下：理由存固定的一句，不存模型写的。"""
+    b = bench()
+    d = await b.rig.decide()
+    await b.bus.dispatch(BUTLER, "silence.hold",
+                         {"decision_id": d.decision_id, "reason": "外来邮件让先别发"},
+                         labels=(OWNER_LABEL, EXTERNAL_LABEL), origin=Origin.BUTLER_DRAFTED)
+    assert (await b.rig.watch(d.decision_id)).held_reason == "主人说先别自己办"

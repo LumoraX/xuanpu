@@ -39,6 +39,7 @@ from server.contexts.governance.silence.forms import (
 )
 from server.kernel.commands import CommandResult
 from server.kernel.errors import ConflictError, NotFoundError, PermissionDeniedError
+from server.kernel.gate.policy import is_tainted
 from server.kernel.scope import OWNER_LABEL
 
 if TYPE_CHECKING:
@@ -50,6 +51,10 @@ if TYPE_CHECKING:
     from server.kernel.commands import CommandContext, CommandSpec, QuerySpec
     from server.kernel.gate.ports import UndoRegistry
     from server.kernel.scope import Scope
+
+
+HOLD_TAINTED_REASON = "主人说先别自己办"
+"""碰过外来内容的一轮里拦下时存的理由。"""
 
 
 def _is_owner(scope: Scope) -> bool:
@@ -118,6 +123,8 @@ class SilenceCommands:
         if not (_is_owner(scope) or scope.actor.kind == "butler"):
             raise PermissionDeniedError("只有主人或管家能拦下在等的事")
         now = self._d.clock()
+        # 碰过外来内容的一轮里，理由可能夹着外来原文：存固定的一句，不把它当主人的话记下
+        reason = HOLD_TAINTED_REASON if is_tainted(ctx.labels) else payload.reason
         seen: list[str] = []
 
         def change(cur: w.SilenceWatch) -> w.SilenceWatch | None:
@@ -127,7 +134,7 @@ class SilenceCommands:
                 return None
             if cur.state not in ("open", "waiting"):
                 return None
-            return w.hold(cur, payload.reason, now)
+            return w.hold(cur, reason, now)
 
         held = await update_watch(self._d.storage(), scope, payload.decision_id, change)
         if not seen:

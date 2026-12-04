@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from server.contexts.governance.adapters.documents import GovernanceDocuments
 from server.contexts.governance.silence.adapters.documents import (
     iso,
+    load_watch,
     query_watches,
     save_watch,
     update_watch,
@@ -109,19 +110,23 @@ class SilenceWatcher:
                         "remind_at": iso(watch.remind_at), "on_silence": watch.on_silence},
                         label=OWNER_LABEL)
         except VersionConflict:
-            return  # 已建过（重投或另一个实例）：定时由建的那一次或启动对账登记
+            # 已建过（重投或另一个实例）：上一次可能建了盯守却没登上定时，照已存的再登一次（幂等）
+            existing = await load_watch(self._d.storage().documents, scope, decision_id)
+            if existing is not None:
+                await self.arm(scope, existing.value)
+            return
         await self.arm(scope, watch)
 
     async def _new_watch(self, scope: Scope, decision: Decision) -> SilenceWatch:
-        """由判定文档造一份盯守；提醒时刻与规划用同一个函数重算。"""
+        """由判定文档造一份盯守；提醒时刻与规划用同一个函数、以判定时刻重算（事件晚处理也不变）。"""
         now = self._d.clock()
         waiting = decision.wait_until is not None and decision.on_silence is not None
         remind = None
         if waiting:
             assert decision.wait_until is not None
             quiet = await quiet_hours(scope, self._d.notifier(), self._d.profiles())
-            remind = remind_for(decision.wait_until, now=now, limits=self._d.limits,
-                                quiet=quiet)
+            remind = remind_for(decision.wait_until, now=decision.created_at,
+                                limits=self._d.limits, quiet=quiet)
         return SilenceWatch(
             decision_id=decision.id, action=decision.action,
             summary=decision.summary[:SUMMARY_MAX], effect=decision.effect,
@@ -244,8 +249,16 @@ class SilenceWatcher:
                 await self.settler.resume(scope, watch)
             elif watch.verdict is not None and not watch.verdict.act:
                 await self.settler.report_dropped(scope, watch)
+            else:
+                await self._report_known_outcome(scope, watch)
         if watches and SWEEP_KEY not in pending:
             await self.arm_sweep(scope)
+
+    async def _report_known_outcome(self, scope: Scope, watch: SilenceWatch) -> None:
+        """办了却没回报的：判定上已记了结果（结果事件处理前崩了）就按它补报。"""
+        found = await self._docs.decision(self._d.storage().documents, scope, watch.decision_id)
+        if found is not None and found[0].outcome is not None:
+            await self.settler.on_effect(scope, watch.decision_id, found[0].outcome)
 
     async def _rearm(self, scope: Scope, watch: SilenceWatch, pending: set[str]) -> None:
         """在等的缺定时就补登（错过的点由调度器立即补发）。"""

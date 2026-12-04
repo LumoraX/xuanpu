@@ -109,7 +109,7 @@ class SilenceExtension:
     def _line(self, watch: Mapping[str, Any], tz: ZoneInfo) -> str:
         """一行：「{summary}——到 {时刻} 没回就{发/不办}（{decision_id}）」。"""
         at = datetime.fromisoformat(str(watch["wait_until"])).astimezone(tz)
-        intent = _INTENT.get(str(watch["on_silence"]), "不办")
+        intent = _INTENT[str(watch["on_silence"])]  # 在等（waiting）的盯守一定说好了 do 或 skip
         line = (f"{watch['summary']}——到 {at.month}月{at.day}日 {at:%H:%M} 没回就{intent}"
                 f"（{watch['decision_id']}）")
         return line[:200]

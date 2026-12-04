@@ -62,7 +62,7 @@ REASON = {
            "en": "the deadline is too close or has passed, so I withdrew it"},
     "D2": {"zh": "我这边耽搁了，比说好的时间晚太多，先不办",
            "en": "I was delayed well past the agreed time, so I held off"},
-    "D3": {"zh": "你没回，按说好的先不办", "en": "you didn't reply, so I held off as agreed"},
+    "D3": {"zh": "到点前说好了没回就先不办", "en": "we agreed to hold off if there was no reply"},
     "D4": {"zh": "拟稿在等你时我又改过，你没看过新的，先不发",
            "en": "I revised the draft while waiting and you haven't seen it, so I held off"},
     "D5": {"zh": "你到 {when} 没回，按说好的办了",
