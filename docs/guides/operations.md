@@ -589,8 +589,16 @@ v1:
 | `enabled` | `true` | 段开关 |
 | `max_searches` | `3` | 一次查证最多搜几次 |
 | `max_reads` | `5` | 一次查证最多读几个网页 |
-| `watch_min_interval_hours` | `24` | 「盯着」一件事最短多少小时查一次 |
+| `watch_min_interval_hours` | `24` | 「盯着」一件事最短多少小时查一次；只收 ≥ 24 |
 | `butler_commands` | `["inquiry.open"]` | 管家能开查证 |
+| `max_gap_per_day` | `5` | 主人没开口、管家判定明摆着要查的，每位主人每天至多查几件（主人本地日）；多的记成线索 |
+| `max_watches` | `10` | 同时至多盯几条 |
+| `watch_default_days` | `30` | 「盯着」默认盯几天 |
+| `watch_max_days` | `90` | 「盯着」最长盯几天 |
+| `check_timeout_seconds` | `45` | 对话里当轮快查的总时长 |
+| `background_timeout_seconds` | `120` | 「更多」里开的查证在后台跑的时长 |
+
+段生效时多出：命令 `inquiry.open`、`inquiry.cancel` 与查询 `inquiry.list`（「更多 · 事项」一栏）、`GET /v2/inquiries`、`GET /v2/inquiries/{id}`、处理器 `steward.inquiry`（订阅 `steward.InquiryOpened`、`workflow.TimerFired` 的 `steward.inquiry.watch` 主题、`workshop.JobAccepted`、`workshop.JobFailed`）、管家扩展 `inquiry`。不用跑迁移（只用文档集合 `steward.inquiry`）。到外面查要主人连着联网搜索（「连接」里的搜索设置）；没连时管家照实说「这件事我没法到外面查」并记成待核实的线索。查到的一律是待核实，主人在记忆里确认了才算已证实。
 
 #### `v2.relation_map`
 

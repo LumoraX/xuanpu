@@ -53,6 +53,7 @@ name = domain 不 import IO
 type = forbidden
 source_modules =
     server.contexts.*.domain
+    server.contexts.steward.inquiry.domain
 forbidden_modules =
     asyncpg
     aiosqlite

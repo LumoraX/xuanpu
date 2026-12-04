@@ -21,8 +21,8 @@ SEGMENT_MODULES = {"outbound": "server.composition.outbound",
 FILLED_SEGMENTS = {"outbound"}
 """已由各线填实的段：开着时会登记端口，空壳断言只对关着的一例成立（N1 填了 ``outbound``）。"""
 
-FILLED = frozenset({"grants", "silence"})
-"""已由各线接上真实现的段（N2：grants；N3：silence）；关着时仍什么都不登记。"""
+FILLED = frozenset({"grants", "silence", "inquiry"})
+"""已由各线接上真实现的段（N2：grants；N3：silence；N4：inquiry）；关着时仍什么都不登记。"""
 
 
 def composer_for(*, v2_on: bool, segments: dict[str, Any] | None = None) -> Composer:
