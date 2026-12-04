@@ -141,7 +141,7 @@
   - `REASON_EN = {R10_REASON: "You said exactly what to send and to whom", R11_PREFIX: "Per your standing grant: ", R12_REASON: "I'll show you before doing this", R12_TAINTED_REASON: "This touched content read from outside, so you need to see it first", R13_REASON: "Payments and organizational approvals aren't available yet"}`
   - `judge(request, ctx)`：`table="v1"` 时 `grant`、`silence` 不为空或 `vouched` 为真抛 `ValueError`，其余与合并前逐字相同；`table="v2"` 时顺序 R0 → R1 → R2 → R3 → R4 → R10 → R11 → R12 → R13 → R7 → R8 → R9（R5、R6 不再命中）。R10 条件：OC、`origin == OWNER_SAID`、（`owner_actor` 或（执行者 `kind == "butler"`、`ctx.vouched`、非 T 且 `evidence_ref`））；R11：OC、非 T、`ctx.grant`；R12：其余 OC，`wait_until` 按取舍 8；R13：`MONEY`、`APPROVAL`。
 
-- [ ] **Step 1: 写失败的测试** `test_policy_v2.py`（`req` 用 `tests.contracts.gate_suite.req` 的写法另写一个带 `facts`/`evidence_ref`/`on_silence`/`actor` 参数的本地 `req2`；`BUTLER = Actor("butler","butler")`；`FACTS = GateFacts(counterparty=(Counterparty("c:zhang","老张"),), content=("老张，我晚十分钟到",), channel="message")`；`GRANT = GrantMatch("grt_1", "老周约的会，工作时间不冲突就接", 3)`；`PLAN = SilencePlan(wait_until=T+24h, remind_at=T+22h)`）：
+- [x] **Step 1: 写失败的测试** `test_policy_v2.py`（`req` 用 `tests.contracts.gate_suite.req` 的写法另写一个带 `facts`/`evidence_ref`/`on_silence`/`actor` 参数的本地 `req2`；`BUTLER = Actor("butler","butler")`；`FACTS = GateFacts(counterparty=(Counterparty("c:zhang","老张"),), content=("老张，我晚十分钟到",), channel="message")`；`GRANT = GrantMatch("grt_1", "老周约的会，工作时间不冲突就接", 3)`；`PLAN = SilencePlan(wait_until=T+24h, remind_at=T+22h)`）：
   - `test_v1_rejects_grant_or_silence`：`table="v1"` 带 `grant=GRANT` → `ValueError`。
   - `test_v1_reasons_unchanged`：`table="v1"` 下 OUTWARD 非自己 → `("R5","deny",R5_REASON)`；COMMITMENT → `("R6","deny",R6_REASON)`。
   - `test_r10_owner_actor_even_tainted`：主人本人、OUTWARD `target="c:zhang"`、标签 `(OWNER_LABEL, EXTERNAL_LABEL)`、`change="create"` → `R10 allow`、`basis == "owner_said"`、理由 `== R10_REASON`。
@@ -160,10 +160,10 @@
   - `test_needs_silence_matrix`：管家非 T `on_silence="skip"` `grant=None` → 真；`grant=GRANT` → 假；`facts.answers` 非空 → 假；`facts=None` → 假（开工前评审 R12）；T → 假；`on_silence=None` → 假。
   - `test_seal.py`（开工前评审 R3；`KEY = SealKey()`；`REQ` = 管家、`OWNER_SAID`、`evidence_ref="msg_1"`、`facts=FACTS`）：`test_seal_verify_roundtrip`（`KEY.verify(replace(REQ, owner_seal=KEY.seal(REQ)))` 真）；`test_other_key_fails`（`SealKey()` 另一把盖的 → 假）；`test_seal_bound_to_request`（给 `REQ` 盖的戳挪到只改了 `facts.content`、`target`、`scope.owner_id`、`deferral_ref` 之一的请求上，四种都假）；`test_screen_demotes_unsealed`（没戳 → 来源 `BUTLER_DRAFTED`、`claimed_origin == OWNER_SAID`、`owner_seal is None`、交回假）；`test_screen_demotes_artisan_even_sealed`（匠人执行者、同一把钥匙盖的 → 降级）；`test_screen_keeps_sealed_butler`（→ 原样、交回真）；`test_screen_owner_untouched`（主人本人没戳 → 原样、交回假）；`test_screen_key_none_demotes`（`key=None` → 降级）；`test_digest_stable`（同一请求两次 `seal_digest` 相等；`facts.deadline` 换成同一时刻的 `+08:00` 表示后仍相等）。
   - `test_reason_en_covers_v2`：`set(REASON_EN) == {R10_REASON, R11_PREFIX, R12_REASON, R12_TAINTED_REASON, R13_REASON}`。
-- [ ] **Step 2: 跑测试确认失败**：`uv run pytest tests/server/governance/test_policy_v2.py tests/server/governance/test_seal.py -q`。
-- [ ] **Step 3: 实现**（`seal.py` 只 import 标准库与 `server/kernel/gate/ports.py`；时间自己编码成 UTC 微秒的 ISO 字串，不带时区抛 `ValueError`）：第一版的 `_static` 原样保留给 `v1`；第二版另写 `_static_v2(request) -> Verdict | None`（R1–R4、R10–R13、R8），`judge` 按 `ctx.table` 分派；R7、R9 两张表共用。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/governance/test_policy.py tests/server/governance/test_policy_v2.py tests/server/governance/test_seal.py tests/contracts/test_gate_table.py tests/contracts/test_governed_gate.py -q`；ruff；`uv run mypy server/kernel/gate/policy.py server/kernel/gate/seal.py`。
-- [ ] **Step 5: 提交**：「W3-0b：判定表加第二版 R10–R13，「主人说的」只认命令总线盖的戳」。
+- [x] **Step 2: 跑测试确认失败**：`uv run pytest tests/server/governance/test_policy_v2.py tests/server/governance/test_seal.py -q`。
+- [x] **Step 3: 实现**（`seal.py` 只 import 标准库与 `server/kernel/gate/ports.py`；时间自己编码成 UTC 微秒的 ISO 字串，不带时区抛 `ValueError`）：第一版的 `_static` 原样保留给 `v1`；第二版另写 `_static_v2(request) -> Verdict | None`（R1–R4、R10–R13、R8），`judge` 按 `ctx.table` 分派；R7、R9 两张表共用。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/governance/test_policy.py tests/server/governance/test_policy_v2.py tests/server/governance/test_seal.py tests/contracts/test_gate_table.py tests/contracts/test_governed_gate.py -q`；ruff；`uv run mypy server/kernel/gate/policy.py server/kernel/gate/seal.py`。
+- [x] **Step 5: 提交**：「W3-0b：判定表加第二版 R10–R13，「主人说的」只认命令总线盖的戳」。
 - [ ] **Step 6（交接）:** 回到 W3-0a 计划 Task 3，一直做到它的 Task 17 交接检查点，再回到本计划 Task 3。W3-0a Task 12 的 `TableGate` 第二版表直接调本任务的 `policy.judge`（同一分支，不 cherry-pick）。
 
 ### Task 3: 治理的数据层：判定文档、留痕行与事件
