@@ -30,6 +30,7 @@ from server.contexts.outbound.application.commands import (
 )
 from server.contexts.outbound.application.inputs import DraftRef, RespondInvite
 from server.contexts.outbound.application.sending import error_code, signature_for
+from server.contexts.outbound.domain.draft import sent_record_id
 from server.contexts.outbound.domain.facts import cancel_facts, invitation_facts
 from server.contexts.outbound.domain.invitation import (
     check_respondable,
@@ -166,6 +167,18 @@ async def _sent_invite(ports: OutboundPorts, scope: Scope,
     return draft, sent.value.receipt.external_id
 
 
+async def _stamp_cancel_record(docs: OutboundDocuments, scope: Scope, record_id: str,
+                               draft: OutboundDraft) -> None:
+    """撤回的记账记录补上拟稿自己的标签（端口的 ``cancel`` 不带标签，记账先记主人的）。
+
+    与发送一样：记账包装先写、处理函数在同一条记录上补齐。没有记账包装的目录（测试里的假目录）
+    没有这条记录，不补。
+    """
+    record = await docs.sent(scope, record_id)
+    if record is not None:
+        await docs.put_sent(scope, record.value, label=draft.label, expected=record.version)
+
+
 async def cancel_facts_hook(ports: OutboundPorts, scope: Scope, model: BaseModel) -> GateFacts:
     """``cancel_invite`` 的钩子：只许主人；拟稿要是已发出的邀请。"""
     if not is_owner(scope):
@@ -189,10 +202,10 @@ async def cancel_invite(ports: OutboundPorts, scope: Scope, model: BaseModel,
         draft, external_id = await _sent_invite(ports, scope, m.draft_id)
     except InvalidRequestError as exc:
         return refused(str(exc), draft_id=m.draft_id)
+    key = ctx.idempotency_key or ctx.decision_id
     try:
         sender = await ports.require_directory("invite").invites(scope)
-        receipt = await sender.cancel(scope, external_id,
-                                      idempotency_key=ctx.idempotency_key or ctx.decision_id)
+        receipt = await sender.cancel(scope, external_id, idempotency_key=key)
     except (SendRejected, ChannelNotConnected) as exc:
         return refused(f"没撤回：{error_code(exc)}", draft_id=draft.id,
                        error_code=error_code(exc))
@@ -203,6 +216,7 @@ async def cancel_invite(ports: OutboundPorts, scope: Scope, model: BaseModel,
             raise DraftNotFound(f"拟稿 {draft.id} 的已发记录刚才还在，现在读不到")
         await docs.put_sent(scope, replace(sent.value, cancelled_at=ports.clock()),
                             label=draft.label, expected=sent.version)
+        await _stamp_cancel_record(docs, scope, sent_record_id(key), draft)
         append(uow, "outbound.InviteCancelled", InviteCancelled(
             draft_id=draft.id, decision_id=ctx.decision_id, receipt_ref=receipt.ref),
             draft.label)

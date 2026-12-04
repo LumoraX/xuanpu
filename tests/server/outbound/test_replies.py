@@ -201,3 +201,36 @@ async def test_respond_unknown_marks_invitation_and_never_resends() -> None:
     assert len(rig.directory.invite_responder.sent) == 1
     view = await rig.bus.query(OWNER, "outbound.invitations", {"state": "unknown"})
     assert [i["id"] for i in view["invitations"]] == [inv.id]
+
+
+async def test_cancel_ledger_record_carries_draft_label() -> None:
+    """评审 #6：撤回的记账记录用拟稿自己的标签（与发送记录一致），不总是主人的。"""
+    from server.contexts.outbound.adapters.documents import SENT
+    from server.contexts.outbound.adapters.ledger import LedgeredInviteSender, SendLedger
+    from server.contexts.outbound.domain.draft import sent_record_id
+    from server.kernel.scope import Label
+
+    private = Label(OWNER_LABEL.compartment, OWNER_LABEL.trust, "private")
+    rig = Rig()
+    fake = rig.directory.invite_sender
+    ledgered = LedgeredInviteSender(fake, SendLedger(storage=lambda: rig.storage,
+                                                     clock=lambda: rig.clock.now))
+
+    async def invites(scope: Scope) -> LedgeredInviteSender:
+        """目录交出记过账的发邀请器（同生产的对外目录）。"""
+        return ledgered
+
+    rig.directory.invites = invites  # type: ignore[method-assign]
+    draft_id = await rig.draft("议程见文档", channel="invite", labels=(private,),
+                               subject="周会", start=(T + timedelta(days=1)).isoformat(),
+                               end=(T + timedelta(days=1, hours=1)).isoformat())
+    sent = await rig.bus.dispatch(OWNER, "outbound.send_invite", {"draft_id": draft_id})
+    assert sent.ok, sent.reason
+    draft = await rig.stored_draft(draft_id)
+    assert draft.label != OWNER_LABEL
+    cancelled = await rig.bus.dispatch(OWNER, "outbound.cancel_invite", {"draft_id": draft_id},
+                                       idempotency_key="cancel-1")
+    assert cancelled.ok, cancelled.reason
+    doc = await rig.storage.documents.get(OWNER, SENT, sent_record_id("cancel-1"))
+    assert doc is not None and doc.body["state"] == "done"
+    assert doc.label == draft.label

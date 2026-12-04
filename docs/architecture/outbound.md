@@ -136,7 +136,7 @@ draft ──发，放行──▶ sent | failed
   **已知风险：组织者按地址认人，地址可以伪造**。`identify` 拿邀请里的组织者地址在通讯录与记忆里比对，陌生人把组织者写成主人熟人的邮箱发来邀请，会被认成那位熟人、按他的授权自动接受。缓解：只有主人确认过、生效中的授权才触发（`covers` 按对象、动作、到期判）；R11 的条件照样要成立；回复内容只有固定的「接受」，不带任何外来文字；每次回复都有 `InvitationAnswered` 与留痕（依据 `grant`、授权号）可查，主人在授权页能停用。没有低成本的收紧办法：飞书日程的组织者是平台认证过的 `open_id`，但 Google 日历里外部（非 Google 账号）组织者的邮箱由对方的 iCal 自报，区分「平台认证过的组织者」要按来源与账号域逐家判断，留给后续（N2 授权条件里可以加「只认主人日历同一账号域内的组织者」）。
 - **回邀请的处理函数**（`replies.py::respond_invite`）：邀请要在等、还没开始；`basis` 为空抛错；附言后接署名（Google 写进 `comment`，飞书的回复接口没有附言）；经目录 `responder(source_id)` 回；成功记 `answered` 与答复、依据、授权号、判定号，发 `outbound.InvitationAnswered{invitation_id, response, decision_id, basis, grant_id}`；`SendRejected`、`ChannelNotConnected` 交回 `ok=false`「没回成：<原因码>」；别的异常（超时、5xx 等，可能已回出去）先在邀请上记 `unknown`（答复与判定号留着）再原样上抛，总线记 `unknown`，之后同一邀请再派回复被钩子拒（「上次回复结果不明」），从不重发。
 - **过期收回**：在等的邀请日程已开始、已取消或已从日历消失，记 `expired`；它若挂着在等主人定的回复（`decision_id`），以管家身份 `Gate.withdraw(reason="邀请已过期或被取消")`。管家派的回邀请停在门前时，经 `OutboundApi.note_reply_pending` 把判定号记到邀请上，过期时同样收回。
-- **撤回发出的邀请**（`cancel_invite`）：只许主人；撤回就是发一次取消（Google 删事件 `sendUpdates=all`，飞书删日程 `need_notification=true`），已发记录记 `cancelled_at`，发 `outbound.InviteCancelled{draft_id, decision_id, receipt_ref}`。邮件与消息发出去撤不回，没有入口。
+- **撤回发出的邀请**（`cancel_invite`）：只许主人；撤回就是发一次取消（Google 删事件 `sendUpdates=all`，飞书删日程 `need_notification=true`），已发记录记 `cancelled_at`，撤回的记账记录（端口的 `cancel` 不带标签，记账包装先记主人的）在同一事务里补上拟稿自己的标签，与发送记录一致；发 `outbound.InviteCancelled{draft_id, decision_id, receipt_ref}`。邮件与消息发出去撤不回，没有入口。
 
 ## 管家扩展
 

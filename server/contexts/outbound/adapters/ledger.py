@@ -193,7 +193,7 @@ class LedgeredInviteSender:
 
     async def cancel(self, scope: Scope, external_id: str, *,
                      idempotency_key: str) -> SendReceipt:
-        """记账后撤回一份邀请（只有主人能撤，记账标签是主人的）。"""
+        """记账后撤回一份邀请；端口不带标签，先记主人的，``cancel_invite`` 在同一条记录上补拟稿的标签。"""
         return await self._ledger.run(
             scope, idempotency_key, channel="invite", people=(), label=OWNER_LABEL,
             final="done",
