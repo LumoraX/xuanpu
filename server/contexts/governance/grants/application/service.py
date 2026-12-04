@@ -45,9 +45,9 @@ from server.kernel.storage.ports import VersionConflict
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
-    from datetime import datetime
+    from datetime import datetime, tzinfo
 
-    from server.contexts.governance.api import GrantDraft, GrantUse
+    from server.contexts.governance.api import GrantDraft, GrantEffect, GrantUse
     from server.contexts.governance.grants.application.lookup import GrantMatcher
     from server.contexts.governance.grants.application.timers import GrantTimers
     from server.contexts.governance.grants.domain.model import GrantLimits, Operation
@@ -65,6 +65,11 @@ def effective(rec: GrantRecord, now: datetime) -> GrantRecord:
     if grant.state in ("proposed", "active") and now >= grant.scope.until:
         return replace(rec, grant=replace(grant, state="expired"))
     return rec
+
+
+def new_grant_id() -> str:
+    """新授权号：``grt_`` 加 ULID。"""
+    return f"grt_{ULID()}"
 
 
 def _owner_only(scope: Scope) -> None:
@@ -91,6 +96,29 @@ class GrantsService:
     def limits(self) -> GrantLimits:
         """上限（命令层取默认到期用）。"""
         return self._limits
+
+    async def tz(self, scope: Scope) -> tzinfo:
+        """主人当前时区（命令层把本地日期换成到期时刻用）。"""
+        return await self._matcher.tz(scope)
+
+    def effect_of(self, actions: Sequence[str]) -> GrantEffect:
+        """由动作推授权效应：都是承诺为 ``commitment``，都是对外为 ``outward``。
+
+        Raises:
+            GrantInvalid: 有不是 OC 的命令，或承诺与对外混着（一条授权只有一种效应，分两条给）。
+        """
+        catalog = self._catalog()
+        kinds: set[str] = set()
+        for name in actions:
+            effects = catalog.get(name)
+            if not effects:
+                raise GrantInvalid(f"actions：{name} 不是对外或承诺的命令，不能长期授权")
+            kinds |= effects
+        if kinds == {"commitment"}:
+            return "commitment"
+        if kinds == {"outward"}:
+            return "outward"
+        raise GrantInvalid("actions：回邀请（承诺）与发送（对外）要分两条授权")
 
     # ---- 读 ----
 
@@ -123,7 +151,8 @@ class GrantsService:
 
     # ---- 提出与手动建 ----
 
-    async def _prepare(self, scope: Scope, draft: GrantDraft, labels: Sequence[Label]) -> Grant:
+    async def _prepare(self, scope: Scope, draft: GrantDraft, labels: Sequence[Label],
+                       grant_id: str | None) -> Grant:
         """校验并造一条授权（状态 ``proposed``），复述由结构生成。"""
         if is_tainted(labels):
             raise GrantInvalid("source：外来内容不能提出长期授权")
@@ -141,15 +170,18 @@ class GrantsService:
             check_summary(summary)
         except ValueError as exc:
             raise GrantInvalid(f"summary：{exc}") from exc
-        return Grant(id=f"grt_{ULID()}", scope=grant_scope, summary=summary, state="proposed",
+        return Grant(id=grant_id or new_grant_id(), scope=grant_scope, summary=summary, state="proposed",
                      source_message_id=draft.source_message_id, created_at=now,
                      confirmed_at=None, revoked_at=None,
                      label=Label(scope.compartment, "owner"))
 
     async def propose(self, scope: Scope, draft: GrantDraft, *,
-                      labels: Sequence[Label] = ()) -> Grant:
-        """提出一条授权（→ ``proposed``），同一事务发 ``GrantProposed``；排「提议作废」。"""
-        grant = await self._prepare(scope, draft, labels)
+                      labels: Sequence[Label] = (), grant_id: str | None = None) -> Grant:
+        """提出一条授权（→ ``proposed``），同一事务发 ``GrantProposed``；排「提议作废」。
+
+        ``grant_id`` 是命令层先生成、已登记了撤回的号（契约之外的关键字参数）；不给就现生成。
+        """
+        grant = await self._prepare(scope, draft, labels, grant_id)
         rec = GrantRecord(grant=grant, version=0, owner_tz=str(await self._matcher.tz(scope)))
         async with self._storage().unit_of_work(scope) as uow:
             rec = await save(uow.documents, scope, rec, new=True)
@@ -161,10 +193,10 @@ class GrantsService:
         return rec.grant
 
     async def create(self, scope: Scope, draft: GrantDraft, *,
-                     labels: Sequence[Label] = ()) -> Grant:
+                     labels: Sequence[Label] = (), grant_id: str | None = None) -> Grant:
         """主人在「更多」里手动给一条：即刻生效，同一事务发 ``GrantConfirmed``。"""
         _owner_only(scope)
-        grant = await self._prepare(scope, draft, labels)
+        grant = await self._prepare(scope, draft, labels, grant_id)
         now = self._clock()
         grant = replace(grant, state="active", confirmed_at=now)
         rec = GrantRecord(grant=grant, version=0, owner_tz=str(await self._matcher.tz(scope)))
@@ -278,4 +310,4 @@ class GrantsService:
                                action=action, counterparty_ids=counterparty_ids, now=now)
 
 
-__all__ = ["GrantsService", "effective"]
+__all__ = ["GrantsService", "effective", "new_grant_id"]

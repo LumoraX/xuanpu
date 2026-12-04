@@ -1,0 +1,31 @@
+# 长期授权（第 3 波 N2）的登记清单：与 server/composition/grants.py 的登记保持一致。
+# 公开入口仍是治理上下文的 api.py（GrantsApi 与值类型）与 events.py（Grant* 事件）。
+name: governance.grants
+owner: N2
+commands:
+  - grants.create
+  - grants.confirm
+  - grants.revoke
+  - grants.extend
+  - grants.propose
+  - grants.discard_proposal
+queries:
+  - grants.list
+  - grants.uses
+publishes:
+  - governance.GrantProposed
+  - governance.GrantConfirmed
+  - governance.GrantExtended
+  - governance.GrantRevoked
+  - governance.GrantExpired
+  - governance.GrantScheduleDue
+subscribes:
+  - workflow.TimerFired        # topic ∈ grants.expire / expiry_notice / schedule / proposal_expire
+timers:
+  - grants.expire
+  - grants.expiry_notice
+  - grants.schedule
+  - grants.proposal_expire
+collections:
+  - governance.grant
+  - governance.grant_use
