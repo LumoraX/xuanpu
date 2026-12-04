@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from server.contexts.steward.domain.intent import said_in, verbatim_in
 from server.contexts.steward.domain.owner_words import fresh, says
+from server.contexts.steward.domain.owner_words_text import name_in
 from server.kernel.commands import CommandNotFound
 from server.kernel.gate.policy import OC_EFFECTS
 from server.kernel.gate.ports import EffectClass, Origin
@@ -204,10 +205,15 @@ class ButlerActions:
                                           evidence_ref=evidence_ref, on_silence=on_silence)
 
 
+_LATER_PAGE = 50
+"""往回翻对话时一页几条。"""
+
+
 class StewardOwnerWords:
     """``OwnerWords`` 的管家实现：那条主人消息是否说清了这些事实（契约稿第 3.4 节第 3 条）。
 
-    七款全成立才交回真；判不准一律交回假、不抛错。认人的 ``OutboundDirectory.resolve`` 抛的错
+    七款全成立才交回真；判不准一律交回假、不抛错。这条之后主人又提到同一个人的，也判不准
+    （主人可能改了主意）。认人的 ``OutboundDirectory.resolve`` 抛的错
     照常往外抛（判定失败，不当成核过）；没接通讯录（``directory()`` 为 None）交回假。
     """
 
@@ -226,11 +232,33 @@ class StewardOwnerWords:
         if not facts.counterparty or not (facts.content or facts.reply):
             return False
         names = [c.said_as for c in facts.counterparty]
-        if not all(said_in(name, message.text) for name in names):
+        if not all(said_in(name, message.text) and name_in(message.text, name)
+                   for name in names):
             return False
         if not says(message.text, names=names, content=facts.content, reply=facts.reply):
             return False
+        if await self._mentioned_later(scope, message, names, now=now):
+            return False
         return await self._resolved(scope, facts)
+
+    async def _mentioned_later(self, scope: Scope, evidence: Message, names: Sequence[str], *,
+                               now: datetime) -> bool:
+        """这条之后（到 ``now`` 为止）主人又说过提到同一个人的话：拿前一条判不准（安全评审 12）。
+
+        从最新一页往回翻，翻到这条（序号不大于它）为止。
+        """
+        before: str | None = None
+        while True:
+            page = await self._docs.page(scope, before=before, limit=_LATER_PAGE)
+            for m in reversed(page.items):
+                if m.n <= evidence.n:
+                    return False
+                if m.role == "owner" and m.at <= now \
+                        and any(said_in(n, m.text) for n in names):
+                    return True
+            if page.next_before is None:
+                return False
+            before = page.next_before
 
     async def _resolved(self, scope: Scope, facts: GateFacts) -> bool:
         """每个对方的称呼在通讯录里恰好认出一个人，且就是事实里的那个人。"""

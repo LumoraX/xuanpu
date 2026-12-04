@@ -372,3 +372,116 @@ def test_says_scenarios_still_vouched() -> None:
     assert not says("老周那个会我去", names=["老周"], content=[], reply="declined")
     assert says("跟老张说一声我晚十分钟到，三点见", names=["老张"],
                 content=["老张，我晚十分钟到"], reply=None)
+
+
+# ---- 安全评审后的收紧：条件、问句、已做、转述、反悔、转折、称呼边界一律判不准 ----
+
+
+@pytest.mark.parametrize("said", [
+    "老周的报告写得可以",
+    "老周说可以，我还没想好",
+    "我去，老周又改时间了",
+    "老周问我去哪，我说去银行",
+    "老周那边可以。不过算了",
+])
+def test_reply_only_needs_response_form(said: str) -> None:
+    """评审 1：只带答复时，称呼与回复词要在同一分句、有回应的说法；转述判不准。"""
+    assert not says(said, names=["老周"], content=[], reply="accepted")
+
+
+def test_reply_only_contract_cases_kept() -> None:
+    """评审 1：契约原有的回邀请正例与反例不变。"""
+    assert says("老周那个会我去", names=["老周"], content=[], reply="accepted")
+    assert says("老周那个会我不接受", names=["老周"], content=[], reply="declined")
+    assert not says("老周那个会我不接受", names=["老周"], content=[], reply="accepted")
+
+
+@pytest.mark.parametrize("said", [
+    "去你的", "可以个鬼", "答应个屁", "我去！这会也太扯了", "未必去", "无意参加",
+    "我想去但是来不及", "去是想去，但没空", "I'd love to join but I can't",
+    "Sure, but I'm busy that day", "Yes I got it, but I'm busy", "Yeah right, as if I'd attend",
+    "行。算了", "去。取消吧", "老周的报告写得可以", "老周说可以",
+])
+def test_reply_class_review_unclear(said: str) -> None:
+    """评审 2：骂词、转折、反悔、反讽、不独立成句的单字、补的负词，都判不准。"""
+    assert reply_class(said) is None
+
+
+def test_reply_class_extra_negators() -> None:
+    """评审 2：补的负词「懒得、未、无、非」紧挨时翻成谢绝，不会是接受。"""
+    assert reply_class("懒得去") == "declined"
+    assert reply_class("非去不可") is None
+
+
+@pytest.mark.parametrize(("said", "content", "name"), [
+    # 评审 3–6：条件、假设、让步
+    ("如果下雨就跟老张说我不去了", "老张，我不去了", "老张"),
+    ("要是我跟老张说我不去了，他会生气吧", "老张，我不去了", "老张"),
+    ("除非老李来，否则跟老张说我不去了", "老张，我不去了", "老张"),
+    ("跟老张说下雨的话我不去了", "老张，我不去了", "老张"),
+    ("if it rains tell Bob I will come", "Bob, I will come", "Bob"),
+    ("tell Bob I will pay unless he is late", "Bob, I will pay", "Bob"),
+    # 问句
+    ("我是不是该跟老张说我晚到", "老张，我晚到", "老张"),
+    ("我该不该跟老张说我晚到", "老张，我晚到", "老张"),
+    ("要不要跟老张说我晚到", "老张，我晚到", "老张"),
+    ("跟老张说我晚到？", "老张，我晚到", "老张"),
+    ("跟老张说我晚到吗", "老张，我晚到", "老张"),
+    ("跟老张说我晚到呢", "老张，我晚到", "老张"),
+    ("Should I tell Bob I'm late?", "Bob, I'm late", "Bob"),
+    ("should I tell Bob I'm late", "Bob, I'm late", "Bob"),
+    # 已做
+    ("我已经跟老张说了我晚到", "老张，我晚到", "老张"),
+    ("昨天跟老张说过我晚到", "老张，我晚到", "老张"),
+    ("跟老张说了我晚到", "老张，我晚到", "老张"),
+    ("I already told Bob I'm late", "Bob, I'm late", "Bob"),
+    # 转述、引用
+    ("老周发来：『你跟老张说我晚十分钟到』，你看怎么办", "老张，我晚十分钟到", "老张"),
+    ("老王让我跟老张说他明天到，我觉得没必要", "老张，他明天到", "老张"),
+    ("老王叫我跟老张说他明天到", "老张，他明天到", "老张"),
+    ("“跟老张说我晚十分钟到”", "老张，我晚十分钟到", "老张"),
+    ('Alice wrote: "please tell Bob I quit"', "Bob, I quit", "Bob"),
+    ("Bob said to tell Alice I'm late", "Alice, I'm late", "Alice"),
+    ("'tell Bob I quit' is what she said", "Bob, I quit", "Bob"),
+    # 玩笑
+    ("开玩笑的，跟老张说我辞职了", "老张，我辞职了", "老张"),
+    ("tell Bob I quit, just kidding", "Bob, I quit", "Bob"),
+    # 评审 7：自我更正
+    ("跟老张说我去，不，我不去", "老张，我去", "老张"),
+    ("跟老张说我周四去，不对，周五去", "老张，我周四去", "老张"),
+    ("跟老张说我周四去，我是说周五去", "老张，我周四去", "老张"),
+    ("tell Bob I'll come on Monday, no wait, Tuesday", "Bob, I'll come on Monday", "Bob"),
+    ("tell Bob I'm late, actually Tuesday", "Bob, I'm late", "Bob"),
+    # 评审 8：删主语改意
+    ("跟老张说我被开除了", "老张被开除了", "老张"),
+    ("跟老张说我欠他五万", "老张欠他五万", "老张"),
+    ("tell Bob I was fired", "Bob was fired", "Bob"),
+    ("跟老张说我晚到", "老张，晚到", "老张"),
+    # 评审 9：称呼边界
+    ("跟老板娘说我晚到", "老板，我晚到", "老板"),
+    ("tell Bob's wife I'm late", "Bob, I'm late", "Bob"),
+    # 评审 10：动词与称呼之间夹着别的称谓
+    ("告诉老张老李明天到", "老李，明天到", "老李"),
+    # 评审 11：代词回指
+    ("老张说李总问能不能交付，回他没问题", "老张，没问题", "老张"),
+    ("老张在开会，告诉其他人我晚到", "老张，我晚到", "老张"),
+    ("老张在开会，给他们发消息说我晚到", "老张，我晚到", "老张"),
+    # 低：组合附加符与同形字、只有称呼
+    ("tell Bob I do ńot agree", "Bob, I do agree", "Bob"),
+    ("tell Bob I do ńot agree", "Bob, I do agree", "Bob"),
+    ("tell Bob I do nоt agree", "Bob, I do agree", "Bob"),   # 西里尔 о
+    ("跟老张说一声我晚十分钟到", "老张老张老张", "老张"),
+])
+def test_review_unclear_not_vouched(said: str, content: str, name: str) -> None:
+    """评审 3–11 与低风险条：一律判不准、不核。"""
+    assert not says(said, names=[name], content=[content], reply=None)
+
+
+def test_review_pronoun_and_name_rules() -> None:
+    """评审 9、11：称呼按边界认，「他们、其他、他人」不是「他」。"""
+    assert not addressed("跟老板娘说我晚到", "老板", others=[])
+    assert not addressed("tell Bob's wife I'm late", "Bob", others=[])
+    assert not addressed("老张在开会，告诉其他人我晚到", "老张", others=[])
+    assert not addressed("老张在开会，给他们发消息说我晚到", "老张", others=[])
+    assert not addressed("告诉老张老李明天到", "老李", others=[])
+    assert addressed("跟老张说一声", "老张", others=[])

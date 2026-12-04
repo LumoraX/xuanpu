@@ -232,6 +232,23 @@ class OwnerWordsContract:
         other = scope_for("own_b").as_actor(Actor("butler", "butler"))
         assert not await words.vouch(other, "msg_1", tell(ZHANG_1, "老张", TELL_TEXT), now=T)
 
+    async def test_later_message_mentioning_name_not_vouched(self) -> None:
+        """之后主人又提到同一个人（「不用跟老张说了」）：拿前一条照样判不准（安全评审 12）。"""
+        first = said(TELL_SAID, id="msg_1", at=T - timedelta(hours=2))
+        later = said("不用跟老张说了", id="msg_2", at=T - timedelta(hours=1))
+        words = self.make_owner_words(messages=[first, later], directory=contacts(one_zhang=True))
+        assert not await words.vouch(BUTLER, "msg_1", tell(ZHANG_1, "老张", TELL_TEXT), now=T)
+
+    async def test_later_message_about_others_still_vouched(self) -> None:
+        """之后的话没提到这个人、或是管家说的：不影响。"""
+        first = said(TELL_SAID, id="msg_1", at=T - timedelta(hours=2))
+        other = said("晚饭吃面", id="msg_2", at=T - timedelta(hours=1))
+        butler = said("好的，我跟老张说", id="msg_3", role="butler",
+                      at=T - timedelta(minutes=30))
+        words = self.make_owner_words(messages=[first, other, butler],
+                                      directory=contacts(one_zhang=True))
+        assert await words.vouch(BUTLER, "msg_1", tell(ZHANG_1, "老张", TELL_TEXT), now=T)
+
     async def test_reply_keyword_conflict_not_vouched(self) -> None:
         """「去不去再说」判不准，哪一类都不核。"""
         for answer in ("accepted", "declined", "tentative"):
