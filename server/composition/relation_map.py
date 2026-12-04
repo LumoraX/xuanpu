@@ -195,6 +195,7 @@ def compose(composer: Composer) -> None:
     for query in map_query_specs(service):
         composer.register_query(query)
     _vector_work(composer, service)
+    add_extension(composer)
 
 
 def _vector_work(composer: Composer, service: Callable[[], MemoryService]) -> None:
@@ -227,3 +228,15 @@ def _vector_work(composer: Composer, service: Callable[[], MemoryService]) -> No
         await backfill_all(storage.get, sweep(), issuer.get)
 
     composer.on_ready(ready)
+
+
+def add_extension(composer: Composer) -> None:
+    """管家扩展 ``relation_map``：段生效才登记（管家扩展契约的 ``register`` 钩子也走这里）。"""
+    if not composer.v2_active(SEGMENT):
+        return
+    from server.contexts.steward.extensions import StewardExtension
+    from server.contexts.steward.mapping.extension import RelationMapExtension
+
+    composer.extend(StewardExtension, RelationMapExtension(
+        memory=composer.require(MemoryApi).get, clock=clock_of(composer),
+        context_timeout_seconds=section_of(composer).context_timeout_seconds))

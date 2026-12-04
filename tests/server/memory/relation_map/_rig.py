@@ -49,14 +49,16 @@ class Rig:
 
     async def say(self, subject: str, predicate: str, value: str, *, scope: Scope = A,
                   provenance: Provenance = "owner_said", label: Label = OWNER_LABEL,
-                  kind: str = "person", **kw: Any) -> Assertion:
+                  kind: str = "person", source_ref: str | None = None, **kw: Any) -> Assertion:
         """记一条：主语是名字（按种类引用）或实体 id。"""
         subj: str | SubjectRef = subject if subject.startswith("ent_") \
             else SubjectRef(kind, subject)  # type: ignore[arg-type]
         source = "observation" if label.trust == "external" else "conversation"
         return await self.mem.record(scope, AssertionDraft(
             subject=subj, predicate=predicate, value=value, provenance=provenance,
-            source_kind=source, source_ref=None, label=label, **kw))
+            source_kind=source,
+            source_ref=source_ref or ("ev:test" if provenance == "verified" else None),
+            label=label, **kw))
 
     async def heard(self, subject: str, predicate: str, value: str, **kw: Any) -> Assertion:
         """记一条外面来的（待核实、外部标签）。"""

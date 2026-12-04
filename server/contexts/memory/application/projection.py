@@ -4,7 +4,7 @@
 段关着时组合根不造它，账本里 ``projection is None``，第一版的每个事务逐字不变。
 
 边从断言算（``rel.*``、``works_at``、提及）；一条断言撑起的边主语都是它的主语，所以拿掉一条断言只要
-查它主语出发的边。提及只从随手记、最近在忙、职业这类自由文字里认，免得通讯录导入每条都翻一遍全部名字。
+查它主语出发的边。提及只从随手记、最近在忙、职业这类自由文字（连同主语名）里认，免得通讯录导入每条都翻一遍全部名字。
 """
 
 from __future__ import annotations
@@ -126,7 +126,11 @@ class MapProjection:
         if is_relation(cur.predicate) or cur.predicate == "works_at":
             return await self._target(store, scope, cur.subject_id, cur.predicate, cur.value)
         if mention_source(cur.predicate):
-            found = (await self.books.get(scope)).matcher.find(cur.value, exclude=(cur.subject_id, SELF_ID))
+            # 主语名也算进来：「恒通物流与云帆科技 正在打官司」里两家公司都认（主语自己除外）
+            subject = await self._entities.lookup(store, scope, cur.subject_id)
+            text = cur.value if subject is None else f"{subject.name} {cur.value}"
+            found = (await self.books.get(scope)).matcher.find(
+                text, exclude=(cur.subject_id, SELF_ID))
             return [(MENTIONS, node, "name" if node.startswith("nm_") else "entity")
                     for node in found]
         return []
