@@ -337,7 +337,7 @@
   - 第二版 `dispatch` 顺序照契约稿第 4.1 节；`facts` 钩子抛 `InvalidRequestError` → `CommandResult(ok=False, data={}, reason=str(exc))`、不过闸；`confirm` → `CommandResult(ok=False, data=…(draft_ref、wait_until 有才给), decision_id, reason, waiting=True)`，暂存 `attach(…, reason=decision.reason)`；放行路径 `CommandContext.basis/grant_id` 取判定。
   - `result_json`：`waiting` 为假删掉该键、`receipt_ref` 为 `None` 删掉该键；`run_command` 在 `not result.ok and not result.waiting` 时才删上传。
 
-- [ ] **Step 1: 写失败的测试** `test_bus_v2.py`（`TableGate` 第二版表、`DocumentDeferredStore` + 内存存储、示例命令 `demo.send`：`OUTWARD`、`target_field="to"`、`facts` 钩子交回 `GateFacts(counterparty=(Counterparty("c:"+to, to),), content=(text,), channel="message", draft_ref="drf_1")`；处理函数记调用次数）：
+- [x] **Step 1: 写失败的测试** `test_bus_v2.py`（`TableGate` 第二版表、`DocumentDeferredStore` + 内存存储、示例命令 `demo.send`：`OUTWARD`、`target_field="to"`、`facts` 钩子交回 `GateFacts(counterparty=(Counterparty("c:"+to, to),), content=(text,), channel="message", draft_ref="drf_1")`；处理函数记调用次数）：
   - `test_v1_bus_identical`：`v2=False` 的总线对同一组输入（主人本人 R3、管家 OUTWARD R5）交回的 `CommandResult` 与改动前逐字段相同，`TableGate` 收到的 `GateRequest` 的 `facts is None`、`deferral_ref is None`。
   - `test_v2_owner_domain_untouched`（Review Focus 4）：第二版下 `OWNER_DOMAIN` 命令不写暂存（`stale(states=全部, older_than=T+1d)` 为空），处理函数拿到的 `ctx.basis is None`、`ctx.deferred is False`。
   - `test_facts_hook_invalid_request`：钩子抛 `InvalidRequestError("缺 draft_id")` → `ok=False`、`reason == "缺 draft_id"`、`TableGate.requests == []`。
@@ -352,10 +352,10 @@
   - `test_v2_requires_deferred_and_clock`：`InMemoryCommandBus(gate, v2=True)` → `ValueError`；给了 `deferred`、`clock` 没给 `seal_key` → 同样 `ValueError`。
   - `test_result_json_keys`（`server.api.v2.forms.result_json`）：第一版结果的键集合 `== {"ok","data","undo","decision_id","reason"}`；`waiting=True` 的多 `waiting`；`receipt_ref="r1"` 的多 `receipt_ref`。
   - `test_waiting_keeps_uploads`（Review Focus 5，HTTP，照 `tests/server/test_v2_file_refs.py` 起应用）：multipart 提交一个带文件字段的 OC 示例命令、停在门前 → 存储里 `uploads/…` 对象还在。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**（`dispatch` 拆 `_dispatch_v1`（原样）与 `_dispatch_v2`，各 ≤ 80 行）。
-- [ ] **Step 4: 跑测试确认通过**：本文件、`uv run pytest tests/contracts/test_commands.py tests/contracts/test_commands_context.py tests/server/test_v2_file_refs.py tests/server/governance -q`；ruff；mypy `server/kernel/commands*.py server/api/v2/forms.py`。
-- [ ] **Step 5: 提交**：「W3-0b：命令总线第二版派发（事实钩子、来源降级、暂存、等主人定）」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**（`dispatch` 拆 `_dispatch_v1`（原样）与 `_dispatch_v2`，各 ≤ 80 行）。
+- [x] **Step 4: 跑测试确认通过**：本文件、`uv run pytest tests/contracts/test_commands.py tests/contracts/test_commands_context.py tests/server/test_v2_file_refs.py tests/server/governance -q`；ruff；mypy `server/kernel/commands*.py server/api/v2/forms.py`。
+- [x] **Step 5: 提交**：「W3-0b：命令总线第二版派发（事实钩子、来源降级、暂存、等主人定）」。
 
 ### Task 9: 门后执行：`resume`、`DeferredRunner` 与闸门组合
 

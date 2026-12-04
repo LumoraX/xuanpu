@@ -10,8 +10,9 @@
 - ``GET /v2/queries/{name}``：执行一条查询，查询串就是参数。
 
 命令与查询都经组合根里的 ``CommandBus`` 端口找；权限、闸门、留痕都在它的 ``dispatch`` 里，这里只做
-翻译。没登记的命令与查询 404。命令没办成（入参不合法、被闸门拒绝或停在闸门前等主人定）时，这次
-上传的文件一律删掉：第一版的闸门没有「先停下、批准后再执行」的路径，主人批准后要重新提交。
+翻译。没登记的命令与查询 404。命令没办成（入参不合法、被闸门拒绝）时，这次上传的文件删掉；第二版
+停在门前（``waiting=True``）时不删——门后执行还要用，暂存作废时由门后执行的处理器删（W3-0 契约稿
+第 4.1、4.3 节）。响应体里 ``waiting`` 为假、``receipt_ref`` 为空时不出这两个键，第一版的响应体逐字不变。
 """
 
 from __future__ import annotations
@@ -40,8 +41,12 @@ ScopeDep = Annotated[Scope, Depends(require_scope)]
 
 
 def result_json(result: CommandResult) -> dict[str, Any]:
-    """把 ``CommandResult`` 转成响应体。"""
+    """把 ``CommandResult`` 转成响应体；``waiting`` 为假、``receipt_ref`` 为空时不出这两个键。"""
     encoded: dict[str, Any] = jsonable_encoder(dataclasses.asdict(result))
+    if not result.waiting:
+        del encoded["waiting"]
+    if result.receipt_ref is None:
+        del encoded["receipt_ref"]
     return encoded
 
 
@@ -94,8 +99,8 @@ def router(composer: Composer) -> APIRouter:
             with anyio.CancelScope(shield=True):
                 await _discard(storage, scope, stored)
             raise
-        if not result.ok:
-            # 没办成：这次上传的文件没人引用，删掉
+        if not result.ok and not result.waiting:
+            # 没办成、也不在门前等：这次上传的文件没人引用，删掉
             await _discard(storage, scope, stored)
         return result_json(result)
 

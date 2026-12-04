@@ -22,26 +22,37 @@
 - 主人或管家给的入参不合法，返回 ``ok=False`` 与一句理由，不过闸、不调处理函数；理由里不回显入参。
 
 查询只读主人自己的数据，不过闸；参数不合法抛 ``InvalidRequestError``。
+
+第二版（``InMemoryCommandBus(v2=True)``，W3-0 契约稿第 4.1 节）：校验入参后调命令的 ``facts`` 钩子
+取 ``GateFacts``，把它的 ``carried_labels`` 并进本次标签；OC 命令按第 3.4 节降级「主人说的」、过闸前
+先写一份暂存（``server.kernel.commands_deferred``），核过的请求在拼齐后最后一步盖 ``owner_seal``；
+放行与拒绝删掉暂存，``confirm`` 把判定号挂上暂存、交回 ``waiting=True``。纯规则在
+``server.kernel.commands_v2``。第二版关着时与第一版逐字相同。
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable  # noqa: TC003 —— get_type_hints 运行时解析
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, get_args
 
 import anyio
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from server.kernel import commands_v2
 from server.kernel.errors import InvalidRequestError, NotFoundError, PlatformError
 from server.kernel.forms import LOCALES, FormSpec, render_form, resolve_locale
+from server.kernel.gate.policy import OC_EFFECTS
 from server.kernel.gate.ports import (
+    Basis,
     Change,
     EffectClass,
+    GateFacts,  # noqa: TC001 —— get_type_hints 运行时解析
     GateRequest,
     Origin,
     Protected,
+    SilenceIntent,
     UndoHandle,  # noqa: TC001 —— get_type_hints 运行时解析
 )
 from server.kernel.models.ports import UsagePurpose
@@ -54,9 +65,13 @@ from server.kernel.scope import (
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from datetime import datetime
 
+    from server.kernel.clock import WallClock
+    from server.kernel.commands_deferred import DeferredCommand, DeferredStore
     from server.kernel.forms import RenderedForm
-    from server.kernel.gate.ports import Gate
+    from server.kernel.gate.ports import Gate, GateDecision, OwnerWords
+    from server.kernel.gate.seal import SealKey
 
 __all__ = [
     "Change",
@@ -65,6 +80,7 @@ __all__ = [
     "CommandNotFound",
     "CommandResult",
     "CommandSpec",
+    "FactsHook",
     "FormMissing",
     "InMemoryCommandBus",
     "Protected",
@@ -116,12 +132,18 @@ class CommandContext:
         origin: 来源（与交给闸门的相同）。
         decision_id: 闸门的判定号；处理函数要回执、要对上留痕时用它。
         idempotency_key: 调用方给的幂等键；没给为 None。
+        basis: 这次办的依据（第二版）：放行时是判定上的 ``basis``，门后执行时是触发事件带来的。
+        grant_id: 用到的长期授权号（第二版）。
+        deferred: 是不是门后执行（拍板或久不回之后才办）。
     """
 
     labels: tuple[Label, ...]
     origin: Origin
     decision_id: str
     idempotency_key: str | None
+    basis: Basis | None = None
+    grant_id: str | None = None
+    deferred: bool = False
 
 
 @dataclass(frozen=True)
@@ -134,6 +156,8 @@ class CommandResult:
         undo: 撤回句柄；主人自己地盘里的改动都要带。
         decision_id: 停在闸门前时带。
         reason: 被拒时给主人看的一句话。
+        waiting: 停在门前等主人定（第二版 ``confirm``）；与 ``decision_id`` 一起出现。
+        receipt_ref: 对外动作的回执；总线原样交给 ``Gate.record``。
     """
 
     ok: bool
@@ -141,6 +165,13 @@ class CommandResult:
     undo: UndoHandle | None = None
     decision_id: str | None = None
     reason: str | None = None
+    waiting: bool = False
+    receipt_ref: str | None = None
+
+
+FactsHook = Callable[[Scope, BaseModel], Awaitable[GateFacts]]
+"""命令声明的事实钩子：从校验过的入参算 ``GateFacts``；只读、不改任何东西。入参说不清（如缺拟稿）
+抛 ``InvalidRequestError``，总线化成 ``ok=False`` 与它的话，不过闸。"""
 
 
 @dataclass(frozen=True)
@@ -162,6 +193,7 @@ class CommandSpec:
         purpose: 用途；``effect`` 是 ``MODEL_CALL``、``SEARCH`` 时必填。
         undoable: 为真（缺省）时，``OWNER_DOMAIN`` 的新建、修改、删除成功后必须交回撤回句柄；
             有意不可撤回的命令（如「忘掉」一条记忆、撤回用的反向命令）写 ``False``。
+        facts: 事实钩子（第二版的 OC 命令必填，由 ``tests/server/test_v2_wiring.py`` 检查）。
     """
 
     name: str
@@ -176,6 +208,7 @@ class CommandSpec:
     target_field: str | None = None
     purpose: UsagePurpose | None = None
     undoable: bool = True
+    facts: FactsHook | None = None
 
 
 @dataclass(frozen=True)
@@ -207,8 +240,13 @@ class CommandBus(Protocol):
     async def dispatch(self, scope: Scope, name: str, payload: Mapping[str, Any], *,
                        labels: Sequence[Label] | None = None,
                        origin: Origin | None = None,
-                       idempotency_key: str | None = None) -> CommandResult:
-        """执行一条命令：校验、过闸、调处理函数、留痕。"""
+                       idempotency_key: str | None = None,
+                       evidence_ref: str | None = None,
+                       on_silence: SilenceIntent | None = None) -> CommandResult:
+        """执行一条命令：校验、过闸、调处理函数、留痕。
+
+        ``evidence_ref``（主人那条消息的 id）与 ``on_silence``（久不回时打算怎么办）只有第二版看。
+        """
         ...
 
     async def query(self, scope: Scope, name: str, params: Mapping[str, Any]) -> Any:
@@ -330,14 +368,30 @@ class InMemoryCommandBus:
     """进程内的命令总线。
 
     ``summary_locale`` 决定交给闸门的那句摘要用哪种语言的命令标题（摘要不含外部原文）。
+    ``v2=True`` 开第二版派发（W3-0 契约稿第 4.1 节），这时 ``deferred``、``clock``、``seal_key``
+    必须给；``owner_words`` 不给时管家声称的「主人说的」一律降级。
     """
 
-    def __init__(self, gate: Gate, *, summary_locale: str = "zh") -> None:
-        """注入闸门与摘要语言。"""
+    def __init__(self, gate: Gate, *, summary_locale: str = "zh",
+                 deferred: DeferredStore | None = None, owner_words: OwnerWords | None = None,
+                 clock: WallClock | None = None, seal_key: SealKey | None = None,
+                 v2: bool = False) -> None:
+        """注入闸门与摘要语言；第二版另注入暂存、「主人说的」核对、时钟与盖戳钥匙。
+
+        Raises:
+            ValueError: ``v2=True`` 却缺暂存、时钟或钥匙。
+        """
+        if v2 and (deferred is None or clock is None or seal_key is None):
+            raise ValueError("第二版命令总线要注入暂存 deferred、时钟 clock 与盖戳钥匙 seal_key")
         self._gate = gate
         self._summary_locale = resolve_locale(summary_locale)
         self._commands: dict[str, CommandSpec] = {}
         self._queries: dict[str, QuerySpec] = {}
+        self._v2 = v2
+        self._deferred = deferred
+        self._owner_words = owner_words
+        self._clock = clock
+        self._seal_key = seal_key
 
     def register(self, spec: CommandSpec) -> None:
         """登记一条命令；没表单抛 ``FormMissing``，别的不合法或重名抛 ``ValueError``。"""
@@ -356,8 +410,13 @@ class InMemoryCommandBus:
     async def dispatch(self, scope: Scope, name: str, payload: Mapping[str, Any], *,
                        labels: Sequence[Label] | None = None,
                        origin: Origin | None = None,
-                       idempotency_key: str | None = None) -> CommandResult:
-        """执行一条命令：找命令 → 校验入参 → 拼请求 → 过闸 → 放行才调处理函数。"""
+                       idempotency_key: str | None = None,
+                       evidence_ref: str | None = None,
+                       on_silence: SilenceIntent | None = None) -> CommandResult:
+        """执行一条命令：找命令 → 来源与标签 → 校验入参 → 拼请求 → 过闸 → 放行才调处理函数。
+
+        第一版不看 ``evidence_ref``、``on_silence``（交给闸门的请求与合并前逐字相同）。
+        """
         spec = self._commands.get(name)
         if spec is None:
             raise CommandNotFound(f"命令 {name} 没登记")
@@ -367,28 +426,123 @@ class InMemoryCommandBus:
             model = spec.input_model.model_validate(dict(payload))
         except ValidationError as exc:
             return CommandResult(ok=False, data={}, reason=_describe(exc))
-        request = GateRequest(
+        if self._v2:
+            return await self._dispatch_v2(spec, scope, model, resolved_origin, resolved_labels,
+                                           idempotency_key, evidence_ref, on_silence)
+        return await self._dispatch_v1(spec, scope, model, resolved_origin, resolved_labels,
+                                       idempotency_key)
+
+    def _request(self, spec: CommandSpec, scope: Scope, model: BaseModel, origin: Origin,
+                 labels: tuple[Label, ...], idempotency_key: str | None) -> GateRequest:
+        """按第 6 节的规则拼第一版的 ``GateRequest``（第二版在它上面再加字段）。"""
+        return GateRequest(
             scope=scope,
             effect=spec.effect,
             action=spec.name,
             target=_target_of(spec, model),
-            input_labels=resolved_labels,
-            origin=resolved_origin,
+            input_labels=labels,
+            origin=origin,
             summary=spec.title[self._summary_locale],
             change=spec.change,
             touches=spec.touches,
             purpose=spec.purpose,
             idempotency_key=idempotency_key,
         )
+
+    async def _dispatch_v1(self, spec: CommandSpec, scope: Scope, model: BaseModel,
+                           origin: Origin, labels: tuple[Label, ...],
+                           idempotency_key: str | None) -> CommandResult:
+        """第一版：过闸 → 放行才调处理函数。"""
+        request = self._request(spec, scope, model, origin, labels, idempotency_key)
         decision = await self._gate.decide(request)
         if decision.verdict != "allow":
             # deny 与 confirm 都不动手：带上判定号与理由，等主人看
             return CommandResult(ok=False, data={}, decision_id=decision.decision_id,
                                  reason=decision.reason)
-        context = CommandContext(labels=resolved_labels, origin=resolved_origin,
+        context = CommandContext(labels=labels, origin=origin,
                                  decision_id=decision.decision_id,
                                  idempotency_key=idempotency_key)
         return await self._run(spec, scope, model, context)
+
+    async def _dispatch_v2(self, spec: CommandSpec, scope: Scope, model: BaseModel,
+                           origin: Origin, labels: tuple[Label, ...],
+                           idempotency_key: str | None, evidence_ref: str | None,
+                           on_silence: SilenceIntent | None) -> CommandResult:
+        """第二版：事实 → 并标签 → 降级 → （OC）幂等键在等就交回、写暂存、盖戳 → 过闸 → 收尾。"""
+        facts: GateFacts | None = None
+        if spec.facts is not None:
+            try:
+                facts = await spec.facts(scope, model)
+            except InvalidRequestError as exc:
+                return CommandResult(ok=False, data={}, reason=str(exc))
+        merged = commands_v2.merge_labels(labels, facts.carried_labels if facts else ())
+        is_oc = spec.effect in OC_EFFECTS
+        new_origin, claimed = await commands_v2.demote(
+            scope, origin, is_oc=is_oc, evidence_ref=evidence_ref, facts=facts,
+            owner_words=self._owner_words, now=self._now())
+        request = replace(self._request(spec, scope, model, new_origin, merged, idempotency_key),
+                          facts=facts, evidence_ref=evidence_ref, on_silence=on_silence,
+                          claimed_origin=claimed)
+        deferral: DeferredCommand | None = None
+        if is_oc:
+            store = self._store()
+            if idempotency_key is not None:
+                # 同一件事还在等主人定：交回原判定，不再进一次「等我」
+                pending = await store.waiting_for_key(scope, idempotency_key)
+                if pending is not None:
+                    return CommandResult(ok=False, data={}, decision_id=pending.decision_id,
+                                         reason=pending.decision_reason, waiting=True)
+            dumped = model.model_dump(mode="json")
+            deferral = await store.put_provisional(
+                scope, command=spec.name, payload=dumped, labels=merged, origin=new_origin,
+                idempotency_key=idempotency_key, evidence_ref=evidence_ref,
+                upload_keys=commands_v2.upload_keys(spec, dumped))
+            request = replace(request, deferral_ref=deferral.id)
+            if commands_v2.vouched(request):
+                # 核过的「主人说的」：请求拼齐之后最后一步盖戳（开工前评审 R3）
+                request = replace(request, owner_seal=self._key().seal(request))
+        decision = await self._gate.decide(request)
+        return await self._after_gate(spec, scope, model, request, decision, deferral)
+
+    async def _after_gate(self, spec: CommandSpec, scope: Scope, model: BaseModel,
+                          request: GateRequest, decision: GateDecision,
+                          deferral: DeferredCommand | None) -> CommandResult:
+        """第二版过闸之后：confirm 挂上暂存交回在等；其余删掉暂存，放行才调处理函数。"""
+        if decision.verdict == "confirm" and deferral is not None:
+            await self._store().attach(scope, deferral.id, decision.decision_id,
+                                       reason=decision.reason)
+            data: dict[str, Any] = {}
+            if request.facts is not None and request.facts.draft_ref is not None:
+                data["draft_ref"] = request.facts.draft_ref
+            if decision.wait_until is not None:
+                data["wait_until"] = decision.wait_until.isoformat()
+            return CommandResult(ok=False, data=data, decision_id=decision.decision_id,
+                                 reason=decision.reason, waiting=True)
+        if deferral is not None:
+            await self._store().drop(scope, deferral.id)
+        if decision.verdict != "allow":
+            return CommandResult(ok=False, data={}, decision_id=decision.decision_id,
+                                 reason=decision.reason)
+        context = CommandContext(labels=request.input_labels, origin=request.origin,
+                                 decision_id=decision.decision_id,
+                                 idempotency_key=request.idempotency_key,
+                                 basis=decision.basis, grant_id=decision.grant_id)
+        return await self._run(spec, scope, model, context)
+
+    def _store(self) -> DeferredStore:
+        """第二版的暂存（构造时已保证有）。"""
+        assert self._deferred is not None
+        return self._deferred
+
+    def _key(self) -> SealKey:
+        """第二版的盖戳钥匙（构造时已保证有）。"""
+        assert self._seal_key is not None
+        return self._seal_key
+
+    def _now(self) -> datetime:
+        """第二版的当前时间（构造时已保证有时钟）。"""
+        assert self._clock is not None
+        return self._clock()
 
     async def _run(self, spec: CommandSpec, scope: Scope, model: BaseModel,
                    context: CommandContext) -> CommandResult:
@@ -416,7 +570,7 @@ class InMemoryCommandBus:
             raise UndoMissing(f"命令 {spec.name} 改了主人自己地盘里的东西（{spec.change}），"
                               "却没交回撤回句柄；有意不可撤回的请在 CommandSpec 里写 undoable=False")
         await self._gate.record(scope, decision_id, outcome="done" if result.ok else "failed",
-                                receipt_ref=None)
+                                receipt_ref=result.receipt_ref)
         return result
 
     async def query(self, scope: Scope, name: str, params: Mapping[str, Any]) -> Any:
