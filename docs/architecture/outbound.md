@@ -65,7 +65,7 @@ draft ──发，放行──▶ sent | failed
 | `outbound.respond_invite` | `commitment` / `create` | — | `calendar` | 主人、管家、系统 |
 | `outbound.cancel_invite` | `outward` / `delete` | — | `calendar` | 只许主人 |
 
-查询：`outbound.drafts`（`state` 为 `draft`/`pending`/`sent`/`failed`/`discarded`/`all`，`limit` 1–200）、`outbound.invitations`（`state` 为 `needs_action`/`answered`/`all`）、`outbound.sent`（`limit`）。表单由入参模型导出；收件人在表单里是逗号分隔的联系人号，管家经扩展工具给 `[{contact_id, said_as}]`。
+查询：`outbound.drafts`（`state` 为 `draft`/`pending`/`sent`/`failed`/`discarded`/`all`，`limit` 1–200）、`outbound.invitations`（`state` 为 `needs_action`/`answered`/`unknown`/`all`）、`outbound.sent`（`limit`）。表单由入参模型导出；收件人在表单里是逗号分隔的联系人号，管家经扩展工具给 `[{contact_id, said_as}]`。
 
 **`facts` 钩子**（对外与承诺的五条都有，只读）：
 
@@ -130,10 +130,10 @@ draft ──发，放行──▶ sent | failed
 
 集合 `outbound.invitation`，号 `inv_` + sha256(来源，外部 id) 前 26 位。
 
-- **扫描**（`InvitationScanner.scan`）：经主日历读今后 `invitation_horizon_days`（默认 30）天里别人组织的日程（`organizer_is_owner=False`），按（来源，外部 id）存。标题只存 ≤ 200 字摘要、带外来标签；组织者的原始地址（`ExternalEvent.organizer`）只交给目录认人，只存认出来的 `contact_id` 与名字，认不出是 `None` 与「不认识的人」。`my_response`（来源读出的主人的回复状态）第一次变成 `needs_action` 时发 `outbound.InvitationSeen{invitation_id, source_id, start, end, organizer_id, my_response}`。状态：`needs_action`（在等主人回）、`closed`（来源说主人已回过，不是经本线回的）、`answered`（经本线回过，之后再扫到在等也不改）、`expired`。
+- **扫描**（`InvitationScanner.scan`）：经主日历读今后 `invitation_horizon_days`（默认 30）天里别人组织的日程（`organizer_is_owner=False`），按（来源，外部 id）存。标题只存 ≤ 200 字摘要、带外来标签；组织者的原始地址（`ExternalEvent.organizer`）只交给目录认人，只存认出来的 `contact_id` 与名字，认不出是 `None` 与「不认识的人」。`my_response`（来源读出的主人的回复状态）第一次变成 `needs_action` 时发 `outbound.InvitationSeen{invitation_id, source_id, start, end, organizer_id, my_response}`。状态：`needs_action`（在等主人回）、`closed`（来源说主人已回过，不是经本线回的）、`answered`（经本线回过，之后再扫到在等也不改）、`unknown`（经本线回过但结果不明，同样不改、不再回）、`expired`。
 - **什么时候读**：看邀请列表（查询 `outbound.invitations`）时距上次超过 `invitation_refresh_minutes`（默认 5）分钟先读一次；主人有含 `outbound.respond_invite` 的生效授权时，另有每 `invitation_scan_minutes`（默认 30）分钟一次的定时（主题 `outbound.invitation_scan`，读失败也排下一次）；授权确认或延期（`governance.GrantConfirmed`、`GrantExtended`）时补排，就绪时给有授权的主人补排（停用的主人跳过并记 WARNING）。没有授权就不定时读。
 - **按授权回复**（`InvitationAutoReply`，处理器 `outbound.invitations`，订阅 `InvitationSeen`）：组织者认不出、长期授权没接上、或 `GrantsApi.covers` 不认这位组织者，什么都不派（不进「等我」、不发通知）；认得才以系统作用域（执行者 `outbound.invitations`）派 `respond_invite(accepted)`，来源 `butler_drafted`、幂等键 `outbound.invitations:<邀请号>`、标签 `[OWNER_LABEL]`（取舍见下）。停在门前时把判定号记在邀请上。
-- **回邀请的处理函数**（`replies.py::respond_invite`）：邀请要在等、还没开始；`basis` 为空抛错；附言后接署名（Google 写进 `comment`，飞书的回复接口没有附言）；经目录 `responder(source_id)` 回；成功记 `answered` 与答复、依据、授权号、判定号，发 `outbound.InvitationAnswered{invitation_id, response, decision_id, basis, grant_id}`；`SendRejected`、`ChannelNotConnected` 交回 `ok=false`「没回成：<原因码>」。
+- **回邀请的处理函数**（`replies.py::respond_invite`）：邀请要在等、还没开始；`basis` 为空抛错；附言后接署名（Google 写进 `comment`，飞书的回复接口没有附言）；经目录 `responder(source_id)` 回；成功记 `answered` 与答复、依据、授权号、判定号，发 `outbound.InvitationAnswered{invitation_id, response, decision_id, basis, grant_id}`；`SendRejected`、`ChannelNotConnected` 交回 `ok=false`「没回成：<原因码>」；别的异常（超时、5xx 等，可能已回出去）先在邀请上记 `unknown`（答复与判定号留着）再原样上抛，总线记 `unknown`，之后同一邀请再派回复被钩子拒（「上次回复结果不明」），从不重发。
 - **过期收回**：在等的邀请日程已开始、已取消或已从日历消失，记 `expired`；它若挂着在等主人定的回复（`decision_id`），以管家身份 `Gate.withdraw(reason="邀请已过期或被取消")`。管家派的回邀请停在门前时，经 `OutboundApi.note_reply_pending` 把判定号记到邀请上，过期时同样收回。
 - **撤回发出的邀请**（`cancel_invite`）：只许主人；撤回就是发一次取消（Google 删事件 `sendUpdates=all`，飞书删日程 `need_notification=true`），已发记录记 `cancelled_at`，发 `outbound.InviteCancelled{draft_id, decision_id, receipt_ref}`。邮件与消息发出去撤不回，没有入口。
 

@@ -174,7 +174,7 @@ class DraftsParams(Input):
 class InvitationsParams(Input):
     """查询 ``outbound.invitations``。"""
 
-    state: Literal["needs_action", "answered", "all"] = "all"
+    state: Literal["needs_action", "answered", "unknown", "all"] = "all"
     limit: int = Field(50, ge=1, le=200)
 
 

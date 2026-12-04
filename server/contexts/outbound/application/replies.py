@@ -1,7 +1,8 @@
 """回邀请与撤回邀请的处理函数与 ``facts`` 钩子（N1 稿第 5.3、5.7 节）。
 
 - ``respond_invite``：邀请必须仍在等、还没开始 → ``responder(source_id).respond`` → 邀请记
-  ``answered`` 与依据 → ``InvitationAnswered``。附言只能来自主人原话或为空；署名（凭授权、久不回时）
+  ``answered`` 与依据 → ``InvitationAnswered``。结果不明（超时、5xx）时邀请先记 ``unknown`` 再原样上抛
+  （总线记 ``unknown``），之后同一邀请再派回复被钩子拒，从不重发。附言只能来自主人原话或为空；署名（凭授权、久不回时）
   接在附言后面（Google 写进 ``comment``，飞书的回复接口没有附言）。
 - ``cancel_invite``：只许主人（拒绝清单之外的双保险：钩子不过闸先拒，处理函数再查）；拟稿必须是
   已发出的邀请 → ``InviteSender.cancel`` → ``InviteCancelled``。邮件、消息发出去就撤不回，没有入口。
@@ -13,6 +14,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 from typing import TYPE_CHECKING
+
+import anyio
 
 from server.contexts.outbound.adapters.documents import OutboundDocuments
 from server.contexts.outbound.application.commands import (
@@ -28,7 +31,11 @@ from server.contexts.outbound.application.commands import (
 from server.contexts.outbound.application.inputs import DraftRef, RespondInvite
 from server.contexts.outbound.application.sending import error_code, signature_for
 from server.contexts.outbound.domain.facts import cancel_facts, invitation_facts
-from server.contexts.outbound.domain.invitation import check_respondable, mark_answered
+from server.contexts.outbound.domain.invitation import (
+    check_respondable,
+    mark_answered,
+    mark_unknown,
+)
 from server.contexts.outbound.events import InvitationAnswered, InviteCancelled
 from server.kernel.commands import CommandResult
 from server.kernel.connectors.outbound import (
@@ -44,7 +51,7 @@ if TYPE_CHECKING:
     from server.contexts.outbound.adapters.documents import Stored
     from server.contexts.outbound.application.ports import OutboundPorts
     from server.contexts.outbound.domain.draft import OutboundDraft
-    from server.contexts.outbound.domain.invitation import ReceivedInvitation
+    from server.contexts.outbound.domain.invitation import ReceivedInvitation, Response
     from server.kernel.commands import CommandContext
     from server.kernel.gate.ports import GateFacts
     from server.kernel.scope import Scope
@@ -85,6 +92,20 @@ def _note_with_signature(note: str | None, signature: str) -> str | None:
     return "\n".join(parts) if parts else None
 
 
+async def _record_unknown(ports: OutboundPorts, scope: Scope, invitation_id: str,
+                          response: Response, decision_id: str) -> None:
+    """回复结果不明：邀请记 ``unknown``（屏蔽取消，调用方随后原样上抛）。"""
+    with anyio.CancelScope(shield=True):
+        async with ports.storage().unit_of_work(scope) as uow:
+            docs = OutboundDocuments(uow.documents)
+            stored = await docs.invitation(scope, invitation_id)
+            if stored is None:
+                raise InvitationNotFound(f"邀请 {invitation_id} 刚才还在，现在读不到")
+            await docs.put_invitation(scope, mark_unknown(
+                stored.value, response=response, decision_id=decision_id,
+                now=ports.clock()), expected=stored.version)
+
+
 async def respond_invite(ports: OutboundPorts, scope: Scope, model: BaseModel,
                          ctx: CommandContext) -> CommandResult:
     """``outbound.respond_invite``：回一份收到的邀请。"""
@@ -109,6 +130,10 @@ async def respond_invite(ports: OutboundPorts, scope: Scope, model: BaseModel,
     except (SendRejected, ChannelNotConnected) as exc:
         return refused(f"没回成：{error_code(exc)}", invitation_id=inv.id,
                        error_code=error_code(exc))
+    except Exception:
+        # 可能已经回出去了：邀请记结果不明、不再回，原样上抛让总线记 unknown（从不重发）
+        await _record_unknown(ports, scope, inv.id, m.response, ctx.decision_id)
+        raise
     answered = mark_answered(inv, response=m.response, basis=ctx.basis, grant_id=ctx.grant_id,
                              decision_id=ctx.decision_id, now=ports.clock())
     async with ports.storage().unit_of_work(scope) as uow:

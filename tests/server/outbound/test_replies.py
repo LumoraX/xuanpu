@@ -8,6 +8,9 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+import pytest
+
+from server.contexts.outbound.adapters.documents import OutboundDocuments
 from server.kernel.gate.ports import Origin
 from server.kernel.scope import OWNER_LABEL
 from tests.server.outbound.rig import BUTLER, OWNER, ZHANG, ZHOU, Rig, T
@@ -179,3 +182,22 @@ async def test_mail_and_message_cannot_be_cancelled() -> None:
     view = await rig.bus.query(OWNER, "outbound.sent", {})
     assert set(view["sent"][0]) == {"id", "draft_id", "channel", "to", "sent_at", "basis",
                                     "grant_id", "signed_as", "receipt_ref"}
+
+
+async def test_respond_unknown_marks_invitation_and_never_resends() -> None:
+    """评审 #3：回复结果不明（超时、5xx）→ 邀请记 unknown 后原样上抛；同一邀请再派回复不过闸、不重发。"""
+    rig = Rig(vouch=_vouch_by("老周那个会我去"))  # type: ignore[arg-type]
+    inv = await rig.invitation()
+    rig.directory.invite_responder.raise_after_send()
+    with pytest.raises(TimeoutError):
+        await _respond(rig, inv.id, "accepted")
+    stored = await OutboundDocuments(rig.storage.documents).invitation(OWNER, inv.id)
+    assert stored is not None
+    assert (stored.value.state, stored.value.response) == ("unknown", "accepted")
+    assert stored.value.decision_id is not None
+    assert await rig.events("outbound.InvitationAnswered") == []
+    again = await _respond(rig, inv.id, "accepted")
+    assert not again.ok and "结果不明" in (again.reason or "")
+    assert len(rig.directory.invite_responder.sent) == 1
+    view = await rig.bus.query(OWNER, "outbound.invitations", {"state": "unknown"})
+    assert [i["id"] for i in view["invitations"]] == [inv.id]

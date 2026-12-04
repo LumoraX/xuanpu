@@ -6,6 +6,7 @@
 - ``needs_action``：在等主人回；
 - ``closed``：来源说主人已回过（不是我们回的）；
 - ``answered``：经本线回过（之后再扫到 ``needs_action`` 也不改，来源可能还没同步）；
+- ``unknown``：经本线回过、但结果不明（超时、5xx）：可能已经回出去了，**不再回**，留给主人去日历里看；
 - ``expired``：在等时日程开始了、被取消或从日历消失。
 """
 
@@ -20,7 +21,7 @@ from server.kernel.errors import InvalidRequestError
 from server.kernel.gate.ports import Basis  # noqa: TC001 —— 同上
 from server.kernel.scope import Label  # noqa: TC001 —— 同上
 
-InvitationState = Literal["needs_action", "closed", "answered", "expired"]
+InvitationState = Literal["needs_action", "closed", "answered", "unknown", "expired"]
 """收到的邀请的状态。"""
 
 MyResponse = Literal["needs_action", "accepted", "declined", "tentative"]
@@ -75,8 +76,8 @@ def answers_ref(inv: ReceivedInvitation) -> str:
 
 def _next_state(existing: ReceivedInvitation | None,
                 my_response: MyResponse | None) -> InvitationState:
-    """再看一次之后的状态：回过、过期的不变；其余跟着来源走。"""
-    if existing is not None and existing.state in ("answered", "expired"):
+    """再看一次之后的状态：回过、结果不明、过期的不变；其余跟着来源走。"""
+    if existing is not None and existing.state in ("answered", "unknown", "expired"):
         return existing.state
     return "needs_action" if my_response == "needs_action" else "closed"
 
@@ -110,6 +111,8 @@ def observe(existing: ReceivedInvitation | None, *, source_id: str, external_id:
 
 def check_respondable(inv: ReceivedInvitation, *, now: datetime) -> None:
     """只能回在等、还没开始的邀请；否则抛 ``InvalidRequestError``。"""
+    if inv.state == "unknown":
+        raise InvalidRequestError("上次回复这份邀请结果不明，可能已经回出去了，不再回；请去日历里看一眼")
     if inv.state != "needs_action":
         raise InvalidRequestError("这份邀请不在等你回复")
     if inv.start <= now:
@@ -121,6 +124,13 @@ def mark_answered(inv: ReceivedInvitation, *, response: Response, basis: Basis,
     """记下经本线回了：答复、依据、授权号、判定号。"""
     return replace(inv, state="answered", response=response, answered_basis=basis,
                    answered_grant_id=grant_id, decision_id=decision_id, updated_at=now)
+
+
+def mark_unknown(inv: ReceivedInvitation, *, response: Response, decision_id: str,
+                 now: datetime) -> ReceivedInvitation:
+    """记下回复结果不明：答复与判定号留着，之后不再回。"""
+    return replace(inv, state="unknown", response=response, decision_id=decision_id,
+                   updated_at=now)
 
 
 def is_expired(inv: ReceivedInvitation, *, now: datetime, gone: bool) -> bool:
@@ -145,6 +155,7 @@ __all__ = [
     "is_expired",
     "mark_answered",
     "mark_expired",
+    "mark_unknown",
     "observe",
     "summarize_title",
 ]
