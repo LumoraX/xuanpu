@@ -17,6 +17,7 @@
 | `channels.py` | 按渠道（邮件、飞书）把一批通知发出去 |
 | `delivery.py` | 投递处理器：处理 `notify.deliver` 定时到点、重试、结果不明、静默结束合并、启动对账 |
 | `forms.py` | 两条命令、两条查询 |
+| `push/` | 第二版的浏览器推送渠道（见「推送渠道」） |
 
 ## 设置
 
@@ -29,6 +30,7 @@
 | `daily_limit` | `3` | 0–20；0 表示除晨报外从不主动找 |
 | `email_enabled` | 开 | 没配发信或主人没有邮箱时 `email_available=false` |
 | `self_message_enabled` | 关 | 没连飞书（`SourceDirectory.sources(scope, "self_message")` 为空）时打不开 |
+| `push_enabled`（第二版） | 开 | 只在推送生效时出现在对外形状与表单里；存储里只在关掉时写这个键 |
 
 时区、语言、邮箱不存在这里，每次从 `OwnerProfiles.profile(scope)` 取。改设置经命令 `notify.update_settings`（`OWNER_DOMAIN`、`change="modify"`、`touches={"setting"}`），文档改写与 `notify.SettingsChanged` 同一事务提交；撤回句柄 30 天，反向命令是同一条命令带旧的六项。L8 读晨报时刻用 `Notifier.settings(scope)` 或订阅 `SettingsChanged`。
 
@@ -37,7 +39,7 @@
 `OwnerNotifier.notify(scope, n)`：
 
 1. **是否主动**：只有 `reminder`、`result`、`follow_up`、`decision` 四种，带 `ref`，且调用方 `proactive=False` 的，才算主人交代的（豁免）；其余一律主动，不信调用方的旗标。
-2. **同类合并**：带 `ref` 时，同一 `(kind, ref)` 还有一条未读，就把新标题与正文并进那一条（`merged_count + 1`），发 `NotificationMerged`，返回 `dropped`、理由 `merged`、通知号是原来那条；不占次数。不带 `ref` 的不合并。
+2. **同类合并**：带 `ref` 且 `merge` 没设成假时，同一 `(kind, ref)` 还有一条未读，就把新标题与正文并进那一条（`merged_count + 1`），发 `NotificationMerged`，返回 `dropped`、理由 `merged`、通知号是原来那条；不占次数。不带 `ref` 的不合并。
 3. **月上限**：主动的（含晨报）在 `UsageBudget.state` 为 `over_cap` 时不送，返回 `dropped`、理由 `budget`，什么都不存。`near_cap` 不拦：快到上限时管家要先说，停的是主动工作本身（模型网关里停）。豁免的不看上限。
 4. **判定表**（按主人当地时间，自上而下取第一条）：
 
@@ -96,7 +98,56 @@ SMTP 错误归成短码，不存供应商原文：`auth`、`rejected`（5xx 与�
 
 HTTP 见[第一版接口](http-api.md#通知l11)。
 
+## 推送渠道（第二版，N6）
+
+第三个离开页面的渠道 `web_push`：页面关了，要紧的事经浏览器推送找到主人。它只是投递渠道——计数、静默时段、轻重、合并的判定一字不改（`policy.route` 定了 `offpage` 才有推送）。依据：[N6 设计稿](../superpowers/specs/2026-12-02-v2-n6-web-push.md)、[W3-0 契约稿](../superpowers/specs/2026-12-02-w3-0-contracts.md)第 9.4、12.1、13.1 节。
+
+**开关**：`v1.enabled`、`v2.enabled`、`v2.push.enabled` 都开，且有 VAPID 联系地址（`v2.push.vapid_subject`，没给用 `https` 的 `server.public_url`）才生效；两样都没有时组合模块记 WARNING「推送缺联系地址（v2.push.vapid_subject），先不开」，什么都不登记。不生效时通知文档、投递记录、设置形状、表单与第一版逐字相同。
+
+代码在 `server/kernel/notify/push/`：
+
+| 文件 | 做什么 |
+| --- | --- |
+| `payload.py` | 推送正文白名单（纯函数）：按种类定死的一句话、条数、固定相对链接、`tag`，补齐到 512 字节 |
+| `vapid.py` | VAPID 私钥按「配置 → `SecretVault`（租户 `vapid_tenant`、名字 `vapid_secret_name`）→ 生成并存入」取；JWT 签名（`aud` 是 endpoint 的源、`exp` 12 小时） |
+| `sender.py` | `aes128gcm` 加密（`pywebpush.WebPusher.encode`）与一次 `POST`（经 `httpx` 传输层，不经客户端：客户端会把完整地址写进 INFO 日志）；按状态码归类 |
+| `subscriptions.py` | 订阅文档（集合 `notify.push_subscription`）：登记校验、同一 endpoint 同号、每人 10 台、长期失败清理、按结果删与计数 |
+| `fanout.py` | 一次尝试发给仍待发的几台（至多 10 台并发）并收口 |
+| `receipts.py` | 到达回执（写 `received_at`）与 A9 的 `latency_report` |
+| `service.py` | `WebPush`（上面几样的收口）与组合根交出的 `PushHandle` |
+| `forms.py` | 命令 `notify.remove_push_subscription`、查询 `notify.push_subscriptions` |
+
+**订阅**：浏览器经 `POST /v2/push/subscriptions` 登记（设备登记，不进命令总线）。校验：`https`、端口缺省或 443、主机在 `v2.push.endpoint_hosts`（FCM、Mozilla、Apple、微软的推送服务；`*.` 只认子域）、`anyio.getaddrinfo` 解析出的每个地址都是公网地址、`p256dh` 是曲线上的 65 字节未压缩点、`auth` 16 字节、endpoint ≤ 1024 字符；不过 400 `push_endpoint_invalid`。订阅号 `psub_` + `base32(sha256(endpoint))` 前 26 位（前端 `push.js` 用同一算法认出「这台」）。第 11 台挤掉最久没送达的一台（`PushUnsubscribed(reason="expired")`）。推送服务回 404/410 删（`gone`），403 删（`expired`，钥匙换过），连续失败 10 次且首次失败早于 30 天的下次推送前删（`expired`），主人删 `owner`。事件只带订阅号、主机名与 ≤ 40 字的浏览器提示，不带 endpoint 与钥匙。
+
+**选渠道**：`OwnerNotifier._channels` 在「钥匙就绪、`push_enabled` 开、至少一台订阅」时加 `web_push`；通知文档多 `web_push` 键（推送不生效时没有）；`merge=False` 的通知文档另记 `merge: false`（推送据此 `renotify`）。
+
+**页面刚关的空档**：`StreamPresence` 在最后一条事件流断开后 60 秒内仍算在线。推送生效时，在线也给各渠道各排一份投递，时刻是 `now + v2.push.recheck_seconds`（默认 90）；到点时第 4 步「在线或已读 → `skipped`」照常过滤真开着页面的情形。推送不生效时在线就不排，与第一版相同。
+
+**投递**（`DeliveryHandler` 的 `web_push` 分支）：第 5 步的就绪检查另清理长期失败的订阅，没订阅 `no_subscription`，第一次尝试时一小时内已开始的推送投递满 `v2.push.max_per_hour`（默认 30）条就 `rate_limited`（记 WARNING）。过闸动作 `notify.send_web_push`、`target="self"`（R4 放行，`basis` 空）。第一次标 `sending` 时记 `started_at`，并把当时的订阅号写成 `targets: {订阅号: {state: "pending", accepted_at, received_at}}`（浏览器回执可能先于收口到）；之后的重试只发仍是 `pending` 的，后登记的设备不补发这一条。每台一次 `POST`：`TTL`（`v2.push.ttl_seconds`）、`Urgency`（`decision`、`reminder` 为 `high`，其余 `normal`）、`Topic`（`tag` 的哈希，同一件事的未送达旧消息被新的顶替）、`Authorization: vapid t=…, k=…`；连接 5 秒、整次 10 秒超时。
+
+| 推送服务的回应 | 这台记成 | 订阅 |
+| --- | --- | --- |
+| 201、202 | `ok`，记 `accepted_at` | `last_ok_at`、失败计数清零 |
+| 404、410 / 403 | `gone` | 删，`gone` / `expired` |
+| 429、5xx、连接失败、连接超时 | `pending`（可重试；`Retry-After` 至多 2 小时） | 失败计数加一 |
+| 读超时、请求发出后断开 | `unknown`（不重发） | 失败计数加一 |
+| 400、413 与其余 | `failed`（不重试；记 ERROR，只含状态码与主机） | 失败计数加一 |
+
+收口：至少一台 `ok` → `done`，留痕 `receipt_ref="web_push:成功台数/总台数"`；全部 `gone` → `failed`、`no_subscription`；没有 `ok`、有 `pending` 且没满 5 次 → `retry_wait`，按 L11 的退避（与 `Retry-After` 取大的）重排；没有 `ok`、有 `unknown` → `unknown`；其余 `failed`。收口前重读投递记录、把同时到的回执并进 `targets`，与渠道状态同一事务写，发 `DeliveryFinished(channel="web_push")`。
+
+**推送里放什么**：`{"v":1,"d":投递号,"s":订阅号,"t":"玄圃"|"Xuanpu","b":一句话,"u":链接,"g":tag,"r":再响,"p":填充}`，明文恒 512 字节。一句话按种类定死（`decision`「有 n 件事等你定」→ `/#waiting`；`result`、`follow_up`「交代的事有回音了」、`reminder`「你设的提醒到了」、其余「管家有件要紧的事找你」→ `/#notifications`；`brief`「晨报到了」→ `/`；静默后的多条合并批「静默时段里攒了 n 件事」），不用通知的标题与正文、不放人名。`g` 是 `base64url(sha256(主人号, 种类, ref))` 前 22 位（没有 `ref` 用投递号）。
+
+**合并**：`merge=False`（N3 的到点前提醒）不并进同一 `(kind, ref)` 的未读通知，另起一条、照常计数与投递；推送端 `tag` 相同、`renotify=true`，系统通知栏只留新的一条但会再响；邮件端各列一行。
+
+**VAPID**：就绪时（`on_ready`）取钥；配置的公私钥不配对或只给公钥 → `VapidConfigError`，启动失败。运维删了保管库里的那把就会生成新的；旧订阅推送时回 403 按 `expired` 删，`push.js` 进「我 · 通知」时比对 `applicationServerKey` 与 `GET /v2/push/key`，不同就退订重订。
+
+**回执与 A9**：Service Worker 显示系统通知后带凭据 `POST /v2/push/receipts {d, s}`；只认本主人的投递与该投递里的订阅号，同一台只记第一次，时刻用服务端时钟。`receipts.latency_report(storage, scope, since)` 只读投递记录：`count`（投递 × 设备）、`within_60s`（`received_at − posted_at ≤ 60` 秒；没回执的算超时）、`p50`、`p95` 与三段（排队 `posted_at → started_at`、服务端 `→ accepted_at`、推送服务到浏览器 `→ received_at`）。静默后的合并批不计。
+
+**前端**：`web/static/v1/push.js`（加载时什么都不做；只有主人点「在这台设备上收推送」时请求通知权限；`XV1.push.forgetDevice()` 给退出登录用）、`web/static/v1/sw.js`（由 `GET /v2/push/sw.js` 发、作用域整站；只处理 `push`、`notificationclick`、`pushsubscriptionchange`，不拦请求、不缓存；点开只去本站相对路径）、`web/static/v1/me/notifications.js`（推送生效时总开关进设置表单，另有「浏览器推送」一块：这台能不能收、按钮、设备列表）、文案在 `web/static/v1/locales/push.{zh,en}.js`。
+
 ## 测试
 
 - `tests/contracts/test_notify_l11.py`：`OwnerNotifier` 过 `NotifierContract`；`tests/contracts/test_mail_l11.py`：假实现与 `SmtpTransactionalMail` 都过 `TransactionalMailContract`（`tests/contracts/mail_suite.py`）。
 - `tests/server/notify/`：判定表、当地时间、设置、通知线、收件箱、邮件、投递（重试、结果不明、停机后补发、静默合并、对账）、命令、接口与概览通知块的接线。
+- `tests/contracts/test_notify_l11.py` 另混入 `NotifierV2Contract`（`push_enabled` 缺省开、`merge=False` 不合并）。
+- `tests/server/notify/push/`：正文白名单、VAPID 与加密（按 RFC 8291 解密核对）、订阅、经推送的投递（假推送服务 `httpx.MockTransport`）、回执与度量、组合与 HTTP、开关关着零影响；`test_web_behavior.py` 在 Node 里跑 `tests/web/push_behavior.cjs`（前端与 Service Worker）。

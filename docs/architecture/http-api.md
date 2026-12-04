@@ -1545,3 +1545,18 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `GET /v2/workshop/consults/{id}` | — | `{consult_id, question, state, artisan_ids, conclusion, agreements, disagreements, artifact_ids}` | 404 `consult_not_found` |
 
 `state` 是 `running`（含比对中）、`concluded`、`failed`、`cancelled`；`conclusion` 由代码拼（有分歧时以「几位匠人有 K 处分歧，要你来定。」开头，≤1000 字），没出结论时 `null`；`agreements`、`disagreements` 是比对报告「一致的」「分歧」两节的逐条原文（只有一条「无」时为空表）；`artifact_ids` 先列比对报告，再列各参与者的成果，主人能一份份打开原文。
+
+### 浏览器推送（N6，`/v2/push/*`）
+
+实现在 `server/api/v2/push.py`，只在推送生效时（`v1.enabled`、`v2.enabled`、`v2.push.enabled` 都开，且有 VAPID 联系地址：`v2.push.vapid_subject` 或 `https` 的 `server.public_url`）挂上，否则一律 404。订阅的登记与回执不经命令总线（设备登记与度量记录）；删订阅经命令 `notify.remove_push_subscription`（只许主人本人）。设计见[通知](notify.md)的「推送渠道」。
+
+| 方法与路径 | 请求 | 响应 | 错误 |
+| --- | --- | --- | --- |
+| `GET /v2/push/key` | — | `{public_key, enabled}`：浏览器订阅用的 `applicationServerKey`（未压缩 P-256 点的 base64url），`enabled` 是主人的 `push_enabled` | 404（钥匙还没就绪） |
+| `GET /v2/push/subscriptions` | — | `{subscriptions: [{id, endpoint_host, ua_hint, created_at, last_ok_at}]}`（查询 `notify.push_subscriptions`；不含 endpoint 全文与钥匙） | — |
+| `POST /v2/push/subscriptions` | `{endpoint, keys: {p256dh, auth}, ua_hint?}` | 新登记 201 `{id}`；同一 endpoint 再来 200 同一 `id` | 400 `push_endpoint_invalid`（非 https、非 443 端口、不是认得的推送服务、解析到内网地址、钥匙长度不对、格式不对） |
+| `DELETE /v2/push/subscriptions/{id}` | — | 204 | 404（没有，或别的主人的） |
+| `POST /v2/push/receipts` | `{d: 投递号, s: 订阅号}` | 204；同一 `(d, s)` 再来仍 204、不改第一次的 `received_at` | 401 未登录；404 不是本主人的投递或订阅；400 格式不对 |
+| `GET /v2/push/sw.js` | — | `web/static/v1/sw.js` 原样，头 `Service-Worker-Allowed: /`、`Content-Type: text/javascript; charset=utf-8`、`Cache-Control: no-cache`；不要登录 | — |
+
+推送生效时，通知设置（`GET /v2/notifications/settings` 与 `PUT` 的响应、`GET /v2/notifications` 的 `settings`）另加三个键：`push_enabled`、`push_available`（服务端钥匙就绪）、`push_devices`（本主人登记的台数）；`PUT` 另收 `push_enabled`。不生效时这三个键不出现，`PUT` 带 `push_enabled` 照第一版按多余字段 422。
