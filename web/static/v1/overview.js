@@ -208,14 +208,7 @@
 
   /** 卡片上下文（拟稿面板用）：与对话里的同形，第一次用时建。 */
   function cardContext(view) {
-    if (view.ctx) return view.ctx;
-    const deps = view.deps;
-    const me = deps.me || {};
-    view.ctx = {
-      api: deps.api, t: deps.t, document: view.doc, formatDateTime: deps.formatDateTime, now: () => Date.now(),
-      stream: deps.stream || null, ownerName: me.display_name || "", timezone: me.timezone || null,
-      live: XV1.v2.live ? XV1.v2.live.of({ api: deps.api, stream: deps.stream || null, document: view.doc }) : null,
-    };
+    if (!view.ctx) view.ctx = XV1.v2.live.context(view.deps);
     return view.ctx;
   }
 

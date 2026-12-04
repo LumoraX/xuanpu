@@ -474,6 +474,17 @@ a:hover { color: var(--xv1-accent); }
 .xv1-more-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .xv1-more-status { margin: 0; font-size: 13px; color: var(--xv1-ink-soft); overflow-wrap: anywhere; }
 .xv1-more-actions { display: flex; gap: 8px; }
+/* 「更多 · 人与关系」（N8）：关系搜索、按跳数分组、宽屏两圈小图、矛盾 */
+.xv1-more-people { display: flex; flex-direction: column; gap: 12px; }
+.xv1-more-people h3 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+.xv1-people-search { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.xv1-people-group h4 { margin: 8px 0 4px; font-size: 14px; font-weight: 600; }
+.xv1-people-relation { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.xv1-people-map { display: block; width: 240px; max-width: 100%; height: auto; margin: 4px auto 8px; }
+.xv1-people-ring { fill: none; stroke: var(--xv1-line); }
+.xv1-people-dot circle { fill: var(--xv1-accent); cursor: pointer; }
+.xv1-people-dot--center circle { fill: var(--xv1-ink); cursor: default; }
+.xv1-more-contradiction-title { margin: 0 0 4px; font-weight: 600; overflow-wrap: anywhere; }
 
 /* ---------- 「我」的八个页 ---------- */
 .xv1-me { display: flex; flex-direction: column; gap: 12px; }

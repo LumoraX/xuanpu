@@ -340,8 +340,7 @@
       root: rootEl, deps, doc, t: deps.t, byId: new Map(), order: [], arrival: 0, headArrival: 0,
       loaded: false, hasMore: false, nextBefore: null, failed: false, disposed: false, olderPromise: null, catchUp: null, catchUpAgain: false,
     };
-    view.cardContext = {
-      api: deps.api, t: deps.t, document: doc, formatDateTime: deps.formatDateTime, now: () => Date.now(),
+    view.cardContext = XV1.v2.live.context(deps, {
       sendText: text => {
         const composer = channel(doc).composer;
         if (!composer) throw new Error("conversation: no composer on this page");
@@ -352,9 +351,7 @@
         if (!composer || typeof composer.prefill !== "function") throw new Error("conversation: no composer on this page");
         composer.prefill(text);
       },
-      stream: deps.stream || null,
-      live: XV1.v2 && XV1.v2.live ? XV1.v2.live.of({ api: deps.api, stream: deps.stream || null, document: doc }) : null,
-    };
+    });
     takeMe(view, deps.me);
     const top = el(doc, "div", "xv1-convo-top");
     view.topStatus = el(doc, "p", "xv1-muted xv1-convo-top-status");

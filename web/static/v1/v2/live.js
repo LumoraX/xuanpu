@@ -229,5 +229,18 @@
     return fresh;
   }
 
-  XV1.v2.live = { create, of, define, kinds: () => Object.keys(KINDS) };
+  /**
+   * 卡片上下文（对话、概览、「更多」共用一个形状）：deps 是主壳给页面的依赖，extra 再并进去（对话的 sendText、prefill）。
+   * ownerName、timezone 取 deps.me；live 是本页共用的现时取用实例。
+   */
+  function context(deps, extra) {
+    const me = deps.me || {};
+    return Object.assign({
+      api: deps.api, t: deps.t, document: deps.document, formatDateTime: deps.formatDateTime, now: () => Date.now(),
+      stream: deps.stream || null, ownerName: me.display_name || "", timezone: me.timezone || null,
+      live: of({ api: deps.api, stream: deps.stream || null, document: deps.document }),
+    }, extra || {});
+  }
+
+  XV1.v2.live = { create, of, define, context, kinds: () => Object.keys(KINDS) };
 })(globalThis);

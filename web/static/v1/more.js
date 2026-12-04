@@ -1,6 +1,12 @@
 // 「更多」（按需加载）：GET /v2/forms 的表单按 section 分进十栏，每栏先出列表（list_query 的查询结果）再出表单；
 // 提交走 POST /v2/commands/{命令}（带 Idempotency-Key），结果可撤回、可停在门前、可没办成；留痕栏另翻 /v2/records。
 // 红线 8：这里是不靠模型的手动兜底，页面不认识任何具体命令——命令名、查询名、栏目都来自服务端的表单。
+// 第二版（N8 稿第 5.7 节）：XV1.moreItemViews[查询名] = (item, ctx) => 元素 —— 有登记视图的列表用它画每一项，没有的照旧画键值；
+//   ctx 是卡片上下文（XV1.v2.live.context）另加 undo(undoId, statusNode, done)（第一版的撤回流程）。本文件登记
+//   grants.list（授权面板）、outbound.drafts（拟稿面板）、inquiry.list（查证面板），memory.contradictions 由 more/people.js 登记。
+// 栏目视图：本栏表单的 list_query 在 SECTION_SCRIPTS 里时先按需加载那个脚本；它登记 XV1.moreSections[栏] =
+//   { owns: [查询名], mount(ctx) -> { node, reload(), dispose() } }，node 挂在列表与表单之上，owns 里的查询不再另画通用列表。
+//   第二版关着（表单里没有这些查询）时不加载、不多发请求，十栏与改动前逐字相同。
 (function (root) {
   "use strict";
   const XV1 = root.XV1 = root.XV1 || {};
@@ -11,6 +17,18 @@
   const GRANTS_SECTION = "grants";
   const CONNECTIONS_SECTION = "connections";
   const RECORDS_PAGE = 50;
+  // 列表查询 → 要先加载的栏目视图脚本（「人与关系」的关系与矛盾，N8 稿第 5.8 节）
+  const SECTION_SCRIPTS = { "memory.related": "more/people.js", "memory.contradictions": "more/people.js" };
+  const itemViews = XV1.moreItemViews = XV1.moreItemViews || {};
+  XV1.moreSections = XV1.moreSections || {};
+
+  /** 登记第二版的一种面板为列表项视图（模块没加载时不登记，照旧画键值）。 */
+  function registerPanel(query, make) {
+    if (!itemViews[query]) itemViews[query] = (item, ctx) => make()(item, ctx);
+  }
+  registerPanel("grants.list", () => XV1.v2.grants.panel);
+  registerPanel("outbound.drafts", () => XV1.v2.outbound.panel);
+  registerPanel("inquiry.list", () => XV1.v2.findings.inquiryPanel);
 
   /** 建一个元素，可带类名与文字。 */
   function el(doc, tag, cls, text) {
@@ -78,8 +96,32 @@
     return li;
   }
 
+  /** 卡片上下文（第一次用时建）：列表项视图与栏目视图共用，带第一版的撤回流程。 */
+  function cardContext(state) {
+    if (!state.ctx) {
+      state.ctx = XV1.v2.live.context(state.deps, { undo: (undoId, statusNode, done) => report(runUndo(state, undoId, statusNode, done)) });
+    }
+    return state.ctx;
+  }
+
+  /** 用登记的视图画一项：视图元素包在列表项里，记下来以便重取或离开时撤下它的现取与订阅。 */
+  function viewItemNode(state, box, view, item) {
+    const li = el(state.doc, "li", "xv1-more-item xv1-more-item--view");
+    li.setAttribute("data-item", "");
+    const node = view(item, cardContext(state));
+    box.xv1Views.push(node);
+    li.appendChild(node);
+    return li;
+  }
+
+  /** 撤下 box 里上一次画的视图。 */
+  function disposeViews(box) {
+    for (const node of (box.xv1Views || []).splice(0)) if (typeof node.xv1Dispose === "function") node.xv1Dispose();
+  }
+
   /** 取一条列表查询并画进 box；失败时说明，不影响本栏表单。 */
   async function loadList(state, box, query, labels) {
+    disposeViews(box);
     box.replaceChildren(el(state.doc, "p", "xv1-muted", state.t("loading")));
     let items;
     try {
@@ -92,9 +134,16 @@
       return;
     }
     if (!state.alive) return;
-    if (!items || items.length === 0) { box.replaceChildren(el(state.doc, "p", "xv1-muted", state.t("more_list_empty"))); return; }
+    const view = Object.prototype.hasOwnProperty.call(itemViews, query) ? itemViews[query] : null;
+    if (!items || items.length === 0) {
+      // 长期授权一栏有了表单之后，列表空着仍说「还没有长期授权」
+      if (view && state.requested === GRANTS_SECTION) box.replaceChildren(el(state.doc, "p", "xv1-empty", state.t("more_grants_empty")));
+      else box.replaceChildren(el(state.doc, "p", "xv1-muted", state.t("more_list_empty")));
+      return;
+    }
     const ul = el(state.doc, "ul", "xv1-more-list");
-    items.forEach(item => ul.appendChild(itemNode(state, item, labels)));
+    box.xv1Views = [];
+    items.forEach(item => ul.appendChild(view ? viewItemNode(state, box, view, item) : itemNode(state, item, labels)));
     box.replaceChildren(ul);
   }
 
@@ -102,6 +151,7 @@
   function reloadLists(state) {
     for (const list of state.lists) report(loadList(state, list.box, list.query, list.labels));
     if (state.records) report(state.records.reload());
+    if (state.sectionView) state.sectionView.reload();
   }
 
   /** 后台跑的 Promise：拒绝时记控制台，不让它变成没人接的拒绝。 */
@@ -277,11 +327,11 @@
   }
 
   /** 本栏的列表：每个不同的 list_query 一块（键名文案取本栏表单的字段）。 */
-  function drawLists(state, forms, host) {
+  function drawLists(state, forms, host, owned) {
     const labels = new Map();
     for (const form of forms) for (const f of form.fields || []) if (!labels.has(f.name)) labels.set(f.name, f.label);
     const queries = [];
-    for (const form of forms) if (form.list_query && !queries.includes(form.list_query)) queries.push(form.list_query);
+    for (const form of forms) if (form.list_query && !queries.includes(form.list_query) && !owned.includes(form.list_query)) queries.push(form.list_query);
     for (const query of queries) {
       const box = el(state.doc, "div", "xv1-more-listbox");
       box.setAttribute("data-list", query);
@@ -298,7 +348,8 @@
     const body = el(doc, "div", "xv1-more-section");
     body.setAttribute("data-section-body", section);
     body.appendChild(el(doc, "h2", null, sectionTitle(state.t, section)));
-    drawLists(state, forms, body);
+    const owned = mountSectionView(state, section, forms, body);
+    drawLists(state, forms, body, owned);
     if (section === RECORDS_SECTION) {
       state.records = recordsBox(state);
       body.appendChild(state.records.box);
@@ -311,6 +362,25 @@
     forms.forEach((form, i) => cards.appendChild(cardNode(state, form, i)));
     body.appendChild(cards);
     return body;
+  }
+
+  /** 本栏表单要的栏目视图脚本（去重）；第一版的表单一个也没有。 */
+  function sectionScripts(forms) {
+    const out = [];
+    for (const form of forms) {
+      const script = form.list_query && SECTION_SCRIPTS[form.list_query];
+      if (script && !out.includes(script)) out.push(script);
+    }
+    return out;
+  }
+
+  /** 本栏的栏目视图（脚本已加载、登记了这一栏时）挂在列表之上；返回它接管的查询名。 */
+  function mountSectionView(state, section, forms, body) {
+    const spec = sectionScripts(forms).length && XV1.moreSections[section];
+    if (!spec) return [];
+    state.sectionView = spec.mount(cardContext(state));
+    body.appendChild(state.sectionView.node);
+    return spec.owns || [];
   }
 
   /** 栏目导航：站内链接，当前栏标 aria-current。 */
@@ -342,6 +412,8 @@
     }
     if (!state.alive) return;
     state.forms = (res && res.forms) || [];
+    await loadSectionScripts(state);
+    if (!state.alive) return;
     for (const form of state.forms) XV1.forms.secretNames(form).forEach(name => state.secrets.add(name));
     const sections = sectionsOf(state.forms);
     const active = state.requested || SECTIONS[0];
@@ -350,6 +422,16 @@
       return;
     }
     host.replaceChildren(drawNav(state, sections, active), drawSection(state, active));
+  }
+
+  /** 先加载当前栏要的栏目视图脚本；加载失败记错误，这一栏照旧只画通用列表与表单。 */
+  async function loadSectionScripts(state) {
+    const forms = state.forms.filter(f => f.section === (state.requested || SECTIONS[0]));
+    try {
+      await Promise.all(sectionScripts(forms).map(name => state.loader.load(name)));
+    } catch (err) {
+      root.console.error(err);
+    }
   }
 
   /**
@@ -369,15 +451,21 @@
     if (forwardCallback(deps)) return null;
     const doc = root_.ownerDocument;
     const state = {
-      doc, t: deps.t, api: deps.api, loader: deps.loader, locale: deps.locale, formatDateTime: deps.formatDateTime,
+      doc, deps, t: deps.t, api: deps.api, loader: deps.loader, locale: deps.locale, formatDateTime: deps.formatDateTime,
       requested: deps.route && deps.route.rest && deps.route.rest[0] ? deps.route.rest[0] : null,
-      alive: true, forms: [], lists: [], records: null, secrets: new Set(),
+      alive: true, forms: [], lists: [], records: null, secrets: new Set(), ctx: null, sectionView: null,
     };
     const host = el(doc, "div", "xv1-more");
     host.appendChild(el(doc, "p", "xv1-muted", deps.t("loading")));
     root_.replaceChildren(el(doc, "h1", null, deps.t("more_title")), host);
     report(load(state, host));
-    return { unmount() { state.alive = false; } };
+    return {
+      unmount() {
+        state.alive = false;
+        for (const list of state.lists) disposeViews(list.box);
+        if (state.sectionView) state.sectionView.dispose();
+      },
+    };
   }
 
   XV1.pages.more = { mount };
