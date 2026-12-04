@@ -2,6 +2,8 @@
 
 抽取是 CPU 活，在工作线程里跑（``anyio.to_thread.run_sync``），全进程至多 2 个同时跑
 （``CapacityLimiter(2)``，懒建：模块导入时可能还没有事件循环）。页面已在收的时候封顶 2 MB。
+抽取算在读网页的总时限里：被取消（超时）时 ``abandon_on_cancel=True`` 不等线程跑完，调用方立刻拿到
+取消；被弃置的线程跑完自行结束，期间它占的并发名额已还回去（anyio 的行为），上限只管还在等的抽取。
 
 本模块只交回抽到的东西（``Page``）；「正文不足 200 字」怎么判在 ``judge_text``，读网页器调它。
 """
@@ -59,7 +61,7 @@ class Page:
 async def extract_page(html: str, base_url: str) -> Page:
     """在工作线程里抽一页 html；页面坏到 lxml 都解析不了 → ``not_text``。"""
     return await anyio.to_thread.run_sync(_extract_sync, html, base_url,
-                                          limiter=_capacity())
+                                          abandon_on_cancel=True, limiter=_capacity())
 
 
 def plain_page(text: str) -> Page:

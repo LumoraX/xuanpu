@@ -6,7 +6,9 @@
   写法），再要求 ``ip.is_global`` 为真，两者都过才放行——``is_global`` 的含义随 Python 版本变，以本表
   为准。IPv4 映射（``::ffff:0:0/96``）、NAT64（``64:ff9b::/96``）、6to4（``2002::/16``，第 17–48 位）
   取出嵌入的 IPv4，按那个 IPv4 判。带 zone 的 IPv6（``fe80::1%eth0``）一律拒。
-- ``check_url``：协议、用户口令、端口、主机名与字面地址的检查。主机名是本机、局域网、云元数据名或
+- ``check_url``：协议、用户口令、端口、主机名与字面地址的检查。主机先规范化（NFKC 再转 IDNA、小写、
+  去末尾的点；``_normalize_host``），之后的字面地址与主机名规则都对规范化后的主机判——全角的
+  ``ｍｅｔａｄａｔａ.google.ｉｎｔｅｒｎａｌ``、``１２７．０．０．１`` 与半角写法同样被拒。主机名是本机、局域网、云元数据名或
   不含点的单段名 → ``private_address``（不解析）；字面地址按 ``inet_aton`` 的写法自己解析（``127.1``、
   ``2130706433``、``0x7f000001``、``0177.0.0.1`` 都是 127.0.0.1），当场判。
 
@@ -17,6 +19,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -140,14 +143,25 @@ def literal_ip(host: str) -> IPv4Address | IPv6Address | None:
     return _inet_aton(host)
 
 
-def _check_hostname(host: str) -> None:
-    """主机名规则：本机、局域网、云元数据名与单段名一律 ``private_address``（不解析）。"""
-    if host in _PRIVATE_NAMES or host.endswith(_PRIVATE_SUFFIXES) or "." not in host:
-        raise WebReadRefused("private_address")
+def _normalize_host(host: str) -> str:
+    """把网址里的主机规范成连接时真正用的写法：IPv6 字面地址原样；其余 NFKC 后转 IDNA、小写、去末尾的点。
+
+    主机名规则必须对这个结果判：全角、兼容字符在 NFKC / IDNA 之后才变成 ``localhost`` 之类的名字。
+    写法转不成 IDNA（空段、段太长、禁用字符）→ ``scheme``。
+    """
+    if ":" in host:
+        return host
     try:
-        host.encode("idna")
+        ascii_host = unicodedata.normalize("NFKC", host.rstrip(".")).encode("idna").decode("ascii")
     except UnicodeError as exc:
         raise WebReadRefused("scheme", message="网址的主机名写法不对") from exc
+    return ascii_host.casefold().rstrip(".")
+
+
+def _check_hostname(host: str) -> None:
+    """主机名规则（``host`` 已规范化）：本机、局域网、云元数据名与单段名一律 ``private_address``（不解析）。"""
+    if host in _PRIVATE_NAMES or host.endswith(_PRIVATE_SUFFIXES) or "." not in host:
+        raise WebReadRefused("private_address")
 
 
 def check_url(url: str, *, ports: tuple[int, ...]) -> SplitResult:
@@ -170,7 +184,10 @@ def check_url(url: str, *, ports: tuple[int, ...]) -> SplitResult:
         raise WebReadRefused("scheme")
     if "@" in parts.netloc or parts.username is not None:
         raise WebReadRefused("scheme", message="网址不能带用户名口令")
-    host = (parts.hostname or "").rstrip(".")
+    raw_host = (parts.hostname or "").rstrip(".")
+    if not raw_host:
+        raise WebReadRefused("scheme", message="网址没有主机")
+    host = _normalize_host(raw_host)
     if not host:
         raise WebReadRefused("scheme", message="网址没有主机")
     # 先判主机（本机、内网的网址不论端口都是 private_address），再判端口
@@ -186,9 +203,7 @@ def check_url(url: str, *, ports: tuple[int, ...]) -> SplitResult:
 
 
 def host_of(parts: SplitResult) -> str:
-    """连接用的主机：去掉末尾的点；字面 IPv4 的各种写法统一成点分十进制；名字转成 IDNA。"""
-    host = (parts.hostname or "").rstrip(".")
+    """连接用的主机：规范化（NFKC、IDNA、小写、去末尾的点）；字面 IPv4 的各种写法统一成点分十进制。"""
+    host = _normalize_host((parts.hostname or "").rstrip("."))
     ip = literal_ip(host)
-    if ip is not None:
-        return str(ip)
-    return host.encode("idna").decode("ascii")
+    return str(ip) if ip is not None else host

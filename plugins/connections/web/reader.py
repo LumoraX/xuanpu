@@ -11,14 +11,19 @@
    httpcore 不读环境代理、不存 Cookie；请求头只有 ``Host``、``User-Agent``、``Accept``、``Accept-Encoding``；
 4. 重定向自己跟，至多 ``max_redirects`` 跳；``Location`` 按当前网址绝对化（相对、协议相对都算），每跳
    重走 ``check_url``，连接时 ``GuardedBackend`` 复核解析出的地址；超过 → ``http_error``（最后一跳的状态码）；
-5. 上限：整次取页（解析、连接、所有跳、收完）``anyio.fail_after(timeout)`` → ``timeout``；
+5. 上限：整次读（解析、连接、所有跳、收完、解码、第 6 步抽正文）``anyio.fail_after(timeout)`` → ``timeout``；
    ``Content-Length`` 超 ``max_bytes`` 不收正文 → ``too_large``；边收边数；``gzip``/``deflate`` 用
    ``zlib.decompressobj`` 分段解、解压后同样封顶；其它编码 → ``not_text``；只收 ``text/html``、
-   ``application/xhtml+xml``、``text/plain``；非 2xx → ``http_error``；
+   ``application/xhtml+xml``、``text/plain``；非 2xx → ``http_error``；字符集只认白名单
+   （``_CHARSETS``，按 ``codecs.lookup`` 规范名比对），表外（含 ``punycode``、``idna`` 这类非线性或会抛
+   ``UnicodeError`` 的编解码器）一律按 UTF-8、坏字节换替换符；解码在工作线程里跑；
 6. 抽正文（``extract.py``）：html 正文不足 200 字 → ``needs_script`` / ``not_text``；``text/plain`` 不设
    200 字门槛，只要非空；
-7. 交回 ``Observation``，``Gate.record(done)``；第 3–6 步任何拒绝、异常或被取消都记 ``failed``（屏蔽
-   取消、限时 5 秒）。
+7. 交回 ``Observation``，``Gate.record(done, receipt_ref="host:<最终主机>")``；第 3–6 步任何拒绝、异常或
+   被取消都记 ``failed``。两种记法都屏蔽取消、限时 5 秒。
+
+留痕不含路径与查询串：闸门请求的摘要只写第一跳的主机；跟过重定向后真正读到内容的主机记在 ``done`` 的
+``receipt_ref`` 里（``host:`` 加规范化后的主机名或 IP，只有主机，没有协议、端口、路径与查询串）。
 
 ``summary``：没有标题时就是正文前 ``text_chars`` 字；有标题时是「标题、换行、正文」整体截到
 ``text_chars`` 字（正文本来就以标题开头时不重复）。
@@ -30,12 +35,13 @@
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import logging
 import zlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urljoin, urlsplit
 
 import anyio
 import httpcore
@@ -68,15 +74,24 @@ _TEXT_TYPES = frozenset({"text/html", "application/xhtml+xml", "text/plain"})
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 _PATH_SAFE = "/%:@!$&'()*+,;=-._~"
 _RECORD_SECONDS = 5.0
+_CHARSETS = frozenset(codecs.lookup(name).name for name in (
+    "utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-32-le", "utf-32-be",
+    "ascii", "gbk", "gb2312", "gb18030", "big5", "big5hkscs", "shift_jis", "cp932", "euc-jp",
+    "iso-2022-jp", "euc-kr", "cp949", "koi8-r", "koi8-u",
+    *(f"iso-8859-{n}" for n in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16)),
+    *(f"windows-{n}" for n in range(1250, 1259)),
+))
+"""认的字符集（``codecs.lookup`` 规范名）：常见的单字节、多字节文本编码，解码都是线性的、坏字节可替换。"""
 _NETWORK_ERRORS = (httpcore.NetworkError, httpcore.ProtocolError, httpcore.TimeoutException,
                    httpcore.UnsupportedProtocol)
 
 
 @dataclass(frozen=True)
 class _Fetched:
-    """取到的一页：最终网址、解码后的正文、是不是 html。"""
+    """取到的一页：最终网址、最终主机（规范化后，只有主机）、解码后的正文、是不是 html。"""
 
     url: str
+    host: str
     body: str
     html: bool
 
@@ -176,12 +191,34 @@ def _content_length(response: httpcore.Response, max_bytes: int) -> None:
         raise WebReadRefused("too_large")
 
 
-def _decode(data: bytes, charset: str | None) -> str:
-    """按字符集解码；没给字符集按 UTF-8（坏字节换成替换符）；不认识的字符集 → ``not_text``。"""
+def _codec(charset: str | None) -> str:
+    """选解码用的字符集：在白名单里用它的规范名；没给或不在表里（含不认识的）一律 UTF-8。
+
+    表外按 UTF-8 是明文规定的读法，不是吞错：``punycode`` 解码是平方复杂度、``idna`` 抛 ``UnicodeError``，
+    这类编解码器不能交给对方随便点名。
+    """
+    if not charset:
+        return "utf-8"
     try:
-        return data.decode(charset or "utf-8", errors="replace")
-    except LookupError as exc:
-        raise WebReadRefused("not_text", message=f"不认识的字符集 {charset}") from exc
+        name = codecs.lookup(charset).name
+    except LookupError:
+        _log.info("网页声明了不认识的字符集 %r，按 UTF-8 读", charset[:40])
+        return "utf-8"
+    if name not in _CHARSETS:
+        _log.info("网页声明的字符集 %s 不在白名单里，按 UTF-8 读", name)
+        return "utf-8"
+    return name
+
+
+async def _decode(data: bytes, charset: str | None) -> str:
+    """在工作线程里解码（坏字节换成替换符）；被取消时不等线程，交给外层限时。"""
+    return await anyio.to_thread.run_sync(_decode_sync, data, _codec(charset),
+                                          abandon_on_cancel=True)
+
+
+def _decode_sync(data: bytes, codec: str) -> str:
+    """同步解码；``codec`` 已过白名单，只会是线性、``errors="replace"`` 下不抛错的编解码器。"""
+    return data.decode(codec, errors="replace")
 
 
 def _origin(scope: Scope, labels: tuple[Label, ...]) -> Origin:
@@ -236,16 +273,16 @@ class GatedWebReader:
         gate = self._gate()
         decision_id = await self._admit(gate, scope, parts, purpose, labels)
         try:
-            fetched = await self._fetch(url)
-            page = await self._page(fetched)
+            fetched, page = await self._read_within_limit(url)
         except BaseException:
-            await self._record_failed(gate, scope, decision_id)
+            await self._record(gate, scope, decision_id, "failed", None)
             raise
         observation = Observation(
             source="web", external_id=hashlib.sha256(fetched.url.encode()).hexdigest()[:16],
             kind="page", summary=_summary(page, self._text_chars), ref=fetched.url,
             fetched_at=self._clock(), label=Label(scope.compartment, "external"))
-        await gate.record(scope, decision_id, outcome="done", receipt_ref=None)
+        # 留痕只记最终主机，不记路径与查询串（见模块说明）
+        await self._record(gate, scope, decision_id, "done", f"host:{fetched.host}")
         return observation, page.links
 
     async def _admit(self, gate: Gate, scope: Scope, parts: SplitResult,
@@ -255,29 +292,36 @@ class GatedWebReader:
         decision = await gate.decide(GateRequest(
             scope=scope, effect=EffectClass.SEARCH, action="web.read", target=None,
             input_labels=input_labels, origin=_origin(scope, input_labels),
-            summary=f"读一个网页（主机 {parts.hostname or ''}）", change="none",
+            summary=f"读一个网页（主机 {host_of(parts)}）", change="none",
             purpose=purpose))
         if decision.verdict != "allow":
             raise WebReadRefused("gate_denied", message=decision.reason)
         return decision.decision_id
 
-    async def _record_failed(self, gate: Gate, scope: Scope, decision_id: str) -> None:
-        """记 ``failed``：屏蔽取消、至多等 5 秒；记不上写日志（原异常照抛）。"""
+    async def _record(self, gate: Gate, scope: Scope, decision_id: str,
+                      outcome: Literal["done", "failed"], receipt_ref: str | None) -> None:
+        """记结果：屏蔽取消、至多等 5 秒；记不上写日志（失败路径的原异常照抛）。"""
         with anyio.move_on_after(_RECORD_SECONDS, shield=True) as cancel:
-            await gate.record(scope, decision_id, outcome="failed", receipt_ref=None)
+            await gate.record(scope, decision_id, outcome=outcome, receipt_ref=receipt_ref)
         if cancel.cancelled_caught:
-            _log.warning("读网页失败后 %s 秒内没记上判定 %s 的结果", _RECORD_SECONDS, decision_id)
+            _log.warning("读网页后 %s 秒内没记上判定 %s 的结果（%s）", _RECORD_SECONDS,
+                         decision_id, outcome)
 
-    async def _fetch(self, url: str) -> _Fetched:
-        """整次取页（解析、连接、所有跳、收完）限时；新开连接池，读完关。"""
-        backend = GuardedBackend(resolver=self._resolver, inner=self._backend)
+    async def _read_within_limit(self, url: str) -> tuple[_Fetched, Page]:
+        """整次读（取页、解码、抽正文）共用一个时限；超时 → ``timeout``（抽取线程被弃置，不等它）。"""
         try:
             with anyio.fail_after(self._timeout):
-                async with httpcore.AsyncConnectionPool(network_backend=backend,
-                                                        retries=0) as pool:
-                    return await self._follow(pool, url)
+                fetched = await self._fetch(url)
+                return fetched, await self._page(fetched)
         except TimeoutError as exc:
             raise WebReadRefused("timeout") from exc
+
+    async def _fetch(self, url: str) -> _Fetched:
+        """取页（解析、连接、所有跳、收完）；新开连接池，读完关。限时在 ``_read_within_limit``。"""
+        backend = GuardedBackend(resolver=self._resolver, inner=self._backend)
+        try:
+            async with httpcore.AsyncConnectionPool(network_backend=backend, retries=0) as pool:
+                return await self._follow(pool, url)
         except _NETWORK_ERRORS as exc:
             raise WebReadRefused("http_error", message="网页连不上或回应坏了") from exc
 
@@ -310,8 +354,8 @@ class GatedWebReader:
         body = _Body(self._max_bytes, encoding)
         async for chunk in response.aiter_stream():
             body.feed(chunk)
-        text = _decode(body.finish(), charset)
-        return _Fetched(url=url, body=text, html=media != "text/plain")
+        text = await _decode(body.finish(), charset)
+        return _Fetched(url=url, host=host_of(urlsplit(url)), body=text, html=media != "text/plain")
 
     async def _page(self, fetched: _Fetched) -> Page:
         """抽正文并判够不够。"""

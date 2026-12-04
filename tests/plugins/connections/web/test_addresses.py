@@ -159,3 +159,21 @@ def test_check_url_accepts_public(url: str) -> None:
 def test_refused_ip_embedded_v4(text: str, refused: bool) -> None:
     """嵌入 IPv4 的三种写法按嵌入的 IPv4 判：公网放行，私网拒（Review Focus 第 1 条）。"""
     assert refused_ip(ip_address(text)) is refused
+
+
+@pytest.mark.parametrize("url", [
+    "http://ｍｅｔａｄａｔａ.google.ｉｎｔｅｒｎａｌ/",     # 全角云元数据名
+    "http://ｌｏｃａｌｈｏｓｔ/",                         # 全角 localhost
+    "http://ＬＯＣＡＬＨＯＳＴ．/",                       # 全角大写加全角末尾点
+    "http://ｎａｓ．ｌｏｃａｌ/",                         # 全角点分隔的局域网后缀
+    "http://local­host/",                           # 软连字符在 IDNA 里被删掉
+    "http://１２７．０．０．１/",                         # 全角数字写的回环地址
+])
+async def test_hostname_rules_apply_after_normalization(url: str) -> None:
+    """主机名规则对规范化（NFKC、IDNA）之后的主机判：全角写法同样 ``private_address``，
+    不解析、``connect_tcp`` 0 次、不过闸。"""
+    rig = make_rig()
+    with pytest.raises(WebReadRefused) as e:
+        await rig.reader.read(A, url, purpose=UsagePurpose.OWNER_TASK)
+    assert e.value.reason == "private_address"
+    assert rig.resolver.calls == [] and rig.network.connects == [] and rig.gate.decisions == {}

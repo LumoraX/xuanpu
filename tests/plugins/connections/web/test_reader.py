@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import threading
 import time
 import zlib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import anyio
 import pytest
 
+from plugins.connections.web import extract
 from plugins.connections.web.reader import _Body
 from server.kernel.connectors.web import WebReadRefused
 from server.kernel.models.ports import UsagePurpose
 from server.kernel.scope import EXTERNAL_LABEL
+from tests.fakes.gate import TableGate
+from tests.fakes.models import FakeBudget
 from tests.fakes.scope import scope_for
 from tests.plugins.connections.web.fake_site import (
     PUBLIC_IP,
@@ -26,7 +30,6 @@ from tests.plugins.connections.web.rig import NOW, Rig, make_rig
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from typing import Any
 
 A = scope_for("own_a")
 URL = "https://example.com/a?q=secret"
@@ -239,3 +242,86 @@ async def test_unresolvable_host_is_http_error() -> None:
     assert (refused.reason, refused.http_status) == ("http_error", None)
     (record,) = rig.gate.decisions.values()
     assert record.outcome == "failed"
+
+
+@pytest.mark.parametrize("charset", ["punycode", "idna"])
+async def test_dangerous_charset_read_as_utf8(charset: str) -> None:
+    """``charset=punycode``（解码平方复杂度）、``charset=idna``（抛 ``UnicodeError``）不在白名单：
+    按 UTF-8 读，很快交回正文，不卡住、不漏未处理异常。"""
+    body = "-" + "9" * 1_000_000
+    rig = _rig_with(page(body, content_type=f"text/plain; charset={charset}"))
+    start = time.monotonic()
+    with anyio.fail_after(5):
+        obs = await rig.reader.read(A, URL, purpose=UsagePurpose.OWNER_TASK)
+    assert time.monotonic() - start < 2
+    assert obs.summary == body[:8000]
+    (record,) = rig.gate.decisions.values()
+    assert record.outcome == "done"
+
+
+async def test_whitelisted_and_unknown_charsets() -> None:
+    """白名单里的 gbk 照它解；不认识的字符集按 UTF-8 读（不再是 ``not_text``）。"""
+    gbk = _rig_with(Reply(headers=[("Content-Type", "text/plain; charset=GBK")],
+                          body=["国标码正文".encode("gbk")]))
+    assert (await gbk.reader.read(A, URL, purpose=UsagePurpose.OWNER_TASK)).summary == "国标码正文"
+    odd = _rig_with(page("正文", content_type="text/plain; charset=no-such-thing"))
+    assert (await odd.reader.read(A, URL, purpose=UsagePurpose.OWNER_TASK)).summary == "正文"
+
+
+async def test_slow_extraction_counts_toward_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """抽正文也算在总时限里：抽取卡住时 ``timeout=0.2`` 下 0.5 秒内 ``timeout``，判定记 ``failed``。"""
+    release = threading.Event()
+
+    def stuck(html: str, base_url: str) -> Any:
+        """一直卡着，直到测试放行。"""
+        release.wait(10)
+        raise AssertionError("不该等到抽取跑完")
+
+    monkeypatch.setattr(extract, "_extract_sync", stuck)
+    rig = _rig_with(page("<html><body><p>正文</p></body></html>", content_type=HTML),
+                    timeout_seconds=0.2)
+    start = time.monotonic()
+    try:
+        assert (await _refused(rig)).reason == "timeout"
+        assert time.monotonic() - start <= 0.5
+    finally:
+        release.set()
+    (record,) = rig.gate.decisions.values()
+    assert record.outcome == "failed"
+
+
+async def test_done_record_has_final_host_only() -> None:
+    """重定向到别的主机：``done`` 的回执只记最终主机，不含协议、端口、路径与查询串。"""
+    site = FakeSite()
+    site.add("example.com", "/a?q=secret", redirect("https://other.test/b?token=secret"))
+    site.add("other.test", "/b?token=secret", page("到了"))
+    rig = make_rig(site=site, resolver=FakeResolver({"other.test": ["8.8.8.8"]}))
+    await rig.reader.read(A, URL, purpose=UsagePurpose.OWNER_TASK)
+    (record,) = rig.gate.decisions.values()
+    assert (record.outcome, record.receipt_ref) == ("done", "host:other.test")
+    assert record.request.summary == "读一个网页（主机 example.com）"
+
+
+class _CancellingGate(TableGate):
+    """记结果时先把外层取消掉再真记：不屏蔽取消的话这次记录会丢。"""
+
+    scope_to_cancel: anyio.CancelScope | None = None
+
+    async def record(self, scope: Any, decision_id: str, *, outcome: Any,
+                     receipt_ref: str | None) -> None:
+        """取消外层，让出一次，再记。"""
+        assert self.scope_to_cancel is not None
+        self.scope_to_cancel.cancel()
+        await anyio.sleep(0.01)
+        await super().record(scope, decision_id, outcome=outcome, receipt_ref=receipt_ref)
+
+
+async def test_done_record_shielded_from_cancel() -> None:
+    """成功路径记 ``done`` 时外层被取消：仍然记上（屏蔽取消）。"""
+    gate = _CancellingGate(FakeBudget("normal"))
+    rig = _rig_with(page("正文"), gate=gate)
+    with anyio.CancelScope() as outer:
+        gate.scope_to_cancel = outer
+        await rig.reader.read(A, URL, purpose=UsagePurpose.OWNER_TASK)
+    (record,) = rig.gate.decisions.values()
+    assert record.outcome == "done"
