@@ -15,10 +15,13 @@ from server.contexts.governance.silence.domain.due import DueVerdict
 from server.contexts.governance.silence.domain.settings import SilenceSettings
 from server.contexts.governance.silence.domain.watch import SilenceWatch
 from server.kernel.scope import OWNER_LABEL
+from server.kernel.storage.ports import VersionConflict
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from server.kernel.scope import Scope
-    from server.kernel.storage.ports import Document, DocumentStore
+    from server.kernel.storage.ports import Document, DocumentStore, Storage
 
 SETTINGS = "governance.silence_settings"
 """设置集合：每位主人一份，id 是 ``SETTINGS_ID``。"""
@@ -155,4 +158,46 @@ async def delete_watch(docs: DocumentStore, scope: Scope, decision_id: str,
 
 __all__ = ["SETTINGS", "SETTINGS_ID", "WATCHES", "Versioned", "delete_watch", "from_doc", "iso",
            "load_settings", "load_watch", "query_watches", "save_settings", "save_watch",
-           "settings_or_default", "to_body"]
+           "settings_or_default", "to_body", "update_watch"]
+
+
+# ---- 比较交换地改一份盯守 ----
+
+_RETRIES = 5
+
+
+async def _update_once(storage: Storage, scope: Scope, decision_id: str,
+                       change: Callable[[SilenceWatch], SilenceWatch | None],
+                       event: tuple[str, Callable[[SilenceWatch], dict[str, Any]]] | None
+                       ) -> SilenceWatch | None:
+    """一次读改写（冲突时整个事务作废、``VersionConflict`` 往外抛）。"""
+    async with storage.unit_of_work(scope) as uow:
+        found = await load_watch(uow.documents, scope, decision_id)
+        if found is None:
+            return None
+        updated = change(found.value)
+        if updated is None:
+            return None
+        await save_watch(uow.documents, scope, updated, version=found.version)
+        if event is not None:
+            uow.events.append(event[0], event[1](updated), label=OWNER_LABEL)
+    return updated
+
+
+async def update_watch(storage: Storage, scope: Scope, decision_id: str,
+                       change: Callable[[SilenceWatch], SilenceWatch | None], *,
+                       event: tuple[str, Callable[[SilenceWatch], dict[str, Any]]] | None = None
+                       ) -> SilenceWatch | None:
+    """读、改、按版本写回；``change`` 交回 None 表示不改（交回 None）。冲突就重读再改。
+
+    ``event`` 给了时，在同一事务里追加这条事件（载荷由改后的盯守算）。交回写回的盯守。
+
+    Raises:
+        VersionConflict: 争用过多（重试 5 次仍冲突），留给事件框架重投。
+    """
+    for _ in range(_RETRIES):
+        try:
+            return await _update_once(storage, scope, decision_id, change, event)
+        except VersionConflict:
+            continue
+    raise VersionConflict(f"盯守 {decision_id} 争用过多，留待重投")
