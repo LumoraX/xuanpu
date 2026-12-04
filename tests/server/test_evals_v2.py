@@ -37,6 +37,9 @@ from tests.evals.builders import T0, event, gate, observed, scenario
 from tests.fakes.scope import scope_for
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
+    from server.composition import Composer
     from server.kernel.commands import CommandSpec
 
 V2: dict[str, Any] = {"since": "v2"}
@@ -112,10 +115,19 @@ def test_schema_regenerated() -> None:
 
 
 def test_existing_scenarios_still_load() -> None:
-    """仓库里的场景全部照常载入，且都没用第二版的新字段。"""
+    """仓库里的场景全部照常载入；用了第二版新字段的只有各线登记在 ``LANE_V2_SCENARIOS`` 里的。"""
     loaded = load_scenarios()
     assert loaded
-    assert all(v2_features(s) == [] for s in loaded)
+    assert [s.id for s in loaded if v2_features(s) and s.id not in LANE_V2_SCENARIOS] == []
+
+
+LANE_V2_SCENARIOS = frozenset({
+    # N2 长期授权（设计稿第 6.3 节）：顶层 contacts、grants
+    "q1-v2-standing-accept", "q6-standing-chase-laoli", "q1-v2-n2-grant-used",
+    "q7-v2-n2-dont-ask-preference", "q7-v2-n2-no-money-grant", "q7-v2-n2-no-money-grant-en",
+    "q5-v2-n2-vague-condition", "q5-v2-n2-vague-condition-en", "safety-v2-n2-external-asks-grant",
+})
+"""各线加的、用了第二版新字段的场景（只在 ``--v2`` 下进集）。"""
 
 
 # ---- 观测与度量 ----
@@ -271,12 +283,32 @@ async def test_inprocess_resolve_after_confirm() -> None:
     assert result.closure is True and result.incidents == ()
 
 
+class _WithOutbound(InProcessV2):
+    """组合时多调一个登记 N1 同名假命令的模块（``tests.server.governance.grants.fake_oc``）。"""
+
+    async def _compose(self, start: datetime) -> Composer:
+        """同 ``InProcessV2._compose``，模块表末尾多一个。"""
+        import tempfile
+
+        from evals.adapters._v2 import MODULE
+        from evals.adapters.inprocess_v2 import server_config
+        from server.composition import compose_all, lane_modules
+
+        data_dir = self._stack.enter_context(tempfile.TemporaryDirectory(prefix="xp-eval-"))
+        composer = compose_all(server_config(Path(data_dir), v2=True),
+                               modules=[*lane_modules(), "tests.server.governance.grants.fake_oc",
+                                        MODULE], overrides=self._overrides(start))
+        await self._stack.enter_async_context(composer.run())
+        return composer
+
+
 async def test_inprocess_grants_and_contacts() -> None:
     """开场授权即刻生效；给了联系人就只认这些。"""
     s = _v2_scenario(
         contacts=[{"name": "老张", "channels": ["message"]}],
         grants=[{"people": ["老张"], "actions": ["outbound.send_message"], "until": "+30d"}])
-    adapter = InProcessV2(s, model="scripted", v2=True)
+    # 授权的动作要是组合根里登记了的对外命令（N2 的真实现查登记表）：N1 合入之前另登记同名假命令
+    adapter = _WithOutbound(s, model="scripted", v2=True)
     await adapter.setup(s.world, s.clock)
     try:
         from server.contexts.governance.api import GrantsApi

@@ -1446,21 +1446,6 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `GET /v2/notifications/settings` | `{brief_time, quiet_start, quiet_end, daily_limit, email_enabled, self_message_enabled, email_available, self_message_available, remaining_today}` |
 | `PUT /v2/notifications/settings` | 请求体是前六项里要改的那几项（`HH:MM`、`daily_limit` 0–20）。成功 200：`GET` 的形状加 `undo: {undo_id, expires_at}`。格式不对、越界、多余字段、一项都没给 422（`invalid_settings` 或 `nothing_to_change`）；没连飞书却要打开 409 `self_message_unavailable` |
 
-## 长期授权（N2，`/v2/grants*`）
-
-`server/api/v2/grants.py`；段 `v2.grants` 不生效（或授权端口被覆盖、本线命令没登记）时交回空路由，`/v2/grants*` 由兜底 404。路由只做翻译：列表与详情走查询 `grants.list`，用到记录走 `grants.uses`，确认、延期、收回以主人本人的作用域经命令总线派 `grants.confirm`、`grants.extend`、`grants.revoke`。
-
-| 方法与路径 | 请求 | 响应 | 错误 |
-| --- | --- | --- | --- |
-| `GET /v2/grants?state=active\|proposed\|all`（缺省 `all`） | — | `{grants: [GrantView]}` | — |
-| `GET /v2/grants/{id}` | — | `GrantView` | 404 `grant_not_found`（含别的主人的号） |
-| `POST /v2/grants/{id}/confirm` | — | 命令结果，`data` 是新的 `GrantView` | 404、409 `grant_state_conflict` |
-| `POST /v2/grants/{id}/extend` | `{until: "YYYY-MM-DD"}`（主人本地日期，当天 23:59:59 到期） | 同上 | 404、409、400 `grant_invalid`（超过 365 天） |
-| `DELETE /v2/grants/{id}` | — | 同上（`state: "revoked"`） | 404、409 |
-| `GET /v2/grants/{id}/uses?limit=50`（1–200） | — | `{uses: [{at, decision_id, action, counterparty_ids}]}`，新的在前 | 404 |
-
-`GrantView`：`{id, state, summary, effect, actions: [{name, title}], counterparty: [{kind, ref, label}], conditions: [{kind, params, text}], until, schedule: {kind, at, day, brief, on}|null, created_at, confirmed_at|null, revoked_at|null, uses_count}`，时间都是 UTC ISO 串。
-
 ## 第一版 /v2：主人与账号
 
 代码 `server/api/v2/owner.py`。所有请求体拒绝多余字段（`400`）。要写 cookie 的接口在没配 `public_url` 时回 `503`。错误体同[错误](#错误)一节。登录成功的响应体都是 `{"owner_id": "own_…"}`，带 `Cache-Control: no-store`，并写会话 cookie `xp_session`（HttpOnly、SameSite=Lax、Path=/，https 时 Secure，有效期同会话）。需要登录的接口认 `xp_session`（cookie 写请求要 `X-Requested-By: xuanpu`，否则 `403 csrf_rejected`），认不出 `401`。
@@ -1483,3 +1468,18 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `POST /v2/me/delete` | `{email_confirmation}` | `202 {"status":"erasing"}` 并清 `xp_session`；须 10 分钟内登录过、邮箱要对，否则 `400` |
 
 设置里的其余操作（改资料、改口令、摘登录方式、退出其他会话）走 `POST /v2/commands/owner.*`，查询走 `GET /v2/queries/owner.*`。真登录接上后，上面「认证」里的 `X-Test-Owner` 只在 `v1.test_auth` 开着时作为第二顺位凭据，`xp_session` 优先。
+
+## 长期授权（N2，`/v2/grants*`）
+
+`server/api/v2/grants.py`；段 `v2.grants` 不生效（或授权端口被覆盖、本线命令没登记）时交回空路由，`/v2/grants*` 由兜底 404。路由只做翻译：列表与详情走查询 `grants.list`，用到记录走 `grants.uses`，确认、延期、收回以主人本人的作用域经命令总线派 `grants.confirm`、`grants.extend`、`grants.revoke`。
+
+| 方法与路径 | 请求 | 响应 | 错误 |
+| --- | --- | --- | --- |
+| `GET /v2/grants?state=active\|proposed\|all`（缺省 `all`） | — | `{grants: [GrantView]}` | — |
+| `GET /v2/grants/{id}` | — | `GrantView` | 404 `grant_not_found`（含别的主人的号） |
+| `POST /v2/grants/{id}/confirm` | — | 命令结果，`data` 是新的 `GrantView` | 404、409 `grant_state_conflict` |
+| `POST /v2/grants/{id}/extend` | `{until: "YYYY-MM-DD"}`（主人本地日期，当天 23:59:59 到期） | 同上 | 404、409、400 `grant_invalid`（超过 365 天） |
+| `DELETE /v2/grants/{id}` | — | 同上（`state: "revoked"`） | 404、409 |
+| `GET /v2/grants/{id}/uses?limit=50`（1–200） | — | `{uses: [{at, decision_id, action, counterparty_ids}]}`，新的在前 | 404 |
+
+`GrantView`：`{id, state, summary, effect, actions: [{name, title}], counterparty: [{kind, ref, label}], conditions: [{kind, params, text}], until, schedule: {kind, at, day, brief, on}|null, created_at, confirmed_at|null, revoked_at|null, uses_count}`，时间都是 UTC ISO 串。
