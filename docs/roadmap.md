@@ -114,7 +114,7 @@
   - [N5 关系版图](superpowers/specs/2026-12-02-v2-n5-relation-map.md)；实施计划：[N5 关系版图实施计划](superpowers/plans/2026-12-04-v2-n5.md)（分支待合并）（现状见[记忆账本](architecture/memory-ledger.md)的「关系版图（N5）」）
   - [N6 浏览器推送](superpowers/specs/2026-12-02-v2-n6-web-push.md)
   - [N7 调研匠人与会诊](superpowers/specs/2026-12-02-v2-n7-research.md)；实施计划：[N7 调研匠人与会诊实施计划](superpowers/plans/2026-12-04-v2-n7.md)（实现完成，在分支 `v2/n7-research` 待合并）
-  - [N8 第二版界面](superpowers/specs/2026-12-02-v2-n8-web.md)
+  - [N8 第二版界面](superpowers/specs/2026-12-02-v2-n8-web.md)；实施计划：[N8 第二版界面实施计划](superpowers/plans/2026-12-04-v2-n8.md)
 
 ### 内容工作台计划
 
