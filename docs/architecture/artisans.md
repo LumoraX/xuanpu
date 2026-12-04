@@ -65,7 +65,7 @@
 
 ## 会诊（第二版，N7）
 
-`WorkshopApi.consult` 请 2 到 `consult_max_artisans` 位不重复、交得出文字结论（`produces` 含 md、html、docx 之一）的匠人各自给结论；同一委托同时至多一场（`ConflictError`）。一个事务里写会诊文档（集合 `workshop.consult`）与每位参与者的派工（同一份交代、必有「结论」「依据」「拿不准的」、`consult_role="participant"`、联网工具取与名片的交集），发 `ConsultStarted`。参与派工的事件信封不带委托号（L8 不会把单个参与者的交付当成委托办完；用量照样按委托计）。
+`WorkshopApi.consult` 请 2 到 `consult_max_artisans` 位不重复、交得出文字结论（`produces` 含 md、html、docx 之一）的匠人各自给结论；同一委托同时至多一场（`ConflictError`；靠 `workshop.consult_lock` 里以委托号为 id 的占位文档与会诊同一事务比较交换写）。会诊文档的标签随卡点与比对成果收紧（参与者读过网页，结论与分歧就标外部）。一个事务里写会诊文档（集合 `workshop.consult`）与每位参与者的派工（同一份交代、必有「结论」「依据」「拿不准的」、`consult_role="participant"`、联网工具取与名片的交集），发 `ConsultStarted`。参与派工的事件信封不带委托号（L8 不会把单个参与者的交付当成委托办完；用量照样按委托计）。
 
 `ConsultCoordinator`（`application/consult.py`）订阅工坊自己的 `JobAccepted`、`JobFailed`、`JobCancelled`、`JobBlocked`，按派工终态推进会诊——状态驱动、会诊文档按版本比较交换、重投与并发都只派一次比对、启动时对账：参与者卡住就记下要什么并以系统作用域取消；全部到终态后交回结论 ≥2 份就派一件比对派工（调研匠人，`relay_from` 是交回结论的那几件，信封带委托号）；不足 2 份写一件直接失败的比对派工（`consult_insufficient`，L8 照第一版回报卡点）并发 `ConsultConcluded(failed)`；全被主人取消则会诊 `cancelled`。比对报告由代码验收（`domain/consult.py`）：四节「比对结论」「各自的结论」「一致的」「分歧」齐全；每位参与者恰一条、以【名】开头、与原文「结论」节有 6 字连续相同；每条分歧点到至少两位；每节 ≤10 条、每条 ≤200 字；文件名恰为 `会诊比对（K 处分歧）.md`。比对派工收了就写结论（代码拼，K>0 时以「几位匠人有 K 处分歧，要你来定。」开头，≤1000 字）与一致、分歧的原文，发 `ConsultConcluded(concluded)`；对话里的回报是 L8 对比对派工 `JobAccepted` 的成果卡。会诊文档是通用文档，随核心导出带走、注销时删除。
 
@@ -249,5 +249,5 @@ Docker 路径照 `DockerSandboxProvider` 的现有代码写，还没有在真 Do
 - **作用域的隔间**：调度器的系统作用域与匠人作用域用私人隔间；成果标签取派工文档标签的隔间。第一版只有私人隔间，暂不影响。
 - **每次调度都读一遍**：每次 `kick` 读这位主人全部 `queued` 的派工与它们的上游；量大时要加索引或缓存。
 - **取消后的兜底丢弃**要签系统作用域：主人恰好变成不是 active 时，签发抛的 `OwnerInactive` 由调度器接住记日志，`cancelled` 已写下、取消本身不报错，孤儿成果留给重启时的清扫。
-- **第二版（N7）**：链接选择本身能带出少量信息（网页作者事先列一批链接，叫被注入的模型「按主人的数据挑第 k 个读」）；账本、一跳、同网站上限与次数上限把带宽压到每次尝试几十位以内，堵不死。模型自带的联网搜索把查询词原样交给能联网的模型（L5 插件），查询形状限制只挡得住显式网址与域名。读网页不查 `robots.txt`、不做每主机限速；PDF 与要跑脚本的页面读不了（`not_text`、`needs_script`）。同一委托同时开两场会诊的并发窗口没有原子占位（先查后写）。
+- **第二版（N7）**：链接选择本身能带出少量信息（网页作者事先列一批链接，叫被注入的模型「按主人的数据挑第 k 个读」）；账本、一跳、同网站上限与次数上限把带宽压到每次尝试几十位以内，堵不死。模型自带的联网搜索把查询词原样交给能联网的模型（L5 插件），查询形状限制只挡得住显式网址与域名。读网页不查 `robots.txt`、不做每主机限速；PDF 与要跑脚本的页面读不了（`not_text`、`needs_script`）。会诊走到 `cancelled` 时不发 `ConsultConcluded`（契约的状态里没有它）；会诊进行中把 `v2.research` 关掉，协调者不再订阅，会诊停在 `running`、委托挂住（参与派工的信封不带委托号），要主人在「更多」里取消。
 - **技能脚本不进类型检查**：照抄的脚本是沙盒里跑的数据，`pyproject.toml` 的 `[tool.mypy]` 用 `exclude = ["^plugins/artisans/[^/]+/skills/"]` 排除（document 与 report 都带 `docx-compose`，不排除会报重名模块）；ruff 照常检查。
