@@ -1,13 +1,44 @@
-"""治理的事件类型：导入本模块即登记。载荷只收引用与一句话摘要，不收外部原文。"""
+"""治理的事件类型：导入本模块即登记。载荷只收引用与一句话摘要，不收外部原文。
+
+第 3 波加法（W3-0 契约稿第 10.1、10.2 节）：``GateDecided``、``DecisionRequested``、
+``DecisionMade`` 的可选键，以及长期授权、久不回、收回的 12 个新事件。已有事件的新键用
+``model_serializer`` 控制落库：``GateDecided``、``DecisionRequested`` 只在有值时写，
+``DecisionMade`` 只在发出方写明时写（第二版才写）——第一版的载荷因此逐字不变（开工前收口 C31）。
+"""
 
 from __future__ import annotations
 
 from datetime import datetime  # noqa: TC003 —— pydantic 运行时要解析注解
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    SerializerFunctionWrapHandler,  # noqa: TC002 —— pydantic 运行时要解析注解
+    model_serializer,
+)
 
+from server.contexts.governance.api import GrantEffect  # noqa: TC001 —— 同上
 from server.kernel.events.registry import event_type
+from server.kernel.gate.ports import Basis, SilenceIntent  # noqa: TC001 —— 同上
+
+
+def _drop_empty(data: dict[str, Any], keys: frozenset[str]) -> dict[str, Any]:
+    """去掉 ``keys`` 里取值为 ``None`` 的键（新可选键只在有值时落库）。"""
+    return {k: v for k, v in data.items() if k not in keys or v is not None}
+
+
+_GATE_DECIDED_V2_KEYS = frozenset({
+    "basis", "grant_id", "wait_until", "on_silence", "claimed_origin", "draft_ref",
+    "answers", "deadline",
+})
+"""``GateDecided`` 第二版加的键。"""
+
+_DECISION_REQUESTED_V2_KEYS = frozenset({"wait_until", "draft_ref", "action"})
+"""``DecisionRequested`` 第二版加的键。"""
+
+_DECISION_MADE_V2_KEYS = frozenset({"deferral_ref", "action"})
+"""``DecisionMade`` 第二版加的键。"""
 
 
 @event_type("governance.GateDecided")
@@ -27,6 +58,20 @@ class GateDecided(BaseModel):
     # 以下两个是加法：旧事件没有它们，仍可读；origin 是 Origin 的取值，change 是 Change
     origin: str | None = None
     change: str | None = None
+    # 第二版加法（契约稿第 10.1 节）：只在有值时写进载荷
+    basis: Basis | None = None
+    grant_id: str | None = None
+    wait_until: datetime | None = None
+    on_silence: SilenceIntent | None = None
+    claimed_origin: str | None = None
+    draft_ref: str | None = None
+    answers: str | None = None
+    deadline: datetime | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_v2(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """第二版的键为空时不落库，第一版载荷逐字不变。"""
+        return _drop_empty(handler(self), _GATE_DECIDED_V2_KEYS)
 
 
 @event_type("governance.GateDenied")
@@ -63,6 +108,15 @@ class DecisionRequested(BaseModel):
     decision_id: str
     kind: Literal["confirm", "unknown_outcome"]
     summary: str
+    # 第二版加法（契约稿第 10.1 节）：只在有值时写进载荷
+    wait_until: datetime | None = None
+    draft_ref: str | None = None
+    action: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_v2(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """第二版的键为空时不落库，第一版载荷逐字不变。"""
+        return _drop_empty(handler(self), _DECISION_REQUESTED_V2_KEYS)
 
 
 @event_type("governance.DecisionMade")
@@ -73,6 +127,16 @@ class DecisionMade(BaseModel):
 
     decision_id: str
     resolution: Literal["approved", "rejected"]
+    # 第二版加法（契约稿第 10.1 节）：只在 table="v2" 时由发出方写明（可以写空）
+    deferral_ref: str | None = None
+    action: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_v2(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """发出方没写明的第二版键不落库；写明了（含空）照写。"""
+        data = handler(self)
+        return {k: v for k, v in data.items()
+                if k not in _DECISION_MADE_V2_KEYS or k in self.model_fields_set}
 
 
 @event_type("governance.UndoRegistered")
@@ -107,3 +171,136 @@ class Forgotten(BaseModel):
     context: str
     kind: str
     cause_event_id: str
+
+
+# ---- 第 3 波新事件（契约稿第 10.2 节）：载荷逐字照契约，可空的键也必填 ----
+
+
+@event_type("governance.GrantProposed")
+class GrantProposed(BaseModel):
+    """管家复述了一条长期授权，等主人确认（发出者 N2）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grant_id: str
+    summary: str
+    effect: GrantEffect
+    actions: list[str]
+    until: datetime
+    source_message_id: str | None
+
+
+@event_type("governance.GrantConfirmed")
+class GrantConfirmed(BaseModel):
+    """主人确认了一条长期授权。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grant_id: str
+    until: datetime
+
+
+@event_type("governance.GrantExtended")
+class GrantExtended(BaseModel):
+    """主人给长期授权延了期。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grant_id: str
+    until: datetime
+
+
+@event_type("governance.GrantRevoked")
+class GrantRevoked(BaseModel):
+    """主人收回了一条长期授权。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grant_id: str
+
+
+@event_type("governance.GrantExpired")
+class GrantExpired(BaseModel):
+    """长期授权到期（执行者 system）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grant_id: str
+
+
+@event_type("governance.GrantScheduleDue")
+class GrantScheduleDue(BaseModel):
+    """带时间表的长期授权到点；``run_key`` 是 ``grant:<grant_id>:<主人本地日期>``。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grant_id: str
+    run_key: str
+
+
+@event_type("governance.GrantUsed")
+class GrantUsed(BaseModel):
+    """闸门按长期授权放行了一件事（R11，与判定同一事务）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grant_id: str
+    decision_id: str
+    action: str
+    counterparty_ids: list[str]
+
+
+@event_type("governance.SilenceScheduled")
+class SilenceScheduled(BaseModel):
+    """一件等主人定的事排上了久不回的时间（发出者 N3）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision_id: str
+    wait_until: datetime
+    remind_at: datetime | None
+    on_silence: SilenceIntent
+
+
+@event_type("governance.SilenceReminded")
+class SilenceReminded(BaseModel):
+    """提醒主人还没回。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision_id: str
+    wait_until: datetime
+    notification_id: str | None
+
+
+@event_type("governance.SilenceSettled")
+class SilenceSettled(BaseModel):
+    """主人久不回，按说好的办（``act``）或先不办；由 ``Gate.settle`` 发出。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision_id: str
+    act: bool
+    reason: str
+    deferral_ref: str | None
+
+
+@event_type("governance.SilenceSettingsChanged")
+class SilenceSettingsChanged(BaseModel):
+    """主人改了久不回的设置（开关与等几小时）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    hours: int
+
+
+@event_type("governance.DecisionWithdrawn")
+class DecisionWithdrawn(BaseModel):
+    """管家收回了一件等主人定的事；由 ``Gate.withdraw`` 发出。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision_id: str
+    reason: str
+    deferral_ref: str | None

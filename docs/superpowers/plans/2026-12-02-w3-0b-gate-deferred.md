@@ -178,16 +178,16 @@
   - `RecordItem.kind` 加 `"settled"`、`"withdrawn"`；末尾加 `basis: str | None = None`（`from_body` 用 `.get`）。
   - `events.py`：`GateDecided` 加可选 `basis, grant_id, wait_until: datetime|None, on_silence, claimed_origin, draft_ref, answers, deadline: datetime|None`；`DecisionRequested` 加 `wait_until, draft_ref, action`；`DecisionMade.resolution` 仍是 `approved|rejected`，加 `deferral_ref, action`。新事件（载荷照契约稿第 10.2 节逐字）：`governance.GrantProposed`、`GrantConfirmed`、`GrantExtended`、`GrantRevoked`、`GrantExpired`、`GrantScheduleDue`、`GrantUsed`、`SilenceScheduled`、`SilenceReminded`、`SilenceSettled`、`SilenceSettingsChanged`、`DecisionWithdrawn`。
 
-- [ ] **Step 1: 写失败的测试**：
+- [x] **Step 1: 写失败的测试**：
   - `test_old_body_reads_none`：用合并前 `Decision.to_body()` 的 21 个键造的 body → `from_body` 成功，八个新字段为 `None`/`()`。
   - `test_roundtrip_new_fields`：全字段 `Decision`（`deadline` 带 `+08:00`）→ `to_body` → `from_body` 相等（时间换成 UTC 后相等）。
   - `test_allows_effect`：`verdict="confirm"` 配 `resolution` 为 `approved`、`silence_act` → 真；`silence_skip`、`withdrawn`、`rejected` → 假。
   - `test_record_kinds`：`RecordItem(kind="settled", basis="silence_rule")` 往返；旧 body（无 `basis`）读成 `None`。
   - `test_events_v2`：每个新事件按契约稿载荷 `model_validate` 成功，多一个键 `"x": 1` 被拒（`ValidationError`）；`GateDecided` 的旧载荷（10 个键）照样通过；`registered("governance.SilenceSettled")` 不抛。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/governance -q`；ruff；mypy 这三个文件。
-- [ ] **Step 5: 提交**：「W3-0b：判定文档、留痕行与治理事件的加法」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/governance -q`；ruff；mypy 这三个文件。
+- [x] **Step 5: 提交**：「W3-0b：判定文档、留痕行与治理事件的加法」。
 
 ### Task 4: 真闸门的第二版判定（`decide`）
 
