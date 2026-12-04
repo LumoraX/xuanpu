@@ -15,8 +15,9 @@ from tests.fakes.scope import scope_for
 from tests.server.governance.grants.composed import composed
 
 if TYPE_CHECKING:
-    from server.composition import Composer
     from collections.abc import AsyncIterator
+
+    from server.composition import Composer
 
 A = {"X-Test-Owner": "own_a"}
 B = {"X-Test-Owner": "own_b"}
