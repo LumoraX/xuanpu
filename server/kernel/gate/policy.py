@@ -185,10 +185,21 @@ def is_oc(request: GateRequest) -> bool:
     return request.effect in OC_EFFECTS
 
 
+def _tainted_v2(request: GateRequest) -> bool:
+    """第二版的 T：``input_labels`` 与 ``facts.carried_labels`` 里任一有外部内容。
+
+    命令总线会把 ``carried_labels`` 并进 ``input_labels``，但直接调 ``Gate.decide`` 的路径不保证；
+    两处都看只会更严。第一版表不看 ``facts``，不受影响。
+    """
+    if is_tainted(request.input_labels):
+        return True
+    return request.facts is not None and is_tainted(request.facts.carried_labels)
+
+
 def _shared_head(request: GateRequest) -> Verdict | None:
-    """第二版的 R1–R4：条件与理由同第一版；都不命中返回 None。"""
+    """第二版的 R1–R4：条件与理由同第一版（T 按 ``_tainted_v2`` 算）；都不命中返回 None。"""
     effect = request.effect
-    tainted = is_tainted(request.input_labels)
+    tainted = _tainted_v2(request)
     if tainted and (request.change in ("modify", "delete") or request.touches):
         return Verdict("R1", "deny", R1_REASON)
     if request.origin == Origin.EXTERNAL_DERIVED and effect not in _EXTERNAL_OK:
@@ -208,7 +219,7 @@ def _owner_said(request: GateRequest, *, vouched: bool) -> bool:
     if owner_actor(request):
         return True
     return (request.scope.actor.kind == "butler" and vouched
-            and not is_tainted(request.input_labels) and bool(request.evidence_ref))
+            and not _tainted_v2(request) and bool(request.evidence_ref))
 
 
 def needs_grant(request: GateRequest, *, pending_unknown: bool) -> bool:
@@ -222,8 +233,7 @@ def needs_grant(request: GateRequest, *, pending_unknown: bool) -> bool:
         return False
     if _owner_said(request, vouched=True):
         return False
-    return (not is_tainted(request.input_labels)
-            and request.origin != Origin.EXTERNAL_DERIVED)
+    return not _tainted_v2(request) and request.origin != Origin.EXTERNAL_DERIVED
 
 
 def needs_silence(request: GateRequest, *, pending_unknown: bool,
@@ -244,7 +254,7 @@ def _oc_verdict(request: GateRequest, ctx: PolicyContext) -> Verdict:
     """OC 的 R10 → R11 → R12（R1–R4 已判过不命中）。"""
     if _owner_said(request, vouched=ctx.vouched):
         return Verdict("R10", "allow", R10_REASON, basis="owner_said")
-    tainted = is_tainted(request.input_labels)
+    tainted = _tainted_v2(request)
     if not tainted and ctx.grant is not None:
         return Verdict("R11", "allow", R11_PREFIX + ctx.grant.summary, basis="grant",
                        grant_id=ctx.grant.grant_id)

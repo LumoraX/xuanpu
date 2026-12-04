@@ -136,6 +136,19 @@ class SealKey:
         return hmac.compare_digest(seal.mac, self._mac(request))
 
 
+def _verifies(key: SealKey, request: GateRequest) -> bool:
+    """验戳；请求编码不出摘要时按验不过算。
+
+    编码出错（不带时区的时间、孤立代理字符、不认识的类型）说明这份请求不可能是命令总线盖过戳的
+    ——总线盖戳时 ``seal`` 对同样的输入会抛错、盖不出来。所以这里交回假、由调用方降级成管家拟的，
+    这是验戳规则的结论，不是吞错；``seal`` 本身遇到这类输入照常抛。
+    """
+    try:
+        return key.verify(request)
+    except (ValueError, TypeError):  # UnicodeEncodeError 是 ValueError 的子类
+        return False
+
+
 def screen_owner_said(request: GateRequest, key: SealKey | None) -> tuple[GateRequest, bool]:
     """闸门判定前验「主人说的」：交回之后要用的请求，以及它算不算核过（``PolicyContext.vouched``）。
 
@@ -145,7 +158,7 @@ def screen_owner_said(request: GateRequest, key: SealKey | None) -> tuple[GateRe
     """
     if request.origin != Origin.OWNER_SAID or owner_actor(request):
         return request, False
-    if request.scope.actor.kind == "butler" and key is not None and key.verify(request):
+    if request.scope.actor.kind == "butler" and key is not None and _verifies(key, request):
         return request, True
     demoted = dataclasses.replace(
         request, origin=Origin.BUTLER_DRAFTED,

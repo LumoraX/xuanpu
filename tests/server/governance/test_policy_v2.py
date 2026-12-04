@@ -125,7 +125,7 @@ def test_r10_butler_needs_vouched() -> None:
     assert (out.rule, out.verdict, out.basis) == ("R12", "confirm", None)
     out = judge(req2(actor=ARTISAN, origin=Origin.OWNER_SAID, evidence_ref="msg_1"),
                 v2(vouched=True))
-    assert out.rule == "R12"
+    assert (out.rule, out.verdict, out.basis) == ("R12", "confirm", None)
     out = judge(req2(actor=OWNER, origin=Origin.OWNER_SAID), v2())
     assert out.rule == "R10"
 
@@ -238,3 +238,45 @@ def test_needs_silence_matrix() -> None:
 def test_reason_en_covers_v2() -> None:
     """英文表只收第二版五句。"""
     assert set(REASON_EN) == {R10_REASON, R11_PREFIX, R12_REASON, R12_TAINTED_REASON, R13_REASON}
+
+
+CARRIED = replace(FACTS, carried_labels=(EXTERNAL_LABEL,))
+
+
+def test_carried_labels_taint_grant() -> None:
+    """``input_labels`` 干净而拟稿自带外来标签：授权放不过去，R12 且不给等到几点。"""
+    out = judge(req2(facts=CARRIED, on_silence="do"), v2(grant=GRANT, silence=PLAN))
+    assert (out.rule, out.verdict, out.reason) == ("R12", "confirm", R12_TAINTED_REASON)
+    assert (out.basis, out.grant_id, out.wait_until) == (None, None, None)
+
+
+def test_carried_labels_taint_owner_said() -> None:
+    """拟稿自带外来标签时，验过戳的管家声称主人说的也走 R12。"""
+    out = judge(req2(facts=CARRIED, origin=Origin.OWNER_SAID, evidence_ref="msg_1"),
+                v2(vouched=True, grant=GRANT))
+    assert (out.rule, out.verdict, out.reason) == ("R12", "confirm", R12_TAINTED_REASON)
+
+
+def test_carried_labels_no_grant_or_silence() -> None:
+    """拟稿自带外来标签时不问授权、不算能等。"""
+    request = req2(facts=CARRIED, on_silence="do")
+    assert needs_grant(request, pending_unknown=False) is False
+    assert needs_silence(request, pending_unknown=False, grant=None) is False
+
+
+def test_carried_labels_r1() -> None:
+    """拟稿自带外来标签又要改已有的：R1。"""
+    assert judge(req2(facts=CARRIED, change="modify"), v2()).rule == "R1"
+
+
+def test_commitment_r10_r11_r12() -> None:
+    """承诺与对外走同样的 R10、R11、R12。"""
+    said = judge(req2(EffectClass.COMMITMENT, origin=Origin.OWNER_SAID, evidence_ref="msg_1"),
+                 v2(vouched=True))
+    assert (said.rule, said.verdict, said.basis) == ("R10", "allow", "owner_said")
+    granted = judge(req2(EffectClass.COMMITMENT), v2(grant=GRANT))
+    assert (granted.rule, granted.verdict, granted.basis, granted.grant_id) == (
+        "R11", "allow", "grant", "grt_1")
+    held = judge(req2(EffectClass.COMMITMENT, on_silence="do"), v2(silence=PLAN))
+    assert (held.rule, held.verdict, held.reason) == ("R12", "confirm", R12_REASON)
+    assert held.wait_until == PLAN.wait_until

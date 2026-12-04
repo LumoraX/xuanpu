@@ -150,3 +150,17 @@ def test_digest_naive_time_raises() -> None:
 def test_key_not_in_repr() -> None:
     """钥匙不出现在表示里。"""
     assert repr(KEY) == "SealKey(<hidden>)"
+
+
+def test_screen_unencodable_demotes() -> None:
+    """编码不出摘要的请求按验不过降级，不往外抛；``seal`` 对同样的输入照常抛。"""
+    naive = replace(REQ, facts=replace(FACTS, deadline=datetime(2026, 12, 4, 1, 0)),  # noqa: DTZ001
+                    owner_seal=OwnerSaidSeal(b"\0" * 32))
+    surrogate = replace(REQ, summary="给老张\ud800发消息", owner_seal=OwnerSaidSeal(b"\0" * 32))
+    for request in (naive, surrogate):
+        out, vouched = screen_owner_said(request, KEY)
+        assert vouched is False
+        assert (out.origin, out.claimed_origin, out.owner_seal) == (
+            Origin.BUTLER_DRAFTED, Origin.OWNER_SAID, None)
+        with pytest.raises(ValueError):
+            KEY.seal(request)
