@@ -16,6 +16,10 @@ from typing import TYPE_CHECKING, Any
 
 from server.contexts.workshop.adapters.jobs import JobDocuments
 from server.contexts.workshop.application.acceptance import check, parse_manifest
+from server.contexts.workshop.application.compare_check import (
+    compare_delivery_problems,
+    participant_conclusions,
+)
 from server.contexts.workshop.application.inputs import read, sources
 from server.contexts.workshop.application.ports import RunRequest
 from server.contexts.workshop.application.research import research_problems, research_sections
@@ -279,7 +283,7 @@ class Execution:
                 return
             await self._save(self._artisan,
                              transition(self._job, "accepting", at=self._d.clock()))
-            problems, delivered = self._judge(result)
+            problems, delivered = await self._judge(result, inputs)
             if not problems:
                 await self._accept(delivered, _with_external(out_label, result))
                 return
@@ -321,8 +325,12 @@ class Execution:
         await self._save(self._artisan, new, ("workshop.JobBlocked", JobBlocked(
             job_id=self._job.id, reason_code="needs_input", needs=needs)), label=label)
 
-    def _judge(self, result: RunResult) -> tuple[tuple[str, ...], tuple[Delivered, ...]]:
-        """验收：返回问题（空表示通过）与通过的文件。"""
+    async def _judge(self, result: RunResult, inputs: tuple[JobInput, ...]) -> tuple[
+            tuple[str, ...], tuple[Delivered, ...]]:
+        """验收：返回问题（空表示通过）与通过的文件。
+
+        第 3 波：调研派工（带 ``tools``）另查 ``findings.json`` 与出处；会诊的比对派工另按比对规则查。
+        """
         if result.manifest is None:
             return ("没有交付清单",), ()
         try:
@@ -344,6 +352,10 @@ class Execution:
             problems += ("这位匠人不交 json 成果",)
         if researching:
             problems += research_problems(delivered, result.sources)
+        if job.consult_role == "compare" and not problems:
+            conclusions = await participant_conclusions(
+                self._d.storage.documents, self._system, inputs, self._d.card)
+            problems += compare_delivery_problems(delivered, conclusions)
         return problems, delivered
 
     async def _reject(self, problems: tuple[str, ...]) -> bool:

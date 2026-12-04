@@ -8,6 +8,7 @@ from ulid import ULID
 
 from server.contexts.workshop.adapters.jobs import JobDocuments
 from server.contexts.workshop.api import JobId
+from server.contexts.workshop.application.consult import consult_status, start_consult
 from server.contexts.workshop.domain.errors import WorkshopRequestError
 from server.contexts.workshop.domain.job import TERMINAL, Job, transition
 from server.contexts.workshop.domain.labels import strictest
@@ -20,7 +21,15 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from server.contexts.vault.api import VaultApi, VaultArtifacts
-    from server.contexts.workshop.api import ArtisanInfo, JobSpec, JobState, JobStatus
+    from server.contexts.workshop.api import (
+        ArtisanInfo,
+        ConsultId,
+        ConsultSpec,
+        ConsultStatus,
+        JobSpec,
+        JobState,
+        JobStatus,
+    )
     from server.contexts.workshop.application.ports import ArtisanRoster
     from server.contexts.workshop.application.runner import JobRunner
     from server.contexts.workshop.domain.job import ConsultRole
@@ -148,6 +157,14 @@ class WorkshopService:
         if any(label.compartment != scope.compartment for label in labels):
             raise NotFoundError("输入不在本隔间")  # 别的隔间的东西当作看不见
         return labels
+
+    async def consult(self, scope: Scope, spec: ConsultSpec) -> ConsultId:
+        """开一场会诊（第 3 波 N7）；规则见 ``application/consult.py``。"""
+        return await start_consult(self, scope, spec, self._clock)
+
+    async def consult_status(self, scope: Scope, consult_id: ConsultId) -> ConsultStatus:
+        """查一场会诊；没有（或属于别的主人）抛 ``NotFoundError``。"""
+        return await consult_status(self, scope, consult_id)
 
     async def status(self, scope: Scope, job_id: JobId) -> JobStatus:
         """查一件活的状态；别的主人的当作不存在。"""

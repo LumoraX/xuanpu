@@ -163,3 +163,65 @@ def research_delivery(items: list[dict[str, Any]], *, cited: Sequence[str] = (),
     findings = json.dumps({"version": 1, "question": "宁拓营收", "findings": items,
                            "not_found": []}, ensure_ascii=False).encode()
     return deliver((report_name, "md", report), ("findings.json", "json", findings))
+
+
+def participant_md(conclusion: str) -> bytes:
+    """参与者的报告：三节。"""
+    return f"# 结论\n{conclusion}\n# 依据\n看了材料\n# 拿不准的\n无\n".encode()
+
+
+def compare_md(names: Sequence[str], conclusions: Sequence[str], *,
+               splits: Sequence[str] | None = None, agree: Sequence[str] = ("无",),
+               summary: str = "两位看法不同") -> tuple[str, bytes]:
+    """比对报告与它该叫的文件名；缺省一条分歧，点到前两位。"""
+    from server.contexts.workshop.domain.consult import compare_file_name
+
+    if splits is None:
+        splits = [f"【{names[0]}】认为有利，【{names[1]}】认为不利"]
+    each = "\n".join(f"- 【{n}】{c}" for n, c in zip(names, conclusions, strict=True))
+    text = (f"# 比对结论\n{summary}\n# 各自的结论\n{each}\n# 一致的\n"
+            + "\n".join(f"- {a}" for a in agree) + "\n# 分歧\n"
+            + "\n".join(f"- {s}" for s in splits) + "\n")
+    k = 0 if list(splits) == ["无"] else len(splits)
+    return compare_file_name(k), text.encode()
+
+
+class ConsultExecutor:
+    """会诊用的脚本化执行器：参与者按匠人交结论（或给定的结果），比对按输入照规则写（或给定的结果）。"""
+
+    def __init__(self, conclusions: Mapping[str, str | RunResult], *,
+                 compare: list[RunResult] | None = None,
+                 default: RunResult | None = None) -> None:
+        """``conclusions``：匠人 id → 结论原文或整份结果；``compare``：依次交的比对结果（用完按规则写）。"""
+        self.conclusions = dict(conclusions)
+        self.compare = list(compare or [])
+        self.default = default
+        self.requests: list[RunRequest] = []
+
+    async def run(self, req: RunRequest) -> RunResult:
+        """按派工的必有章节分辨参与者与比对。"""
+        import re
+
+        from server.contexts.workshop.domain.consult import COMPARE_SECTIONS, PARTICIPANT_SECTIONS
+        from tests.server.workshop.support import deliver
+
+        self.requests.append(req)
+        if req.required_sections == PARTICIPANT_SECTIONS:
+            given = self.conclusions[req.artisan_id]
+            if not isinstance(given, str):
+                return given
+            if not req.tools:
+                return deliver(("结论.md", "md", participant_md(given)))
+            empty = (b'{"version": 1, "question": "q", "findings": [], "not_found": ["\xe6\x97\xa0"]}')
+            return deliver(("结论.md", "md", participant_md(given)),
+                           ("findings.json", "json", empty))
+        if req.required_sections == COMPARE_SECTIONS:
+            if self.compare:
+                return self.compare.pop(0)
+            reports = [i for i in req.inputs if i.content_type == "text/markdown"]
+            names = re.findall(r"【([^【】]+)】", req.brief)[:len(reports)]
+            texts = [i.data.decode().split("\n")[1] for i in reports]
+            name, data = compare_md(names, texts)
+            return deliver((name, "md", data))
+        assert self.default is not None, f"没有脚本：{req.brief}"
+        return self.default
