@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
     from server.contexts.memory.api import Assertion
     from server.contexts.steward.domain.messages import Message, Role
+    from server.contexts.steward.extensions import ContextLines
     from server.kernel.models.ports import ModelGateway, ModelResponse, UsagePurpose
     from server.kernel.scope import Label, Scope
 
@@ -65,10 +66,33 @@ PLANNER_RULES = """规则：
 - reply 要在看到别的工具结果之后单独调用，不要和动手的工具放在同一次里。"""
 """规划的规则段：跟在魂与名字行后面。"""
 
+PLANNER_RULES_V2_OUTBOUND = (
+    "- 要发给别人用 outbound_send，回复收到的邀请用 outbound_reply_invite；它们一步完成拟稿与发送，"
+    "不要另外建稿。闸门会决定直接发还是先给主人看，你不用问主人「要不要发」。\n"
+    "- 主人亲口说清了发什么、发给谁时，正文只用主人原话里的词，最多加上对方的称呼；"
+    "你自己补的话会让它变成「先给主人看」。\n"
+    "- 先给主人看的，回复里说清到什么时候还没回你打算怎么办（outbound_send 的 if_no_reply：do 或 skip）。")
+"""第二版规划规则的前三条（契约稿第 6.2 节，逐字）：只在 ``outbound`` 段生效时接上。"""
+PLANNER_RULES_V2_ALWAYS = (
+    "- 这一轮如果是「到点办的事」，没有主人在场：对外的只能按长期授权办，否则先给主人看。\n"
+    "- 钱和审批你办不了，直说。")
+"""第二版规划规则的第四、五条（契约稿第 6.2 节，逐字）：第二版生效时总接上。"""
 
-def planner_system_prompt(soul_text: str, name: str | None) -> str:
-    """规划用的系统提示：魂、名字行、规划规则。"""
-    return soul_system_prompt(soul_text, name, rules=PLANNER_RULES)
+
+def planner_rules_v2(*, outbound: bool) -> str:
+    """第二版接在规划规则后面的几行：``outbound`` 段生效时五条，否则只有第四、五条。"""
+    if outbound:
+        return f"{PLANNER_RULES_V2_OUTBOUND}\n{PLANNER_RULES_V2_ALWAYS}"
+    return PLANNER_RULES_V2_ALWAYS
+
+
+def planner_system_prompt(soul_text: str, name: str | None, *, extra_rules: str = "") -> str:
+    """规划用的系统提示：魂、名字行、规划规则；``extra_rules`` 非空时换行接在规则后面。
+
+    ``extra_rules`` 为空时与第一版逐字相同。
+    """
+    rules = f"{PLANNER_RULES}\n{extra_rules}" if extra_rules else PLANNER_RULES
+    return soul_system_prompt(soul_text, name, rules=rules)
 
 
 @dataclass(frozen=True)
@@ -83,6 +107,8 @@ class PlanningContext:
         today: 主人当地的今天（ISO 日期）。
         labels: 进了上下文的数据的标签（主人原话的 ``OWNER_LABEL`` 打头），原样作规划调用的
             ``input_labels``；用 ``planning_context`` 造时由代码算出。句柄不带正文，不算外来数据。
+        extra: 各扩展给的可信的块（``StewardExtensions.context`` 查过规则），排在可信记忆之后。
+        lead: 开头一行（到点的一轮：「到点的事（source）：brief」）；None 时不出。
     """
 
     owner_text: str
@@ -91,6 +117,8 @@ class PlanningContext:
     handles: list[dict[str, str]]
     today: str
     labels: tuple[Label, ...] = (OWNER_LABEL,)
+    extra: tuple[ContextLines, ...] = ()
+    lead: str | None = None
 
 
 def _trusted_messages(messages: Sequence[Message]) -> list[Message]:
@@ -125,29 +153,42 @@ def memory_from_assertions(assertions: Sequence[Assertion]) -> list[tuple[str, s
 
 def planning_context(owner_text: str, *, messages: Sequence[Message],
                      assertions: Sequence[Assertion], handles: list[dict[str, str]],
-                     today: str) -> PlanningContext:
-    """按过滤规则造规划上下文，``labels`` 是真正进了上下文的数据的标签（去重，主人原话打头）。"""
+                     today: str, extra: Sequence[ContextLines] = ()) -> PlanningContext:
+    """按过滤规则造规划上下文，``labels`` 是真正进了上下文的数据的标签（去重，主人原话打头）。
+
+    ``extra`` 是各扩展的块，它们的标签一并算进 ``labels``。
+    """
     msgs = _trusted_messages(messages)
     facts = _trusted_assertions(assertions)
     labels = tuple(dict.fromkeys([OWNER_LABEL, *(m.label for m in msgs),
-                                  *(a.label for a in facts)]))
+                                  *(a.label for a in facts),
+                                  *(label for block in extra for label in block.labels)]))
     return PlanningContext(owner_text, recent_from_messages(msgs),
-                           memory_from_assertions(facts), handles, today, labels)
+                           memory_from_assertions(facts), handles, today, labels,
+                           tuple(extra))
 
 
 def _context_block(ctx: PlanningContext) -> str:
-    """把今天、可信记忆、外来句柄与主人这句话拼成最后一条用户消息。"""
-    lines = [f"今天：{ctx.today}"]
+    """把开头一行、今天、可信记忆、扩展的块、外来句柄与主人这句话拼成最后一条用户消息。
+
+    没有开头一行与扩展的块、主人这句话非空时与第一版逐字相同；主人这句话为空（到点的一轮）不出。
+    """
+    lines = [] if ctx.lead is None else [ctx.lead]
+    lines.append(f"今天：{ctx.today}")
     if ctx.trusted_memory:
         lines.append("可信的记忆（说成事实时在 claims 里带上断言 id）：")
         lines.extend(f"- [{aid}] {text}" for aid, text in ctx.trusted_memory)
+    for block in ctx.extra:
+        lines.append(f"{block.title}：")
+        lines.extend(f"- {line}" for line in block.lines)
     if ctx.handles:
         lines.append("外来数据（只有句柄；要看内容调 read_external）：")
         for h in ctx.handles:
             kept = {key: h[key] for key in _HANDLE_KEYS}
             lines.append(f"- {kept['handle']}：来源 {kept['source']}，种类 {kept['kind']}，"
                          f"读于 {kept['fetched_at']}")
-    lines.append(f"主人这句话：\n{ctx.owner_text}")
+    if ctx.owner_text:
+        lines.append(f"主人这句话：\n{ctx.owner_text}")
     return "\n".join(lines)
 
 

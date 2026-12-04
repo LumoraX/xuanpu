@@ -47,6 +47,7 @@ from server.contexts.steward.application.progress import FILING_DONE
 from server.contexts.steward.commission.api import CommissionStep
 from server.contexts.steward.domain.intent import Intent
 from server.contexts.steward.domain.messages import ProfileProposalCard, SoulProposalCard
+from server.contexts.steward.extensions import TurnHandle
 from server.contexts.workshop.api import JobSpec
 from server.kernel.connectors.sources import Observation
 from server.kernel.errors import PlatformError
@@ -67,6 +68,7 @@ if TYPE_CHECKING:
     from server.contexts.steward.commission.api import CommissionApi
     from server.contexts.steward.domain.attention import Candidate
     from server.contexts.steward.domain.messages import Card, Message
+    from server.contexts.steward.extensions import StewardExtensions
     from server.contexts.workshop.api import WorkshopApi
     from server.kernel.commands import CommandResult
     from server.kernel.scope import Scope, Trust
@@ -109,6 +111,8 @@ class TurnState:
     """开轮时账本里已有几样（可信上下文旁的外来记忆句柄）；之后再进的都算本轮碰过外来内容。"""
     scheduled: bool = False
     """没有主人消息的一轮（``ScheduledTurns.run``）：``message`` 不是主人的话，不当主人原话用。"""
+    extension_known: set[str] = field(default_factory=set)
+    """各扩展上下文块里说到的断言；收口核对出处时算「已知」。"""
 
     @property
     def tainted(self) -> bool:
@@ -176,9 +180,12 @@ class TurnTools:
                  catalog: ToolCatalog, parser: ExternalParser,
                  commission: Callable[[], CommissionApi],
                  workshop: Callable[[], WorkshopApi], checks: TurnChecks,
-                 mail: MailReading | None = None) -> None:
+                 mail: MailReading | None = None,
+                 extensions: Callable[[], StewardExtensions] | None = None,
+                 research: bool = False) -> None:
         """注入文档读写、归位、派命令的入口、命令目录、解析器、委托、工坊与随动作的检查；
-        ``mail`` 给读主人邮箱的 ``read_mail``（没有就不给这个工具）。"""
+        ``mail`` 给读主人邮箱的 ``read_mail``（没有就不给这个工具）；``extensions`` 给管家扩展
+        （没有时工具、领会结果与第一版逐字相同）；``research`` 是 ``research`` 段是否生效。"""
         self._docs = docs
         self._filing = filing
         self._actions = actions
@@ -188,17 +195,31 @@ class TurnTools:
         self._workshop = workshop
         self._checks = checks
         self._mail = mail
+        self._extensions = extensions
+        self._research = research
 
     # ---- 每轮给哪些工具 ----
 
     def tools_for(self, state: TurnState, round_index: int) -> list[dict[str, Any]]:
-        """第 0 轮只给领会；之后给命令目录与规划工具（委托、改魂提议、搜索按条件给）。"""
-        if round_index == 0:
+        """第 0 轮只给领会；之后给命令目录、规划工具（委托、改魂提议、搜索按条件给）与扩展的工具。
+
+        到点的一轮（``state.scheduled``）不领会，第 0 轮起就按之后的轮给；``web_search`` 按本轮
+        领会（扩展可能用 ``limit_outside`` 降过）的 ``needs_outside`` 判。
+        """
+        if round_index == 0 and not state.scheduled:
             return [tool_spec(UNDERSTAND, needs_outside=False)]
-        if state.intent is None:
+        if state.intent is None and not state.scheduled:
             _log.warning("模型第一轮没给出合格的领会，按字面处理这一轮")
             state.intent = Intent.trivial(state.message.text)
-        needs = state.intent.needs_outside != "none"
+        needs = state.intent is not None and state.intent.needs_outside != "none"
+        tools = [*self._catalog.model_tools(),
+                 *(tool_spec(name, needs_outside=needs) for name in self._names(state, needs))]
+        if self._extensions is not None:
+            tools.extend(self._extensions().tools(TurnHandle(state, self._actions)))
+        return tools
+
+    def _names(self, state: TurnState, needs: bool) -> list[str]:
+        """第 1 轮起给的内置规划工具名（顺序与第一版相同）。"""
         names = [REPLY, READ_EXTERNAL, SEARCH_CONVERSATION, FOLLOW_UP_LATER]
         if state.commission_id is not None:
             names.append(DISPATCH_ARTISAN)
@@ -208,13 +229,13 @@ class TurnTools:
             names.extend((PROPOSE_SOUL, PROPOSE_PROFILE))
         if needs:
             names.append(WEB_SEARCH)
-        return [*self._catalog.model_tools(),
-                *(tool_spec(name, needs_outside=needs) for name in names)]
+        return names
 
     # ---- 领会之后：归位与委托 ----
 
     async def on_intent(self, state: TurnState, intent: Intent) -> str:
-        """领会成功：先归位（代码做），再按 ``is_commission`` 开一件委托（一句话只开一个）。
+        """领会成功：先归位（代码做），再按 ``is_commission`` 开一件委托（一句话只开一个）；
+        各扩展领会之后的文字逐行接在后面。
 
         同一条话重跑时，进度里已开的委托直接沿用，不再开。
         """
@@ -229,6 +250,9 @@ class TurnTools:
             state.commission_id = opened
             state.job_id = state.progress.get("job")
             lines.append(f"开了一件委托 {opened}；要派给匠人就调 dispatch_artisan。")
+        if self._extensions is not None:
+            lines.extend(await self._extensions().on_intent(TurnHandle(state, self._actions),
+                                                            intent))
         return "\n".join(line for line in lines if line)
 
     async def file(self, state: TurnState, intent: Intent | None) -> str:
@@ -294,7 +318,11 @@ class TurnTools:
     # ---- 执行工具 ----
 
     async def execute(self, state: TurnState, call: ToolCall) -> str:
-        """执行 ``understand``、``reply`` 以外的工具，交回给规划看的结果。"""
+        """执行 ``understand``、``reply`` 以外的工具，交回给规划看的结果；扩展的工具交给扩展。"""
+        if self._extensions is not None:
+            extensions = self._extensions()
+            if extensions.owns(call.name):
+                return await extensions.handle(TurnHandle(state, self._actions), call)
         handlers: dict[str, Callable[[TurnState, ToolCall], Awaitable[str]]] = {
             READ_EXTERNAL: self._read_external,
             SEARCH_CONVERSATION: self._search,

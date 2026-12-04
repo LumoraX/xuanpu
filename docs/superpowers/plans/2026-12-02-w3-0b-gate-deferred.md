@@ -484,7 +484,7 @@
   - `TurnTools.__init__(..., extensions: Callable[[], StewardExtensions] | None = None, research: bool = False)`；`tools_for`：`scheduled` 时第 0 轮也走第 1 轮的分支；第 1 轮起在内置工具之后追加 `extensions().tools(TurnHandle(state, actions))`；`execute` 先问 `owns`；`on_intent` 把 `extensions().on_intent(...)` 的文字逐行接在后面。
   - `TurnRunner.__init__(..., extensions: Callable[[], StewardExtensions] | None = None, planner_rules: str = "", research: bool = False)`；`_context` 收各块；`_finish` 的已知断言并上 `state.extension_known`。
 
-- [ ] **Step 1: 写失败的测试**（`turn_rig` + 一个测试扩展 `tests/fakes/steward_extension.py`（新，`ProbeExtension`，名字 `probe`：工具 `probe_echo`，`context` 交回一块「测试块」带断言 `asr_1`，`on_intent` 交回「扩展看过了」；契约稿第 14 节第 5 条指名这个文件，Task 14 的 `StewardExtensionContract` 也用它）：
+- [x] **Step 1: 写失败的测试**（`turn_rig` + 一个测试扩展 `tests/fakes/steward_extension.py`（新，`ProbeExtension`，名字 `probe`：工具 `probe_echo`，`context` 交回一块「测试块」带断言 `asr_1`，`on_intent` 交回「扩展看过了」；契约稿第 14 节第 5 条指名这个文件，Task 14 的 `StewardExtensionContract` 也用它）：
   - `test_prompt_unchanged_without_extras`：`planner_system_prompt(soul, name)` 与 `build_messages(planning_context(...))` 和改动前逐字相同（把改动前的输出存成测试里的字面量快照，取 `tests/server/steward/test_planner.py` 现用的输入）。
   - `test_rules_v2`：`planner_rules_v2(outbound=False)` 只含第四、五条；`outbound=True` 五条都在且第一条含 `outbound_send`。
   - `test_extension_tool_in_round_1`：第 0 轮工具只有 `understand`；第 1 轮工具名里有 `probe_echo`。
@@ -493,10 +493,10 @@
   - `test_limit_outside_drops_web_search`：扩展工具里调 `turn.limit_outside()`，下一轮工具里没有 `web_search`，回复没有「没法到外面查」的话。
   - `test_add_candidate_goes_through_attention_budget`：扩展 `add_candidate(kind="interest")` → 收口后 `steward.ConcernRaised` 一条 `kind == "interest"`。
   - `test_no_extensions_identical`：`extensions=None` 时一轮的工具列表与合并前相同（名字列表逐个相等）。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/steward -q`；ruff；mypy 这三个文件；`wc -l` 确认 `turn_tools.py`、`turn.py`、`planner.py` 都 ≤ 800（超 500 在提交说明里写明）。
-- [ ] **Step 5: 提交**：「W3-0b：扩展的工具、上下文与领会文字接进一轮管家」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/steward -q`；ruff；mypy 这三个文件；`wc -l` 确认 `turn_tools.py`、`turn.py`、`planner.py` 都 ≤ 800（超 500 在提交说明里写明）。
+- [x] **Step 5: 提交**：「W3-0b：扩展的工具、上下文与领会文字接进一轮管家」。
 
 ### Task 14: 没有主人消息的一轮 `ScheduledTurns.run`
 

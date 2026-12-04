@@ -72,8 +72,11 @@ class Rig:
     search: WebSearch | None = None
 
 
-def rig(*, section: StewardSection | None = None) -> Rig:
-    """造世界并接好一轮管家、跟进与匠人回报；搜索缺省不接（``r.search`` 可换）。"""
+def rig(*, section: StewardSection | None = None, **runner: Any) -> Rig:
+    """造世界并接好一轮管家、跟进与匠人回报；搜索缺省不接（``r.search`` 可换）。
+
+    ``runner`` 原样加给 ``TurnRunner``（扩展点、规划规则等第二版的可选参数）。
+    """
     w = make_world()
     register_agenda_commands(w)
     section = section or StewardSection()
@@ -107,7 +110,7 @@ def rig(*, section: StewardSection | None = None) -> Rig:
         model=lambda: w.model, commission=lambda: w.commission, workshop=lambda: w.workshop,
         agenda=lambda: w.agenda, memory=lambda: w.memory, web_search=lambda: r.search,
         attention=attention, followups=followups, profiles=lambda: w.profiles,
-        section=section, clock=now, sources=lambda: w.directory)
+        section=section, clock=now, sources=lambda: w.directory, **runner)
     return r
 
 

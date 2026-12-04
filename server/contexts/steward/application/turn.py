@@ -69,6 +69,7 @@ if TYPE_CHECKING:
     from server.contexts.steward.commission.api import CommissionApi
     from server.contexts.steward.domain.messages import Message
     from server.contexts.steward.domain.soul import ButlerProfile
+    from server.contexts.steward.extensions import StewardExtensions
     from server.contexts.workshop.api import WorkshopApi
     from server.kernel.config_sections.steward import StewardSection
     from server.kernel.connectors.sources import SourceDirectory, WebSearch
@@ -109,11 +110,20 @@ class TurnRunner:
                  attention: AttentionBudget, followups: FollowUpSource,
                  profiles: Callable[[], OwnerProfiles],
                  section: StewardSection, clock: Callable[[], datetime],
-                 sources: Callable[[], SourceDirectory | None] | None = None) -> None:
+                 sources: Callable[[], SourceDirectory | None] | None = None,
+                 extensions: Callable[[], StewardExtensions] | None = None,
+                 planner_rules: str = "", research: bool = False) -> None:
         """注入各端口（延迟取的用函数）与配置段；``agenda``、``web_search``、``profiles`` 给撞车、
         搜索与「今天」用，``attention``、``followups`` 给禀报与先放放用；``sources`` 给读主人
-        邮箱的 ``read_mail``（不给就没有这个工具）。"""
+        邮箱的 ``read_mail``（不给就没有这个工具）。
+
+        第二版的三样（缺省时与第一版逐字相同）：``extensions`` 是登记好的管家扩展；
+        ``planner_rules`` 是组合模块按开着的段拼好的、接在规划规则后面的几行；``research`` 是
+        ``research`` 段是否生效。
+        """
         self._docs = docs
+        self._extensions = extensions
+        self._planner_rules = planner_rules
         self._souls = souls
         self._memory = memory
         self._section = section
@@ -128,7 +138,8 @@ class TurnRunner:
             docs=docs, filing=filing, actions=actions, catalog=catalog,
             parser=ExternalParser(model, tier=section.model_tier), commission=commission,
             workshop=workshop, checks=self._checks,
-            mail=None if sources is None else MailReading(sources))
+            mail=None if sources is None else MailReading(sources), extensions=extensions,
+            research=research)
 
     async def run(self, scope: Scope, message: Message) -> TurnOutcome:
         """办这一轮。"""
@@ -141,8 +152,8 @@ class TurnRunner:
         # 开轮时进账本的只是可信上下文旁的句柄；此后再进账本的外来东西都算本轮碰过外来内容
         state.ledger_baseline = state.ledger.count()
         soul = await self._souls.soul(scope)
-        messages = build_messages(ctx, system_prompt=planner_system_prompt(soul.text,
-                                                                           profile.name))
+        messages = build_messages(ctx, system_prompt=planner_system_prompt(
+            soul.text, profile.name, extra_rules=self._planner_rules))
         try:
             result = await self._loop.run(
                 scope, messages=messages, tools_for=partial(self._tools.tools_for, state),
@@ -165,7 +176,10 @@ class TurnRunner:
         return UsagePurpose.OWNER_TASK
 
     async def _context(self, state: TurnState, prior: Sequence[Message]) -> PlanningContext:
-        """规划上下文：可信的对话与记忆进上下文；外来的记忆进账本，只给句柄；secret 都不进。"""
+        """规划上下文：可信的对话与记忆进上下文；外来的记忆进账本，只给句柄；secret 都不进。
+
+        各扩展的块接在可信记忆之后，块里说到的断言记进 ``state.extension_known``。
+        """
         scope = state.scope
         found = await self._memory().find(scope, text=state.message.text)
         found += await self._memory().preferences(scope)
@@ -175,10 +189,15 @@ class TurnRunner:
             if a.state == "active" and a.label.trust == "external" \
                     and a.label.sensitivity != "secret":
                 handles.append(state.ledger.descriptor(state.ledger.add(_memory_observation(a))))
+        extra = [] if self._extensions is None \
+            else await self._extensions().context(scope, state.message.text)
+        for block in extra:
+            state.extension_known.update(block.assertion_ids)
         zone = ZoneInfo(await self._checks.timezone(scope))
         return planning_context(state.message.text, messages=prior, assertions=assertions,
                                 handles=handles,
-                                today=self._clock().astimezone(zone).date().isoformat())
+                                today=self._clock().astimezone(zone).date().isoformat(),
+                                extra=extra)
 
     async def _ensure_filed(self, state: TurnState) -> None:
         """模型没走到归位（没领会、没配模型）时，代码照样把附件归位（事项不靠提示）。"""
@@ -201,7 +220,7 @@ class TurnRunner:
             _log.warning("规划没给回复（轮次用完：%s），消息 %s", result.exhausted,
                          state.message.id)
             reply = ButlerReply(TURN_UNFINISHED)
-        reply = verify_claims(reply, known | set(state.fact_ids))
+        reply = verify_claims(reply, known | set(state.fact_ids) | state.extension_known)
         text, label = reply.text, OWNER_LABEL
         if state.filing_failed:
             text = f"{text}{FILING_FAILED}"
