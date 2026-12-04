@@ -22,7 +22,11 @@ from server.contexts.workshop.application.compare_check import (
 )
 from server.contexts.workshop.application.inputs import read, sources
 from server.contexts.workshop.application.ports import RunRequest
-from server.contexts.workshop.application.research import research_problems, research_sections
+from server.contexts.workshop.application.research import (
+    findings_without_tools,
+    research_problems,
+    research_sections,
+)
 from server.contexts.workshop.domain.job import TERMINAL, redo_after_rejection, transition
 from server.contexts.workshop.domain.kinds import KIND_CONTENT_TYPES
 from server.contexts.workshop.domain.labels import artifact_label, model_input_labels, strictest
@@ -355,7 +359,9 @@ class Execution:
             problems += ("这位匠人不交 json 成果",)
         if researching:
             problems += research_problems(delivered, result.sources)
-        if job.consult_role == "compare" and not problems:
+        else:  # 没带联网工具也交了 findings.json：照样按（空的）账本核，编不出发现
+            problems += findings_without_tools(delivered)
+        if job.consult_role == "compare":
             conclusions = await participant_conclusions(
                 self._d.storage.documents, self._system, inputs, self._d.card)
             problems += compare_delivery_problems(delivered, conclusions)

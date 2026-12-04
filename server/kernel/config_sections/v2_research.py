@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from server.kernel.config_sections.v2_base import V2Segment
 
@@ -22,13 +22,21 @@ class ResearchSection(V2Segment):
     """
 
     web_read_max_bytes: int = Field(default=2_000_000, ge=1)
-    web_read_timeout_seconds: int = Field(default=10, ge=1)
+    web_read_timeout_seconds: int = Field(default=10, ge=1, le=60)
     consult_max_artisans: int = Field(default=4, ge=2, le=4)
     web_search_per_job: int = Field(default=8, ge=1, le=20)
     web_read_per_job: int = Field(default=12, ge=1, le=30)
     web_read_ports: tuple[int, ...] = (80, 443)
     web_read_max_redirects: int = Field(default=5, ge=0, le=10)
     web_read_text_chars: int = Field(default=8000, ge=1000, le=20000)
+
+    @field_validator("web_read_ports")
+    @classmethod
+    def _ports(cls, value: tuple[int, ...]) -> tuple[int, ...]:
+        """端口至少一个，都在 1–65535。"""
+        if not value or any(not 1 <= p <= 65535 for p in value):
+            raise ValueError("web_read_ports 要是 1–65535 里的端口，至少一个")
+        return value
 
 
 __all__ = ["ResearchSection"]

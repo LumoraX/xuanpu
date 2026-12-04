@@ -102,3 +102,16 @@ async def test_document_artisan_cannot_deliver_json() -> None:
     found = await ws.job(job)
     assert (found.state, found.reason_code) == ("failed", "acceptance_failed")
     assert "不交 json" in (found.feedback or "")
+
+
+async def test_findings_without_tools_cannot_claim_findings() -> None:
+    """不带联网工具派给调研匠人：交空的 findings.json 照收；编了发现的被退回（账本是空的）。"""
+    made_up = research_delivery([finding(PAGE)], cited=[])
+    empty = research_delivery([])
+    ws = make_workshop((*ARTISANS, RESEARCHER), ScriptedExecutor(), research=True)
+    ws.executor.then(made_up, empty)
+    job = await ws.service.dispatch(A, JobSpec("researcher", "按材料写结论", expected=("md",)))
+    await idle(ws.runner)
+    found = await ws.job(job)
+    assert (found.state, found.attempt) == ("accepted", 2)
+    assert "不是这次搜到或读过的" in (found.feedback or "")

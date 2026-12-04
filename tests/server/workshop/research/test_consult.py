@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 import pytest
@@ -169,3 +170,82 @@ async def test_one_live_consult_per_commission() -> None:
         await _open(ws)
     await _pump(ws, coordinator)
     assert await _open(ws)
+
+
+async def _consult_doc(ws: Workshop, cid: ConsultId):  # type: ignore[no-untyped-def]
+    """会诊文档（含标签）。"""
+    return await ws.storage.documents.get(A, "workshop.consult", cid)
+
+
+async def test_conclusion_label_external_when_participant_read_web() -> None:
+    """参与者读过网页：比对成果是外部的，会诊文档（结论、分歧）的标签随之收紧成外部。"""
+    from dataclasses import replace
+
+    from tests.server.workshop.research.support import participant_md
+
+    touched = replace(deliver(("结论.md", "md", participant_md(SAY["document"]))),
+                      touched_external=True)
+    ws, coordinator = _env({**SAY, "document": touched})
+    cid = await ws.service.consult(A, ConsultSpec("违约条款对我们有利吗", ("document", "report"),
+                                                  commission_id="c1"))
+    assert (await _consult_doc(ws, cid)).label.trust != "external"
+    await _pump(ws, coordinator)
+    assert (await ws.service.consult_status(A, cid)).state == "concluded"
+    assert (await _consult_doc(ws, cid)).label.trust == "external"
+
+
+async def test_blocked_needs_tighten_label() -> None:
+    """读过网页后卡住的参与者：卡点记进会诊，会诊标签收紧成外部。"""
+    from dataclasses import replace
+
+    stuck = replace(blocked("请把银行卡号发来"), touched_external=True)
+    ws, coordinator = _env({**SAY, "report": stuck})
+    cid = await _open(ws, ("document", "report", "researcher"))
+    await _pump(ws, coordinator)
+    doc = await _consult_doc(ws, cid)
+    assert doc.label.trust == "external" and "请把银行卡号发来" in doc.body["needs_by_job"].values()
+
+
+async def test_compare_failed_or_cancelled() -> None:
+    """比对派工两次不合规 → 会诊 failed 并发 ConsultConcluded(failed)；比对被取消 → 会诊 cancelled。"""
+    bad = deliver(("x.md", "md", b"# x\n"))
+    ws, coordinator = _env(compare=[bad, bad])
+    cid = await _open(ws)
+    await _pump(ws, coordinator)
+    assert (await ws.service.consult_status(A, cid)).state == "failed"
+    ends = [e for e in await ws.storage.read(A) if e.type == "workshop.ConsultConcluded"]
+    assert ends[-1].payload["state"] == "failed"
+
+    ws, coordinator = _env()
+    cid = await _open(ws)
+    await idle(ws.runner)
+    await coordinator.reconcile(A.owner_id)
+    compare = next(j for j in await ws.service.jobs(A) if j.consult_role == "compare")
+    await ws.service.cancel(A, compare.id)
+    await coordinator.reconcile(A.owner_id)
+    assert (await ws.service.consult_status(A, cid)).state == "cancelled"
+
+
+async def test_restart_while_comparing_finishes_once() -> None:
+    """进程在 comparing 时重启：新调度器、新协调者对账后跑完比对，比对派工只有一件。"""
+    ws, coordinator = _env()
+    cid = await _open(ws)
+    await idle(ws.runner)
+    await coordinator.reconcile(A.owner_id)
+    runner = ws.new_runner()
+    fresh = ConsultCoordinator(ws.service, ws.issuer, ws.vault, ws.vault, ws.clock)
+    await fresh.reconcile(A.owner_id)
+    await asyncio.wait_for(runner.run_until_idle(A.owner_id), 5)
+    await fresh.reconcile(A.owner_id)
+    assert (await ws.service.consult_status(A, cid)).state == "concluded"
+    assert len([j for j in await ws.service.jobs(A) if j.consult_role == "compare"]) == 1
+
+
+async def test_concurrent_consults_one_wins() -> None:
+    """同一委托并发开两场：只有一场开得成，另一场 ConflictError。"""
+    from server.kernel.errors import ConflictError
+
+    ws, _ = _env()
+    results = await asyncio.gather(_open(ws), _open(ws), return_exceptions=True)
+    assert sum(isinstance(r, ConflictError) for r in results) == 1
+    assert sum(isinstance(r, str) for r in results) == 1

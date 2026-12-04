@@ -10,6 +10,8 @@ import pytest
 from plugins.connections.web.reader import GatedWebReader
 from server.api import create_app
 from server.composition import Composer, compose_all
+from server.composition.workshop import ARTISANS_DIR
+from server.contexts.workshop.adapters.roster import PackageRoster
 from server.contexts.workshop.api import ConsultSpec, JobSpec, WorkshopApi
 from server.contexts.workshop.application.ports import ConsultViews, JobExecutor, WebPageReader
 from server.kernel.connectors.sources import WebSearch
@@ -56,6 +58,7 @@ async def test_off_is_first_version(v2: bool, research: bool) -> None:
     composer = _composer(v2=v2, research=research)
     workshop = composer.port(WorkshopApi)
     cards = await workshop.artisans(A)
+    assert cards == PackageRoster(ARTISANS_DIR).artisans()  # 与第一版名册逐字相同
     assert [a.id for a in cards] == ["document", "report", "sheet"]
     assert all(a.tools == () for a in cards)
     assert ConsultViews not in composer.ports() and WebPageReader not in composer.ports()

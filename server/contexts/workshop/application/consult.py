@@ -36,7 +36,7 @@ from server.contexts.workshop.domain.job import TERMINAL, Job
 from server.contexts.workshop.domain.labels import strictest
 from server.contexts.workshop.events import ConsultConcluded, ConsultStarted, JobFailed
 from server.kernel.errors import ConflictError, NotFoundError
-from server.kernel.scope import OwnerInactive
+from server.kernel.scope import Label, OwnerInactive
 from server.kernel.storage.ports import VersionConflict
 
 if TYPE_CHECKING:
@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from server.contexts.workshop.api import ArtisanInfo, ConsultSpec, ConsultStatus
     from server.contexts.workshop.application.service import WorkshopService
     from server.kernel.events.envelope import EventEnvelope
-    from server.kernel.scope import Label, OwnerId, Scope, ScopeIssuer
+    from server.kernel.scope import OwnerId, Scope, ScopeIssuer
     from server.kernel.storage.ports import Document
 
 logger = logging.getLogger(__name__)
@@ -93,11 +93,7 @@ async def start_consult(service: WorkshopService, scope: Scope, spec: ConsultSpe
     if not service.research:
         raise WorkshopRequestError("会诊没有打开（v2.research）")
     cards = _cards(service, spec)
-    store = service.storage.documents
-    if spec.commission_id is not None:
-        live = await _CONSULTS.find(store, scope, where={"commission_id": spec.commission_id})
-        if any(c.state in LIVE for c, _ in live):
-            raise ConflictError("这件委托已经有一场进行中的会诊")
+    lock_version = await _live_check(service, scope, spec.commission_id)
     consult_id = ConsultId(f"cns_{ULID()}")
     writes = []
     for card in cards:
@@ -116,12 +112,30 @@ async def start_consult(service: WorkshopService, scope: Scope, spec: ConsultSpe
         state="running", conclusion=None, agreements=(), disagreements=(), needs_by_job={},
         commission_id=spec.commission_id, matter_id=spec.matter_id, tools=spec.tools,
         created_at=clock())
-    await _CONSULTS.write(service.storage, scope, consult, label=label, expected_version=None,
-                          jobs=writes, event=("workshop.ConsultStarted", ConsultStarted(
-                              consult_id=consult_id, artisan_ids=list(spec.artisan_ids),
-                              job_ids=list(consult.participant_job_ids))))
+    started = ("workshop.ConsultStarted", ConsultStarted(
+        consult_id=consult_id, artisan_ids=list(spec.artisan_ids),
+        job_ids=list(consult.participant_job_ids)))
+    try:
+        await _CONSULTS.write(service.storage, scope, consult, label=label, expected_version=None,
+                              jobs=writes, lock=True, lock_version=lock_version, event=started)
+    except VersionConflict as exc:
+        raise ConflictError("这件委托已经有一场进行中的会诊") from exc
     service.kick(scope)
     return consult_id
+
+
+async def _live_check(service: WorkshopService, scope: Scope,
+                      commission_id: str | None) -> int | None:
+    """同一委托已有进行中的会诊抛 ``ConflictError``；交回占位文档的版本（没有为 ``None``）。"""
+    if commission_id is None:
+        return None
+    held = await _CONSULTS.lock(service.storage.documents, scope, commission_id)
+    if held is None:
+        return None
+    found = await _CONSULTS.get(service.storage.documents, scope, held[0])
+    if found is not None and found[0].state in LIVE:
+        raise ConflictError("这件委托已经有一场进行中的会诊")
+    return held[1]
 
 
 async def consult_status(service: WorkshopService, scope: Scope,
@@ -192,7 +206,10 @@ class ConsultCoordinator:
         scope = await self._system(owner_id)
         for consult, _ in await _CONSULTS.find(self._service.storage.documents, scope,
                                                where={"state": {"$in": sorted(LIVE)}}):
-            await self.advance(scope, consult.id)
+            try:
+                await self.advance(scope, consult.id)
+            except Exception:  # 一场出错不拦下别的会诊：记下，留给下一次事件或对账
+                logger.exception("会诊 %s 对账时出错", consult.id)
 
     async def advance(self, scope: Scope, consult_id: ConsultId) -> None:
         """推进一场会诊到当前派工状态所允许的最远处；撞上版本冲突就重读再来。"""
@@ -234,8 +251,10 @@ class ConsultCoordinator:
             needs: dict[str, str] = {**consult.needs_by_job}
             needs.update({str(j.id): j.blocker or "" for j in blocked})
             if needs != consult.needs_by_job:
+                # 卡点说明可能出自外部内容（读过网页的派工卡点标外部）：会诊标签随之收紧
+                label = _label(doc.label, [d.label for j, d in jobs if j.state == "blocked"])
                 await _CONSULTS.write(self._service.storage, scope,
-                                      _with(consult, needs_by_job=needs), label=doc.label,
+                                      _with(consult, needs_by_job=needs), label=label,
                                       expected_version=doc.version)
             for job in blocked:
                 await self._cancel(scope, job.id)
@@ -331,23 +350,36 @@ class ConsultCoordinator:
 
     async def _conclude(self, scope: Scope, consult: Consult, doc: Document, job: Job) -> None:
         """读比对报告，写结论、一致与分歧，发 ``ConsultConcluded``。"""
-        compare = await self._compare_text(scope, job)
+        try:
+            compare, compare_label = await self._compare_text(scope, job)
+        except NotFoundError:
+            logger.warning("会诊 %s 的比对报告读不到（成果已删？），会诊记失败", consult.id)
+            await _CONSULTS.write(self._service.storage, scope,
+                                  consult.finish("failed", at=self._clock()), label=doc.label,
+                                  expected_version=doc.version,
+                                  event=_concluded(consult.id, "failed", 0, 0, []))
+            return
         parsed = parse_compare(blocks("md", compare))
         agreements, disagreements = parsed.real("一致的"), parsed.real("分歧")
         done = consult.finish("concluded", at=self._clock(), conclusion=compose_conclusion(parsed),
                               agreements=tuple(agreements), disagreements=tuple(disagreements))
         status = await consult_status(self._service, scope, consult.id)
-        await _CONSULTS.write(self._service.storage, scope, done, label=doc.label,
+        # 结论、一致与分歧取自比对报告：会诊标签取它与比对成果里最严的（参与者联网过就是外部）
+        # 资料库没交回标签按来路不明，当外部算
+        label = _label(doc.label, [compare_label or Label(doc.label.compartment, "external")])
+        await _CONSULTS.write(self._service.storage, scope, done, label=label,
                               expected_version=doc.version,
                               event=_concluded(consult.id, "concluded", len(agreements),
                                                len(disagreements), list(status.artifact_ids)))
 
-    async def _compare_text(self, scope: Scope, job: Job) -> bytes:
-        """比对派工交的那份 md（验收已保证恰好一份）。"""
+    async def _compare_text(self, scope: Scope, job: Job) -> tuple[bytes, Label | None]:
+        """比对派工交的那份 md（验收已保证恰好一份）与它的标签（资料库没交回为 ``None``）；
+        读不到抛 ``NotFoundError``。"""
         for artifact_id in job.artifacts:
             info = await self._artifacts.artifact(scope, artifact_id)
             if info.content_type == "text/markdown":
-                return (await self._vault.get(scope, info.file_id)).data
+                content = await self._vault.get(scope, info.file_id)
+                return content.data, content.label
         raise NotFoundError(f"比对派工 {job.id} 没有 md 成果")
 
 

@@ -48,6 +48,15 @@ def research_problems(delivered: Sequence[Delivered],
     return tuple(problems)
 
 
+def findings_without_tools(delivered: Sequence[Delivered]) -> tuple[str, ...]:
+    """没带联网工具的派工交的 ``findings.json``：账本是空的，有一条发现就不过（防编造的查证结果）。"""
+    problems: list[str] = []
+    for item in delivered:
+        if item.kind == "json" and item.name == FINDINGS_NAME:
+            problems += check_findings(item.data, {})[1]
+    return tuple(problems)
+
+
 def _cited_outside(item: Delivered, sources: Mapping[str, datetime]) -> list[str]:
     """报告「出处」一节里不在账本里的网址。"""
     try:

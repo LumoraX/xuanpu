@@ -98,3 +98,11 @@ def test_query_problem_allows_plain_terms() -> None:
     """普通搜索词（含年份）放行。"""
     assert query_problem("宁拓 2025 营收 123456") is None
     assert query_problem("宁拓 2024 2025 营收对比") is None
+
+
+def test_research_ports_and_timeout_bounds() -> None:
+    """端口不能为空、不能越界；时限至多 60 秒。"""
+    for bad in ({"web_read_ports": []}, {"web_read_ports": [0]}, {"web_read_ports": [70000]},
+                {"web_read_timeout_seconds": 61}):
+        with pytest.raises(ValidationError):
+            ResearchSection.model_validate(bad)
