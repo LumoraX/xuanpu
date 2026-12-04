@@ -21,14 +21,14 @@ class ResearchSection(V2Segment):
         web_read_text_chars: 交回的正文至多多少字。
     """
 
-    web_read_max_bytes: int = Field(2_000_000, ge=1)
-    web_read_timeout_seconds: int = Field(10, ge=1)
-    consult_max_artisans: int = Field(4, ge=2, le=4)
-    web_search_per_job: int = Field(8, ge=1, le=20)
-    web_read_per_job: int = Field(12, ge=1, le=30)
+    web_read_max_bytes: int = Field(default=2_000_000, ge=1)
+    web_read_timeout_seconds: int = Field(default=10, ge=1)
+    consult_max_artisans: int = Field(default=4, ge=2, le=4)
+    web_search_per_job: int = Field(default=8, ge=1, le=20)
+    web_read_per_job: int = Field(default=12, ge=1, le=30)
     web_read_ports: tuple[int, ...] = (80, 443)
-    web_read_max_redirects: int = Field(5, ge=0, le=10)
-    web_read_text_chars: int = Field(8000, ge=1000, le=20000)
+    web_read_max_redirects: int = Field(default=5, ge=0, le=10)
+    web_read_text_chars: int = Field(default=8000, ge=1000, le=20000)
 
 
 __all__ = ["ResearchSection"]
