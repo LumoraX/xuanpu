@@ -627,9 +627,9 @@
 - Modify: `docs/architecture/README.md`（闸门一节：第二版判定表、`basis`、`settle`/`withdraw`、门后执行的状态机与取舍 2–5）、`docs/architecture/http-api.md`（`/v2/decisions` 第二版五个键、`result_json` 的 `waiting`/`receipt_ref`）、`docs/architecture/butler.md`（扩展点、`TurnHandle`、`ScheduledTurns`、`OwnerWords`、`PLANNER_RULES_V2`）、`docs/architecture/evals.md`（新步骤、新期望、顶层 `grants/web/contacts`、A2 新规则）（取舍 5 的代价写进门后执行一段）。契约稿不改：取舍与缺口已在开工前写进它（第 17 节末）；实施中再发现缺口，停下报协调者，走执行计划 Task 3.3
 - 文档里的命令与输出必须是实际跑过的。
 
-- [ ] **Step 1: 改文档。**
-- [ ] **Step 2: 自查**：`grep -n "R10\|门后执行\|StewardExtension" docs/architecture/*.md` 各有命中；文档里贴的命令逐条重跑一遍、输出一致。
-- [ ] **Step 3: 提交**：「W3-0b：架构、接口与评测文档补第二版闸门、门后执行与扩展点」。
+- [x] **Step 1: 改文档。**
+- [x] **Step 2: 自查**：`grep -n "R10\|门后执行\|StewardExtension" docs/architecture/*.md` 各有命中；文档里贴的命令逐条重跑一遍、输出一致。
+- [x] **Step 3: 提交**：「W3-0b：架构、接口与评测文档补第二版闸门、门后执行与扩展点」。
 
 ### Task 20: W3-0 合并验收、合并与打标签（两份计划只验收这一次）
 

@@ -1333,8 +1333,8 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 
 | 方法与路径 | 说明 |
 | --- | --- |
-| `GET /v2/decisions` | 还在等主人定的事：`{"decisions": [...]}` |
-| `POST /v2/decisions/{id}` | 对待定事项拍板，请求体 `{"approved": true|false}`（缺字段或类型不对 400，`invalid_request`）；只记主人的决定，不会接着执行原请求；没有或属于别的主人 404（`decision_not_found`）；不是主人本人 403 |
+| `GET /v2/decisions` | 还在等主人定的事：`{"decisions": [...]}`，每项 `{decision_id, summary, created_at, commission_id}`；第二版生效时每项另有五个键，总在、没有值为 `null`：`wait_until`（到这时还没回，由管家按先说好的办）、`on_silence`（`do`/`skip`）、`basis`、`draft_ref`、`action`（命令名）——只对等确认的那件填，结果不明那件五个都是 `null` |
+| `POST /v2/decisions/{id}` | 对待定事项拍板，请求体 `{"approved": true|false}`（缺字段或类型不对 400，`invalid_request`）；响应是 `CommandResult`。第一版只记主人的决定，不会接着执行原请求；第二版里停在门前的对外、承诺命令在等确认时批准，判定的依据记成 `owner_said`，门后执行随后恰好执行一次原命令，拒绝则原命令作废、它这次存下的上传删掉（响应在执行之前就交回，结果见留痕与命令自己的事件；见[架构总览](README.md#第二版的闸门与门后执行w3-0b)）；没有或属于别的主人 404（`decision_not_found`）；不是主人本人 403 |
 | `GET /v2/records?after=&limit=` | 留痕，新的在前：`{"records": [...], "next_after": ...}`，每条 `{id, at, actor, action, summary, undo_id, verdict}`，`verdict` 是过闸那一刻的判定（`allow`、`confirm`、`deny`；不是过闸留下的行为 `null`）；`limit` 1–200，默认 50；`after` 是上一页的 `next_after`，不是自己的留痕 404 |
 | `POST /v2/undo/{undo_id}` | 撤回一次改动，响应是 `CommandResult`；没有或属于别的主人 404（`undo_not_found`），超过 30 天 409（`undo_expired`） |
 
@@ -1371,7 +1371,14 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 
 **`Idempotency-Key` 的语义**：它只原样进 `GateRequest.idempotency_key`，闸门只按判定表 R0 用它——同一个键上一次的结果不明（`unknown`）、还在等主人看时，这一次拒绝。接口与命令总线**不对已完成的命令去重**：同一个键再发一次、上一次已经办成，命令会再执行一次（第一版没有回放上一次响应的存储）。要「不重复执行」的命令，由处理函数自己按 `CommandContext.idempotency_key` 判断。
 
-入参不合法、被闸门拦下或停在闸门前时 `ok` 为 `false`，`reason` 是给主人看的一句话（不回显入参），过了闸门判定的带 `decision_id`。没办成时这次上传的文件一律删掉——包括停在闸门前等主人定的：第一版没有「批准后接着执行原请求」的路径，主人批准后要重新提交。权限、闸门、留痕都在命令总线的 `dispatch` 里做一次，接口只做翻译。
+入参不合法、被闸门拦下或停在闸门前时 `ok` 为 `false`，`reason` 是给主人看的一句话（不回显入参），过了闸门判定的带 `decision_id`。没办成时这次上传的文件一律删掉——包括停在闸门前等主人定的：第一版没有「批准后接着执行原请求」的路径，主人批准后要重新提交。
+
+第二版生效时（`v2.enabled`，见[架构总览](README.md#第二版的闸门与门后执行w3-0b)），`CommandResult` 多两个键，只在有值时出现，第二版关着或用不到时响应体与上面逐字相同：
+
+- `waiting`：为 `true` 表示停在门前等主人定（判定表 R12），这时 `ok` 为 `false`、带 `decision_id` 与理由，`data` 里有 `draft_ref`、`wait_until`（ISO 时间，能等时才有）。这次上传的文件**不删**：命令连同上传存成一份暂存，主人批准后由门后执行接着办；被拒绝、收回或久不回不办时暂存作废，由门后执行删掉这次请求存下的上传（只删这些，入参里引用的旧上传不动）。
+- `receipt_ref`：对外动作的回执，原样记进判定的结果。
+
+**第二版的 `Idempotency-Key`**：对外、承诺命令带着同一个键、上一件还停在门前时，命令、隔间与执行者都对上就直接交回原判定（`ok=false`、`waiting=true`、原 `decision_id` 与原理由），不再进一次「等我」，这次新存的上传删掉；对不上（键被另一件在等的事占着）则 `ok=false`、理由是「幂等键已被另一件在等主人定的事占用，换一个幂等键再试」，不交回别人的判定号。权限、闸门、留痕都在命令总线的 `dispatch` 里做一次，接口只做翻译。
 
 ### 管家记了什么（记忆）
 
@@ -1424,7 +1431,7 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | 方法与路径 | 说明 |
 | --- | --- |
 | `GET /v2/stream?after_seq=` | 主人自己的事件流（`text/event-stream`）。起点是 `max(after_seq, Last-Event-ID 请求头)`，两者都必须是 `0..2^63-1` 的整数，否则 400（`invalid_request`）；先补发起点之后的事件再实时推，补发与实时之间不丢不重。每条事件一帧：`id` 是 `seq`，`event` 是事件类型，`data` 是 JSON `{event_id, seq, type, actor: {kind, id}, at, commission_id, causation_id, payload, trust, stage}`，`stage` 是舞台映射（映射不上为 `null`，形状同下）。空闲时每 `KEEPALIVE_SECONDS` 发一行注释 `: keepalive`；距上次认证成功超过 `KEEPALIVE_SECONDS` 就重新认证（空闲时在注释之后，事件不断时在推下一条之前），认证失败或主人变了就结束流。并发提交造成的 seq 缺号最多等 `v1.events.stream_gap_grace_seconds` 再越过。开流与关流登记在线状态 |
-| `GET /v2/overview` | 今天的概览：`{"today": [...], "waiting": [...], "in_progress": [...], "notifications": [...], "unavailable": [...]}`。每项 `{id, kind, title, ref, due_at?}`；某块取不到时那块给空列表并把块名列进 `unavailable`（全都取到时没有这个键），其余块照常 |
+| `GET /v2/overview` | 今天的概览：`{"today": [...], "waiting": [...], "in_progress": [...], "notifications": [...], "unavailable": [...]}`。每项 `{id, kind, title, ref, due_at?}`（第二版里等主人定的那项，能等时 `due_at` 是 `wait_until`，否则是提出的时刻）；某块取不到时那块给空列表并把块名列进 `unavailable`（全都取到时没有这个键），其余块照常 |
 | `GET /v2/stage?after_seq=` | 舞台事件：`{"events": [...], "last_seq": n}`，`events` 按 seq 升序，每条 `{actor: {kind, id}, action, commission_id, at, event_ref, waiting_for_owner}`，`action` 是主人语言的一句话。不带 `after_seq`（或给空值）给最近 `v1.events.stage_recent` 条；带了给它之后的全部。`last_seq` 是读取时的日志头，下次从它起读。`after_seq` 不是合法整数 400 |
 
 三条接口都要登录：没有登录（测试时没带 `X-Test-Owner`）401（`unauthenticated`）；`v1.enabled` 关着时 404。三条都只看调用者自己的事件。机制见[事件骨干与委托](events-and-commission.md)。

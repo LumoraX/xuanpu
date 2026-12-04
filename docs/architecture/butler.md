@@ -186,3 +186,42 @@
 **下线清单（第 2 波 I1 执行，本线不删）。** `server/api/assistant.py` 的 `/v1/assistant/route` 与 `server/contexts/steward/assistant/**`；`butler/service.py` 在 `product_v1.enabled` 时不再接新消息；旧 `ButlerConfig.reply_window_seconds=20` 随旧路径一起下线。第一版开关开着时 `/` 不分人一律直出第一版主壳（旧租户的员工也一样，根路径不看身份）；旧员工要进原来的页面，走 `/workspace`（或 `/?classic=1`、`/console/?classic=1`，都跳到 `/workspace`），运营方走 `/admin`。
 
 现状（I1 第 2 波）：先对主人关门、不删代码。`v1.enabled` 打开时，旧的一次分流与旧管家的整个入口——`server/api/assistant.py`（`POST /v1/assistant/route`）、`butler.py`（新消息、匠人、待处理与其回答和裁决、任务板、晨报与会前简报、收敛授权、话题关注、动作查询与撤回、文件问答 `/v1/workspace/files/{id}/answers`）、`assistant_actions.py`（`/v1/assistant/proposals`）、`butler_deliveries.py`（旧工作台的后台整理 `/v1/workspace/butler-deliveries`、文件保存后自动整理）——在路由级挂同一个依赖 `server/api/legacy_entry.py` 的 `closed_to_owners`：调用者属于主人的影子租户（`is_owner_id`）时 404，判定只有这一处；旧租户照旧走旧路径。旧代码与 `reply_window_seconds` 到第 4 波旧租户迁成组织玄圃后整体删。旧管家的编组只读接口（`server/api/groups.py`）与旧工作台的后端插件分派（`/v1/plugins/ext/*`，含渠道插件 im-outreach 的卡片回调，它会改旧管家的提醒习惯）挂同一个依赖。旧管家没有飞书、企业微信的入站消息路径：飞书事件回调（`/v1/identity/feishu/events/*`）只处理员工离职，企业微信、飞书的回调只是登录，都靠平台签名或 OAuth state 认证、不进旧管家，所以不挂这道门。
+
+## 第二版的管家扩展点与「主人说的」（W3-0b）
+
+> 契约见 [W3-0 契约稿](../superpowers/specs/2026-12-02-w3-0-contracts.md)第 3.4、6 节。全部在 `v2_active()` 之后接上（组合模块 `server/composition/steward.py`）；第二版关着时管家拿到的工具、提示词、来源规则与上文逐字相同，扩展点什么都不登记。第 3 波 N1–N5 只往扩展点里登记，不再改管家的四个热点文件（`planner.py`、`acting.py`、`turn.py`、`turn_tools.py`）。
+
+**扩展点**（`server/contexts/steward/extensions.py`）。一个 `StewardExtension`（`name`、`rules()`、`planner_tools(turn)`、`handle(turn, tool, arguments)`、`context(scope, owner_text)`、`on_intent(turn, intent)`）能给管家四样东西：接在规划规则后面的几行、第 1 轮起每轮的规划工具（`PlannerTool`）、规划上下文里一块可信的行（`ContextLines`，排在可信记忆之后，块里说到的断言收口核对出处时算「已知」）、领会之后接在 `understand` 结果后面的文字。各线在自己的组合模块里 `composer.extend(StewardExtension, …)`；管家的组合模块在组合根收尾时按 `composer.extensions(StewardExtension)` 造一次 `StewardExtensions`，各轮共用。机制由代码保证（`StewardExtensionContract`）：
+
+- 扩展名与工具名合 `TOOL_NAME`（`^[a-z][a-z0-9_]*$`），工具名以「<扩展名>_」开头，不撞内置工具（`BUILTIN_TOOLS`，含 `consult_artisans`）、不互相撞名，扩展名不重复，否则 `ValueError`；
+- 工具入参先按 `input_model` 校验，不合只回哪个字段错在哪，不调 `handle`；`handle` 抛 `PlatformError` 化成一句带错误码的话，`ModelNotConfigured`、`BudgetExceeded` 照常往外抛；
+- `ContextLines` 只许可信（`owner`、`verified`）且不是 `secret` 的数据，至多 12 行、每行至多 200 字，否则 `ValueError`；`context` 抛 `PlatformError` 或 `TimeoutError` 时这块不进、记一条只含扩展名与错误码的 WARNING，这一轮照常；
+- **`StewardExtensions` 实例没有每轮状态**：一轮里哪个工具归哪个扩展记在本轮的 `TurnState.extension_tools`（`tools(turn)` 写），`owns(tool, *, turn)` 与 `handle` 只看这一轮的表；两位主人的两轮并发共用一个登记表也不会串（红线 2）。本轮没给出的工具名（含别的轮给出的）答「没有工具」。
+
+**`TurnHandle`**（同文件）是一轮里扩展能碰的东西，包着 `TurnState`，扩展不 import `turn_tools`：只读的 `scope`、`butler_scope`、`scheduled`、`message_id`、`owner_text`、`intent`、`commission_id`、`matter_id`、`tainted`；`labels(*extra)`、`add_card`、`add_external`（外来的东西进账本，交回句柄 `ext:n`）、`resolve`（把参数里的外来引用换成值与标签）；`run(command, payload, *, labels, on_silence=None)` 经 `ButlerActions` 以管家身份派命令，`owner_text` 与 `evidence_ref` 是本轮主人这句话（到点的一轮一律为空），幂等键按本轮进度与入参摘要，停在门前时自动加一张等我卡（`DecisionCard` 带 `wait_until`、`on_silence`、`draft_ref`）；`remember`、`recall`（本轮进度，键前缀是扩展名，由 `for_extension(name)` 定）；`limit_outside()`（把领会的 `needs_outside` 降成 `none`，只降不升，下一轮起不给 `web_search`）；`add_candidate`（一条要紧事，摘要 1–200 字、种类须是 `ConcernKind`，收口时照常过注意力预算）。
+
+**没有主人消息的一轮**（`ScheduledTurns.run`，真实现 `TurnRunner.run_scheduled`，组合根交出）：长期授权的定时等到点办的事用它。不往对话里写任何主人消息、不领会、不归位；交代 1–200 字，标签必须给且只许 `owner`、`verified`，否则 `ValueError`；作用域换成管家，模型用途 `OWNER_TASK` 带委托；规划上下文开头一行「到点的事（{source}）：{brief}」，没有「主人这句话」一段，第 0 轮起就给命令目录与扩展工具；派的对外命令没有主人原话与 `evidence_ref`，来源只能是 `butler_drafted`，只能经 R11 放行或 R12 等主人。回复以管家消息写进主对话，开头「到点办的事：{brief}」（消息 id 按 `source` 定，重跑不重写）；进度按 `source` 记，同一 `source` 办完再调是空操作；`ModelNotConfigured`、`BudgetExceeded` 照常往外抛。
+
+**规划规则**（`planner.py`）：第二版生效时接在第一版规则后面的是 `planner_rules_v2(outbound=…)`——`outbound` 段生效时五条（`PLANNER_RULES_V2_OUTBOUND` 三条：用 `outbound_send`、`outbound_reply_invite` 一步拟稿加发送、不另外建稿也不问主人「要不要发」；主人说清了发什么发给谁时正文只用主人原话里的词、最多加对方称呼；先给主人看的说清到点没回打算怎么办；加 `PLANNER_RULES_V2_ALWAYS` 两条：到点办的事没有主人在场、对外只能按长期授权办；钱和审批办不了直说），否则只有后两条；再接各扩展非空的 `rules()`。`extra_rules` 为空时系统提示与第一版逐字相同。
+
+**会诊与联网工具**：`research` 段生效时第 1 轮起另给 `consult_artisans`（请 2–4 位匠人就一个问题各自给结论再比对，要本轮有委托，一轮只开一场，交回会诊卡、委托记一步已派出）；派工与会诊带上匠人名片里声明的联网工具。段关着时这两样都没有。
+
+**卡片与关注**（`domain/messages.py`、`attention.py`）：卡片加拟稿（`draft`）、授权（`grant`）、查证（`inquiry`）、会诊（`consult`）四种；等我卡加四个可选键 `wait_until`、`on_silence`、`basis`、`draft_ref`（没有值不出，第一版的 JSON 不变）。`ConcernKind` 与 `steward.ConcernRaised.kind` 加 `contradiction`、`interest`。
+
+**拒绝清单**（`server/kernel/config_sections/steward.py`）：管家的允许清单第二版并上各段生效时的 `v2.butler_commands()`（命令目录仍只给效应是 `owner_domain` 的）；整族不给管家的前缀加 `grants.`、`silence.`（长期授权与久不回设置只有主人能动，`grants.propose`、`silence.hold` 只经扩展的 `TurnHandle.run` 派）；单条不给的加 `memory.unlink`、`memory.resolve_contradiction`、`notify.remove_push_subscription`、`outbound.discard_draft`、`outbound.cancel_invite`、`inquiry.cancel`。
+
+**来源（第二版的 OC 命令）**：`origin_for(…, v2=True, evidence_ref=…)` 对对外、承诺命令另定——有外来标签且没有主人原话 → `external_derived`；有主人原话、带那条消息的 id、没有外来标签 → `owner_said`（交给命令总线核，核不上由总线降级）；其余 → `butler_drafted`。非 OC 命令与第一版逐字相同。
+
+**「主人说的」怎么核**（`OwnerWords` 的管家实现 `application/acting.py::StewardOwnerWords`，纯规则在 `domain/owner_words.py`、`owner_words_forms.py`、`owner_words_guards.py`、`owner_words_text.py`）。命令总线对管家声称 `owner_said` 的对外、承诺命令调 `vouch(scope, evidence_ref, facts, now=…)`，全部成立才交回真，判不准一律交回假（降级成管家拟的、落到 R12，主人点一下就发），核过的再由总线盖戳、闸门验戳（见[架构总览](README.md#第二版的闸门与门后执行w3-0b)）：
+
+1. `evidence_ref` 是本主人对话里一条主人本人的消息（角色与标签都是主人），在 24 小时以内；**这条之后主人再说过任何话就不核**（主人可能改了主意，比如不带称呼的「刚才那条别发了」）。
+2. `facts` 有对方，且有正文或答复；每个对方的称呼按边界逐字出现在消息里（「老板娘」不是「老板」，`Bob's` 不是 `Bob`），并且通讯录 `OutboundDirectory.resolve` 恰好认出一个人、就是事实里那个人；没接通讯录交回假，通讯录抛错照常往外抛。
+3. **白名单句形**（比契约稿第 3.4 节更严，只会多落 R12）：整条消息按 `。！；!;` 与换行切开后**恰为一句**（开头的「帮我、麻烦你、请」等客气话与末尾的句末标点、语气词不算另一句），且是下面之一——
+   - 交代句：`[前缀] (告诉/通知/转告… 称呼 | 跟/和/给/对/同/向 称呼 说/讲) [一声/一下] [：/，] 正文 [一声/一下/哈/啊/呀]`。中文称呼后面紧跟的必须是「说、讲、：、，」或空白；正文是交代句里**紧跟称呼的整段**，与 `facts.content` 去掉开头称呼与末尾句号后**逐字比对**（只做 NFKC、不分大小写、空白压成一个空格；标点、符号、数字都算字）；
+   - 回应问题式（为契约 q5 保留的**唯一**拼接）：恰好两段「称呼 问 能不能/可不可以/能否/是否/可否 S」与「[你] 回/答复 他/她/称呼 [说] 答语」，答语只许「没问题、可以、行、不行、不可以」，正文须逐字等于 S 加答语；
+   - 只带答复（回复邀请）：「老周那个会我去」「回老周可以」「reply to Bob, yes」这类，答复按契约的回复词表与否定规则归 `accepted`、`declined`、`tentative`，判不准交回空。
+4. 契约的拼接、否定、交代规则与守卫仍照查，作为额外一层：整条消息有条件、问句、已做、引号转述、玩笑、自我更正的判不准；回复有转折、反悔、反讽、骂词的判不准；删掉人称代词主语、接缝处删了单字否定、问句语气、数字或截断英文词的判不准。
+
+会落到 R12 的合规说法（核不上，但主人点一下就发）举例：「告诉老张我晚十分钟到」（中文称呼后紧跟正文）、「我晚十分钟到，跟老张说一声」（正文在交代之前）、「跟老张说一声我晚十分钟到，三点见」（逗号不切，正文要整段）、「let Bob know I'm late」、发给两个人的一句话、「老周的会，行」、交代句前后多一句话的（「今天好累。跟老张说……」）、正文与原话只差标点或空格的（「35万」对「3.5万」）、正文以数字紧挨「说」开头的（「跟老张说9:30到」；「跟老张说：9:30到」核得过）、之后主人又说过任何话的。完整的说明在上面四个模块的模块说明里。
+
+**接线**（`server/composition/steward.py`）：第二版开着时交出 `OwnerWords`（`StewardOwnerWords`，认人用组合根里的 `OutboundDirectory`，没人交出时为空、一律判不准）与 `ScheduledTurns`；`TurnRunner` 在组合根收尾时才造（拿到登记好的扩展、拼好的规则与 `research` 段开关），收尾前取它抛 `RuntimeError`。

@@ -112,7 +112,7 @@ class TestFakeMemory(MemoryContract, MemoryV2Contract):  # tests/contracts/test_
 
 **留痕只增**：`governance.record` 只有 `append_record`，没有改与删的路径，每日清理也不碰它；摘要超过 200 字抛 `ValueError`，不截断，并拒收形似凭据的片段（`sk-`、`Bearer `、`ghp_`、`xox[bp]-`、32 位以上连续的十六进制，或 32 位以上同时含数字与字母的 base64 字符段；`_`、`-` 连接的普通长标识符不算），因为治理不持有任何密钥明文，没法像设计稿那样「去除」。留痕里只有引用和摘要，不存外部内容原文。
 
-**判定的结局与等待**：`GovernedGate.record` 记结果；结果是 `unknown` 时判定进入「等我」（`waiting="unknown_outcome"`），之后同键的请求被 R0 拦下，等主人用 `governance.resolve_decision` 看过。`governance.resolve_decision` 只有主人本人能调（管家、匠人、连接的作用域抛 `PermissionDeniedError`，403），只记主人的拍板，不会接着执行原请求（批准后要重新提交）。
+**判定的结局与等待**：`GovernedGate.record` 记结果；结果是 `unknown` 时判定进入「等我」（`waiting="unknown_outcome"`），之后同键的请求被 R0 拦下，等主人用 `governance.resolve_decision` 看过。`governance.resolve_decision` 只有主人本人能调（管家、匠人、连接的作用域抛 `PermissionDeniedError`，403），只记主人的拍板，不会接着执行原请求（批准后要重新提交）。第二版开着时停在门前的对外、承诺命令批准后由门后执行接着办，见下文「第二版的闸门与门后执行」。
 
 **撤回流程**（`GovernedUndo`，期限 30 天）：
 
@@ -127,6 +127,81 @@ class TestFakeMemory(MemoryContract, MemoryV2Contract):  # tests/contracts/test_
 **命令与查询**：命令 `governance.undo`、`governance.resolve_decision`；查询 `governance.records`、`governance.pending_decisions`、`governance.undoables`；都带声明式表单，`/v2` 的四条接口只是它们的翻译（见[第一版接口](http-api.md#第一版接口-v2)）。
 
 **与设计稿不同的取舍**（以 W0b 冻结契约为准）：撤回过期抛 `UndoExpired`，不返回 `expired` 结果；撤过再撤抛 `UndoNotFound`，不原样返回上次结果；反向命令失败句柄回到 `available`，没有终态 `failed`；R7 取 `UsageBudget.admit` 的结论，不用 `over_monthly_cap`；`Decision` 多了 `idempotency_key`（R0 按它找）与 `commission_id`（第一版恒为空）。
+
+### 第二版的闸门与门后执行（W3-0b）
+
+契约见 [W3-0 契约稿](../superpowers/specs/2026-12-02-w3-0-contracts.md)第 3、4 节。全部在 `v2_active()`（`v1.enabled`、`v2.enabled` 都开）之后：组合模块 `server/composition/gate.py` 造 `GovernedGate(table="v2", seal_key=composer.seal_key())`，`grants`、`silence` 两段开着时再注入 `GrantLookup`、`SilencePlanner` 的取法；组合根 `Composer._make_bus` 造 `InMemoryCommandBus(v2=True, deferred=…, owner_words=…, clock=…, seal_key=…, blobs=…)`。关着时闸门、总线与上文第一版逐字相同（判定表 R0–R9、事件载荷的键、`CommandResult` 的 JSON 都不变）。
+
+**判定表第二版**（`server/kernel/gate/policy.py`，`PolicyContext.table="v2"`）：按 R0 → R1 → R2 → R3 → R4 → R10 → R11 → R12 → R13 → R7 → R8 → R9 取第一条命中的，R5、R6 不再命中（号不复用）。OC 指效应是对外（`outward`）或承诺（`commitment`）。
+
+| 规则 | 结论 | `basis` | 命中条件 |
+| --- | --- | --- | --- |
+| R0–R4 | 同第一版 | — | 条件与理由同第一版；「染了外来」（T）的算法见下 |
+| R10 | 放行 | `owner_said` | OC、`origin == owner_said`，并且执行者是主人本人；或执行者是管家、戳验过（`ctx.vouched`）、非 T、带 `evidence_ref` |
+| R11 | 放行 | `grant` | OC、非 T、命中一条长期授权；理由是「按你给的长期授权：」加授权摘要，`grant_id` 记进判定 |
+| R12 | 等主人定（`confirm`） | — | 其余 OC；非 T 理由「要先给你看过再办」，T 理由「这件事碰过外面读来的内容，要你看过再办」；「能等」时另记 `wait_until` |
+| R13 | 拒 | — | 钱、审批：「付款与组织审批还没有，这件事不能办」 |
+| R7、R8、R9 | 同第一版 | — | 同第一版 |
+
+- **T（染了外来）**：`input_labels` 或 `facts.carried_labels`（被发送的东西自带的标签，如拟稿累积的）里任一有外部内容。命令总线已把 `carried_labels` 并进 `input_labels`，判定表另看一次，是为了直接调 `Gate.decide` 的路径；判定文档与 `GateDecided.tainted` 用同一口径（`gate_v2.tainted_v2`）。第一版表不看 `facts`。
+- **「能等」只有一种写法**（`policy.needs_silence`）：会落到 R12（没有授权命中）、非 T、不是外来引出、`facts` 非空且 `facts.answers is None`（不是在回应别人的来函）、`on_silence` 非空。`judge` 里再挡一次：条件不全时即使给了久不回规划也不写 `wait_until`。
+- 第二版五句理由的英文在 `REASON_EN`；第一版理由不加英文。
+
+**`basis`（放行的依据）**：`owner_said`、`grant`、`silence_rule` 三种（ADR 0035 第 2 条）。R10、R11 判定时就有；R12 判定时为空，之后主人在等确认的那一轮批准（`resolve(approved=True)`）记成 `owner_said`，久不回照办（`settle(act=True)`）记成 `silence_rule`；结果不明那一轮的批准只是「看过了」，不改依据。依据记在判定文档、`GateDecided.basis`（有值才写）、留痕行 `RecordItem.basis`、`/v2/decisions` 的 `basis` 键，并经 `CommandContext.basis` 交给处理函数（放行时取判定上的，门后执行时取触发事件带来的）。
+
+**「主人说的」只认命令总线盖的戳**（`server/kernel/gate/seal.py`）：R10 让 `owner_said` 直接放行对外，所以闸门不信请求里的 `origin`。命令总线经 `OwnerWords.vouch` 核过（见[管家](butler.md#第二版的管家扩展点与主人说的w3-0b)）、请求拼齐（含暂存号）之后最后一步盖戳：`HMAC-SHA256(钥匙, seal_digest(请求))`，摘要覆盖除戳以外的整份请求（作用域、`facts` 全部字段、标签、幂等键、暂存号、久不回打算），改了任何一处都验不过，也挪不到别的请求上。钥匙 `SealKey` 每个进程由组合根造一把，只交给总线与闸门，不落库、不进日志与配置；戳本身也不落库、不进事件与留痕（闸门验完即清）。闸门判定前 `screen_owner_said`：执行者不是主人本人却声称 `owner_said` 的，只有「执行者是管家、戳由同一把钥匙对这份请求算出」才算核过，否则改成 `butler_drafted`、原来声称的记进 `claimed_origin`（进判定文档、`GateDecided` 与留痕，主人看得到「声称是你说的，没核上」）。请求编码不出摘要（不带时区的时间、孤立代理字符、不认识的类型）时按验不过降级：总线盖戳时同样的输入会抛错、盖不出来，所以这种请求不可能是总线盖过的。
+
+**`decide` 的顺序**（`GovernedGate._decide_v2`，判定文档与载荷的拼装在 `application/gate_v2.py`）：验戳 → `check_summary`、查 R0 → 按需问预算 → `needs_grant` 为真才问 `GrantLookup.match` → `needs_silence` 为真才问 `SilencePlanner.plan` → `judge` → 同一事务里：R11 先 `GrantLookup.mark_used`，交回假（授权刚被收回、到期或用满次数）就不带授权与久不回重判（必落 R12、不给 `wait_until`）；写判定文档（`confirm` 时直接 `waiting="confirm"`）、`GateDecided`（第二版新键只在有值时写）、拒绝时 `GateDenied`、等确认时 `DecisionRequested(kind="confirm", action, wait_until?, draft_ref?)`、R11 时 `GrantUsed`、一行留痕。授权、久不回端口抛的错照常往外抛，不当成「没有授权」。`grants`、`silence` 段开着但还没人交出端口（N2、N3 未合入）时，取法在判定时交回 `None`、对应规则不命中（只会多停在门前），组合根收尾时记一条 WARNING。
+
+**判定文档的加法**：`evidence_ref`、`draft_ref`、`answers`、`deferral_ref`、`claimed_origin`、`counterparty_ids`、`deadline`、`settle_reason`（旧文档没有这些键，读成空）；`resolution` 加 `silence_act`、`silence_skip`、`withdrawn`，`allows_effect` 认 `approved` 与 `silence_act`；留痕行 `kind` 加 `settled`、`withdrawn`。事件：`GateDecided`、`DecisionRequested` 的新键只在有值时写，`DecisionMade` 只在第二版写 `deferral_ref`、`action`，所以第一版载荷逐字不变；另登记 12 个新事件（长期授权 7 个 `GrantProposed`、`GrantConfirmed`、`GrantExtended`、`GrantRevoked`、`GrantExpired`、`GrantScheduleDue`、`GrantUsed`，久不回 4 个 `SilenceScheduled`、`SilenceReminded`、`SilenceSettled`、`SilenceSettingsChanged`，收回 `DecisionWithdrawn`），本线只发 `GrantUsed`、`SilenceSettled`、`DecisionWithdrawn`，其余由 N2、N3 发。
+
+**久不回的结论与收回**（`Gate.settle`、`Gate.withdraw`；真闸门、`tests/fakes/gate_v2.py` 的 `TableGate`、评测的两个替身闸门同一提交实现）：
+
+- 两者都**只许管家执行者**（主人本人、匠人、系统都抛 `PermissionDeniedError`；主人不要就用 `resolve(approved=False)`）。N3 到点以管家身份调。
+- `settle(act, reason)`：判定不存在 → `DecisionNotFound`；同样的结论再调是空操作；已拍板、已了结、不是 `confirm`、或 `waiting != "confirm"`（含结果不明转去等主人看的）→ `DecisionNotWaiting`；没有 `wait_until`、没到点、T、外来引出、在回应来函、不是 OC → `SilenceNotDue`（与 `SilencePlanner` 双重把关）；最后 `check_summary(reason)`。同一事务记 `resolution="silence_act"|"silence_skip"`、`act` 时 `basis="silence_rule"`、`settle_reason`，发 `SilenceSettled{decision_id, act, reason, deferral_ref}`，留痕一行。
+- `withdraw(reason)`：只收**等确认**的判定（`verdict == "confirm"`、`waiting == "confirm"`、还没结论），否则 `DecisionNotWaiting`。结果不明那一轮不能收回：收了之后 R0 按幂等键查不到「结果不明」，同一请求就能重发。同一事务记 `resolution="withdrawn"`，发 `DecisionWithdrawn{decision_id, reason, deferral_ref}`，留痕一行。
+
+**「等我」的通知**（`application/decision_notify.py::DecisionNotices(storage=, notifier=, profiles=, wordings=, issuer=)`）：第二版开着时登记为 `governance.DecisionRequested` 的处理器 `governance.decision_notice`。等确认与结果不明都发恰好一条 `kind="decision"`、带判定号、`proactive=False` 的通知（不占每天三次，重投时由通知线按 `(kind, ref)` 合并）；判定已有结论就不发。作用域由 `issuer` 签发系统作用域（执行者 id 同处理器名）。等确认的正文先问 `composer.extensions(DecisionWording)`（N3 给带期限的文案），都交回空时用缺省句。
+
+**门后执行**（`server/kernel/commands.py`、`commands_v2.py`、`commands_deferred.py`）。第二版 `dispatch` 的顺序：找命令 → 来源与标签 → 校验入参 → 有 `facts` 钩子就取 `GateFacts`（钩子抛 `InvalidRequestError` 化成 `ok=False`，不过闸）→ 把 `carried_labels` 并进标签（去重、只增不减）→ 降级「主人说的」（执行者不是管家、没带 `evidence_ref`、拿不出 `facts`、没有 `OwnerWords`、`vouch` 为假，任一成立就改成 `butler_drafted` 并记 `claimed_origin`）→ OC 命令：同一幂等键已有一份在等的暂存，**命令、隔间、执行者都对上**才交回原判定（`ok=False`、`waiting=True`、原判定号与原理由，不再进一次「等我」，这次新存的上传删掉），对不上按冲突拒、不交回别人的判定号；否则写一份 `provisional` 暂存、把号放进 `GateRequest.deferral_ref`，核过的盖戳 → 过闸 → `confirm`：`attach` 挂上判定号与理由，交回 `ok=False`、`waiting=True`，`data` 里有 `draft_ref`、`wait_until`（有才给）；放行或拒绝：删掉暂存，放行才调处理函数（`CommandContext` 带 `basis`、`grant_id`）。非 OC 命令（含 `owner_domain`）在第二版下也不写暂存，`CommandContext` 的新字段为缺省。
+
+暂存（集合 `kernel.deferred_command`，ID `dfr_` + ULID）的状态机，不合法的迁移抛 `ConflictError`：
+
+```
+provisional ──attach──▶ waiting ──claim──▶ running ──finish──▶ done | failed | unknown
+     │                     │
+     ├──drop──▶（删掉）     └──void──▶ void
+     ├──void──▶ void
+     └──claim（拍板事件先到、attach 没来得及）──▶ running
+```
+
+- `claim` 用文档版本做比较交换，只有 `provisional`、`waiting` 领得走，其余（已领、已终了、已作废、不存在）交回 `None`：同一判定的重复事件只执行一次。
+- 进终态时入参清成 `None`，只留命令名与原因短码。
+- 暂存记着**发起时的隔间**（`DeferredCommand.compartment`，取 `scope.compartment`；没有这个键的旧文档读成私人），门后执行回到这个隔间与原执行者，不会把组织隔间里发起的命令放到私人隔间跑（红线 2）。文档标签取 `labels` 里最不可信的 trust、最严的 sensitivity；回写已有暂存时隔间取暂存自己的（处理器用的系统作用域是私人隔间，不能借回写把组织隔间的暂存改成私人）。
+
+`DeferredRunner`（第二版开着时由 `gate.py` 登记）：
+
+| 绑定 | 订阅 | 做什么 |
+| --- | --- | --- |
+| `commands.deferred_run` | `DecisionMade(approved)`、`SilenceSettled(act=true)`，`deferral_ref` 非空 | `CommandBus.resume(scope, deferral_ref, decision_id=…, basis=owner_said / silence_rule)`；暂存上已挂的判定号与事件的对不上记 ERROR、不执行 |
+| `commands.deferred_void` | `DecisionMade(rejected)`、`SilenceSettled(act=false)`、`DecisionWithdrawn` | 作废暂存，逐个删它的 `upload_keys`（已经不在的记 WARNING 后继续） |
+| `commands.deferred_sweep` | `workflow.TimerFired`，topic `commands.deferred_sweep` | 每天一次删 1 小时前还没挂上判定的孤儿 `provisional`，同样删它们的上传，再排下一次 |
+| 就绪回调 `recover_all` | — | 每位主人 `running` 的一律先 `Gate.record(unknown)` 再记暂存 `unknown`，不重跑；判定上已记过结果（处理函数跑完、`finish` 之前退出）抛 `ConflictError` 时记 WARNING、已记的结果不动；不是 active 的主人跳过并记 WARNING；同时保证有清扫定时 |
+
+`resume` 领走后换回原隔间与原执行者，按命令当前的入参模型再校验一次（不过或命令已不在：暂存与判定都记 `failed`），不过闸，与放行后同一条路调处理函数、`Gate.record`（处理函数交回的 `receipt_ref` 原样交给它），最后记终态；处理函数抛错或被取消记 `unknown` 再往外抛，从不自动重发。门后执行本身不发通知、不写对话，结果由命令自己的事件告诉主人。
+
+**与契约原文不同的取舍**（契约稿第 17 节末「开工前收口」C21–C25，取舍编号沿用 [W3-0b 计划](../superpowers/plans/2026-12-02-w3-0b-gate-deferred.md)）：
+
+2. `resume`、`claim` 加关键字参数 `decision_id`、`basis`：暂存不存依据，闸门也没有读判定的方法，门后执行要的 `basis` 只能从触发事件来；拍板事件先于 `attach` 到达时暂存上还没有判定号，也由事件补上。
+3. `DeferredCommand.decision_reason` 与 `attach(reason=…)`：同一幂等键还在等时要交回原理由。
+4. `attach` 遇到已领走、已终了、已作废的暂存是空操作（原样交回）；`void` 也认 `provisional`：拍板或拒绝事件先到时不卡住总线、不留下永远在等的暂存。
+5. **只删本次请求存下的上传**：`dispatch(upload_keys=…)` 由 `/v2/commands/{name}` 交进这次请求真正存进对象存储的键（管家与对话路径一律空），写进暂存，作废与清孤儿时只删它们；键须在 `uploads/` 下、不含 `..` 段，否则 `ValueError`。计划原文是总线从入参的文件字段推算，安全评审改掉了：入参可以引用主人旧的上传，推算会让管家借一个旧键、再自己收回，就把主人的文件删掉而不过闸。代价没有了：引用旧上传的命令被作废时，旧上传不动。
+
+**已知限制**（`DeferredRunner` 的类说明）：
+
+- **单进程假设**：`recover_all` 把启动时所有 `running` 的暂存记 `unknown`，假定没有别的进程正在执行门后命令；同一个库上同时跑两个服务进程，后起的会把前一个正在执行的记成结果不明（处理函数照样跑完、已记的结果不动，只是「等我」多一件）。第一版的单实例锁本来就不许这样跑。
+- **新主人的清扫定时**：清扫定时只在启动时给已有数据的主人补排，运行期间新来的主人要等下一次重启才有，在此之前他的孤儿 `provisional` 不会被删。
+- **`attach` 抛错**：过闸得到 `confirm` 后 `attach` 若抛错（库在这一刻出错），判定在等、暂存却还是 `provisional`；总线只记一条 ERROR（含判定号与暂存号）并往外抛。这份暂存一小时后被当孤儿清掉，之后主人批准时领不到，处理器记 ERROR「批准了却没有暂存」，命令不会执行，要主人重新交代。
 
 ## 记忆账本（L7）
 
