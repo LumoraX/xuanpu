@@ -80,6 +80,12 @@ class ExternalEvent:
     busy: bool = True
     ref: str = ""
     label: Label = EXTERNAL_LABEL
+    my_response: Literal["needs_action", "accepted", "declined", "tentative"] | None = None
+    """主人对这个日程的回应（第二版，契约稿第 7 节）；来源不知道时为 ``None``。"""
+    organizer: str | None = None
+    """组织者在来源那边的地址（Google 的 ``organizer.email``、飞书的 ``open_id``）；主人自己组织的、
+    来源不给的为 ``None``。与 ``Recipient.address`` 同级：只在连接插件与 N1 内部用来认人，
+    不进事件、不进留痕、不进卡片与视图。"""
 
 
 @dataclass(frozen=True)

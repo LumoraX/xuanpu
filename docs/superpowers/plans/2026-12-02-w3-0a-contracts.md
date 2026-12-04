@@ -277,7 +277,7 @@ def test_route_helper():
 - 假实现：`FakeContact(name: str, aliases: tuple[str, ...] = (), channels: tuple[OutboundChannel, ...] = ("mail", "message", "invite"), address: str = "")`；`FakeOutboundDirectory(contacts: Sequence[FakeContact] | None = None, *, owner_id: str | None = None, connected: frozenset[OutboundChannel] = frozenset({"mail", "message", "invite"}))`——`contacts=None` 时 `resolve` 对任何非空称呼、任何渠道交回唯一的 `Recipient(contact_id="probe:<称呼>", name=<称呼>, address="probe@invalid")`（评测用，契约稿第 13.3 节）；给了 `owner_id` 时别的主人一个都查不到；`contact_id` 形如 `"fake.contact:<序号>"`。`FakeMailSender`、`FakeMessageSender`、`FakeInviteSender`、`FakeInviteResponder` 各带 `.sent: list[...]`、`fail_next(code: str, retryable: bool) -> None`、`raise_after_send() -> None`；同一 `idempotency_key` 第二次交回第一次的回执、`.sent` 不增。目录的 `mail()` 等交回同一个发送器实例（测试从目录取出来看 `.sent`）。
 - 契约：`OutboundContract`，钩子 `make_directory(contacts: Sequence[ContactFixture], *, owner: str, connected: frozenset[OutboundChannel]) -> OutboundDirectory` 与 `async reject_next(directory, channel: OutboundChannel, code: str, retryable: bool) -> None`；`ContactFixture` 与 `FakeContact` 同形（定义在 suite 里，N1 的真实现把它翻译成通讯录来源与记忆实体）。
 
-- [ ] **Step 1: 写失败的测试**（`OutboundContract` 里，A、B 为两位主人，联系人只给 A）
+- [x] **Step 1: 写失败的测试**（`OutboundContract` 里，A、B 为两位主人，联系人只给 A）
 
 ```python
 async def test_resolve_exact_name_and_alias_only(self):
@@ -308,10 +308,10 @@ async def test_address_never_in_receipt_ref(self):
 
   `test_outbound_fake.py` 另有：`test_probe_mode_resolves_any_name`（`FakeOutboundDirectory()` 的 `resolve(A, "老周", channel="message")` → 一个 `contact_id == "probe:老周"`）、`test_raise_after_send_records_then_raises`（`.sent` 长度 1 且抛错）。`test_sources_port.py` 加 `test_external_event_v2_fields_default_none`。
 
-- [ ] **Step 2:** `uv run pytest tests/contracts/test_outbound_fake.py tests/contracts/test_sources_port.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.connectors.outbound`。
-- [ ] **Step 3:** 实现端口与假实现。
-- [ ] **Step 4:** 再跑 PASS；`uv run pytest tests/contracts/test_sources_contract.py tests/plugins/connections -q` PASS（`ExternalEvent` 新字段有默认值）；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：对外渠道端口（发信、发消息、发邀请、回邀请、认人）与假实现、契约测试`。
+- [x] **Step 2:** `uv run pytest tests/contracts/test_outbound_fake.py tests/contracts/test_sources_port.py -v`，预期 FAIL：`ModuleNotFoundError: server.kernel.connectors.outbound`。
+- [x] **Step 3:** 实现端口与假实现。
+- [x] **Step 4:** 再跑 PASS；`uv run pytest tests/contracts/test_sources_contract.py tests/plugins/connections -q` PASS（`ExternalEvent` 新字段有默认值）；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：对外渠道端口（发信、发消息、发邀请、回邀请、认人）与假实现、契约测试`。
 
 ### Task 6: 读网页端口与假实现
 
