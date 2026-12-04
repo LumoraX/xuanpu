@@ -532,15 +532,15 @@
 - Consumes（来自 W3-0a Task 8）：`WorkshopApi.consult`、`ConsultSpec`、`ArtisanInfo.tools`、`JobSpec.tools`、`tests/fakes/workshop.py::RESEARCHER`（不在默认名册里：本任务的 `FakeWorkshop(artisans=…)` 显式给一位只产 `md` 的 `writer` 与 `RESEARCHER`）。
 - Produces：`ConsultArtisansArgs(question: str = Field(min_length=1, max_length=500), artisan_ids: list[str] = Field(min_length=2, max_length=4))`；`consult_artisans` 只在 `research=True` 且本轮有委托时给；执行：`WorkshopApi.consult(butler_scope, ConsultSpec(question, tuple(artisan_ids), commission_id, matter_id, labels=state.labels(*extra), tools=各参与者 ArtisanInfo.tools 的并集))`（`extra` 照 `_dispatch` 的外来句柄规则）、加 `ConsultCard(consult_id, question, artisan_ids, "running")`、委托记一步 `CommissionStep("dispatched", "请 N 位匠人会诊", ref=consult_id)`；工坊抛 `ValueError`（人数、重复、交不了文字）→ 工具结果「会诊没开成：{原因}」。`_dispatch`：`research=True` 时 `JobSpec.tools = 该匠人的 ArtisanInfo.tools`，否则 `()`（第一版逐字不变）。
 
-- [ ] **Step 1: 写失败的测试**：
+- [x] **Step 1: 写失败的测试**：
   - `test_consult_offered_only_with_research_and_commission`：`research=False` 或无委托 → 工具列表没有 `consult_artisans`。
   - `test_consult_runs`：`artisan_ids=["writer","researcher"]` → 假工坊收到的 `ConsultSpec.tools == ("web_search","web_read")`、`commission_id` 正确；`state.cards[-1]` 是 `ConsultCard(state="running")`；委托多一步 `dispatched`。
   - `test_consult_one_artisan_rejected_by_schema`：`artisan_ids=["writer"]` → 「参数不合模式」、工坊没被调。
   - `test_dispatch_tools_v1_empty`：`research=False` 派工 → `JobSpec.tools == ()`；`research=True` 派给 `researcher` → `("web_search","web_read")`。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/steward -q`；ruff；mypy。
-- [ ] **Step 5: 提交**：「W3-0b：会诊的管家工具与派工带名片上的联网工具」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑测试确认通过**：`uv run pytest tests/server/steward -q`；ruff；mypy。
+- [x] **Step 5: 提交**：「W3-0b：会诊的管家工具与派工带名片上的联网工具」。
 
 ### Task 16: 管家组合、拒绝清单与第二版接线测试
 

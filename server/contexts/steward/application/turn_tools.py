@@ -26,6 +26,7 @@ from server.contexts.steward.application.acting import BUTLER
 from server.contexts.steward.application.external import ExternalLedger
 from server.contexts.steward.application.filing import MatterUnavailable
 from server.contexts.steward.application.planner import (
+    CONSULT_ARTISANS,
     DISPATCH_ARTISAN,
     FOLLOW_UP_LATER,
     PROPOSE_PROFILE,
@@ -36,6 +37,7 @@ from server.contexts.steward.application.planner import (
     SEARCH_CONVERSATION,
     UNDERSTAND,
     WEB_SEARCH,
+    ConsultArtisansArgs,
     DispatchArtisanArgs,
     ProposeProfileArgs,
     ProposeSoulArgs,
@@ -46,9 +48,13 @@ from server.contexts.steward.application.planner import (
 from server.contexts.steward.application.progress import FILING_DONE
 from server.contexts.steward.commission.api import CommissionStep
 from server.contexts.steward.domain.intent import Intent
-from server.contexts.steward.domain.messages import ProfileProposalCard, SoulProposalCard
+from server.contexts.steward.domain.messages import (
+    ConsultCard,
+    ProfileProposalCard,
+    SoulProposalCard,
+)
 from server.contexts.steward.extensions import TurnHandle
-from server.contexts.workshop.api import JobSpec
+from server.contexts.workshop.api import ConsultSpec, JobSpec
 from server.kernel.connectors.sources import Observation
 from server.kernel.errors import PlatformError
 from server.kernel.models.ports import BudgetExceeded, ModelNotConfigured
@@ -73,7 +79,7 @@ if TYPE_CHECKING:
         StewardExtension,
         StewardExtensions,
     )
-    from server.contexts.workshop.api import WorkshopApi
+    from server.contexts.workshop.api import WebTool, WorkshopApi
     from server.kernel.commands import CommandResult
     from server.kernel.scope import Scope, Trust
 
@@ -231,6 +237,8 @@ class TurnTools:
         names = [REPLY, READ_EXTERNAL, SEARCH_CONVERSATION, FOLLOW_UP_LATER]
         if state.commission_id is not None:
             names.append(DISPATCH_ARTISAN)
+            if self._research:
+                names.append(CONSULT_ARTISANS)
         if self._mail is not None and self._mail.available():
             names.append(READ_MAIL)
         if not state.tainted:
@@ -343,6 +351,8 @@ class TurnTools:
         }
         if self._mail is not None:
             handlers[READ_MAIL] = self._mail.read
+        if self._research:
+            handlers[CONSULT_ARTISANS] = self._consult
         handler = handlers.get(call.name, self._command)
         return await handler(state, call)
 
@@ -425,15 +435,54 @@ class TurnTools:
             return f"这件委托本轮已经派出去了（{state.job_id}），不再重复派。"
         # 交代里抄了外来句柄：句柄背后的值不随交代走，但交代可能复述了外面的话，按外部标
         extra = (state.label("external"),) if _EXT_HANDLE.search(args.brief) else ()
+        # research 段生效时匠人带上名片里声明的联网工具；关着时为空，与第一版逐字相同
+        tools = await self._card_tools(state, (args.artisan_id,)) if self._research else ()
         job_id = await self._workshop().dispatch(state.butler_scope, JobSpec(
             artisan_id=args.artisan_id, brief=args.brief, commission_id=state.commission_id,
-            matter_id=state.matter_id, labels=state.labels(*extra)))
+            matter_id=state.matter_id, labels=state.labels(*extra), tools=tools))
         state.job_id = job_id
         await state.progress.put("job", job_id)
         await self._commission().advance(
             state.butler_scope, state.commission_id,
             CommissionStep("dispatched", f"派给 {args.artisan_id}", ref=job_id))
         return f"已派给 {args.artisan_id}（派工 {job_id}），委托转为已派出。"
+
+    async def _card_tools(self, state: TurnState, artisan_ids: tuple[str, ...]
+                          ) -> tuple[WebTool, ...]:
+        """这几位匠人名片上声明的联网工具的并集（按名册里出现的先后；不认识的匠人不贡献）。"""
+        roster = {a.id: a for a in await self._workshop().artisans(state.butler_scope)}
+        found = [t for aid in artisan_ids if aid in roster for t in roster[aid].tools]
+        return tuple(dict.fromkeys(found))
+
+    async def _consult(self, state: TurnState, call: ToolCall) -> str:
+        """请 2–4 位匠人会诊本轮委托里的一个问题；一轮只开一场，开了委托记一步已派出。
+
+        标签照 ``dispatch_artisan`` 的规则；联网工具取各参与者名片的并集（工坊派给每位时再取
+        与其名片的交集）。工坊拒（人数、重复、不认识、交不了文字）时交回「会诊没开成」与原因。
+        """
+        args = _parse(ConsultArtisansArgs, call)
+        if isinstance(args, str):
+            return args
+        if state.commission_id is None:
+            return "这一轮没有委托，不能会诊。"
+        opened = state.progress.get("consult")
+        if opened is not None:
+            return f"这件委托本轮已经开过会诊了（{opened}），不再重复开。"
+        ids = tuple(args.artisan_ids)
+        extra = (state.label("external"),) if _EXT_HANDLE.search(args.question) else ()
+        try:
+            consult_id = await self._workshop().consult(state.butler_scope, ConsultSpec(
+                question=args.question, artisan_ids=ids, commission_id=state.commission_id,
+                matter_id=state.matter_id, labels=state.labels(*extra),
+                tools=await self._card_tools(state, ids)))
+        except ValueError as exc:
+            return f"会诊没开成：{exc}"
+        await state.progress.put("consult", consult_id)
+        state.cards.append(ConsultCard(consult_id, args.question, ids, "running"))
+        await self._commission().advance(
+            state.butler_scope, state.commission_id,
+            CommissionStep("dispatched", f"请 {len(ids)} 位匠人会诊", ref=consult_id))
+        return f"已请 {len(ids)} 位匠人会诊（会诊 {consult_id}），委托转为已派出。"
 
     async def _propose_soul(self, state: TurnState, call: ToolCall) -> str:
         """出一张改魂提议卡（不改魂）；读过外来内容的一轮不收，一轮只出一张。"""

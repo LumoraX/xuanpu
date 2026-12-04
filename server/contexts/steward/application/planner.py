@@ -48,6 +48,8 @@ DISPATCH_ARTISAN = "dispatch_artisan"
 FOLLOW_UP_LATER = "follow_up_later"
 PROPOSE_SOUL = "propose_soul"
 PROPOSE_PROFILE = "propose_profile"
+CONSULT_ARTISANS = "consult_artisans"
+"""会诊（第二版，``research`` 段生效且本轮有委托时才给）。"""
 
 _TRUSTED = frozenset({"owner", "verified"})
 """能进规划上下文的标签可信度。"""
@@ -256,6 +258,13 @@ class DispatchArtisanArgs(_Args):
     brief: str
 
 
+class ConsultArtisansArgs(_Args):
+    """``consult_artisans`` 的入参：请 2–4 位匠人各自给结论再比对。"""
+
+    question: str = Field(min_length=1, max_length=500)
+    artisan_ids: list[str] = Field(min_length=2, max_length=4)
+
+
 class FollowUpLaterArgs(_Args):
     """``follow_up_later`` 的入参。"""
 
@@ -301,6 +310,8 @@ _TOOLS: dict[str, tuple[str, type[BaseModel]]] = {
     WEB_SEARCH: ("到外面搜索；结果只以句柄交回", WebSearchArgs),
     SEARCH_CONVERSATION: ("搜以前和主人说过的话", SearchConversationArgs),
     DISPATCH_ARTISAN: ("把这件委托派给匠人", DispatchArtisanArgs),
+    CONSULT_ARTISANS: ("请 2–4 位匠人就一个问题各自给结论再比对（会诊）；分歧会照实列出",
+                       ConsultArtisansArgs),
     FOLLOW_UP_LATER: ("先放放，过几天再跟进", FollowUpLaterArgs),
     PROPOSE_SOUL: ("向主人提议改魂（出一张提议卡，主人点了才改）", ProposeSoulArgs),
     PROPOSE_PROFILE: ("向主人提议改你的名字或对外名义（出一张提议卡，主人点了才改）",
