@@ -249,8 +249,12 @@ class OwnerNotifier:
                 logger.exception("投递定时器没排上，留待启动对账补排：%s", delivery_id)
 
     async def _merge(self, scope: Scope, n: Notification) -> NotifyOutcome | None:
-        """同一 ``(kind, ref)`` 还有未读的就并进去；不带 ``ref`` 的不合并。"""
-        if not n.ref:
+        """同一 ``(kind, ref)`` 还有未读的就并进去；不带 ``ref`` 的不合并。
+
+        ``merge=False``（第二版，契约稿第 9.4 节；N3 的到点前提醒）不并：另起一条通知，照
+        ``route()`` 计数、选渠道、排投递，推送与邮件都照常发，免得主人没读第一条时提醒被吞掉。
+        """
+        if not n.ref or not n.merge:
             return None
         page = await self._storage.documents.query(
             scope, NOTIFICATION, where={"kind": n.kind, "ref": n.ref, "read": False},
