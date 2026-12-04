@@ -231,7 +231,7 @@ def test_force_v2_default_on_in_child_process():
 - Consumes: Task 2 的 `V2Config`；W3-0b Task 1 的 `Composer.v2_active(segment)`（已在本分支提交）。
 - Produces: 每个模块 `def compose(composer: Composer) -> None`，体只有 `if not composer.v2_active("<段>"): return`（契约稿第 12.2 节原样，开工前收口 C2），docstring 写「第 3 波 N? 的组合模块（W3-0 建空壳）；段关着时什么都不登记」。`server/api/v2/_v2.py::v2_active(composer: Composer, segment: str) -> bool`（转调 `composer.v2_active(segment)`；各线的路由模块在段不生效时交回空的 `APIRouter()`，契约稿第 13.1 节）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 SEGMENT_MODULES = {"outbound": "server.composition.outbound", "grants": "server.composition.grants",
@@ -259,10 +259,10 @@ def test_route_helper():
         _v2.v2_active(on, "nope")
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/server/test_v2_empty_modules.py -v`，预期 FAIL：`ModuleNotFoundError: server.composition.outbound`。
-- [ ] **Step 3:** 建七个模块与 `_v2.py`。
-- [ ] **Step 4:** `uv run pytest tests/server/test_v2_empty_modules.py tests/server/test_v1_composition.py tests/server/test_v1_wiring.py -v` PASS；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：第 3 波七条线的空组合模块与路由的段开关判断`。
+- [x] **Step 2:** `uv run pytest tests/server/test_v2_empty_modules.py -v`，预期 FAIL：`ModuleNotFoundError: server.composition.outbound`。
+- [x] **Step 3:** 建七个模块与 `_v2.py`。
+- [x] **Step 4:** `uv run pytest tests/server/test_v2_empty_modules.py tests/server/test_v1_composition.py tests/server/test_v1_wiring.py -v` PASS；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：第 3 波七条线的空组合模块与路由的段开关判断`。
 
 ### Task 5: 对外渠道端口与假实现
 
