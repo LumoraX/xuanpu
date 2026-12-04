@@ -1,0 +1,21 @@
+# 匠人名片：由工坊名册（server/contexts/workshop/adapters/roster.py）读取，不进规范清单。
+# 第二版（v2.research 生效时）才在名册里出现；tools 是经内核代理的联网工具（沙盒本身断网）。
+id: researcher
+name: 调研匠人
+specialty: 到外面查公开资料并核对出处：搜索、读网页，交带出处的调研报告
+entry: researcher-artisan
+accepts:
+  - text
+  - md
+  - docx
+  - xlsx
+  - png
+produces:
+  - md
+  - html
+  - docx
+  - json
+tools:
+  - web_search
+  - web_read
+since: v2

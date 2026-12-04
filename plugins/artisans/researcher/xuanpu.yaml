@@ -1,0 +1,28 @@
+apiVersion: xuanpu/v1
+metadata:
+  name: artisan-researcher
+  displayName: 调研匠人
+  version: 1.0.0
+  description: 在断网沙盒里干活，只经玄圃代理的 web_search、web_read 到外面查公开资料，交带出处的调研报告与 findings.json。
+spec:
+  model:
+    tier: balanced
+  policy:
+    approval: standard
+    sandbox:
+      network: false
+      shell: true
+    budget:
+      maxSessionTokens: 400000
+      maxIterations: 40
+  skills:
+    dir: skills
+    entries:
+      - researcher-artisan
+  evals:
+    - name: researcher-delivers-findings
+      entry: researcher-artisan
+      input: 请查一下宁拓储能去年的营收，交一份带出处的调研报告，并写好交付清单。
+      expect:
+        contains:
+          - findings.json
