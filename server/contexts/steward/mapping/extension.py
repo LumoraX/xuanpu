@@ -171,7 +171,7 @@ class RelationMapExtension:
 
     async def _members(self, scope: Scope, c: Contradiction) -> list[Assertion]:
         """矛盾里的各条断言（现取）。"""
-        rows = await self._memory().find(scope, subject=c.subject_id, limit=200)
+        rows = await self._memory().find(scope, subject=c.subject_id, limit=1000)
         return [a for a in rows if a.id in c.assertion_ids]
 
     async def _conflict_line(self, scope: Scope, c: Contradiction) -> str:
@@ -235,7 +235,7 @@ class RelationMapExtension:
             ids = {i for r in path for i in r.assertion_ids}
             rows: list[Assertion] = []
             for node in sorted(n for n in nodes if n.startswith("ent_")):
-                rows.extend(x for x in await mem.find(scope, subject=node, limit=200)
+                rows.extend(x for x in await mem.find(scope, subject=node, limit=1000)
                             if x.id in ids)
             evidence = interest_evidence(rows)
             if evidence is not None:
@@ -254,7 +254,7 @@ class RelationMapExtension:
             for e in await mem.entities(scope, q=fact.subject, limit=5):
                 if e.name != fact.subject and fact.subject not in e.aliases:
                     continue
-                for old in await mem.find(scope, subject=e.id, limit=200):
+                for old in await mem.find(scope, subject=e.id, limit=1000):
                     if old.predicate != predicate or not trusted(old.label.trust, old.label.sensitivity) \
                             or old.value in fact.value or fact.value in old.value:
                         continue

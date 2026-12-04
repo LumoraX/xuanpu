@@ -43,6 +43,8 @@ class FakeEmbeddingService:
         """维数与请求记录。"""
         self.dims = dims
         self.status = 200
+        self.garbage = False
+        """为真时交回 200 但形状不对的结果。"""
         self.requests: list[dict[str, Any]] = []
         self.auth: list[str] = []
 
@@ -51,6 +53,8 @@ class FakeEmbeddingService:
         body = json.loads(request.content)
         self.requests.append(body)
         self.auth.append(request.headers.get("authorization", ""))
+        if self.garbage:
+            return httpx.Response(200, json={"data": [{"index": "x"}]})
         if self.status != 200:
             return httpx.Response(self.status, json={"error": {"message": "nope"}})
         data = [{"index": i, "embedding": fake_vector(t, self.dims)}

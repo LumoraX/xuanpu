@@ -205,12 +205,13 @@ class MapCommands:
                 restore.append({"assertion_id": rec.id, "revision_id": rec.current.id})
 
         async def apply(undo_id: str) -> dict[str, Any]:
-            """撤回其余，或在一个事务里记下「都对」。"""
-            if keep is None:
-                async with svc.storage().unit_of_work(scope) as uow:
+            """同一个事务里撤回其余，或记下「都对」：要么都成，要么都不成。"""
+            async with svc.storage().unit_of_work(scope) as uow:
+                if keep is None:
                     await projection.contradictions.dismiss(uow, scope, doc)
-            for item in restore:
-                await svc.ledger.retract(scope, item["assertion_id"], undo_id=undo_id)
+                for item in restore:
+                    await svc.ledger.retract_in(uow, scope, item["assertion_id"],
+                                                undo_id=undo_id)
             return {"contradiction_id": doc.id, "kept_assertion_id": keep,
                     "retracted": [item["assertion_id"] for item in restore]}
 
@@ -234,12 +235,13 @@ class MapCommands:
         if any(assertion_id not in doc.assertion_ids for assertion_id, _ in pairs):
             # 只能恢复这处矛盾里的断言：反向命令不是还原任意断言的后门
             raise InvalidRequestError("要恢复的断言不在这处矛盾里")
-        for assertion_id, revision_id in pairs:
-            await svc.ledger.restore(scope, assertion_id, revision_id=revision_id, state="active")
-        if not pairs and doc.dismissed_values is not None:
-            async with svc.storage().unit_of_work(scope) as uow:
-                await projection.maps.put_contradiction(uow, scope, replace(
-                    doc, dismissed_values=None))
-                await projection.contradictions.recheck(uow, scope, doc.subject_id,
-                                                        doc.predicate)
+        async with svc.storage().unit_of_work(scope) as uow:
+            # 先把原来那处改回在开，再恢复断言：重算时更新它，不另开一个新 id
+            await projection.maps.put_contradiction(uow, scope, replace(
+                doc, state="open", kept_assertion_id=None, resolved_at=None,
+                dismissed_values=None))
+            for assertion_id, revision_id in pairs:
+                await svc.ledger.restore_in(uow, scope, assertion_id, revision_id=revision_id,
+                                            state="active")
+            await projection.contradictions.recheck(uow, scope, doc.subject_id, doc.predicate)
         return CommandResult(ok=True, data={"contradiction_id": doc.id, "reopened": True})

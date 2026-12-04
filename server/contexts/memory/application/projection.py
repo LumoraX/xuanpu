@@ -16,7 +16,7 @@ from server.contexts.memory.adapters.documents import MemoryDocuments
 from server.contexts.memory.adapters.index import NS_ASSERTION, MemoryIndex
 from server.contexts.memory.adapters.map_docs import MapDocs
 from server.contexts.memory.application._contradiction_sync import ContradictionSync
-from server.contexts.memory.application._name_book import NameBooks
+from server.contexts.memory.application._name_book import NameBook, NameBooks
 from server.contexts.memory.domain.mentions import NameMatcher, eligible_name
 from server.contexts.memory.domain.model import SELF_ID
 from server.contexts.memory.domain.names import normalize
@@ -107,13 +107,13 @@ class MapProjection:
             await self.vectors.assertion_changed(uow, scope, old, new)
 
     async def _sync_edges(self, uow: UnitOfWork, scope: Scope, old: AssertionRecord | None,
-                          new: AssertionRecord | None) -> None:
+                          new: AssertionRecord | None, book: NameBook | None = None) -> None:
         """按这条断言想要的边与它现在撑着的边做差。"""
         rec = new if new is not None else old
         if rec is None:
             return
         live = new if new is not None and new.state == "active" else None
-        wants = await self.wants(uow.documents, scope, live) if live is not None else []
+        wants = await self.wants(uow.documents, scope, live, book) if live is not None else []
         want_ids = {relation_id(live.current.subject_id, p, o): (p, o, k)
                     for p, o, k in wants} if live is not None else {}
         subjects = {r.current.subject_id for r in (old, new) if r is not None}
@@ -133,24 +133,36 @@ class MapProjection:
             elif live is not None:
                 await self._refresh(uow, scope, edge_id, {live.id: live})
 
-    async def wants(self, store: DocumentStore, scope: Scope,
-                    a: AssertionRecord) -> list[Want]:
-        """一条在用断言想要的边。"""
+    async def resync(self, uow: UnitOfWork, scope: Scope, rec: AssertionRecord) -> None:
+        """重建用：按这条在用断言重算它的边（幂等）。"""
+        await self._sync_edges(uow, scope, rec, rec)
+
+    async def wants(self, store: DocumentStore, scope: Scope, a: AssertionRecord,
+                    book: NameBook | None = None) -> list[Want]:
+        """一条在用断言想要的边；``book`` 给了就用它认名字（改名、合并时按本事务的数据现建的）。
+
+        名册里认出的实体按 ``store`` 再核一次在不在：回滚了的事务留在进程缓存里的名字不会连出边。
+        """
         cur = a.current
+        book = book or await self.books.get(scope)
         if is_relation(cur.predicate) or cur.predicate == "works_at":
-            return await self._target(store, scope, cur.subject_id, cur.predicate, cur.value)
+            return await self._target(store, scope, cur.subject_id, cur.predicate, cur.value,
+                                      book)
         if mention_source(cur.predicate):
             # 主语名也算进来：「恒通物流与云帆科技 正在打官司」里两家公司都认（主语自己除外）
             subject = await self._entities.lookup(store, scope, cur.subject_id)
             text = cur.value if subject is None else f"{subject.name} {cur.value}"
-            found = (await self.books.get(scope)).matcher.find(
-                text, exclude=(cur.subject_id, SELF_ID))
-            return [(MENTIONS, node, "name" if node.startswith("nm_") else "entity")
-                    for node in found]
+            out: list[Want] = []
+            for node in book.matcher.find(text, exclude=(cur.subject_id, SELF_ID)):
+                if node.startswith("nm_"):
+                    out.append((MENTIONS, node, "name"))
+                elif await self._entities.lookup(store, scope, node, follow=False) is not None:
+                    out.append((MENTIONS, node, "entity"))
+            return out
         return []
 
     async def _target(self, store: DocumentStore, scope: Scope, subject_id: str,
-                      predicate: str, value: str) -> list[Want]:
+                      predicate: str, value: str, book: NameBook) -> list[Want]:
         """``rel.*`` 与 ``works_at`` 指向哪：实体 id；或任职的名字对到组织实体、否则名字节点。"""
         if value.startswith("ent_"):
             target = await self._entities.lookup(store, scope, value)
@@ -159,8 +171,9 @@ class MapProjection:
             return [(predicate, target.id, "entity")]
         if predicate != "works_at" or not normalize(value):
             return []
-        org = (await self.books.get(scope)).entity(value, kind="organization")
-        if org is not None:
+        org = book.entity(value, kind="organization")
+        if org is not None and await self._entities.lookup(store, scope, org,
+                                                           follow=False) is not None:
             return [(predicate, org, "entity")]
         return [(predicate, name_node_id(scope.compartment, value), "name")]
 
@@ -280,10 +293,12 @@ class MapProjection:
         self.books.invalidate(scope)
         if self.erase_only:
             return
+        # 进程里的名册是按已提交的数据建的（还是旧名字）：这次重算用本事务里的数据现建一本
+        book = await self.books.build(scope, uow.documents)
         for entity_id in entity_ids:
             for e in await self.maps.edges(uow.documents, scope, {"object_id": entity_id}):
                 for a in await self._supports(uow.documents, scope, e.assertion_ids, {}):
-                    await self._sync_edges(uow, scope, a, a)
+                    await self._sync_edges(uow, scope, a, a, book)
 
     async def entity_forgotten(self, uow: UnitOfWork, scope: Scope, entity_id: str) -> None:
         """忘掉实体：以它为主语或客体的边全删（含主人断开过的）。"""

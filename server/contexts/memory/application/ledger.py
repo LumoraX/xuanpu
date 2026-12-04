@@ -270,11 +270,16 @@ class Ledger(Finder):
                       undo_id: str | None = None) -> Assertion:
         """撤回一条在用断言：状态改为 retracted，修订历史留着，从检索移除。"""
         async with self._storage().unit_of_work(scope) as uow:
-            old, version = await self._active(uow, scope, assertion_id)
-            new = await self._change_in(uow, scope, old, version, current=old.current,
-                                        state="retracted", undo_id=undo_id,
-                                        event="memory.AssertionRetracted", new_revision=False)
+            new = await self.retract_in(uow, scope, assertion_id, undo_id=undo_id)
         return to_api(new)
+
+    async def retract_in(self, uow: UnitOfWork, scope: Scope, assertion_id: str, *,
+                         undo_id: str | None = None) -> AssertionRecord:
+        """在调用方的事务里撤回一条在用断言（几条要一起撤时用）。"""
+        old, version = await self._active(uow, scope, assertion_id)
+        return await self._change_in(uow, scope, old, version, current=old.current,
+                                     state="retracted", undo_id=undo_id,
+                                     event="memory.AssertionRetracted", new_revision=False)
 
     async def restore(self, scope: Scope, assertion_id: str, *, revision_id: str,
                       state: DocState) -> Assertion:
@@ -287,14 +292,20 @@ class Ledger(Finder):
         if state not in ("active", "retracted"):
             raise InvalidRequestError("只能恢复成在用或已撤回")
         async with self._storage().unit_of_work(scope) as uow:
-            old, version = await self._load(uow.documents, scope, assertion_id)
-            rev = await self._docs.revision(uow.documents, scope, revision_id)
-            if rev is None or rev.assertion_id != old.id:
-                raise NotFoundError("这条断言没有这次修订")
-            new = await self._change_in(uow, scope, old, version, current=rev, state=state,
-                                        undo_id=None, event="memory.AssertionRestored",
-                                        new_revision=False)
+            new = await self.restore_in(uow, scope, assertion_id, revision_id=revision_id,
+                                        state=state)
         return to_api(new)
+
+    async def restore_in(self, uow: UnitOfWork, scope: Scope, assertion_id: str, *,
+                         revision_id: str, state: DocState) -> AssertionRecord:
+        """在调用方的事务里恢复修订（几条要一起恢复时用）；规则同 ``restore``。"""
+        old, version = await self._load(uow.documents, scope, assertion_id)
+        rev = await self._docs.revision(uow.documents, scope, revision_id)
+        if rev is None or rev.assertion_id != old.id:
+            raise NotFoundError("这条断言没有这次修订")
+        return await self._change_in(uow, scope, old, version, current=rev, state=state,
+                                     undo_id=None, event="memory.AssertionRestored",
+                                     new_revision=False)
 
     # ---- 忘 ----
 

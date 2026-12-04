@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, cast
 from server.composition._clock import clock_of
 from server.contexts.memory.api import MemoryApi
 from server.contexts.memory.application.map_commands import MapCommands
+from server.contexts.memory.application.map_rebuild import MapRebuild
 from server.contexts.memory.application.service import MemoryService
 from server.contexts.memory.application.vector_handlers import (
     HANDLER,
@@ -230,13 +231,25 @@ def _vector_work(composer: Composer, service: Callable[[], MemoryService]) -> No
                 clock=clock_of(composer), profiles=profiles.get))
         return holder[0]
 
-    handlers = VectorHandlers(sweep=sweep, issuer=issuer.get)
+    rebuilt: list[MapRebuild] = []
+
+    def rebuild() -> MapRebuild:
+        """投影重建（第一次用时造）。"""
+        if not rebuilt:
+            svc = service()
+            if svc.projection is None:
+                raise RuntimeError("段开着但记忆没接投影")
+            rebuilt.append(MapRebuild(storage=storage.get, projection=svc.projection,
+                                      scheduler=scheduler.get, clock=clock_of(composer)))
+        return rebuilt[0]
+
+    handlers = VectorHandlers(sweep=sweep, rebuild=rebuild, issuer=issuer.get)
     for event in SUBSCRIBED:
         composer.on_event(event, handlers, HANDLER)
 
     async def ready(c: Composer) -> None:
         """启动后回填。"""
-        await backfill_all(storage.get, sweep(), issuer.get)
+        await backfill_all(storage.get, sweep(), rebuild(), issuer.get)
 
     composer.on_ready(ready)
 

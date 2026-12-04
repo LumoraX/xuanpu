@@ -157,7 +157,7 @@ async def test_context_hard_timeout() -> None:
         await ext.context(A, "王总")
 
 
-class TestRelationMapContract(StewardExtensionContract):
+class TestRelationMapExtensionContract(StewardExtensionContract):
     """真扩展过管家扩展点契约。"""
 
     segment: ClassVar[str] = "relation_map"

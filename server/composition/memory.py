@@ -67,7 +67,9 @@ def _map_options(composer: Composer) -> dict[str, Any]:
     return {"relation_map": True, "max_hops": lane.max_hops, "vectors": VectorDeps(
         index=composer.require(VectorIndex).get, embedder=composer.require(Embedder).get,
         budget=composer.require(UsageBudget).get, max_rows=lane.vector_max_rows,
-        min_score=lane.semantic_min_score, embed_timeout_seconds=lane.embed_timeout_seconds,
+        min_score=lane.semantic_min_score,
+        # 向量化的时限比管家取上下文的硬超时短：超了这一次退回文字，整块上下文不至于一起超时
+        embed_timeout_seconds=min(lane.embed_timeout_seconds, lane.context_timeout_seconds / 2),
         batches_per_run=lane.index_batches_per_run)}
 
 

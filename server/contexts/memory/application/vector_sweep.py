@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from server.contexts.memory.application import Clock, Provider
     from server.contexts.memory.application.semantic import VectorDeps
     from server.contexts.memory.application.vector_marks import AssertionVectors
+    from server.kernel.models.ports import Vector
     from server.kernel.owner.ports import OwnerProfiles
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Storage
@@ -81,6 +82,14 @@ class VectorSweep:
         pending = await self._scheduler().pending(scope, topic=SWEEP_TOPIC)
         if not pending:
             await self._later(scope, delay)
+
+    async def nudge(self, scope: Scope) -> None:
+        """账本变了：满了的（可能刚忘掉、撤回了一些）短延迟重排，等不到 6 小时；其余同 ``ensure``。"""
+        state = await self._maps.state(self._storage().documents, scope)
+        if state is not None and state.status == "full":
+            await self._later(scope, FIRST_DELAY)
+            return
+        await self.ensure(scope)
 
     async def _later(self, scope: Scope, delay: timedelta) -> None:
         """``delay`` 之后再跑一轮（同一个键：改期）。"""
@@ -180,14 +189,25 @@ class VectorSweep:
             return state
         if state.model == model:
             return state
-        storage = self._storage()
-        for mark in await self._marks(scope):
-            async with storage.unit_of_work(scope) as uow:
-                await self._deps.index().delete(scope, NS_ASSERTION, mark.id)
-                await self._maps.put_mark(uow, scope, replace(mark, state="dirty", model=model))
+        if state.model is not None:
+            await self._switch_model(scope, model)
         state = replace(state, model=model, status="building", indexed=0)
         await self._put_state(scope, state)
         return state
+
+    async def _switch_model(self, scope: Scope, model: str) -> None:
+        """换了模型：按页（每页一个事务）删旧向量、把标记改脏。"""
+        storage = self._storage()
+        after: str | None = None
+        while True:
+            page, after = await self._maps.marks(storage.documents, scope, limit=PAGE, after=after)
+            async with storage.unit_of_work(scope) as uow:
+                for mark in page:
+                    await self._deps.index().delete(scope, NS_ASSERTION, mark.id)
+                    await self._maps.put_mark(uow, scope, replace(mark, state="dirty",
+                                                                  model=model))
+            if after is None:
+                return
 
     async def run(self, scope: Scope) -> None:
         """跑一轮（见模块说明）。"""
@@ -222,15 +242,7 @@ class VectorSweep:
     async def _index_batch(self, scope: Scope, model: str,
                            batch: list[VectorMark]) -> tuple[str | None, str] | None:
         """向量化一批并存进索引；失败交回（新状态，错误码）。"""
-        storage = self._storage()
-        todo: list[tuple[VectorMark, str]] = []
-        async with storage.unit_of_work(scope) as uow:
-            for mark in batch:
-                found = await self._docs.assertion(uow.documents, scope, mark.id)
-                if found is None or not eligible(found[0]):
-                    await self._vectors.drop(uow, scope, mark.id)
-                    continue
-                todo.append((mark, await self._vectors.text_of(uow.documents, scope, found[0])))
+        todo = await self._collect(scope, batch)
         if not todo:
             return None
         try:
@@ -242,14 +254,37 @@ class VectorSweep:
             return "budget", exc.code
         except PlatformError as exc:
             return None, exc.code
+        return await self._store(scope, model, todo, vectors)
+
+    async def _collect(self, scope: Scope, batch: list[VectorMark]) -> list[tuple[VectorMark, str]]:
+        """一批里要向量化的（正文现算）：不在用或不合格的删掉；标记里的正文哈希过时的就地改成现在的
+        （不然存的时候永远对不上，同一批每轮白算一遍）。"""
+        todo: list[tuple[VectorMark, str]] = []
+        async with self._storage().unit_of_work(scope) as uow:
+            for mark in batch:
+                found = await self._docs.assertion(uow.documents, scope, mark.id)
+                if found is None or not eligible(found[0]):
+                    await self._vectors.drop(uow, scope, mark.id)
+                    continue
+                text = await self._vectors.text_of(uow.documents, scope, found[0])
+                if mark.text_sha != text_sha(text):
+                    mark = replace(mark, text_sha=text_sha(text),
+                                   revision_id=found[0].current.id)
+                    await self._maps.put_mark(uow, scope, mark)
+                todo.append((mark, text))
+        return todo
+
+    async def _store(self, scope: Scope, model: str, todo: list[tuple[VectorMark, str]],
+                     vectors: list[Vector]) -> tuple[str | None, str] | None:
+        """按读到的标记版本先改标记、再存向量（同一个事务）；满了交回 full。"""
         try:
-            async with storage.unit_of_work(scope) as uow:
+            async with self._storage().unit_of_work(scope) as uow:
                 for (mark, text), vector in zip(todo, vectors, strict=True):
                     marked = await self._maps.mark_versioned(uow.documents, scope, mark.id)
                     if marked is None or marked[0].text_sha != text_sha(text):
                         continue  # 这期间被忘掉或又改了：不存，下一批再算
                     current, version = marked
-                    # 先按读到的版本改标记（期间被删、被改就冲突回滚），再存向量：忘掉不会被这一轮复活
+                    # 期间被删、被改就版本冲突、整批回滚：忘掉不会被这一轮复活
                     await self._maps.put_mark(uow, scope, replace(current, state="indexed",
                                                                   model=model),
                                               expected_version=version)
@@ -258,7 +293,7 @@ class VectorSweep:
         except QuotaExceededError as exc:
             return "full", exc.code
         except VersionConflict:
-            # 与忘掉、改正并发：整批回滚，脏标记留着下一轮再算（不是吞错：没有任何东西写进去）
+            # 与忘掉、改正并发：整批回滚，脏标记留着下一轮再算（没有任何东西写进去）
             logger.info("建语义索引这批与改动并发，下一轮再算：owner=%s",
                         owner_tag(scope.owner_id))
         return None

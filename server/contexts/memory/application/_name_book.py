@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
     from server.contexts.memory.application import Provider
     from server.kernel.scope import Scope
-    from server.kernel.storage.ports import Storage
+    from server.kernel.storage.ports import DocumentStore, Storage
 
 __all__ = ["BOOK_TTL_SECONDS", "NameBook", "NameBooks"]
 
@@ -113,7 +113,7 @@ class NameBooks:
         if cached is not None and self._now() - cached[0] < BOOK_TTL_SECONDS:
             self._books.move_to_end(key)
             return cached[1]
-        book = await self._build(scope)
+        book = await self.build(scope, self._storage().documents)
         self._books[key] = (self._now(), book)
         self._books.move_to_end(key)
         # 过期的与超出上限的（最久未用）都丢掉
@@ -124,9 +124,8 @@ class NameBooks:
             self._books.popitem(last=False)
         return book
 
-    async def _build(self, scope: Scope) -> NameBook:
-        """翻一遍没被合并的实体与在用的任职断言。"""
-        store = self._storage().documents
+    async def build(self, scope: Scope, store: DocumentStore) -> NameBook:
+        """从给定的文档存储建一本名册（不进缓存）：没被合并的实体与在用的任职断言。"""
         names: list[tuple[str, str]] = []
         exact: dict[str, list[tuple[str, str]]] = defaultdict(list)
         for e, _ in await self._docs.all_entities(store, scope, where={"merged_into": None},

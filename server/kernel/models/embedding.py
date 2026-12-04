@@ -18,6 +18,7 @@ secret 断言验证调用方不传）。
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -59,6 +60,11 @@ EMBED_PRICE_PER_MILLION = Decimal("0.02")
 """``text-embedding-3-small`` 每百万 token 的估价（美元，2026-12 公开价）。"""
 EMBED_TIER = "embedding"
 """用量账本里这类调用的档位名。"""
+
+
+def _tag(owner_id: str) -> str:
+    """日志里的主人：只放 id 的哈希前 12 位。"""
+    return hashlib.sha256(owner_id.encode()).hexdigest()[:12]
 
 
 def _failure(status: int) -> str:
@@ -186,10 +192,16 @@ class OwnerEmbedder:
             raise EmbeddingUnavailable("这把密钥用不了向量模型")
         if resp.status_code != 200:
             failure = _failure(resp.status_code)
-            logger.warning("向量化失败：owner=%s status=%d", scope.owner_id, resp.status_code)
+            logger.warning("向量化失败：owner=%s status=%d", _tag(scope.owner_id),
+                           resp.status_code)
             raise ProviderCallFailed(f"向量服务暂时不可用（{failure}），请稍后再试",
                                      failure_class=failure, accepted=resp.status_code < 500)
-        return self._parse(resp.json(), len(texts))
+        try:
+            return self._parse(resp.json(), len(texts))
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            # 服务商交回的不是约定的形状：按服务商出错处理，调用方会退回文字检索
+            raise ProviderCallFailed("向量服务交回的结果对不上", failure_class="invalid_response",
+                                     accepted=True) from exc
 
     def _parse(self, data: Any, n: int) -> tuple[list[Vector], int | None]:
         """按 ``index`` 排好每段的向量；条数、维数不对按服务商出错处理。"""

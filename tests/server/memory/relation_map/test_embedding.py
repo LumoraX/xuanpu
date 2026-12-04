@@ -68,3 +68,12 @@ async def test_errors_mapped(status: int, error: type[Exception]) -> None:
     with pytest.raises(error):
         await env.embedder.embed(A, ["x"], purpose=UsagePurpose.INDEXING)
     assert await env.embedder.available(A)
+
+
+async def test_malformed_response_is_provider_error() -> None:
+    """服务商交回形状不对的结果：按服务商出错（ProviderCallFailed），不漏出别的异常（全分支评审应修 6）。"""
+    env = Embed(FakeBudget())
+    await env.seed(A)
+    env.service.garbage = True
+    with pytest.raises(ProviderCallFailed):
+        await env.embedder.embed(A, ["x"], purpose=UsagePurpose.INDEXING)

@@ -122,8 +122,8 @@ async def test_resolve_keep_then_undo_day_29_reopens() -> None:
     assert closed["kept_assertion_id"] == b
     await env.clock.advance(timedelta(days=29).total_seconds())
     await env.undo_it(done)
-    assert [x["state"] for x in (await env.query("memory.contradictions", {}))[
-        "contradictions"]] == ["open"]
+    rows = (await env.query("memory.contradictions", {"state": "all"}))["contradictions"]
+    assert [(x["id"], x["state"]) for x in rows] == [(c["id"], "open")]  # 同一处重开，不另起 id
 
 
 async def test_resolve_both_right_and_undo() -> None:
