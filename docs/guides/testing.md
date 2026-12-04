@@ -122,6 +122,23 @@ $ XUANPU_TEST_V1=off XUANPU_TEST_V2=on uv run pytest tests/meta -q   # 退出码
 ERROR: XUANPU_TEST_V1=off 与 XUANPU_TEST_V2=on 不能同时给：第二版建在第一版上
 ```
 
+## 第二版前端测试（`tests/web/v2/`）
+
+第二版界面（N8，见[架构](../architecture/minimal-entry.md#第二版界面n8webstaticv1v2-等)）的测试都在 `tests/web/v2/`，随 `uv run pytest tests/web` 与全量一起跑，不要外部服务。
+
+- **JS 行为测试**：`*_behavior.cjs` 在 Node 的 `vm` 里用第一版的 `tests/web/v1/harness.cjs` 与假 DOM 跑真脚本，每个由同名 `test_*.py` 包装（例如 `draft_behavior.cjs` ↔ `test_draft.py`），脚本结尾打印 `<名字> behavior passed`；没有 Node 时包装跳过并写明原因。
+- **JS 假路由** `v2_mock.cjs`：在第一版的假对话之上用内存状态实现第二版各线的路径，两种模式——`mode: "v2"`（全部路径，`/v2/decisions` 带五个新键）与 `mode: "v1"`（第二版关着：新路径一律 404 `not_found`，`/v2/decisions` 没有新键）；`missing` 可把若批路径（`semantic`、`watches`、`hold`）单独设成 404，`latency` 用来量同时在途的请求数。第一版模式下首页、「更多」十栏、「我」八页、概览与旧卡片的 DOM 与 `fixtures/v1-*-dom.json` 快照（生成自合并前的 `216b821b`）逐字比对。
+- **Python 假服务** `mock_lines.py`（状态在 `_lines_state.py`，命令在 `_lines_commands.py`）：经 `tests/web/v1/mock_v2.py` 的 `create_app(extra_routes=...)` 钩子挂上，命令行是 `python -m tests.web.v1.mock_v2 --v2`；同样分 `"v2"`、`"v1"` 两种模式。`test_mock_lines.py` 经 `httpx.ASGITransport` 逐条请求 17 条路径（少一条即失败）、两种模式各验一遍，并核对 `docs/architecture/http-api.md` 第二版各节的路径假服务都有。
+- **静态检查**：`test_static_v2.py`（四样不变的计数、窄屏卡片按钮高度）、`test_budget.py`（行数与体积）、`test_assets.py`（清单、`more/people.js`、网页应用清单与图标）、`test_fixtures.py`（夹具过 `spec/` 的 schema）；中日韩字面量与 `innerHTML` 由第一版的 `tests/web/v1/test_static.py` 一并扫。
+
+**真浏览器走查**（不进 pytest 默认选择；要能监听本机端口、能起 Chromium，Playwright 用本机已有的模块，不加依赖）：`tests/e2e/run_v2.py` 起第二版假服务（随机端口、只绑 `127.0.0.1`），跑 `tests/web/v2/journey_v2.cjs`，截图与日志留在 `--output` 目录，无论成败都收掉假服务。
+
+```bash
+.venv/bin/python -m tests.e2e.run_v2 --output <目录> --playwright-module <playwright 路径> [--browser <Chrome 路径>]
+```
+
+2026-12-04 本机实跑通过，输出最后一行是 `v2 journey passed`。
+
 ## CI 怎么跑
 
 `.github/workflows/ci.yml` 在每次推送 main 与每个 PR 上跑四类任务：
