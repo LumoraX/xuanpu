@@ -1524,3 +1524,14 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `GET /v2/outbound/sent?limit=` | 已发出的记录（查询 `outbound.sent`），新的在前：`{"sent": [{id, draft_id, channel, to: [名字], sent_at, basis, grant_id, signed_as, receipt_ref}]}`；只读，没有撤回入口 |
 
 发送、回邀请、撤回邀请、丢稿走 `POST /v2/commands/outbound.send_mail`、`outbound.send_message`、`outbound.send_invite`、`outbound.respond_invite`、`outbound.cancel_invite`、`outbound.discard_draft`（见下节）；对外与承诺的这几条先经 `facts` 钩子，拟稿或邀请不存在、不在可发可回的状态、管家不带拟稿号直接发、非主人撤回邀请都在过闸前化成 `ok=false` 与一句理由。
+
+### 查证（N4）
+
+实现在 `server/api/v2/inquiries.py`，只在查证段生效时（`v1.enabled`、`v2.enabled`、`v2.inquiry.enabled` 都开）挂上，否则一律 404。两条都经查询 `inquiry.list`；设计见[管家](butler.md)的「扩展 `inquiry`」。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/inquiries?state=&limit=` | `{"inquiries": [InquiryView]}`，最新开的在前；`state` 是 `open`（含在跑的）、`resolved`（含失败、取消）、`shelved`、`all`（缺省），`limit` 1–50（缺省 50）。`InquiryView` 是 `{id, question, kind, urgency, state, findings: [{text, provenance: "pending", assertion_id, sources: [{title, url, fetched_at}]}], agreeing_sources, searches_used, max_searches, opened_at, resolved_at, next_check_at, commission_id, watch}`，`watch` 是盯着的 `{until, checks, changes, rule}`（一次性的为 `null`；契约稿第 13.1 节之外加的一个键） |
+| `GET /v2/inquiries/{id}` | 一件 `InquiryView`；没有或别的主人的 404 `inquiry_not_found` |
+
+开查证、取消走 `POST /v2/commands/inquiry.open`、`inquiry.cancel`（「更多 · 事项」一栏的表单；取消只许主人本人）。
