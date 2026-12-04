@@ -6,7 +6,8 @@
 - 执行者是主人 → ``trigger=owner_form``、现在就查（后台跑，见 ``background``）；执行者是管家 → ``trigger``
   取入参（缺省 ``gap``，受每天上限管）；别的执行者不许开；
 - 搜索词在开的那一刻清洗后存下（主人在「更多」里开的，原话就是他自己填的问题与搜索词；管家开的没有
-  主人原话可依，按空原话清洗：删得只会更多）；
+  主人原话可依，按空原话清洗：删得只会更多）；管家当轮跑的（``inline``）原样存下，出网前由扩展按本轮
+  主人原话经 ``ScrubbedSearch`` 清洗（命令处理函数拿不到主人原话）；
 - 线索（``urgency=lead``）存成 ``shelved(not_urgent)``，只发 ``InquiryShelved``，不发 ``InquiryOpened``；
 - 管家要现在查一次的必须是本线扩展当轮来跑（``inline``）；搜索没接 → ``shelved(no_outside)``；
 - ``trigger=gap`` 当天（主人本地日）已查满 ``max_gap_per_day`` 件 → ``shelved(budget)``，不出声；
@@ -136,7 +137,11 @@ class InquiryCommands:
         """按入参起草一件（状态待定），搜索词清洗后存下。"""
         source_text = " ".join([payload.question, *payload.terms]) \
             if trigger == "owner_form" else ""
-        terms, scrubbed = await self._clean(scope, source_text, payload.terms)
+        if payload.inline and trigger != "owner_form":
+            # 当轮由扩展跑：出网前按本轮主人原话清洗（``ScrubbedSearch``），这里没有原话可依
+            terms, scrubbed = tuple(payload.terms), ()
+        else:
+            terms, scrubbed = await self._clean(scope, source_text, payload.terms)
         urgency = "now" if trigger == "owner_form" or payload.kind == "watch" \
             else (payload.urgency or "now")
         return m.Inquiry(
@@ -220,7 +225,8 @@ class InquiryCommands:
                       trigger: m.Trigger) -> CommandResult:
         """线索被再次提起、现在要查：原线索转 open，不另开。"""
         lead_id = payload.from_lead or ""
-        terms, _ = await self._clean(scope, "", payload.terms)
+        terms = tuple(payload.terms) if payload.inline \
+            else (await self._clean(scope, "", payload.terms))[0]
         events: list[tuple[str, dict[str, Any]]] = []
 
         def change(cur: m.Inquiry) -> m.Inquiry:
