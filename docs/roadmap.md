@@ -110,7 +110,7 @@
   - [N1 对外发送与邀请](superpowers/specs/2026-12-02-v2-n1-outbound.md)；实施计划：[N1 实施计划](superpowers/plans/2026-12-04-v2-n1.md)（已合入主线）（现状见[对外发送与邀请](architecture/outbound.md)）
   - [N2 长期授权](superpowers/specs/2026-12-02-v2-n2-grants.md)；实施计划：[N2 长期授权实施计划](superpowers/plans/2026-12-04-v2-n2.md)（已合入主线）
   - [N3 久不回时自己判断](superpowers/specs/2026-12-02-v2-n3-silence.md)；实施计划：[N3 久不回实施计划](superpowers/plans/2026-12-04-v2-n3.md)（已合入主线）
-  - [N4 主动查证](superpowers/specs/2026-12-02-v2-n4-inquiry.md)
+  - [N4 主动查证](superpowers/specs/2026-12-02-v2-n4-inquiry.md)；实施计划：[N4 主动查证实施计划](superpowers/plans/2026-12-04-v2-n4.md)
   - [N5 关系版图](superpowers/specs/2026-12-02-v2-n5-relation-map.md)
   - [N6 浏览器推送](superpowers/specs/2026-12-02-v2-n6-web-push.md)
   - [N7 调研匠人与会诊](superpowers/specs/2026-12-02-v2-n7-research.md)
