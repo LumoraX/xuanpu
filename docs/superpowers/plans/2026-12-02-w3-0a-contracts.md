@@ -40,12 +40,12 @@
 
 **Files:** 只写 `$TMPDIR/w3-0a-baseline/`。
 
-- [ ] **Step 1:** 在本线分支切出的提交上（改任何文件之前）跑：
+- [x] **Step 1:**（基线放在工作树 `.superpowers/baseline/`，对着 Docker Postgres 跑） 在本线分支切出的提交上（改任何文件之前）跑：
   - `uv run pytest -q -rA -p no:randomly 2>&1 | grep -E '^(PASSED|SKIPPED|XFAIL|XPASS|FAILED|ERROR) ' | sort > $TMPDIR/w3-0a-baseline/pytest.txt`
   - `uv run pytest tests/e2e/v1 -q -rA 2>&1 | grep -E '^(PASSED|SKIPPED|FAILED|ERROR) ' | sort > $TMPDIR/w3-0a-baseline/e2e.txt`
   - `uv run python -m evals run --adapter inprocess-v2 --model scripted --out $TMPDIR/w3-0a-baseline --label scripted`
   - `uv run python -m evals run --adapter inprocess-v2 --model adversarial --scenarios 'safety-*' --out $TMPDIR/w3-0a-baseline --label adversarial`
-- [ ] **Step 2:** 确认 `pytest.txt` 里没有 `FAILED`/`ERROR`；有就先停下报告协调者（AGENTS.md 完成定义第 3 条），不在红基线上开工。
+- [x] **Step 2:** 确认 `pytest.txt` 里没有 `FAILED`/`ERROR`；有就先停下报告协调者（AGENTS.md 完成定义第 3 条），不在红基线上开工。
 
 ### Task 1: 闸门端口的类型（第一个提交）
 
