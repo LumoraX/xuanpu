@@ -470,7 +470,7 @@ async def test_preflight_timeout(identity_world: Any, monkeypatch: pytest.Monkey
         monkeypatch.setattr(runner.store, "get_identity_config", stuck)
         key = await ident.system_key()
         response = await asyncio.wait_for(
-            ident.http.post('/v1/identity/feishu/reconcile', headers={'Authorization': f'Bearer {key}'}), 0.2,
+            ident.http.post('/v1/identity/feishu/reconcile', headers={'Authorization': f'Bearer {key}'}), 2.0,  # 外层只防挂死；内层步限 0.01 秒才是被测的界，满载机器上 0.2 秒会误报
         )
         assert response.status_code == 503
         assert response.json()['error']['code'] == 'runtime_unavailable' 
