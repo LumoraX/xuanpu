@@ -81,3 +81,11 @@
 ### 命令、查询与事件
 
 命令 `connections.connect`、`complete`、`disconnect`、`set_capability`、`set_primary`、`set_search` 都有表单、声明 `effect=OWNER_DOMAIN`，在「更多」里能做完；改正本、开关能力、搜索设置带撤回。`connect`、`complete`、`disconnect` 声明 `touches={"grant","setting"}`，其余三条声明 `touches={"setting"}`：带外部内容标签的调用被闸门拒绝，外部内容改不了连接。查询 `connections.list` 返回不含任何密钥的总览。事件：`ConnectionAdded`、`ConnectionRemoved`、`ConnectionNeedsReauth`、`CapabilityToggled`、`PrimaryChanged`、`SearchChanged`（载荷不含令牌与外部原文）。
+
+### 第二版的发送能力（N1）
+
+第二版对外段（`v2.enabled` 与 `v2.outbound.enabled`）开着时，连接多出三种发送能力（[N1 设计稿](../superpowers/specs/2026-12-02-v2-n1-outbound.md)第 5.6 节）；段关着时目录、表单、`/v2/connections` 的能力行逐字同第一版。
+
+- **能力**：`mail_send`（Google、飞书）、`message_send`（只有飞书）、`calendar_invite`（发、撤回与回复邀请，两家），`writes="others"`、`reads=false`，都不在默认种类里，主人在「更多 › 连接」里自己打开，走增量授权。开关由 `domain/rules.py::SendPolicy` 定（组合根按 `v2_active("outbound")` 与 `v1.connections.google_mail_send` 注入 `OAuthFlow`、`ConnectionSettings` 与命令入参）。旧连接文档读出时按目录补齐，新能力是未授权未开；段开着时每个能力行多一个 `needs_verification`。
+- **Google 发信验证**：`google_mail_send=false`（缺省）时，要授权或打开 Google 的 `mail_send` 抛 `needs_verification`（HTTP 400），能力行 `needs_verification: true`；发邮件只走飞书邮箱。
+- **守卫发送器**：`application/outbound.py::ConnectionChannels` 按结构实现对外上下文的 `ChannelSenders`，组合根以 `ChannelSenders` 交出。选哪一家：发消息只有飞书；发邀请、回邀请用调用方给的日历来源那一家；发信给了来源用那一家，否则用先连上且开了 `mail_send` 的那一家；没连、没开交回 `None`。每次发送先过 `ConnectionGuard.check_send`（不能用一律抛 `ChannelNotConnected`），**不过闸**——只在已放行的对外命令处理函数里调，命令总线的判定就是这次的闸；成功记 `last_ok_at`，插件说授权失效就标 `needs_reauth` 并抛 `ChannelNotConnected`；`SendRejected` 与结果不明的异常原样上抛。发送插件在资源 `connections.http` 打开时造好，放进以 `<provider>.<能力>` 为键的映射。
