@@ -16,7 +16,7 @@
 | 待办 | `https://www.googleapis.com/auth/tasks` | 敏感 | 主人打开待办 |
 | 通讯录（只读） | `https://www.googleapis.com/auth/contacts.readonly` | 敏感 | 主人打开通讯录 |
 | 邮件（只读） | `https://www.googleapis.com/auth/gmail.readonly` | 受限 | 主人打开邮件 |
-| 发邮件（第二版 `mail_send`，替主人发出主人确认过或授权过的邮件） | `https://www.googleapis.com/auth/gmail.send` | 敏感（预判；提交前复核） | **应用验证通过前不开**：服务端配置 `v1.connections.google_mail_send` 默认为假，Google 的发邮件能力不出现在可打开的能力里，发邮件只走飞书邮箱 |
+| 发邮件（第二版 `mail_send`，替主人发出主人确认过或授权过的邮件） | `https://www.googleapis.com/auth/gmail.send` | 敏感（预判；提交前复核） | **应用验证通过前不开**：服务端配置 `v1.connections.google_mail_send` 默认为假，这时 Google 的发邮件能力行带 `needs_verification: true`，授权或打开它报 400 `needs_verification`，发邮件只走飞书邮箱；验证通过后运维改成真 |
 | 云端硬盘文档（只读搜索与摘要） | `https://www.googleapis.com/auth/drive.readonly` | 受限 | 主人打开文档 |
 
 说明：
@@ -107,8 +107,9 @@
 
 要点：
 
+- 代码里申请的就是上表的值：`plugins/connections/feishu/client.py::SCOPES` 的 `mail_send → mail:user_mailbox.message:send`、`message_send → im:message、im:message.send_as_user`、`calendar_invite → calendar:calendar`；Google 那边是 `plugins/connections/google/client.py::KIND_SCOPES` 的 `mail_send → gmail.send`、`calendar_invite → calendar.events`（第 1.1 节）。
 - 这两项新权限都要企业管理员在管理后台审批并发布版本后才生效；外部联系人还可能受企业策略限制，对方平台拒绝映射成 `SendRejected(retryable=False)`，管家回报「飞书不让发给这个人」。
-- **飞书发邮件只支持自建应用**：走「商店应用」的主人在飞书里发不了邮件，只能发消息；这时 `directory.mail()` 抛 `ChannelNotConnected`，管家照实说。
+- **飞书发邮件只支持自建应用**：走「商店应用」的主人在飞书里发不了邮件，只能发消息。发邮件能力没打开时对外目录的 `mail()` 抛 `ChannelNotConnected`；打开了而平台拒绝时映射成 `SendRejected`（拒绝原因 `platform_<飞书错误码>`），管家照实说。
 - 去开放平台提交审批是主人（运维）的事；提交后在下表记一行。
 
 | 权限 | 提交或审批日期 | 状态 | 备注 |
