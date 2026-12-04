@@ -90,6 +90,22 @@ test("acceptance 14: details, then 'mark as verified' only after the in-card con
   assert.equal(errors(home), 0);
 });
 
+/** 焦点在不在卡里某个还在页面上的按钮（data-action）上。 */
+const focusedOn = (env, box, action) => { const a = env.document.activeElement; return Boolean(a && a.isConnected && box.contains(a) && a.getAttribute("data-action") === action); };
+
+test("keyboard focus survives redraws: 'details' keeps focus when clicked and after a refetch", async () => {
+  const home = await boot({ locale: "zh", seed: [m.cardMessage("m-i1", [m.card("inquiry_resolved")])] });
+  const { env, lines } = home;
+  const box = cardIn(home, "m-i1", "inquiry");
+  btn(box, "details").focus();
+  btn(box, "details").click();
+  await env.flush();
+  assert.ok(focusedOn(env, box, "details"), "after expanding");
+  lines.emit("steward.InquiryProgressed", { inquiry_id: m.card("inquiry_resolved").inquiry_id });
+  await env.flush();
+  assert.ok(focusedOn(env, box, "details"), "after a refetch");
+});
+
 test("retract patches {state: retracted}; the confirm can be cancelled with focus back", async () => {
   const home = await boot({ locale: "zh", seed: [m.cardMessage("m-i1", [m.card("inquiry_resolved")])] });
   const { env } = home;

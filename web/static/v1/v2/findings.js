@@ -10,7 +10,7 @@
   XV1.v2 = XV1.v2 || {};
   const NAME_MAX = 20;
   const kit = () => XV1.cards.kit;
-  const { live, follow, dispose, say, run, confirm, newKey } = XV1.v2.panel;
+  const { live, follow, dispose, say, run, confirm, newKey, keepFocus } = XV1.v2.panel;
 
   /** 建一个元素（role 写进 data-role）。 */
   function el(p, tag, role, text, className) {
@@ -275,7 +275,7 @@
 
   /** 重画正文与按钮。 */
   function render(p) {
-    p.body.replaceChildren(...p.k.draw(p));
+    keepFocus(p, () => { p.body.replaceChildren(...p.k.draw(p)); });
   }
 
   /** 从视图起的面板：本条的事件来了才开始现取。 */

@@ -103,6 +103,28 @@ test("acceptance 22: every new card is a group labelled by its own title; every 
   }
 });
 
+test("acceptance 22: the v2 decision card and the overview's v2 waiting items name the object on approve / decline", async () => {
+  const overview = m.fixture("overview-waiting");
+  const long = { ...m.card("decision_nowait"), decision_id: "dec_long", summary: "长".repeat(45) };
+  const home = await m.bootV2({ locale: "zh", seed: [m.cardMessage("m-dec", [m.card("decision_skip")]), m.cardMessage("m-long", [long])], routes: { "GET /v2/overview": () => overview } });
+  envs.push(home.env);
+  await home.env.flush();
+  const label = (box, action) => box.querySelector('[data-action="' + action + '"]').getAttribute("aria-label");
+  const card = home.$('#xv1-conversation [data-id="m-dec"] [data-card="decision"]');
+  const summary = m.card("decision_skip").summary;
+  assert.equal(label(card, "approve"), "同意：" + summary);
+  assert.equal(label(card, "decline"), "不同意：" + summary);
+  const longCard = home.$('#xv1-conversation [data-id="m-long"] [data-card="decision"]');
+  assert.equal(label(longCard, "approve"), "同意：" + "长".repeat(40) + "…", "long summaries are cut at 40 characters");
+  const item = id => home.$$('#xv1-overview [data-block="waiting"] [data-item]').find(n => n.getAttribute("data-id") === id);
+  const title = id => overview.waiting.find(i => i.id === id).title;
+  assert.equal(label(item("decision:dec_1"), "approve"), "发出这份拟稿：" + title("decision:dec_1"));
+  assert.equal(label(item("decision:dec_1"), "decline"), "不发这份拟稿：" + title("decision:dec_1"));
+  assert.equal(label(item("decision:dec_2"), "approve"), "照这样回：" + title("decision:dec_2"));
+  assert.equal(label(item("decision:dec_3"), "decline"), "不同意：" + title("decision:dec_3"));
+  assert.equal(errors(home), 0);
+});
+
 test("acceptance 21: in English the draft and grant cards carry no CJK beyond the fixture data", async () => {
   const home = await m.bootV2({ locale: "en", displayName: "Ming", seed: seedFour() });
   envs.push(home.env);

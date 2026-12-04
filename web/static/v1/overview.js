@@ -166,12 +166,12 @@
     schedule(view);
   }
 
-  /** 按钮名：outbound.send_* 是「发出 / 不发」，outbound.respond_invite 是「照这样回 / 先不回」，其余「同意 / 不同意」。 */
+  /** 按钮名：outbound.send_* 是「发出 / 不发」，outbound.respond_invite 是「照这样回 / 先不回」，其余「同意 / 不同意」；另给带对象的可读名键。 */
   function decisionLabels(decision) {
     const action = decision && typeof decision.action === "string" ? decision.action : "";
-    if (action.startsWith("outbound.send_")) return ["v2_draft_send", "v2_draft_decline"];
-    if (action === "outbound.respond_invite") return ["v2_draft_reply_yes", "v2_draft_reply_no"];
-    return ["decision_approve", "decision_decline"];
+    if (action.startsWith("outbound.send_")) return ["v2_draft_send", "v2_draft_decline", "v2_draft_send_named", "v2_draft_decline_named"];
+    if (action === "outbound.respond_invite") return ["v2_draft_reply_yes", "v2_draft_reply_no", "v2_draft_reply_yes_named", "v2_draft_reply_no_named"];
+    return ["decision_approve", "decision_decline", "v2_decision_approve_named", "v2_decision_decline_named"];
   }
 
   /** 「同意」「不同意」两个按钮（第二版判定按 action 起名，另有看拟稿、到点也别自己办）。 */
@@ -180,11 +180,17 @@
     const doc = view.doc;
     const actions = el(doc, "div", "xv1-ov-actions");
     actions.setAttribute("data-role", "actions");
-    const [yesKey, noKey] = decisionLabels(decision);
+    const [yesKey, noKey, yesNamed, noNamed] = decisionLabels(decision);
     const yes = button(doc, t(yesKey), "xv1-button--primary");
     const no = button(doc, t(noKey));
     yes.setAttribute("data-action", "approve");
     no.setAttribute("data-action", "decline");
+    // 第二版判定：可读名带上对象（项的标题）；第一版形状不加
+    if (decision) {
+      const title = node.querySelector('[data-role="title"]').textContent;
+      yes.setAttribute("aria-label", waitingKit().named(t, yesNamed, title));
+      no.setAttribute("aria-label", waitingKit().named(t, noNamed, title));
+    }
     yes.addEventListener("click", () => { decide(view, node, id, true); });
     no.addEventListener("click", () => { decide(view, node, id, false); });
     actions.append(yes, no);
@@ -270,7 +276,10 @@
       },
       onFail: text => {
         const current = findItem(view, itemId);
-        if (current) current.querySelector('[data-role="status"]').textContent = text;
+        const status = current && current.querySelector('[data-role="status"]');
+        if (!status) return;
+        status.textContent = text;
+        status.setAttribute("role", "alert");
       },
     }));
   }
@@ -301,11 +310,26 @@
     return time;
   }
 
+  /**
+   * 已展开拟稿面板的项：沿用页面上那个 li，清掉面板以外的内容与属性重画，面板节点不动
+   * （真浏览器里挪动或摘下含焦点的节点会丢焦点与光标，主人可能正在面板里打字）。没有时给 null。
+   */
+  function reuseItem(panel) {
+    const li = panel && panel.parentNode;
+    if (!li) return null;
+    for (const attr of li.getAttributeNames()) li.removeAttribute(attr);
+    for (const child of [...li.childNodes]) if (child !== panel) child.remove();
+    li.className = "xv1-ov-item";
+    return li;
+  }
+
   /** 画一项：标题（只当文字）、时间、紧急与新增标记；「等我」里的拍板项带按钮。 */
   function itemNode(view, name, item) {
     const { t } = view.deps;
     const doc = view.doc;
-    const node = el(doc, "li", "xv1-ov-item");
+    const id = name === "waiting" ? decisionId(item) : null;
+    const panel = id === null ? null : view.panels.get(id) || null;
+    const node = reuseItem(panel) || el(doc, "li", "xv1-ov-item");
     node.setAttribute("data-item", "");
     node.setAttribute("data-id", String(item.id));
     node.setAttribute("data-kind", String(item.kind));
@@ -329,7 +353,6 @@
       const go = goDecide(view, item);
       if (go) node.append(go);
     }
-    const id = name === "waiting" ? decisionId(item) : null;
     if (id === null) return node;
     const decision = decisionOf(view, item);
     const me = view.deps.me || {};
@@ -341,8 +364,9 @@
     node.append(status);
     if (view.decided.has(id)) markDecided(node, view.decided.get(id));
     else decisionControls(view, node, id, decision);
-    const panel = view.panels.get(id);
-    if (panel) node.append(panel);
+    // 面板留在最后：沿用的 li 里把新画的挪到面板前面（面板本身不动），新 li 直接接上
+    if (panel && panel.parentNode === node) panel.before(...[...node.childNodes].filter(child => child !== panel));
+    else if (panel) node.append(panel);
     return node;
   }
 
@@ -364,9 +388,19 @@
       body.replaceChildren(note);
       return;
     }
+    const nodes = ordered(view, name, items).map(item => itemNode(view, name, item));
+    const old = body.firstChild;
+    if (old && nodes.some(node => node.parentNode === old)) { place(old, nodes); return; }
     const list = el(doc, "ul", "xv1-ov-list");
-    for (const item of ordered(view, name, items)) list.append(itemNode(view, name, item));
+    list.append(...nodes);
     body.replaceChildren(list);
+  }
+
+  /** 把 parent 的子节点排成 nodes：多的摘掉、缺的插进去，已在原位的（沿用的项）不挪。 */
+  function place(parent, nodes) {
+    const keep = new Set(nodes);
+    for (const child of [...parent.childNodes]) if (!keep.has(child)) child.remove();
+    nodes.forEach((node, i) => { if (parent.childNodes[i] !== node) parent.insertBefore(node, parent.childNodes[i] || null); });
   }
 
   /** 按当前数据重画四块与顶栏徽标；没有数据时（首取失败）只画说明。 */

@@ -186,8 +186,7 @@
     const actions = actionsFor(p, m);
     if (p.dates && !actions.includes(p.dates.action)) { p.dates = null; p.dateSlot.replaceChildren(); }
     if (p.usesOpen && !actions.includes("uses")) { p.usesOpen = false; p.usesSlot.replaceChildren(); }
-    drawText(p, m);
-    drawActions(p, m);
+    P.keepFocus(p, () => { drawText(p, m); drawActions(p, m); });
   }
 
   /** 从视图起的面板：本条的事件来了才开始现取（等同一事件的其余订阅者先作废，再看缓存）。 */

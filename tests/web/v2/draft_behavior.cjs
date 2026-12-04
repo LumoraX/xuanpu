@@ -247,6 +247,81 @@ test("acceptance 6: 409 draft_conflict keeps the owner's words, refetches, and '
   assert.equal(errors(home), 0);
 });
 
+test("acceptance 6: the butler's edit arriving mid-editing (DraftEdited) makes save conflict (409), never overwrite; the owner's words and focus stay", async () => {
+  const restore = m.browserFocus();
+  try {
+    const home = await boot({ locale: "zh", seed: [m.cardMessage("m-1", [m.card("draft_mail"), m.card("decision_do")])] });
+    const { env, lines } = home;
+    let box = draftIn(home, "m-1");
+    btn(box, "edit").click();
+    const area = box.querySelector('[data-role="draft-editor"] textarea');
+    assert.ok(env.document.activeElement === area);
+    area.value = "主人的版本";
+    // 管家此时改到第 4 版并发事件：卡跟着重取，编辑框里主人写的字与焦点都还在
+    const server = lines.state.drafts.get("drf_1");
+    server.version = 4;
+    server.body = "管家的版本";
+    lines.emit("outbound.DraftEdited", { draft_id: "drf_1" });
+    await env.flush();
+    box = draftIn(home, "m-1");
+    assert.equal(line(box, "body"), "管家的版本", "the card follows the live view");
+    assert.ok(box.querySelector('[data-role="draft-editor"] textarea') === area, "same editor");
+    assert.equal(area.value, "主人的版本");
+    assert.ok(env.document.activeElement === area, "focus stays in the editor");
+    btn(box, "save").click();
+    await env.flush();
+    const puts = env.callsTo("PUT /v2/outbound/drafts/:id");
+    assert.equal(puts.length, 1);
+    assert.equal(h.plain(puts[0].body).expected_version, 3, "the version the owner started editing");
+    box = draftIn(home, "m-1");
+    const alert = box.querySelector('[role="alert"]');
+    assert.ok(alert && alert.textContent.includes("这份拟稿刚被改过"), alert && alert.textContent);
+    assert.equal(server.body, "管家的版本", "the butler's version is not overwritten");
+    assert.equal(box.querySelector('[data-role="draft-editor"] textarea').value, "主人的版本");
+    // 主人明说「用我的改动再存一次」才换成重取到的版本
+    btn(box, "save-again").click();
+    await env.flush();
+    assert.deepEqual(h.plain(env.callsTo("PUT /v2/outbound/drafts/:id")[1].body), { expected_version: 4, body: "主人的版本" });
+    assert.equal(errors(home), 0);
+  } finally { restore(); }
+});
+
+test("a network failure keeps the Idempotency-Key only while the draft version is the same", async () => {
+  let fail = true;
+  const home = await boot({ locale: "zh", seed: [m.cardMessage("m-1", [draftCard("drf_3", { channel: "message" })])], routes: {
+    "POST /v2/commands/:name": () => (fail ? h.apiError(503, "unavailable") : m.result({ draft_id: "drf_3" })),
+  } });
+  const { env, lines } = home;
+  const sends = () => env.callsTo("POST /v2/commands/:name").map(c => ({ key: c.headers["idempotency-key"], version: h.plain(c.body).draft_version }));
+  btn(draftIn(home, "m-1"), "send").click();
+  await env.flush();
+  btn(draftIn(home, "m-1"), "send").click();
+  await env.flush();
+  lines.state.drafts.get("drf_3").version = 2;
+  lines.emit("outbound.DraftEdited", { draft_id: "drf_3" });
+  await env.flush();
+  fail = false;
+  btn(draftIn(home, "m-1"), "send").click();
+  await env.flush();
+  const [a, b, c] = sends();
+  assert.deepEqual([a.version, b.version, c.version], [1, 1, 2]);
+  assert.equal(a.key, b.key, "same request retried: same key");
+  assert.notEqual(c.key, a.key, "a different version is a different request: new key");
+});
+
+/** 焦点在不在卡里某个还在页面上的按钮（data-action）上。 */
+const focusedOn = (env, box, action) => { const a = env.document.activeElement; return Boolean(a && a.isConnected && box.contains(a) && a.getAttribute("data-action") === action); };
+
+test("keyboard focus survives redraws: a focused button gets focus back on its new twin after a refetch", async () => {
+  const home = await boot({ locale: "zh", seed: [m.cardMessage("m-1", [draftCard("drf_3", { channel: "message" })])] });
+  const { env, lines } = home;
+  btn(draftIn(home, "m-1"), "discard").focus();
+  lines.emit("outbound.DraftEdited", { draft_id: "drf_3" });
+  await env.flush();
+  assert.equal(env.callsTo("GET /v2/outbound/drafts/:id").length, 2, "refetched");
+  assert.ok(focusedOn(env, draftIn(home, "m-1"), "discard"), "focus is back on discard");
+});
+
 const SIGN = {
   zh: {
     owner: "以你的名义发，不加署名。",

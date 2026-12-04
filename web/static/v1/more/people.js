@@ -74,17 +74,23 @@
     return ctx.api.post("/v2/commands/" + encodeURIComponent(name), body, { headers: { "Idempotency-Key": P().newKey() } });
   }
 
-  /** 办一件事并把结果写进 status：办成调 onOk(result)，没办成说理由；返回是否办成。 */
+  /** 办一件事并把结果写进 status：办成调 onOk(result)，没办成说理由（role=alert，读屏立刻念）；返回是否办成。 */
   async function act(ctx, status, request, onOk) {
     let result;
     try {
       result = await request();
     } catch (err) {
       if (!(err instanceof XV1.ApiError)) root.console.warn("xv1: people action failed", err);
+      status.setAttribute("role", "alert");
       status.textContent = P().failText({ t: ctx.t }, err);
       return false;
     }
-    if (!result || !result.ok) { status.textContent = ctx.t("decision_not_done", { reason: String((result && result.reason) || ctx.t("card_failed")) }); return false; }
+    if (!result || !result.ok) {
+      status.setAttribute("role", "alert");
+      status.textContent = ctx.t("decision_not_done", { reason: String((result && result.reason) || ctx.t("card_failed")) });
+      return false;
+    }
+    status.setAttribute("role", "status");
     onOk(result);
     return true;
   }

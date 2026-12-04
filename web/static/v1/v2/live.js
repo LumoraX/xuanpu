@@ -11,7 +11,8 @@
 //     peek(kind, id) -> 同上的结果 | null：只看缓存。
 //     invalidate(kind, id)：作废这一份（授权是整张表一起作废），有人在看就重取并通知。retry 同 invalidate。
 //     listen(type, fn) -> unsubscribe：经同一条事件流订阅一种事件（每种只向流订阅一次，按需才订）。
-//     stats() -> { inFlight, maxInFlight, requests }：测试用。dispose()：撤下全部订阅。
+//     stats() -> { inFlight, maxInFlight, requests, listeners, watchers }：测试用（后两项是现有的事件订阅与视图订阅数）。dispose()：撤下全部订阅。
+//   作废后，作废前发出的请求晚回来也不再交给订阅者（按每份的代次比对），免得旧视图盖掉新的。
 //   认得的种类（define(kind, spec) 可再加）：
 //     grant：GET /v2/grants?state=all 一次取全表（每位主人至多 100 条），按 id 找，表里没有算 gone；
 //     draft：GET /v2/outbound/drafts/{id}；inquiry：GET /v2/inquiries/{id}；consult：GET /v2/workshop/consults/{id}。
@@ -70,6 +71,9 @@
     const watchers = new Map();
     const hubs = new Map();
     const queue = [];
+    // 每份的代次：作废一次加一；只把发起时代次仍是当前的结果交给订阅者
+    const gens = new Map();
+    const gen = key => gens.get(key) || 0;
     const counters = { inFlight: 0, maxInFlight: 0, requests: 0 };
     let disposed = false;
 
@@ -128,9 +132,11 @@
 
     /** 给看着这一份的订阅者取一次并通知。 */
     function refetch(kind, id) {
-      const list = watchers.get(kind + ":" + id);
+      const key = kind + ":" + id;
+      const list = watchers.get(key);
       if (!list || !list.size) return;
-      get(kind, id).then(outcome => { for (const watcher of [...list]) deliver(watcher, outcome); });
+      const at = gen(key);
+      get(kind, id).then(outcome => { if (gen(key) === at) for (const watcher of [...list]) deliver(watcher, outcome); });
     }
 
     /** 作废一份（整表取的种类作废整张表），有人在看就重取。 */
@@ -140,9 +146,10 @@
         lists.delete(kind);
         const prefix = kind + ":";
         for (const key of [...cache.keys(), ...pending.keys()]) if (key.startsWith(prefix)) { cache.delete(key); pending.delete(key); }
-        for (const key of [...watchers.keys()]) if (key.startsWith(prefix)) refetch(kind, key.slice(prefix.length));
+        for (const key of [...watchers.keys()]) if (key.startsWith(prefix)) { gens.set(key, gen(key) + 1); refetch(kind, key.slice(prefix.length)); }
         return;
       }
+      gens.set(kind + ":" + id, gen(kind + ":" + id) + 1);
       cache.delete(kind + ":" + id);
       pending.delete(kind + ":" + id);
       refetch(kind, id);
@@ -197,7 +204,10 @@
       if (!watchers.has(key)) watchers.set(key, new Set());
       watchers.get(key).add(watcher);
       if (cache.has(key)) deliver(watcher, cache.get(key));
-      else get(kind, id).then(outcome => { if (watchers.get(key) && watchers.get(key).has(watcher)) deliver(watcher, outcome); });
+      else {
+        const at = gen(key);
+        get(kind, id).then(outcome => { if (gen(key) === at && watchers.get(key) && watchers.get(key).has(watcher)) deliver(watcher, outcome); });
+      }
       return () => { const list = watchers.get(key); if (list) list.delete(watcher); };
     }
 
@@ -205,7 +215,10 @@
       watch, get, invalidate, listen,
       retry: invalidate,
       peek: (kind, id) => cache.get(kind + ":" + id) || null,
-      stats: () => ({ ...counters }),
+      stats: () => {
+        const sum = sets => [...sets].reduce((n, set) => n + set.size, 0);
+        return { ...counters, listeners: sum([...hubs.values()].map(hub => hub.fns)), watchers: sum(watchers.values()) };
+      },
       api: o.api, stream: o.stream || null,
       /** 撤下全部事件订阅，之后的结果不再进缓存。 */
       dispose() {

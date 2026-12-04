@@ -30,7 +30,7 @@
   const cancelled = new Set();
 
   const kit = () => XV1.cards.kit;
-  const { live, follow, dispose, say, failText, run, confirm, newKey } = XV1.v2.panel;
+  const { live, follow, dispose, say, failText, run, confirm, newKey, keepFocus } = XV1.v2.panel;
 
   const count = text => [...String(text)].length;
 
@@ -191,10 +191,12 @@
   /** 按现在知道的全部重画（编辑框、确认面板、结果行不动）。 */
   function render(p) {
     const m = model(p);
-    drawText(p, m);
-    drawWaiting(p, m);
-    drawActions(p, m);
-    if (p.editor) syncEditor(p, m);
+    keepFocus(p, () => {
+      drawText(p, m);
+      drawWaiting(p, m);
+      drawActions(p, m);
+      if (p.editor) syncEditor(p, m);
+    });
   }
 
   /** 从视图起的面板：本稿或它的判定有事件来了才开始现取。 */
@@ -207,16 +209,17 @@
     for (const type of DECISION_EVENTS) on(type, "decision_id", () => model(p).decisionId);
   }
 
-  /** 发命令：带 Idempotency-Key；没拿到结论（断网、5xx）前重试沿用同一个。 */
+  /** 发命令：带 Idempotency-Key；没拿到结论（断网、5xx）前、版本没变时重试沿用同一个（版本变了请求就不同）。 */
   function command(p, name, body) {
-    if (!p.keys[name]) p.keys[name] = newKey();
+    const k = name + "@" + model(p).version;
+    if (!p.keys[k]) p.keys[k] = newKey();
     return run(p, async () => {
       try {
-        const result = await p.ctx.api.post("/v2/commands/" + encodeURIComponent(name), body, { headers: { "Idempotency-Key": p.keys[name] } });
-        delete p.keys[name];
+        const result = await p.ctx.api.post("/v2/commands/" + encodeURIComponent(name), body, { headers: { "Idempotency-Key": p.keys[k] } });
+        delete p.keys[k];
         return result;
       } catch (err) {
-        if (err instanceof XV1.ApiError && err.status < 500) delete p.keys[name];
+        if (err instanceof XV1.ApiError && err.status < 500) delete p.keys[k];
         throw err;
       }
     });
@@ -262,11 +265,11 @@
     return { wrap, input };
   }
 
-  /** 展开改稿：主题（这份有主题时）与正文，焦点进正文框；记下起点，保存时只带改了的项。 */
+  /** 展开改稿：主题（这份有主题时）与正文，焦点进正文框；记下起点（含版本），保存时只带改了的项、按起点的版本比对。 */
   function openEditor(p) {
     const m = model(p);
     if (!p.view) return;
-    p.base = { subject: m.subject, body: m.body || "" };
+    p.base = { subject: m.subject, body: m.body || "", version: m.version };
     const box = kit().el(p.doc, "div", "xv1-draft-editor");
     box.setAttribute("data-role", "draft-editor");
     const subject = m.subject === null ? null : field(p, "input", "v2_draft_field_subject", m.subject);
@@ -294,7 +297,7 @@
       nodes.push(b);
     };
     if (!e.conflict) add("save", "v2_draft_save", true, () => { save(p); });
-    else if (editable) add("save-again", "v2_draft_save_again", true, () => { save(p); });
+    else if (editable) add("save-again", "v2_draft_save_again", true, () => { p.base.version = p.view.version; save(p); });
     add("abandon", "v2_draft_abandon", false, () => { closeEditor(p); });
     e.buttons.replaceChildren(...nodes);
   }
@@ -324,7 +327,7 @@
     return out;
   }
 
-  /** 保存：PUT 只带改了的项与 expected_version（当前视图的版本）；409 draft_conflict 留字、重取、换成「再存一次」。 */
+  /** 保存：PUT 只带改了的项与 expected_version（打开编辑框时的版本，编辑中途重取也不换）；409 留字、重取、换成「再存一次」。 */
   async function save(p) {
     const body = changes(p);
     if (!body) return;
@@ -334,7 +337,7 @@
     let result = null;
     let error = null;
     try {
-      result = await p.ctx.api.put("/v2/outbound/drafts/" + encodeURIComponent(p.id), { expected_version: p.view.version, ...body });
+      result = await p.ctx.api.put("/v2/outbound/drafts/" + encodeURIComponent(p.id), { expected_version: p.base.version, ...body });
     } catch (err) { error = err; }
     p.busy = false;
     if (error && error instanceof XV1.ApiError && error.status === 409) {
@@ -347,7 +350,7 @@
     if (error || (result && result.ok === false)) { say(p, error ? failText(p, error) : p.t("decision_not_done", { reason: String(result.reason) }), true); render(p); return; }
     const pending = model(p).state === "pending";
     closeEditor(p);
-    const saved = p.t("v2_draft_saved", { version: result && result.data ? result.data.version : p.view.version + 1 });
+    const saved = p.t("v2_draft_saved", { version: result && result.data ? result.data.version : p.base.version + 1 });
     say(p, pending ? saved + " " + p.t("v2_draft_pending_note") : saved);
     follow(p, true);
   }

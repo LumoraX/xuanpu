@@ -61,6 +61,48 @@ test("grants: list items are grant panels drawn from the list (no refetch); form
   assert.equal(errors(more), 0);
 });
 
+test("two list reloads racing: the slower one wins and every panel taken off the page was disposed", async () => {
+  const more = await boot({ section: "grants", routes: {
+    "GET /v2/queries/:name": req => (req.params.name === "grants.list"
+      ? h.json({ data: m.fixture("grants") }, { delay: 100 })
+      : h.apiError(404, "command_not_found")),
+    "POST /v2/commands/:name": () => m.result({}),
+  } });
+  const { env } = more;
+  const wait = async ms => { await env.tick(ms); await env.flush(); };
+  await wait(100);
+  const box = more.$('[data-list="grants.list"]');
+  assert.ok(box.querySelector('[data-card="grant"]'), "first load drawn");
+  const submit = async () => {
+    const card = more.$('[data-command="grants.revoke"]');
+    card.querySelector('input[name="grant_id"]').value = "g2";
+    card.querySelector('button[type="submit"]').click();
+    await env.flush();
+  };
+  const seen = new Set();
+  const disposed = new Set();
+  const track = () => {
+    for (const panel of box.querySelectorAll('[data-card="grant"]')) {
+      if (seen.has(panel)) continue;
+      seen.add(panel);
+      const original = panel.xv1Dispose;
+      panel.xv1Dispose = () => { disposed.add(panel); original(); };
+    }
+  };
+  track();
+  await submit();
+  await wait(50);
+  await submit();
+  await wait(50);
+  track();
+  await wait(60);
+  track();
+  assert.ok(box.querySelector('[data-card="grant"]'), "the last load is drawn");
+  const leaked = [...seen].filter(panel => !panel.isConnected && !disposed.has(panel));
+  assert.equal(leaked.length, 0, "panels off the page but still subscribed");
+  assert.equal(errors(more), 0);
+});
+
 test("grants: with forms but no grants yet the section still says there are no standing grants", async () => {
   const more = await mm.bootMore({ section: "grants" });
   envs.push(more.env);
@@ -236,6 +278,24 @@ test("contradictions: wording, keep this one (keep_assertion_id a2) with undo, a
   assert.deepEqual(h.plain(commandsTo(again, "memory.resolve_contradiction")[0].body), { contradiction_id: "ctr_1", keep_assertion_id: null });
   assert.equal(roleText(again.$('[data-role="contradiction"]'), "status"), "记下了，两种说法都算数。");
   assert.equal(errors(more) + errors(again), 0);
+});
+
+test("people: a failed resolve or unlink is announced with role=alert", async () => {
+  const more = await boot({ section: "people", routes: { "POST /v2/commands/:name": () => h.apiError(503, "unavailable") } });
+  const item = more.$('[data-role="contradiction"]');
+  item.querySelector('[data-action="both"]').click();
+  await more.env.flush();
+  const status = item.querySelector('[data-role="status"]');
+  assert.equal(status.getAttribute("role"), "alert");
+  assert.ok(status.textContent);
+  await search(more, "陈总");
+  const row = more.$$('[data-role="relation"]')[0];
+  row.querySelector('[data-action="unlink"]').click();
+  row.querySelector('[data-action="confirm"]').click();
+  await more.env.flush();
+  const unlinked = row.querySelector('[data-role="status"]');
+  assert.equal(unlinked.getAttribute("role"), "alert");
+  assert.ok(unlinked.textContent);
 });
 
 test("contradiction item view works on its own; foreign names and values stay text", async () => {

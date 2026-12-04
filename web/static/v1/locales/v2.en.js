@@ -26,6 +26,8 @@
     v2_decision_settled_done: "You didn't reply, so I went ahead as agreed.",
     v2_decision_settled_skipped: "You didn't reply, so I held off.",
     v2_decision_withdrawn: "This was withdrawn.",
+    v2_decision_approve_named: "Approve: {name}",
+    v2_decision_decline_named: "Decline: {name}",
     v2_live_gone: "This is no longer here.",
     v2_live_failed: "Couldn't get the latest state just now.",
     v2_live_retry: "Retry",

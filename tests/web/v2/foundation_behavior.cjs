@@ -262,6 +262,63 @@ test("live: 404 and network failures come back apart; invalidate refetches for w
   assert.equal(env.callsTo("GET /v2/inquiries/:id").filter(c => c.path.endsWith("/inq_1")).length, 2, "nobody watching: no refetch");
 });
 
+test("live: after invalidate, a slow answer from before never reaches watchers or overwrites the newer view", async () => {
+  const home = await boot({ locale: "zh" });
+  const { env, XV1 } = home;
+  const waiting = [];
+  const api = { get: () => new Promise(resolve => { waiting.push(resolve); }) };
+  const live = XV1.v2.live.create({ api });
+  const seen = [];
+  live.watch("draft", "d1", view => seen.push(view.version));
+  live.invalidate("draft", "d1");
+  assert.equal(waiting.length, 2, "the old request is still in flight");
+  waiting[1]({ id: "d1", version: 2 });
+  await env.flush();
+  waiting[0]({ id: "d1", version: 1 });
+  await env.flush();
+  assert.deepEqual(seen, [2], "the stale version 1 is dropped");
+  assert.equal(live.peek("draft", "d1").view.version, 2);
+});
+
+test("conversation unmount disposes its cards: remounting does not add listeners; old cards no longer fetch", async () => {
+  const home = await boot({ locale: "zh", seed: [
+    m.cardMessage("m-pair", [m.card("draft_mail"), m.card("decision_do")]),
+    m.cardMessage("m-dec", [m.card("decision_skip")]),
+    m.cardMessage("m-grant", [m.card("grant_proposed")]),
+  ] });
+  const { env, XV1 } = home;
+  await env.flush();
+  const subs = new Map();
+  const stream = { subscribe(type, fn) { subs.set(type, fn); return () => { subs.delete(type); }; } };
+  const api = XV1.api.create({ fetch: env.window.fetch, location: env.location });
+  const deps = { api, t: XV1.i18n.t, document: env.document, formatDateTime: s => s, stream, me: { display_name: "陈明", timezone: "Asia/Shanghai" } };
+  const live = XV1.v2.live.of({ api, stream, document: env.document });
+  const mountOnce = async () => {
+    const rootEl = env.document.createElement("div");
+    env.document.body.append(rootEl);
+    const mounted = XV1.conversation.mount(rootEl, deps);
+    await mounted.ready;
+    await env.flush();
+    return { rootEl, mounted };
+  };
+  const first = await mountOnce();
+  const once = live.stats();
+  assert.ok(once.listeners > 0 && once.watchers > 0, JSON.stringify(once));
+  first.mounted.unmount();
+  first.rootEl.remove();
+  const second = await mountOnce();
+  const twice = live.stats();
+  assert.equal(twice.listeners, once.listeners, "listeners do not pile up");
+  assert.equal(twice.watchers, once.watchers, "watchers do not pile up");
+  second.mounted.unmount();
+  second.rootEl.remove();
+  const before = env.callsTo("GET /v2/outbound/drafts/:id").length;
+  subs.get("outbound.DraftEdited")({ type: "outbound.DraftEdited", payload: { draft_id: "drf_1" } });
+  await env.flush();
+  assert.equal(env.callsTo("GET /v2/outbound/drafts/:id").length, before, "unmounted cards do not refetch");
+  assert.equal(live.stats().listeners < once.listeners, true, "the cards' own listeners are gone");
+});
+
 test("v2 locale files: identical keys, all v2_, no clash with the main tables; a clash logs an error and the main table wins", async () => {
   const keysOf = file => {
     const ctx = vm.createContext({ console });

@@ -230,6 +230,22 @@ test("used N times expands GET …/uses?limit=50 with time and action title", as
   assert.equal(errors(home), 0);
 });
 
+/** 焦点在不在卡里某个还在页面上的按钮（data-action）上。 */
+const focusedOn = (env, box, action) => { const a = env.document.activeElement; return Boolean(a && a.isConnected && box.contains(a) && a.getAttribute("data-action") === action); };
+
+test("keyboard focus survives redraws: 'used N times' keeps focus when clicked and after a refetch", async () => {
+  const home = await boot({ locale: "zh", seed: [m.cardMessage("m-g2", [m.card("grant_active")])] });
+  const { env, lines } = home;
+  const box = grantIn(home, "m-g2");
+  btn(box, "uses").focus();
+  btn(box, "uses").click();
+  await env.flush();
+  assert.ok(focusedOn(env, box, "uses"), "after expanding");
+  lines.emit("governance.GrantUsed", { grant_id: "g2" });
+  await env.flush();
+  assert.ok(focusedOn(env, box, "uses"), "after a refetch");
+});
+
 test("acceptance 12: snapshot says proposed, the list says revoked -> only 'revoked', no buttons, no reading", async () => {
   const home = await boot({ locale: "zh", seed: [m.cardMessage("m-x", [{ ...m.card("grant_proposed"), grant_id: "g3" }])] });
   const box = grantIn(home, "m-x");

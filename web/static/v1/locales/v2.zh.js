@@ -27,6 +27,8 @@
     v2_decision_settled_done: "你没回，按说好的办了。",
     v2_decision_settled_skipped: "你没回，这件先没办。",
     v2_decision_withdrawn: "这件已收回。",
+    v2_decision_approve_named: "同意：{name}",
+    v2_decision_decline_named: "不同意：{name}",
     v2_live_gone: "这份已经不在了。",
     v2_live_failed: "现在取不到最新的状态。",
     v2_live_retry: "重试",

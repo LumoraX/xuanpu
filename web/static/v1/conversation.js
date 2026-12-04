@@ -66,7 +66,7 @@
     bubble.setAttribute("aria-label", deps.t(message.role === "owner" ? "role_owner" : "role_butler"));
     if (message.text) bubble.append(el(doc, "p", "xv1-msg-text", message.text));
     if (message.attachments && message.attachments.length) bubble.append(attachmentList(doc, message.attachments));
-    for (const rendered of XV1.cards.renderAll(message.cards || [], view.cardContext)) bubble.append(rendered);
+    for (const rendered of XV1.cards.renderAll(message.cards || [], view.cardContext)) { view.cards.push(rendered); bubble.append(rendered); }
     const time = el(doc, "time", "xv1-msg-time", deps.formatDateTime(message.at));
     time.setAttribute("datetime", message.at);
     node.append(bubble, time);
@@ -337,7 +337,7 @@
   function createView(rootEl, deps) {
     const doc = deps.document;
     const view = {
-      root: rootEl, deps, doc, t: deps.t, byId: new Map(), order: [], arrival: 0, headArrival: 0,
+      root: rootEl, deps, doc, t: deps.t, byId: new Map(), order: [], arrival: 0, headArrival: 0, cards: [],
       loaded: false, hasMore: false, nextBefore: null, failed: false, disposed: false, olderPromise: null, catchUp: null, catchUpAgain: false,
     };
     view.cardContext = XV1.v2.live.context(deps, {
@@ -394,10 +394,11 @@
       ready: view.ready,
       /** 主壳重取 me 后（同一位主人）：更新卡片上下文里的显示名与时区，之后画的卡用新的。 */
       meChanged(me) { takeMe(view, me); },
-      /** 卸下：取消订阅，迟到的响应不再画。 */
+      /** 卸下：取消订阅（含每张卡的现取与事件订阅），迟到的响应不再画。 */
       unmount() {
         view.disposed = true;
         if (unsubscribe) unsubscribe();
+        for (const card of view.cards.splice(0)) if (typeof card.xv1Dispose === "function") card.xv1Dispose();
         rootEl.removeEventListener("scroll", view.onScroll);
         if (link.view === api) link.view = null;
       },

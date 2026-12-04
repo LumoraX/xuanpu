@@ -139,6 +139,37 @@ test("acceptance 9: view-draft opens the draft panel in place (editable), surviv
   assert.equal(errors(home), 0);
 });
 
+test("acceptance 9: typing in the expanded draft panel survives refetches: the panel is never moved, text, caret and focus stay", async () => {
+  const restore = m.browserFocus();
+  try {
+    const overview = m.fixture("overview-waiting");
+    const home = await boot({ overview });
+    const { env } = home;
+    item(home, "decision:dec_1").querySelector('[data-action="view-draft"]').click();
+    await env.flush();
+    const li = item(home, "decision:dec_1");
+    const panel = li.querySelector('[data-card="draft"]');
+    panel.querySelector('[data-action="edit"]').click();
+    const area = panel.querySelector('[data-role="draft-editor"] textarea');
+    area.value = "正在打的字";
+    assert.ok(env.document.activeElement === area);
+    // 重取两次：标题变了，「等我」里多了一项排在前面
+    overview.waiting[0].title = "新标题";
+    await refetch(home);
+    overview.waiting.unshift({ ...overview.waiting[overview.waiting.length - 1], id: "extra-1", title: "多出来的一项" });
+    await refetch(home);
+    const now = item(home, "decision:dec_1");
+    assert.ok(now === li, "the item holding the panel is the same node");
+    assert.ok(now.querySelector('[data-card="draft"]') === panel, "same panel");
+    assert.ok(panel.isConnected);
+    assert.ok(env.document.activeElement === area, "focus stays in the editor");
+    assert.equal(area.value, "正在打的字");
+    assert.ok(ids(home, "waiting").includes("extra-1"), "the refetch was drawn");
+    assert.ok(home.$('#xv1-overview [data-block="waiting"]').textContent.includes(overview.waiting.find(i => i.id === "decision:dec_1").title));
+    assert.equal(errors(home), 0);
+  } finally { restore(); }
+});
+
 test("acceptance 10: don't-act-at-deadline sends one silence.hold with decision_id; the wait line turns 'no deadline'", async () => {
   const home = await boot();
   const { env, t } = home;
@@ -159,6 +190,17 @@ test("acceptance 10: don't-act-at-deadline sends one silence.hold with decision_
   assert.equal(waitLine(item(home, "decision:dec_1")), t("v2_wait_held"));
   assert.equal(item(home, "decision:dec_1").querySelector('[data-action="hold"]'), null);
   assert.equal(errors(home), 0);
+});
+
+test("a failed silence.hold is announced with role=alert and the button comes back", async () => {
+  const home = await boot({ routes: { "POST /v2/commands/:name": () => h.apiError(503, "unavailable") } });
+  const { env } = home;
+  item(home, "decision:dec_1").querySelector('[data-action="hold"]').click();
+  await env.flush();
+  const status = item(home, "decision:dec_1").querySelector('[data-role="status"]');
+  assert.equal(status.getAttribute("role"), "alert");
+  assert.equal(status.textContent, home.t("card_failed"));
+  assert.equal(item(home, "decision:dec_1").querySelector('[data-action="hold"]').disabled, false);
 });
 
 test("acceptance 10: with silence.hold and silence.watches 404 there is no hold button, quietly", async () => {

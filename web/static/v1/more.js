@@ -119,8 +119,9 @@
     for (const node of (box.xv1Views || []).splice(0)) if (typeof node.xv1Dispose === "function") node.xv1Dispose();
   }
 
-  /** 取一条列表查询并画进 box；失败时说明，不影响本栏表单。 */
+  /** 取一条列表查询并画进 box；失败时说明，不影响本栏表单。同一块两次取交错时只画最后发起的那次。 */
   async function loadList(state, box, query, labels) {
+    const seq = box.xv1Seq = (box.xv1Seq || 0) + 1;
     disposeViews(box);
     box.replaceChildren(el(state.doc, "p", "xv1-muted", state.t("loading")));
     let items;
@@ -128,12 +129,12 @@
       const res = await state.api.get("/v2/queries/" + encodeURIComponent(query));
       items = firstArray(res && res.data);
     } catch (err) {
-      if (!state.alive) return;
+      if (!state.alive || box.xv1Seq !== seq) return;
       root.console.warn(err);
       box.replaceChildren(el(state.doc, "p", "xv1-error", state.t("more_list_failed")));
       return;
     }
-    if (!state.alive) return;
+    if (!state.alive || box.xv1Seq !== seq) return;
     const view = Object.prototype.hasOwnProperty.call(itemViews, query) ? itemViews[query] : null;
     if (!items || items.length === 0) {
       // 长期授权一栏有了表单之后，列表空着仍说「还没有长期授权」

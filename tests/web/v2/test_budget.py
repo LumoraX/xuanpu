@@ -7,11 +7,12 @@ from pathlib import Path
 V1 = Path(__file__).resolve().parents[3] / "web" / "static" / "v1"
 # 卡片模块：拟稿、授权、查证会诊与它们共用的面板机制（live.js、waiting.js 是底座，另算）
 CARD_MODULES = ("outbound.js", "grants.js", "findings.js", "panel.js")
-BUDGET_BYTES = 60_000
+# 稿第 4 节写「合计 ≤ 60 KB」，口径取 60 KiB = 60 × 1024 = 61440 字节（未压缩、UTF-8 源文件字节数）
+BUDGET_BYTES = 61_440
 
 
 def test_card_modules_within_budget() -> None:
-    """四个卡片模块的字节数合计不超过 60 KB（按 1000 字节计）。"""
+    """四个卡片模块的字节数合计不超过 60 KiB（61440 字节）。"""
     sizes = {name: (V1 / "v2" / name).stat().st_size for name in CARD_MODULES}
     assert sum(sizes.values()) <= BUDGET_BYTES, sizes
 

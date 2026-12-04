@@ -20,10 +20,12 @@
 //     routes（额外路由，最后并入）、before(XV1, env)（脚本跑完、主壳启动前调用，比如登记替身卡片渲染器）、scripts（替换首屏脚本表）。
 //   m.fixture(name)：读 tests/web/v2/fixtures/<name>.json 的新副本；m.card(name)：fixtures/cards.json 里的一张卡（新副本）。
 //   m.cardMessage(id, cards, at?)：一条带卡片的管家消息；m.serialize(node)：把 DOM 子树写成稳定的字符串（比对「逐字相同」用）。
+//   m.browserFocus() -> restore()：让假 DOM 像真浏览器那样，摘下（或挪动）含焦点的子树时焦点掉回 body；测完调 restore() 还原。
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
 const h = require("../v1/harness.cjs");
+const { FakeNode } = require("../v1/fake_dom.cjs");
 const { ME, message, createTalk } = require("../v1/talk_mock.cjs");
 
 const FIXTURES = path.join(__dirname, "fixtures");
@@ -57,6 +59,20 @@ function serialize(node, depth = 0) {
   const attrs = node.getAttributeNames().sort().map(n => " " + n + "=" + JSON.stringify(node.getAttribute(n))).join("");
   const flags = ["disabled", "hidden"].filter(f => node[f]).map(f => " ." + f).join("");
   return pad + "<" + node.localName + attrs + flags + ">\n" + [...node.childNodes].map(c => serialize(c, depth + 1)).join("");
+}
+
+/** 摘下含焦点的子树时焦点掉回 body（真浏览器如此；假 DOM 缺省不失焦）。返回还原函数。 */
+function browserFocus() {
+  const proto = FakeNode.prototype;
+  const original = proto.removeChild;
+  proto.removeChild = function (child) {
+    const doc = this.ownerDocument || this;
+    const active = doc && doc.activeElement;
+    const out = original.call(this, child);
+    if (active && child.contains(active)) doc.activeElement = doc.body;
+    return out;
+  };
+  return () => { proto.removeChild = original; };
 }
 
 /** 拟稿相关的命令：发、丢、撤回邀请。 */
@@ -319,4 +335,4 @@ async function bootV2(opts = {}) {
   };
 }
 
-module.exports = { NOW, FIXTURES, fixture, card, cardMessage, result, serialize, createLines, bootV2 };
+module.exports = { NOW, FIXTURES, fixture, card, cardMessage, result, serialize, browserFocus, createLines, bootV2 };

@@ -4,7 +4,7 @@
 // 提议卡点「不用了」只在本页收起按钮，不发任何请求，魂与名字都不变。
 //
 // XV1.cards.render(card, ctx) -> 元素（不认识的 kind 记一条错误并给 null）。
-// XV1.cards.renderAll(cards, ctx) -> 元素数组：一条消息的全部卡片。同一判定的 draft 卡与 decision 卡
+// XV1.cards.renderAll(cards, ctx) -> 元素数组：一条消息的全部卡片；有订阅的卡（第二版）挂 xv1Dispose()，卸下页面时调用。同一判定的 draft 卡与 decision 卡
 //   （decision.draft_ref == draft.draft_id 或 draft.decision_id == decision.decision_id）合成一张：
 //   只调 draft 的渲染器 fn(draft, ctx, decision)，不再单独画那张 decision 卡；draft 没有登记渲染器时照旧逐张画。
 // XV1.cards.register(kind, fn, {replace}) 登记一种卡片的渲染器 fn(card, ctx, paired?)（第二版的 v2/*.js 加载时登记）；
@@ -206,6 +206,8 @@
     const no = button(ctx.document, ctx.t("decision_decline"));
     yes.setAttribute("data-action", "approve");
     no.setAttribute("data-action", "decline");
+    // 第二版：可读名带上对象（摘要）；第一版形状不加，DOM 与以前逐字相同
+    if (v2) for (const [b, key] of [[yes, "v2_decision_approve_named"], [no, "v2_decision_decline_named"]]) b.setAttribute("aria-label", XV1.v2.waiting.named(ctx.t, key, card.summary));
     actions.append(yes, no);
     box.append(actions);
     const status = statusLine(ctx, box);
@@ -238,6 +240,7 @@
     };
     yes.addEventListener("click", () => { decide(true); });
     no.addEventListener("click", () => { decide(false); });
+    if (v2) box.xv1Dispose = stop;
     return box;
   }
 

@@ -1,7 +1,8 @@
 // 第二版四种面板（拟稿、授权、查证、会诊）共用的机制。XV1.v2.panel 的函数都收面板状态
 // p = { kind（XV1.v2.live 的种类）, id, ctx, t, doc, box, offs, status, confirm（确认槽位）, redraw(), view, phase, busy, noLive? }：
 //   live、follow(p, refetch)（只开一次；取到写 view/phase 并 redraw）、dispose、say(p, text, alert)、failText、
-//   run(p, request, onOk, stay)（stay 为假时办完作废重取；返回结果或 null）、confirm(p, origin, textKey, onYes)、newKey。
+//   run(p, request, onOk, stay)（stay 为假时办完作废重取；返回结果或 null）、confirm(p, origin, textKey, onYes)、newKey、
+//   keepFocus(p, draw)（重画会换掉按钮：焦点原在卡内按钮上，画完还给同 data-action / data-target 的新按钮）。
 (function (root) {
   "use strict";
   const XV1 = root.XV1 = root.XV1 || {};
@@ -84,14 +85,23 @@
     return error ? null : result;
   }
 
-  /** 卡内二次确认：焦点进「确定」，取消或 Esc 回到原按钮（按 data-action 与 data-target 找）。 */
+  /** 焦点给卡里 data-action 与 data-target 都对得上的按钮。 */
+  function focusAction(box, action, target) {
+    const b = [...box.querySelectorAll('[data-action="' + action + '"]')].find(x => x.getAttribute("data-target") === target);
+    if (b) b.focus();
+  }
+
+  /** 见文件头。 */
+  function keepFocus(p, draw) {
+    const a = p.doc.activeElement;
+    const action = a && a !== p.box && p.box.contains(a) ? a.getAttribute("data-action") : null;
+    draw();
+    if (action && !a.isConnected) focusAction(p.box, action, a.getAttribute("data-target"));
+  }
+
+  /** 卡内二次确认：焦点进「确定」，取消或 Esc 回到原按钮。 */
   function confirm(p, origin, textKey, onYes) {
-    const action = origin.getAttribute("data-action");
-    const target = origin.getAttribute("data-target");
-    const back = () => {
-      const b = [...p.box.querySelectorAll('[data-action="' + action + '"]')].find(x => x.getAttribute("data-target") === target);
-      if (b) b.focus();
-    };
+    const back = () => { focusAction(p.box, origin.getAttribute("data-action"), origin.getAttribute("data-target")); };
     const box = kit().el(p.doc, "div", "xv1-draft-confirm");
     box.setAttribute("data-role", "confirm");
     const text = kit().el(p.doc, "p", "xv1-msg-card-meta", p.t(textKey));
@@ -115,5 +125,5 @@
     return Array.from(c.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
   }
 
-  XV1.v2.panel = { live, follow, dispose, detached, say, failText, run, confirm, newKey };
+  XV1.v2.panel = { live, follow, dispose, detached, say, failText, run, confirm, newKey, keepFocus };
 })(globalThis);

@@ -11,6 +11,7 @@
 //   basisLine(doc, basis, t) -> <p data-role="basis-line"> | null。
 //   holdButton(doc, decisionId, opts) -> <button data-action="hold">「到点也别自己办」：opts = { t, api, onHeld(), onFail(文字) }；
 //     点了发 POST /v2/commands/silence.hold {decision_id, reason}（reason 取语言包，≤ 80 字），成功调 onHeld，被拒或出错调 onFail 并放开按钮。
+//   named(t, key, text) -> 文字：按钮可读名带上对象，t(key, {name})，name 是 text 截到 40 字（超出加「…」）。
 //   refresh()：立刻重算所有还在页面上的等待行；stats() -> { ticks, lines }（测试用：计时器跑了几次、现在管着几行）。
 //   全页只有一个 60 秒的计时器，有等待行时才开；页面隐藏（visibilitychange）时停，回来时先重算一次再接着走。
 (function (root) {
@@ -175,8 +176,14 @@
     return node;
   }
 
+  /** 见文件头。 */
+  function named(t, key, text) {
+    const chars = [...String(text || "").trim()];
+    return t(key, { name: chars.length > 40 ? chars.slice(0, 40).join("") + "\u2026" : chars.join("") });
+  }
+
   XV1.v2.waiting = {
-    isV2, text, basisText, line, basisLine, holdButton, refresh, formatWhen,
+    isV2, text, basisText, line, basisLine, holdButton, refresh, formatWhen, named,
     stats: () => ({ ticks: state.ticks, lines: entries.size }),
   };
 })(globalThis);
