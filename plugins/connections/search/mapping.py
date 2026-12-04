@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -16,6 +17,21 @@ if TYPE_CHECKING:
 
 SUMMARY_LIMIT = 200
 _FENCE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
+
+
+WEB_SCHEMES = frozenset({"http", "https"})
+"""来源网址只收这两种协议。"""
+
+
+def plain_text(text: str) -> str:
+    """控制字符、格式字符（零宽、双向改向）与行段分隔符一律换成空格：模型与下游看到的只是一行字。"""
+    return "".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") else c
+                   for c in text)
+
+
+def is_web_url(url: str) -> bool:
+    """是不是 http(s) 网址（``javascript:``、``data:`` 之类不当来源）。"""
+    return urlsplit(url).scheme.lower() in WEB_SCHEMES
 
 
 def snippets_by_url(answer: str) -> dict[str, str]:
@@ -38,7 +54,8 @@ def snippets_by_url(answer: str) -> dict[str, str]:
         if not isinstance(item, dict) or not isinstance(item.get("url"), str):
             continue
         parts = [item.get(k) for k in ("title", "snippet")]
-        out.setdefault(item["url"], join_summary(*(p for p in parts if isinstance(p, str))))
+        out.setdefault(item["url"],
+                       join_summary(*(plain_text(p) for p in parts if isinstance(p, str))))
     return out
 
 
