@@ -5,7 +5,7 @@
 //   owns 是本视图接管的查询（memory.related、memory.contradictions），more.js 不再另画它们的通用列表；
 //   ctx 是卡片上下文（XV1.v2.live.context）加 undo(undoId, statusNode, done)。
 // XV1.moreItemViews["memory.contradictions"] = (item, ctx) -> 元素：一处矛盾（同一画法也用在本视图里）。
-// 请求：GET /v2/memory/semantic（404 时看 GET /v2/memory/related 响应的 semantic）、GET /v2/memory/related?q=|entity_id=&hops=2&limit=20、
+// 请求：GET /v2/memory/semantic（404 时看 GET /v2/memory/related 响应的 semantic）、GET /v2/memory/related?q=|entity_id=&hops=3&limit=20、
 //   GET /v2/memory/contradictions?state=open；POST /v2/commands/memory.unlink {relation_id}（二次确认）、
 //   POST /v2/commands/memory.resolve_contradiction {contradiction_id, keep_assertion_id|null}（都带 Idempotency-Key）。
 // 实体名、谓词、值都是主人或外来的文字，一律 textContent；小图用 createElementNS 建，不拼标记。
