@@ -110,7 +110,11 @@ class WebPush:
         return None
 
     async def _over_rate(self, scope: Scope) -> bool:
-        """一小时内开始发的推送投递已满 ``max_per_hour`` 条。"""
+        """一小时内开始发的推送投递已满 ``max_per_hour`` 条。
+
+        是软上限：核对与记 ``started_at`` 不在一个事务里，同时到点的几条可能一起越过；它防的是通知线
+        的错误刷屏，不是精确计费。
+        """
         since = format_utc(self._now() - RATE_WINDOW)
         page = await self._storage.documents.query(
             scope, DELIVERY, where={"channel": CHANNEL, "started_at": {"$gte": since}},

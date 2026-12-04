@@ -42,6 +42,7 @@ from server.kernel.notify.notifier import (
     new_delivery,
     timer_key,
 )
+from server.kernel.notify.push.fanout import Attempt
 from server.kernel.notify.wallclock import local_now
 from server.kernel.scope import OwnerInactive
 from server.kernel.storage.ports import VersionConflict
@@ -56,7 +57,6 @@ if TYPE_CHECKING:
     from server.kernel.gate.ports import Gate
     from server.kernel.notify.channels import Channels
     from server.kernel.notify.notifier import Channel
-    from server.kernel.notify.push.fanout import Attempt
     from server.kernel.owner.ports import OwnerProfiles
     from server.kernel.scope import Scope, ScopeIssuer
     from server.kernel.storage.ports import Document, Storage
@@ -143,7 +143,10 @@ class DeliveryHandler:
             await self._close(scope, doc, "unknown", "interrupted")
             return
         items = await self._unread(scope, doc.body["notification_ids"])
-        if not items or await self._presence.online(scope):
+        online = bool(items) and await self._presence.online(scope)
+        if online and await self._recheck_later(scope, doc):
+            return
+        if not items or online:
             await self._close(scope, doc, "skipped", None)
             return
         channel = doc.body["channel"]
@@ -166,6 +169,25 @@ class DeliveryHandler:
             await self._send_push(scope, sending, items, decision.decision_id)
             return
         await self._send(scope, sending, items, decision.decision_id)
+
+    async def _recheck_later(self, scope: Scope, doc: Document) -> bool:
+        """页面刚关的复查（只有推送生效时排的、带 ``recheck`` 的投递）：到点仍算在线，但最近一次
+        连上或断开就在 ``recheck_seconds`` 之内——可能只是断开后的宽限还没过——再排一次，只排这一次。
+
+        页面一直开着时最近一次连上早于这个窗口，照常 ``skipped``。
+        """
+        push = self._channels.push
+        if push is None or not doc.body.get("recheck") or doc.body["state"] != "scheduled":
+            return False
+        seen = await self._presence.last_seen(scope)
+        window = timedelta(seconds=push.recheck_seconds)
+        if seen is None or self._now() - seen >= window:
+            return False
+        at = seen + window
+        await self._update(scope, doc, recheck=False, at=format_utc(at))
+        await self._scheduler.schedule(scope, key=timer_key(doc.id), at=at, topic=DELIVER_TOPIC,
+                                       payload={"delivery_id": doc.id})
+        return True
 
     async def _sending(self, scope: Scope, doc: Document, decision_id: str) -> dict[str, Any]:
         """标 ``sending`` 时改的几项。
@@ -192,12 +214,11 @@ class DeliveryHandler:
         try:
             result = await push.attempt(scope, doc.body, items,
                                         can_retry=attempts < MAX_ATTEMPTS)
-        except Exception:
-            # 不认识的异常：可能已经推出去了，按结果不明收口，不重发
-            logger.exception("推送投递 %s 出了意外，按结果不明处理", doc.id)
-            await self._record(scope, decision_id, "unknown", None)
-            await self._close(scope, doc, "unknown", "unexpected")
-            return
+        except Exception as exc:
+            # 不认识的异常：可能已经推出去了，按结果不明收口，不重发。只记异常的类型：
+            # 第三方库的异常文字里可能带着 endpoint 全文，不能进日志
+            logger.error("推送投递 %s 出了意外（%s），按结果不明处理", doc.id, type(exc).__name__)
+            result = Attempt("unknown", "unexpected", None, dict(doc.body.get("targets") or {}))
         await self._finish_push(scope, doc, result, decision_id, attempts)
 
     async def _finish_push(self, scope: Scope, doc: Document, result: Attempt,

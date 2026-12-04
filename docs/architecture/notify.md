@@ -121,7 +121,7 @@ HTTP 见[第一版接口](http-api.md#通知l11)。
 
 **选渠道**：`OwnerNotifier._channels` 在「钥匙就绪、`push_enabled` 开、至少一台订阅」时加 `web_push`；通知文档多 `web_push` 键（推送不生效时没有）；`merge=False` 的通知文档另记 `merge: false`（推送据此 `renotify`）。
 
-**页面刚关的空档**：`StreamPresence` 在最后一条事件流断开后 60 秒内仍算在线。推送生效时，在线也给各渠道各排一份投递，时刻是 `now + v2.push.recheck_seconds`（默认 90）；到点时第 4 步「在线或已读 → `skipped`」照常过滤真开着页面的情形。推送不生效时在线就不排，与第一版相同。
+**页面刚关的空档**：`StreamPresence` 在最后一条事件流断开后 60 秒内仍算在线。推送生效时，在线也给各渠道各排一份投递，时刻是 `now + v2.push.recheck_seconds`（默认 90）；这份投递带 `recheck: true`。到点时第 4 步「在线或已读 → `skipped`」照常过滤真开着页面的情形；只有一个例外：到点仍算在线、但最近一次连上或断开（`PresenceTracker.last_seen`）就在 `recheck_seconds` 之内（可能是页面在通知后 30–90 秒之间关的、还在宽限里），就改排到 `last_seen + recheck_seconds` 再看一次，只改排这一次。推送不生效时在线就不排，与第一版相同。
 
 **投递**（`DeliveryHandler` 的 `web_push` 分支）：第 5 步的就绪检查另清理长期失败的订阅，没订阅 `no_subscription`，第一次尝试时一小时内已开始的推送投递满 `v2.push.max_per_hour`（默认 30）条就 `rate_limited`（记 WARNING）。过闸动作 `notify.send_web_push`、`target="self"`（R4 放行，`basis` 空）。第一次标 `sending` 时记 `started_at`，并把当时的订阅号写成 `targets: {订阅号: {state: "pending", accepted_at, received_at}}`（浏览器回执可能先于收口到）；之后的重试只发仍是 `pending` 的，后登记的设备不补发这一条。每台一次 `POST`：`TTL`（`v2.push.ttl_seconds`）、`Urgency`（`decision`、`reminder` 为 `high`，其余 `normal`）、`Topic`（`tag` 的哈希，同一件事的未送达旧消息被新的顶替）、`Authorization: vapid t=…, k=…`；连接 5 秒、整次 10 秒超时。
 

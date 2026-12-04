@@ -90,16 +90,33 @@
     return reg ? reg.pushManager.getSubscription() : null;
   }
 
-  /** 注册 Service Worker、先退掉旧订阅再新订（同一台浏览器换人登录时不留旧的），登记到服务端。 */
-  async function subscribe(api, key) {
-    const reg = await nav().serviceWorker.register(SW_URL, { scope: "/" });
-    const old = await reg.pushManager.getSubscription();
-    if (old) await old.unsubscribe();
-    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+  /** 把浏览器里的这份订阅登记到服务端（同一 endpoint 再来服务端交回同一个号）。 */
+  function register(api, sub) {
     const data = sub.toJSON();
     return api.post("/v2/push/subscriptions", {
       endpoint: data.endpoint, keys: { p256dh: data.keys.p256dh, auth: data.keys.auth }, ua_hint: hint(),
     });
+  }
+
+  /** 服务端删掉一份旧订阅的记录；没有（404）或删不掉只记警告——旧的在下次推送时也会因 410 被清理。 */
+  async function dropOnServer(api, sub) {
+    try {
+      await api.del("/v2/push/subscriptions/" + encodeURIComponent(await subscriptionId(sub.endpoint)));
+    } catch (err) {
+      if (!(err instanceof XV1.ApiError && err.status === 404)) root.console.warn("xv1: old push device not removed on the server", err);
+    }
+  }
+
+  /** 注册 Service Worker、先退掉旧订阅（连同服务端的记录）再新订，登记到服务端。 */
+  async function subscribe(api, key) {
+    const reg = await nav().serviceWorker.register(SW_URL, { scope: "/" });
+    const old = await reg.pushManager.getSubscription();
+    if (old) {
+      await dropOnServer(api, old);
+      await old.unsubscribe();
+    }
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+    return register(api, sub);
   }
 
   /** 主人点按钮时调（必须在点击的处理函数里同步调到这里）：请求权限，给了就订阅。 */
@@ -119,6 +136,15 @@
     const key = await api.get("/v2/push/key");
     if (sameKey(sub, key.public_key)) return subscriptionId(sub.endpoint);
     const got = await subscribe(api, key.public_key);
+    return got.id;
+  }
+
+  /** 这台订阅着、服务端却没有它（被别处删了、被挤掉或清理了）：已允许通知时把它重新登记，不请求权限。 */
+  async function reattach(api) {
+    if (environment() !== "ok" || root.Notification.permission !== "granted") return null;
+    const sub = await current();
+    if (!sub) return null;
+    const got = await register(api, sub);
     return got.id;
   }
 
@@ -151,5 +177,5 @@
     }
   }
 
-  XV1.push = { environment, state, enable, syncKey, removeDevice, forgetDevice, subscriptionId };
+  XV1.push = { environment, state, enable, syncKey, reattach, removeDevice, forgetDevice, subscriptionId };
 })(globalThis);

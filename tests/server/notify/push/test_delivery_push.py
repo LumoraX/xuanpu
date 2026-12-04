@@ -299,3 +299,33 @@ async def test_notification_doc_shape_without_push() -> None:
     body = await nw.doc(A, NOTIFICATION, outcome.notification_id)
     assert "web_push" not in body and "merge" not in body
     assert (await nw.storage.documents.query(A, DELIVERY)).items == []
+
+
+async def test_closed_late_in_window_rechecked_once_more(pw: PushWorld) -> None:
+    """页面在通知后 45 秒关（第 90 秒仍在 60 秒宽限里）：再排一次，到 135 秒推 1 次；一直开着照常 skipped。"""
+    from tests.fakes.events import FakePresence
+
+    class GracePresence(FakePresence):
+        """断开后 60 秒内仍算在线（同 ``StreamPresence``）。"""
+
+        async def online(self, scope: object) -> bool:  # type: ignore[override]
+            """开着，或断开不到 60 秒。"""
+            seen = self._last_seen.get(scope.owner_id)  # type: ignore[attr-defined]
+            return await super().online(scope) or (  # type: ignore[arg-type]
+                seen is not None and (pw.clock.now - seen).total_seconds() < 60)
+
+    presence = GracePresence()
+    pw.notifier._presence = presence
+    pw.handler._presence = presence
+    browser, _ = await pw.subscribe(FCM + "c")
+    presence.connect("own_a", pw.clock.now)
+    outcome = await pw.notifier.notify(A, note())
+    await pw.advance(45)
+    presence.disconnect("own_a", pw.clock.now)
+    await pw.advance(45)  # 第 90 秒：还在宽限里
+    assert pw.service.requests == []
+    did = f"{outcome.notification_id}:web_push"
+    assert (await pw.doc(DELIVERY, did))["state"] == "scheduled"
+    await pw.advance(45)  # 第 135 秒
+    assert len(pw.service.to(browser.endpoint)) == 1
+    assert (await pw.doc(DELIVERY, did))["state"] == "done"

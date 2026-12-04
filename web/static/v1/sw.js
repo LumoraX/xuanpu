@@ -67,17 +67,31 @@ async function onClick(event) {
   for (const win of windows) {
     if (new URL(win.url).origin !== self.location.origin) continue;
     await win.focus();
-    if (typeof win.navigate === "function") await win.navigate(url);
+    try {
+      if (typeof win.navigate === "function" && await win.navigate(url)) return;
+    } catch (err) {
+      // 这扇窗还不受本 Service Worker 控制时 navigate 会被拒：另开一扇
+      console.warn("xv1: could not navigate the open window", err);
+    }
+    await self.clients.openWindow(url);
     return;
   }
   await self.clients.openWindow(url);
 }
 
-/** 推送服务换了订阅：用旧订阅的钥匙重订并登记；旧的由推送时的 410 清理。 */
+/** 服务端现在的公钥（base64url 解成字节）。 */
+async function serverKey() {
+  const res = await fetch("/v2/push/key", { credentials: "same-origin", headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error("push key unavailable: " + res.status);
+  const b64 = String((await res.json()).public_key).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(b64 + "===".slice((b64.length + 3) % 4));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+
+/** 推送服务换了订阅：用旧订阅的钥匙（没给旧订阅时取服务端的）重订并登记；旧的由推送时的 410 清理。 */
 async function onChange(event) {
   const old = event.oldSubscription;
-  const key = old && old.options && old.options.applicationServerKey;
-  if (!key) return;
+  const key = (old && old.options && old.options.applicationServerKey) || await serverKey();
   const sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
   const data = sub.toJSON();
   await fetch("/v2/push/subscriptions", {
@@ -88,6 +102,7 @@ async function onChange(event) {
 }
 
 self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
 self.addEventListener("push", event => event.waitUntil(onPush(event)));
 self.addEventListener("notificationclick", event => {
   event.notification.close();

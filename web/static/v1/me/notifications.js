@@ -18,6 +18,7 @@
     for (const key of TIMES) view.inputs[key].value = settings[key] || "";
     view.inputs.daily_limit.value = String(settings.daily_limit);
     for (const [key, available] of TOGGLES) {
+      if (!view.rows[key]) continue;
       view.rows[key].hidden = !settings[available];
       view.inputs[key].checked = Boolean(settings[key]);
     }
@@ -78,8 +79,13 @@
       view.pushBody.appendChild(kit.el(doc, "p", "xv1-muted", t("push_state_" + state)));
       return;
     }
-    const mine = await XV1.push.syncKey(ctx.api);
-    const data = await ctx.api.get("/v2/push/subscriptions");
+    let mine = await XV1.push.syncKey(ctx.api);
+    let data = await ctx.api.get("/v2/push/subscriptions");
+    if (mine && !data.subscriptions.some(item => item.id === mine)) {
+      // 浏览器还订着、服务端却没有这台：重新登记，免得页面说「在收」其实收不到
+      mine = await XV1.push.reattach(ctx.api);
+      data = await ctx.api.get("/v2/push/subscriptions");
+    }
     if (!ctx.alive()) return;
     if (mine) {
       view.pushBody.appendChild(kit.el(doc, "p", null, t("push_on_here")));
@@ -152,8 +158,8 @@
     }
   }
 
-  /** 搭表单：三个时间、每日次数、两个开关。 */
-  function build(view) {
+  /** 搭表单：三个时间、每日次数、开关（设置里没有那项「能不能用」的键就不搭，推送不生效时同第一版）。 */
+  function build(view, settings) {
     const { ctx, kit } = view;
     const { doc, t } = ctx;
     const form = kit.el(doc, "form", "xv1-form xv1-me-form");
@@ -167,7 +173,8 @@
     view.inputs.daily_limit.setAttribute("min", "0");
     view.inputs.daily_limit.setAttribute("max", "20");
     form.appendChild(kit.field(doc, "xv1-me-notify-daily-limit", t("me_notify_daily_limit"), view.inputs.daily_limit));
-    for (const [key] of TOGGLES) {
+    for (const [key, available] of TOGGLES) {
+      if (!Object.prototype.hasOwnProperty.call(settings, available)) continue;
       const box = kit.input(doc, "checkbox", key);
       box.className = "xv1-check";
       view.inputs[key] = box;
@@ -197,7 +204,7 @@
     if (!settings || !ctx.alive()) return null;
     const view = { ctx, kit, inputs: {}, rows: {}, base: null };
     const block = kit.section(ctx.doc, ctx.t("me_page_notifications"), "notifications");
-    block.append(kit.el(ctx.doc, "p", "xv1-muted", ctx.t("me_notify_hint")), build(view));
+    block.append(kit.el(ctx.doc, "p", "xv1-muted", ctx.t("me_notify_hint")), build(view, settings));
     host.replaceChildren(block);
     fill(view, settings);
     if (pushActive(settings)) {

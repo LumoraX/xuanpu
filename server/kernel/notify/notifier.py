@@ -97,6 +97,7 @@ class _Plan:
     day: str
     deliveries: list[tuple[str, Channel, datetime]] = field(default_factory=list)
     timers: list[tuple[str, datetime, bool]] = field(default_factory=list)
+    rechecks: set[str] = field(default_factory=set)
 
 
 class OwnerNotifier:
@@ -205,15 +206,19 @@ class OwnerNotifier:
             return
         if offpage == "now":
             at = now
+            recheck = False
             if await self._presence.online(scope):
                 if self._push is None:
                     return  # 页面开着：只亮通知块，不发
                 # 第二版推送生效：页面可能刚关（宽限 60 秒内仍算在线），过一会儿再看一次
                 at = now + timedelta(seconds=self._push.recheck_seconds)
+                recheck = True
             for channel in channels:
                 delivery_id = f"{plan.notification_id}:{channel}"
                 plan.body[channel] = "scheduled"
                 plan.deliveries.append((delivery_id, channel, at))
+                if recheck:
+                    plan.rechecks.add(delivery_id)
                 plan.timers.append((delivery_id, at, False))
             return
         # 静默结束再发：同一夜的共用一个合并投递，到点时再看在不在线、读没读
@@ -250,6 +255,8 @@ class OwnerNotifier:
             record = new_delivery(delivery_id, channel, [plan.notification_id], at)
             if channel == PUSH_CHANNEL:
                 record["posted_at"] = format_utc(now)  # 量 A9 的起点（N6 设计稿第 5.9 节）
+            if delivery_id in plan.rechecks:
+                record["recheck"] = True  # 到点仍在宽限里时投递处理器再排一次
             await uow.documents.put(scope, DELIVERY, delivery_id, record,
                                     label=NOTIFY_LABEL, expected_version=None)
         body = plan.body

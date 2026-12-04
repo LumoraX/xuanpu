@@ -66,6 +66,8 @@ function fakeBrowser(win, opts = {}) {
 
 /** 起主壳到 url；opts.browser 传给 fakeBrowser，opts.routes 增改路由。 */
 async function boot(url, opts = {}) {
+  const devices = [];
+  let env = null;
   const routes = {
     "GET /v2/me": () => ({ ...h.loadFixture("me"), model_configured: true }),
     "GET /v2/conversation/messages": { items: [], next_before: null },
@@ -74,12 +76,17 @@ async function boot(url, opts = {}) {
     "GET /v2/stage": { events: [], last_seq: 0 },
     "GET /v2/notifications/settings": PUSH_SETTINGS,
     "GET /v2/push/key": { public_key: SERVER_KEY, enabled: true },
-    "GET /v2/push/subscriptions": { subscriptions: [] },
-    "POST /v2/push/subscriptions": req => h.json({ id: "psub_new" }, { status: 201 }),
+    "GET /v2/push/subscriptions": () => ({ subscriptions: devices }),
+    "POST /v2/push/subscriptions": async req => {
+      // 照服务端：订阅号由 endpoint 算出，登记后出现在列表里
+      const id = await env.window.XV1.push.subscriptionId(req.body.endpoint);
+      devices.push({ id, endpoint_host: "fcm.googleapis.com", ua_hint: req.body.ua_hint || "", created_at: "2026-12-08T07:00:00Z", last_ok_at: null });
+      return h.json({ id }, { status: 201 });
+    },
     "DELETE /v2/push/subscriptions/:id": () => h.text("", { status: 204 }),
     ...(opts.routes || {}),
   };
-  const env = h.createEnv({ url, routes, language: opts.language || "zh-CN" });
+  env = h.createEnv({ url, routes, language: opts.language || "zh-CN" });
   const browser = fakeBrowser(env.window, opts.browser || {});
   env.loadPage("v1/index.html");
   env.run(h.coreScripts());
@@ -152,9 +159,31 @@ test("server key changed: unsubscribe and subscribe again with the new key, with
   assert.equal(me.browser.log.unsubscribe, 1);
   assert.equal(me.browser.log.subscribe.length, 1);
   assert.equal(me.env.callsTo("POST /v2/push/subscriptions").length, 1);
+  assert.equal(me.env.callsTo("DELETE /v2/push/subscriptions/:id").length, 1, "the old device record is dropped on the server too");
   const same = await boot("/me/notifications", { browser: { permission: "granted", subscribed: { endpoint: ENDPOINT, key: SERVER_KEY } } });
-  assert.equal(same.browser.log.subscribe.length, 0);
-  assert.equal(same.env.callsTo("POST /v2/push/subscriptions").length, 0);
+  assert.equal(same.browser.log.subscribe.length, 0, "same key: no new browser subscription");
+  assert.equal(same.browser.log.unsubscribe, 0);
+  // 服务端列表里没有这台（假服务起始为空）：只把现有订阅重新登记一次，第二次进页面就不再登记
+  assert.equal(same.env.callsTo("POST /v2/push/subscriptions").length, 1);
+  await same.XV1.shell.current.navigate("/me/profile");
+  await same.env.flush();
+  await same.XV1.shell.current.navigate("/me/notifications");
+  await same.env.flush();
+  assert.equal(same.env.callsTo("POST /v2/push/subscriptions").length, 1);
+});
+
+test("subscribed here but missing on the server: registered again without asking", async () => {
+  let listed = { subscriptions: [] };
+  const me = await boot("/me/notifications", {
+    browser: { permission: "granted", subscribed: { endpoint: ENDPOINT, key: SERVER_KEY } },
+    routes: {
+      "GET /v2/push/subscriptions": () => listed,
+      "POST /v2/push/subscriptions": req => { listed = { subscriptions: [{ id: "psub_back", endpoint_host: "fcm.googleapis.com", ua_hint: "x", created_at: "t", last_ok_at: null }] }; return h.json({ id: "psub_back" }); },
+    },
+  });
+  assert.equal(me.browser.log.requestPermission, 0);
+  assert.deepEqual(me.env.callsTo("POST /v2/push/subscriptions").map(c => h.plain(c.body).endpoint), [ENDPOINT]);
+  assert.ok(h.allText(me.$$("[data-device]")[0]).includes(me.t("push_this_device")));
 });
 
 test("subscription id matches the server, device list marks this one, remove works", async () => {
@@ -199,7 +228,7 @@ test("settings without push keys: no push block, no push requests (first version
   const me = await boot("/me/notifications", { routes: { "GET /v2/notifications/settings": BASE } });
   assert.equal(me.$('[data-block="push"]'), null);
   assert.equal(me.env.calls.filter(c => c.path.startsWith("/v2/push/")).length, 0);
-  assert.equal(me.$('[data-field="push_enabled"]').hidden, true);
+  assert.equal(me.$('[data-field="push_enabled"]'), null, "no push toggle at all, same DOM as the first version");
   me.env.assertNoUnmatched();
 });
 
@@ -221,11 +250,15 @@ function loadWorker(opts = {}) {
       showNotification: async (title, options) => { shown.push([title, options]); },
       pushManager: { subscribe: async o => ({ toJSON: () => ({ endpoint: "https://fcm.googleapis.com/new", keys: { p256dh: "p", auth: "a" } }), o }) },
     },
-    clients: { matchAll: async () => windows, openWindow: async url => { opened.push(url); } },
+    clients: { matchAll: async () => windows, openWindow: async url => { opened.push(url); }, claim: async () => {} },
   };
   const context = vm.createContext({
-    self, console: { warn: () => {}, log: () => {} }, URL, JSON, Promise,
-    fetch: async (url, init) => { fetched.push([url, init]); if (opts.fetchFails) throw new Error("offline"); return { ok: true }; },
+    self, console: { warn: () => {}, log: () => {} }, URL, JSON, Promise, Uint8Array, atob,
+    fetch: async (url, init) => {
+      fetched.push([url, init]);
+      if (opts.fetchFails) throw new Error("offline");
+      return { ok: true, json: async () => ({ public_key: SERVER_KEY, enabled: true }) };
+    },
     importScripts: (...urls) => { for (const u of urls) vm.runInContext(fs.readFileSync(path.join(h.STATIC_DIR, u.replace(/^\/assets\//, "")), "utf8"), context); },
   });
   context.globalThis = context;
@@ -245,7 +278,7 @@ function loadWorker(opts = {}) {
 
 test("sw: shows the whitelisted sentence with tag and renotify, then posts the receipt", async () => {
   const sw = loadWorker();
-  assert.deepEqual(Object.keys(sw.listeners).sort(), ["install", "notificationclick", "push", "pushsubscriptionchange"]);
+  assert.deepEqual(Object.keys(sw.listeners).sort(), ["activate", "install", "notificationclick", "push", "pushsubscriptionchange"]);
   assert.ok(!sw.source.includes('addEventListener("fetch"'));
   const payload = { v: 1, d: "ntf_1:web_push", s: "psub_1", t: "玄圃", b: "有 1 件事等你定", u: "/#waiting", g: "tag22", r: true, p: "   " };
   await sw.fire("push", { data: { json: () => payload } });
@@ -276,12 +309,16 @@ test("sw: click opens only same-site relative paths; focuses an existing window"
     assert.deepEqual(sw.opened, [expected], String(given));
   }
   const focused = [];
-  const win = { url: h.ORIGIN + "/me", focus: async () => focused.push("focus"), navigate: async u => focused.push(u) };
+  const win = { url: h.ORIGIN + "/me", focus: async () => focused.push("focus"), navigate: async u => { focused.push(u); return win; } };
   const other = { url: "https://other.example/", focus: async () => focused.push("wrong") };
   const sw = loadWorker({ windows: [other, win] });
   await sw.fire("notificationclick", { notification: { data: { url: "/#waiting" }, close() {} } });
   assert.deepEqual(focused, ["focus", "/#waiting"]);
   assert.deepEqual(sw.opened, []);
+  const stale = { url: h.ORIGIN + "/", focus: async () => {}, navigate: async () => { throw new TypeError("not controlled"); } };
+  const fallback = loadWorker({ windows: [stale] });
+  await fallback.fire("notificationclick", { notification: { data: { url: "/#waiting" }, close() {} } });
+  assert.deepEqual(fallback.opened, ["/#waiting"], "uncontrolled window: open a new one");
 });
 
 test("sw: subscription change re-subscribes with the old key and registers it", async () => {
@@ -293,7 +330,7 @@ test("sw: subscription change re-subscribes with the old key and registers it", 
   assert.deepEqual(JSON.parse(init.body), { endpoint: "https://fcm.googleapis.com/new", keys: { p256dh: "p", auth: "a" } });
   const none = loadWorker();
   await none.fire("pushsubscriptionchange", { oldSubscription: null });
-  assert.equal(none.fetched.length, 0);
+  assert.deepEqual(none.fetched.map(f => f[0]), ["/v2/push/key", "/v2/push/subscriptions"], "no old subscription: use the server key");
 });
 
 (async () => {

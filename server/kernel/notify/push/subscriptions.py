@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import ipaddress
+import logging
 import socket
 from dataclasses import dataclass
 from datetime import timedelta
@@ -41,6 +42,8 @@ if TYPE_CHECKING:
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Document, Storage, UnitOfWork
 
+logger = logging.getLogger(__name__)
+
 COLLECTION = "notify.push_subscription"
 """订阅文档的集合。"""
 MAX_ENDPOINT = 1024
@@ -52,6 +55,7 @@ STALE_STREAK = 10
 STALE_AGE = timedelta(days=30)
 """长期失败的时长门槛。"""
 _PAGE = 100
+_ATTEMPTS = 5
 
 type Resolver = Callable[[str, int], Awaitable[list[str]]]
 """主机名 → 解析出的地址（测试可注入）。"""
@@ -193,10 +197,14 @@ class SubscriptionStore:
         """同一 endpoint 重来但钥匙换了：换上新钥匙（不发事件）。"""
         if doc.body["p256dh"] == p256dh and doc.body["auth"] == auth:
             return
-        async with self._storage.unit_of_work(scope) as uow:
-            await uow.documents.put(scope, COLLECTION, doc.id,
-                                    {**doc.body, "p256dh": p256dh, "auth": auth},
-                                    label=doc.label, expected_version=doc.version)
+        try:
+            async with self._storage.unit_of_work(scope) as uow:
+                await uow.documents.put(scope, COLLECTION, doc.id,
+                                        {**doc.body, "p256dh": p256dh, "auth": auth},
+                                        label=doc.label, expected_version=doc.version)
+        except (VersionConflict, NotFound):
+            # 同一台同时又登记了一次（钥匙由那一次写）或刚被删：以存储里的为准，下次推送自会核对
+            logger.info("推送订阅 %s 换钥匙时被同时改过，以存着的为准", doc.id)
 
     async def _oldest_if_full(self, scope: Scope) -> Document | None:
         """已到上限时，最久没送达（没有就最早登记）的一台。"""
@@ -223,16 +231,17 @@ class SubscriptionStore:
 
     async def remove(self, scope: Scope, sid: str, reason: str) -> bool:
         """删一台并发 ``PushUnsubscribed``；不存在（或是别人的）交回假。"""
-        doc = await self._storage.documents.get(scope, COLLECTION, sid)
-        if doc is None:
-            return False
-        try:
-            async with self._storage.unit_of_work(scope) as uow:
-                await self._delete(scope, uow, doc, reason)
-        except (VersionConflict, NotFound):
-            # 同时被别处删了或改了：以存储里的为准再试一次
-            return await self.remove(scope, sid, reason)
-        return True
+        for _ in range(_ATTEMPTS):
+            doc = await self._storage.documents.get(scope, COLLECTION, sid)
+            if doc is None:
+                return False
+            try:
+                async with self._storage.unit_of_work(scope) as uow:
+                    await self._delete(scope, uow, doc, reason)
+            except (VersionConflict, NotFound):
+                continue  # 同时被别处删了或改了：重读再试
+            return True
+        raise VersionConflict(f"推送订阅 {sid} 删除时争用过多")
 
     async def _delete(self, scope: Scope, uow: UnitOfWork, doc: Document, reason: str) -> None:
         """事务里删文档并发事件。"""
