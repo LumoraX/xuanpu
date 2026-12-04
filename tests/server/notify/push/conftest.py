@@ -52,7 +52,7 @@ class PushWorld:
     """接好推送的通知线与它周围的假实现。"""
 
     clock: FakeClock
-    storage: MemoryStorage
+    storage: Any
     profiles: FakeOwnerProfiles
     presence: FakePresence
     scheduler: FakeScheduler
@@ -99,10 +99,11 @@ class PushWorld:
 
 
 async def build_push_world(*, section: PushSection | None = None, email: bool = False,
-                           transport: httpx.AsyncBaseTransport | None = None) -> PushWorld:
-    """造一套接好推送的世界：A 在上海（离线），B 在纽约；默认不配发信。"""
-    clock = FakeClock(START)
-    storage = MemoryStorage(clock=lambda: clock.now)
+                           transport: httpx.AsyncBaseTransport | None = None,
+                           storage: Any = None, clock: FakeClock | None = None) -> PushWorld:
+    """造一套接好推送的世界：A 在上海（离线），B 在纽约；默认不配发信、内存存储（Postgres 用例给 ``storage``）。"""
+    clock = clock or FakeClock(START)
+    storage = storage or MemoryStorage(clock=lambda: clock.now)
     profiles = FakeOwnerProfiles()
     profiles.set("own_a", email="a@example.com")
     profiles.set("own_b", email="b@example.com", timezone="America/New_York")
