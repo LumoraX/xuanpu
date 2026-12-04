@@ -35,6 +35,7 @@ from server.kernel.commands_deferred import (
     COLLECTION,
     DEFERRED_SWEEP_KEY,
     DEFERRED_SWEEP_TOPIC,
+    KEY_COLLECTION,
     DeferredRunner,
 )
 from server.kernel.events.envelope import EventEnvelope
@@ -550,6 +551,19 @@ class DeferredContract:
         others = [r for r in (first, second) if not r.waiting]
         assert all(r.reason == BUSY_REASON for r in others)
         assert rig.handler_calls == []
+
+    async def test_sweep_prunes_ended_key_slots(self) -> None:
+        """每日清扫顺带删掉指向已终了（或已删掉）暂存的幂等键占位；还在等的那件的占位留着。"""
+        rig = self.rig()
+        ran = await self.wait(rig, key="k1")
+        await self.wait(rig, key="k2")
+        await self.deliver(rig, await self.approve(rig, cast("str", ran.decision_id)))
+        page = await rig.storage.documents.query(OWNER, KEY_COLLECTION, limit=10)
+        assert len(page.items) == 2
+        await rig.runner.on_timer(timer_envelope(1))
+        page = await rig.storage.documents.query(OWNER, KEY_COLLECTION, limit=10)
+        live = {d.id for d in await rig.store.stale(OWNER, states={"waiting"}, older_than=FAR)}
+        assert {doc.body["deferral_id"] for doc in page.items} == live
 
     async def test_resume_runs_in_original_compartment(self) -> None:
         """组织隔间里发起的命令：暂存记下隔间，批准后处理函数拿到的作用域仍是那个隔间（红线 2）。"""

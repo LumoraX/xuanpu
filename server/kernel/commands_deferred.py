@@ -32,6 +32,8 @@
 集合 ``kernel.deferred_key`` 里按这五样派生的号占一个位（条件写入，只有一个并发请求写得进），位上记着
 当前那份暂存的号；那份还没终了（``provisional``、``waiting``、``running``）时抛 ``DeferralBusy``。暂存
 自己的号仍是 ``dfr_`` + ULID，删掉或终了后不复用——判定上的 ``deferral_ref`` 永远只指向一份暂存。
+超过 ``ORPHAN_AGE`` 的 ``provisional`` 不占位（见 ``DeferredRunner`` 的已知限制）；用完的占位由每日清扫
+（``prune_keys``）回收。
 
 存在主人自己的文档存储里（集合 ``kernel.deferred_command``），文档标签取 ``labels`` 里最不可信的
 ``trust``、最严的 ``sensitivity``（隔间取作用域的）；内存、SQLite、Postgres 存储都能用。时间存成
@@ -220,6 +222,10 @@ class DeferredStore(Protocol):
     async def stale(self, scope: Scope, *, states: Collection[DeferredState],
                     older_than: datetime) -> list[DeferredCommand]:
         """``created_at`` 早于 ``older_than`` 的、状态在 ``states`` 里的暂存，按建立时间升序。"""
+        ...
+
+    async def prune_keys(self, scope: Scope) -> int:
+        """删掉指向已终了或已不存在的暂存的幂等键占位，交回删了几个。"""
         ...
 
 
@@ -514,6 +520,33 @@ class DocumentDeferredStore:
                 return found
             after = page.next_after
 
+    async def prune_keys(self, scope: Scope) -> int:
+        """删掉指向已终了或已不存在的暂存的占位，交回删了几个（每日清扫调）。
+
+        每个占位一个事务：重读它指向的暂存，还没终了就留着；删时带占位的版本，并发占位刚改过它
+        （``VersionConflict``）或刚删过（``NotFound``）就跳过，留给下一次清扫。
+        """
+        pruned = 0
+        after: str | None = None
+        while True:
+            page = await self._storage().documents.query(scope, KEY_COLLECTION, limit=_PAGE,
+                                                         after=after)
+            for slot in page.items:
+                try:
+                    async with self._storage().unit_of_work(scope) as uow:
+                        held = await uow.documents.get(scope, COLLECTION,
+                                                       slot.body["deferral_id"])
+                        if held is not None and held.body["state"] in _LIVE:
+                            continue
+                        await uow.documents.delete(scope, KEY_COLLECTION, slot.id,
+                                                   expected_version=slot.version)
+                    pruned += 1
+                except (VersionConflict, NotFound):
+                    logger.info("占位 %s 读到后被并发改过，留给下一次清扫", slot.id)
+            if page.next_after is None:
+                return pruned
+            after = page.next_after
+
     async def _mutate(
         self, scope: Scope, deferral_id: str,
         step: Callable[[DeferredCommand | None], DeferredCommand | None],
@@ -591,6 +624,9 @@ class DeferredRunner:
       却还是 ``provisional``；总线记 ERROR（含判定号与暂存号）并照常往外抛。这份暂存一小时后会被当
       孤儿清掉（清扫看不到判定：内核不读治理的库），之后主人批准时领不到，处理器记 ERROR 说明
       「批准了却没有暂存」，命令不会执行，要主人重新交代。
+    - **过闸太久的同键**：``provisional`` 超过 ``ORPHAN_AGE`` 不再占位（否则进程退出留下的孤儿要挡同一件事
+      到每日清扫）。过闸本身超过这么久才 ``attach`` 时，这期间同键再来的请求会另写一份、也进「等我」，
+      同一幂等键就有两件在等；``waiting_for_key`` 交回最早的那件。
     - **新主人的清扫定时**：孤儿清扫的定时只在 ``recover_all``（启动时）给已有数据的主人补排；进程
       运行期间新来的主人要等下一次重启才有清扫定时，这之前他的孤儿 ``provisional`` 不会被删。
     """
@@ -674,13 +710,20 @@ class DeferredRunner:
             await self._schedule_next(scope)
 
     async def sweep(self, scope: Scope) -> int:
-        """删这位主人的孤儿 ``provisional`` 与它们的上传，交回删了几份。
+        """删这位主人的孤儿 ``provisional`` 与它们的上传，再回收用完的幂等键占位；交回删了几份暂存。
 
         读到之后刚被挂上判定或领走的（``ConflictError``）、刚被删掉的（``NotFound``）不再是孤儿，
         记 INFO 跳过。
         """
         orphans = await self._store.stale(scope, states={"provisional"},
                                           older_than=self._clock() - ORPHAN_AGE)
+        dropped = await self._drop_orphans(scope, orphans)
+        # 孤儿删掉之后再清占位：指向已终了或已删掉的暂存的那些一并回收
+        await self._store.prune_keys(scope)
+        return dropped
+
+    async def _drop_orphans(self, scope: Scope, orphans: Sequence[DeferredCommand]) -> int:
+        """逐个删孤儿与它的上传，交回删了几份。"""
         dropped = 0
         for orphan in orphans:
             try:

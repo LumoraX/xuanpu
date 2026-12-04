@@ -21,13 +21,14 @@ from server.api import create_app
 from server.api.v2.forms import result_json
 from server.composition import compose_all
 from server.kernel.commands import (
+    BUSY_REASON,
     CommandBus,
     CommandContext,
     CommandResult,
     CommandSpec,
     InMemoryCommandBus,
 )
-from server.kernel.commands_deferred import DeferredState, DocumentDeferredStore
+from server.kernel.commands_deferred import COLLECTION, DeferredState, DocumentDeferredStore
 from server.kernel.config import ServerConfig
 from server.kernel.errors import InvalidRequestError
 from server.kernel.forms import form_from_model
@@ -406,7 +407,8 @@ async def waiting_client(world: Any) -> AsyncIterator[httpx.AsyncClient]:
     holder: dict[str, Any] = {}
     store = DocumentDeferredStore(lambda: holder["composer"].port(Storage), clock=lambda: T)
     gate = ConfirmGate(FakeBudget())
-    bus = InMemoryCommandBus(gate, deferred=store, clock=lambda: T, seal_key=SealKey(), v2=True)
+    bus = InMemoryCommandBus(gate, deferred=store, clock=lambda: T, seal_key=SealKey(), v2=True,
+                             blobs=lambda: holder["composer"].port(Storage).blobs)
     rig = Rig(bus, gate, store, SealKey())
     for spec in _commands(rig):
         bus.register(spec)
@@ -438,3 +440,44 @@ async def test_waiting_keeps_uploads(waiting_client: httpx.AsyncClient) -> None:
     storage = waiting_client.composer.port(Storage)  # type: ignore[attr-defined]
     ref = BlobRef(key, 2, "text/plain")
     assert await storage.blobs.get(OWNER, ref) == b"hi"
+
+
+@pytest.mark.parametrize("state", ["provisional", "running"])
+async def test_same_key_busy_form_discards_upload_once(
+        waiting_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, state: str) -> None:
+    """同一幂等键的同一件事还在过闸或在执行时再交带上传的表单：200、理由是 ``BUSY_REASON``，
+    这次的上传恰好删一次（由 HTTP 层按「没办成」删，总线不删），先前那份上传不动。"""
+    rig: Rig = waiting_client.rig  # type: ignore[attr-defined]
+    storage = cast("Storage", waiting_client.composer.port(Storage))  # type: ignore[attr-defined]
+    headers = {"X-Test-Owner": "own_a", "Idempotency-Key": "k1"}
+    first = await waiting_client.post("/v2/commands/demo.send_file", headers=headers,
+                                      data={"to": "老张"}, files={"file": ("a.txt", b"hi")})
+    assert first.json()["waiting"] is True
+    [deferred] = await rig.deferrals()
+    if state == "running":
+        assert await rig.store.claim(OWNER, deferred.id) is not None
+    else:
+        # 退回还没挂上判定的样子：直接把文档的状态改回 provisional
+        doc = await storage.documents.get(OWNER, COLLECTION, deferred.id)
+        assert doc is not None
+        async with storage.unit_of_work(OWNER) as uow:
+            await uow.documents.put(OWNER, COLLECTION, deferred.id,
+                                    {**doc.body, "state": "provisional", "decision_id": None},
+                                    label=doc.label, expected_version=doc.version)
+    deleted: list[str] = []
+    real_delete = storage.blobs.delete
+
+    async def counting(scope: Any, ref: BlobRef) -> None:
+        """记下删了哪个键再真删。"""
+        deleted.append(ref.key)
+        await real_delete(scope, ref)
+
+    monkeypatch.setattr(storage.blobs, "delete", counting)
+    again = await waiting_client.post("/v2/commands/demo.send_file", headers=headers,
+                                      data={"to": "老张"}, files={"file": ("b.txt", b"yo")})
+    body = again.json()
+    assert again.status_code == 200
+    assert (body["ok"], body.get("waiting"), body["reason"]) == (False, None, BUSY_REASON)
+    assert len(deleted) == 1 and deleted[0] not in deferred.upload_keys
+    left = [b.ref.key for b in await storage.stored_blobs(OWNER)]
+    assert left == list(deferred.upload_keys)

@@ -14,6 +14,7 @@ import pytest
 
 from server.kernel.commands_deferred import (
     COLLECTION,
+    KEY_COLLECTION,
     ORPHAN_AGE,
     DeferralBusy,
     DocumentDeferredStore,
@@ -338,3 +339,31 @@ async def test_realm_label_kept_by_private_scope_writes(
     for d in (first, second):
         doc = await storage.documents.get(A, COLLECTION, d.id)
         assert doc is not None and doc.label.compartment == realm.compartment
+
+
+async def _slots(storage: Storage) -> list[str]:
+    """主人 A 名下的占位号。"""
+    page = await storage.documents.query(A, KEY_COLLECTION, limit=100)
+    return [doc.body["deferral_id"] for doc in page.items]
+
+
+async def test_prune_keys_drops_slots_of_ended_or_missing(
+        store: DocumentDeferredStore, storage: Storage) -> None:
+    """清占位：指向已终了、已作废、已删掉的暂存的占位删掉；还没终了的留着；交回删了几个。"""
+    done = await put(store, key="k_done")
+    await store.claim(A, done.id, decision_id="dec_1")
+    await store.finish(A, done.id, state="done", reason=None)
+    voided = await put(store, key="k_void")
+    await store.void(A, voided.id, reason="rejected")
+    dropped = await put(store, key="k_drop")
+    await store.drop(A, dropped.id)
+    live = await put(store, key="k_live")
+    await store.attach(A, live.id, "dec_2")
+    await put(store, key=None)
+    assert sorted(await _slots(storage)) == sorted([done.id, voided.id, dropped.id, live.id])
+    assert await store.prune_keys(A) == 3
+    assert await _slots(storage) == [live.id]
+    assert await store.prune_keys(A) == 0
+    assert await store.prune_keys(B) == 0
+    # 删了占位之后同键照常能写新的
+    assert (await put(store, key="k_done")).id != done.id

@@ -568,17 +568,19 @@ class InMemoryCommandBus:
 
     async def _busy(self, scope: Scope, held: DeferredCommand,
                     upload_keys: tuple[str, ...]) -> CommandResult:
-        """同一件事已有一份没终了的暂存：这次新存的上传删掉（暂存记着的是第一次的，这些没人引用）。
+        """同一件事已有一份没终了的暂存。
 
-        在等主人定：交回原判定，不再进一次「等我」。还在过闸（``provisional``）或在执行（``running``）：
-        不过闸、交回「同一件事正在处理，稍后再看」。
+        在等主人定：交回原判定（``waiting=True``），不再进一次「等我」；这次新存的上传由总线删掉
+        （暂存记着的是第一次的，这些没人引用；调用方见 ``waiting`` 不会删）。还在过闸
+        （``provisional``）或在执行（``running``）：不过闸、交回「同一件事正在处理，稍后再看」，
+        ``waiting`` 为假——与别的「没办成」一样由调用方删这次的上传，总线不删（每批恰好删一次）。
         """
+        if held.state != "waiting":
+            return CommandResult(ok=False, data={}, reason=BUSY_REASON)
         if upload_keys:
             await self._discard_uploads(scope, upload_keys)
-        if held.state == "waiting":
-            return CommandResult(ok=False, data={}, decision_id=held.decision_id,
-                                 reason=held.decision_reason, waiting=True)
-        return CommandResult(ok=False, data={}, reason=BUSY_REASON)
+        return CommandResult(ok=False, data={}, decision_id=held.decision_id,
+                             reason=held.decision_reason, waiting=True)
 
     async def _discard_uploads(self, scope: Scope, keys: tuple[str, ...]) -> None:
         """删掉这次请求新存、却没被任何暂存引用的上传；已经不在的记 WARNING 后继续。"""
