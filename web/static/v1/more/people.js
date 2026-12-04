@@ -14,7 +14,7 @@
   const XV1 = root.XV1 = root.XV1 || {};
   const OWNS = ["memory.related", "memory.contradictions"];
   const QUERY_MAX = 40;
-  const HOPS = 2;
+  const HOPS = 3;
   const LIMIT = 20;
   const MAX_DOTS = 20;
   const WIDE = "(min-width: 600px)";

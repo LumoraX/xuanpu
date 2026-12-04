@@ -152,7 +152,7 @@ test("people: relations grouped by hops, predicate wording, provenance badges, c
   assert.equal(typeof more.XV1.moreItemViews["memory.contradictions"], "function");
   await search(more, "陈总");
   const call = more.env.callsTo("GET /v2/memory/related").at(-1);
-  assert.deepEqual(h.plain(call.query), { q: "陈总", hops: "2", limit: "20" });
+  assert.deepEqual(h.plain(call.query), { q: "陈总", hops: "3", limit: "20" });
   const groups = more.$$('[data-role="group"]');
   assert.deepEqual(groups.map(g => g.getAttribute("data-hops")), ["1", "2", "3"]);
   assert.deepEqual(groups.map(g => g.querySelector("h4").textContent), ["直接相关", "隔一层", "隔两层"]);
@@ -178,7 +178,7 @@ test("people: relations grouped by hops, predicate wording, provenance badges, c
   // 点名字以它为中心
   more.$$('[data-role="relation"]')[1].querySelectorAll('[data-action="center"]')[1].click();
   await more.env.flush();
-  assert.deepEqual(h.plain(more.env.callsTo("GET /v2/memory/related").at(-1).query), { entity_id: "ent_wang", hops: "2", limit: "20" });
+  assert.deepEqual(h.plain(more.env.callsTo("GET /v2/memory/related").at(-1).query), { entity_id: "ent_wang", hops: "3", limit: "20" });
   assert.equal(errors(more), 0);
 });
 
