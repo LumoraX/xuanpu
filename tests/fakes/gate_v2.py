@@ -6,8 +6,9 @@
 R11 放行时在注入的存储（缺省是内部一份 ``MemoryStorage``）的一个 ``unit_of_work`` 里调 ``GrantLookup.mark_used``，交回假就
 不带授权、不带久不回重判（必落 R12，不给 ``wait_until``）。
 
-``Gate.settle``、``withdraw`` 的假实现由 W3-0b Task 5 加进本文件。本模块不在运行时 import
-``tests.fakes.gate``（那边在文件末尾转出这里的类）。
+``Gate.settle``、``withdraw`` 的状态规则（契约稿第 3.5 节）在 ``settle_record``、``withdraw_record``，
+``TableGate`` 查过执行者与判定号后调它们。本模块不在运行时 import ``tests.fakes.gate``（那边在
+文件末尾转出这里的类）。
 """
 
 from __future__ import annotations
@@ -15,14 +16,18 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from server.contexts.governance.domain.summary import check_summary
 from server.kernel.gate.policy import (
+    OC_EFFECTS,
     PolicyContext,
     Verdict,
+    is_tainted,
     judge,
     needs_budget,
     needs_grant,
     needs_silence,
 )
+from server.kernel.gate.ports import DecisionNotWaiting, Origin, SilenceNotDue
 from server.kernel.gate.seal import screen_owner_said
 from server.kernel.storage.memory import MemoryStorage
 
@@ -42,6 +47,7 @@ if TYPE_CHECKING:
     from server.kernel.models.ports import BudgetVerdict, UsageBudget
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Storage, UnitOfWork
+    from tests.fakes.gate import DecisionRecord
 
 
 class FakeGrants:
@@ -145,6 +151,8 @@ class V2Table:
                      decision_id: str) -> V2Outcome:
         """按契约稿第 3.3 节的顺序判定；授权、久不回抛的异常照常往外抛。"""
         screened, vouched = screen_owner_said(request, self._seal_key)
+        # 戳验完即清掉，与真闸门一样不交给授权、久不回端口，也不进留痕
+        screened = replace(screened, owner_seal=None)
         now = self._clock()
         budget: BudgetVerdict | None = None
         if needs_budget(screened, pending_unknown=pending_unknown):
@@ -164,7 +172,7 @@ class V2Table:
             if not await self._mark_used(screened, grant, decision_id, now):
                 # 授权在判定与落库之间不再适用：不带授权、不带久不回重判，交给主人定
                 verdict = judge(screened, replace(ctx, grant=None, silence=None))
-        return V2Outcome(replace(screened, owner_seal=None), verdict)
+        return V2Outcome(screened, verdict)
 
     async def _mark_used(self, request: GateRequest, grant: GrantMatch, decision_id: str,
                          now: datetime) -> bool:
@@ -181,4 +189,53 @@ class V2Table:
         return used
 
 
-__all__ = ["FakeGrants", "FakeOwnerWords", "FakeSilence", "V2Outcome", "V2Table"]
+def _silence_blocked(record: DecisionRecord, now: datetime) -> bool:
+    """久不回不能自己办：没有或没到 ``wait_until``、染了外来（含被发送东西自带的标签）、
+    外来引出、回应来函、不是对外或承诺（与真闸门同一组六种情形）。"""
+    request, facts = record.request, record.facts
+    tainted = is_tainted(request.input_labels) or (
+        facts is not None and is_tainted(facts.carried_labels))
+    return (record.wait_until is None or now < record.wait_until or tainted
+            or request.origin == Origin.EXTERNAL_DERIVED
+            or (facts is not None and facts.answers is not None)
+            or request.effect not in OC_EFFECTS)
+
+
+def settle_record(record: DecisionRecord, decision_id: str, *, act: bool, reason: str,
+                  clock: Callable[[], datetime] | None) -> None:
+    """按契约稿第 3.5 节的顺序给假闸门的一次判定记久不回的结论（执行者与判定号已由调用方查过）。
+
+    Raises:
+        DecisionNotWaiting: 已有别的结论，或不是 ``confirm``。
+        SilenceNotDue: 久不回不能自己办。
+        ValueError: ``reason`` 空、超 200 字或形似凭据。
+    """
+    resolution = "silence_act" if act else "silence_skip"
+    if record.resolution == resolution:
+        return
+    if record.resolution is not None or record.verdict != "confirm":
+        raise DecisionNotWaiting(f"判定 {decision_id} 没有在等主人定")
+    assert clock is not None  # 只有第二版表会 confirm，第二版表必有时钟
+    if _silence_blocked(record, clock()):
+        raise SilenceNotDue(f"判定 {decision_id} 不能按久不回办")
+    check_summary(reason)
+    record.resolution, record.settle_reason = resolution, reason
+    if act:
+        record.basis = "silence_rule"
+
+
+def withdraw_record(record: DecisionRecord, decision_id: str, *, reason: str) -> None:
+    """收回假闸门里一件还在等的事（执行者与判定号已由调用方查过）。
+
+    Raises:
+        DecisionNotWaiting: 不是还在等的 ``confirm``。
+        ValueError: ``reason`` 空、超 200 字或形似凭据。
+    """
+    if record.verdict != "confirm" or record.resolution is not None:
+        raise DecisionNotWaiting(f"判定 {decision_id} 没有在等，收不回")
+    check_summary(reason)
+    record.resolution = "withdrawn"
+
+
+__all__ = ["FakeGrants", "FakeOwnerWords", "FakeSilence", "V2Outcome", "V2Table",
+           "settle_record", "withdraw_record"]

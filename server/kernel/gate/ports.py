@@ -247,10 +247,10 @@ class OwnerWords(Protocol):
 
 
 class Gate(Protocol):
-    """闸门：判定、留痕、主人拍板。"""
+    """闸门：判定、留痕、主人拍板、久不回的结论与收回。"""
 
     async def decide(self, request: GateRequest) -> GateDecision:
-        """按第一版判定表（R0–R9）给出判定。"""
+        """按开着的判定表（第一版 R0–R9；第二版加 R10–R13）给出判定。"""
         ...
 
     async def record(self, scope: Scope, decision_id: str, *,
@@ -261,6 +261,24 @@ class Gate(Protocol):
 
     async def resolve(self, scope: Scope, decision_id: str, *, approved: bool) -> None:
         """主人对停在门前的事拍板。"""
+        ...
+
+    async def settle(self, scope: Scope, decision_id: str, *, act: bool, reason: str) -> None:
+        """久不回到点后管家的结论（W3-0 契约稿第 3.5 节）。
+
+        执行者是主人本人抛 ``PermissionDeniedError``；判定不存在抛 ``DecisionNotFound``；同样的
+        结论再调是空操作；已拍板、已了结或不是 ``confirm`` 抛 ``DecisionNotWaiting``；没有
+        ``wait_until``、没到点、染了外来、外来引出、回应来函、不是对外或承诺抛 ``SilenceNotDue``；
+        ``reason`` 空、超 200 字或形似凭据抛 ``ValueError``。
+        """
+        ...
+
+    async def withdraw(self, scope: Scope, decision_id: str, *, reason: str) -> None:
+        """管家或系统收回一件还在等的事（拟稿丢了、邀请被取消、期限已过；契约稿第 3.5 节）。
+
+        执行者是主人本人抛 ``PermissionDeniedError``（主人用 ``resolve(approved=False)``）；
+        不在等抛 ``DecisionNotWaiting``；``reason`` 规则同 ``settle``。
+        """
         ...
 
 

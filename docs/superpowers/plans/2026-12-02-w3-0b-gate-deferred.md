@@ -239,7 +239,7 @@
   - `GateV2Contract` 加（`TableGate` 与 `GovernedGate` 都跑）：`test_settle_before_wait_until_raises`（拨钟 +23h → `SilenceNotDue`）；`test_settle_by_owner_denied`；`test_settle_act_sets_basis_silence_rule_and_allows_record`（+24h、管家 `settle(act=True, reason="到点了，按说好的发")` → `view` 的 `basis == "silence_rule"`、`resolution == "silence_act"`，之后 `record(outcome="done")` 不抛）；`test_settle_twice_same_noop_opposite_conflict`；`test_settle_refuses_tainted_answers_external`；`test_settle_reason_length`（`""`、201 字、`"sk-abcdefghijklmnopqrstuvwx"` → `ValueError`）；`test_withdraw_only_waiting`；`test_resolve_approved_sets_basis_owner_said`（之后 `settle` → `DecisionNotWaiting`）；`test_settle_unknown_decision_not_found`（B 拿 A 的判定号 → `DecisionNotFound`）。
   - 检查顺序（`settle`）：主人本人 → `PermissionDeniedError`；读判定（没有 → `DecisionNotFound`）；`resolution` 等于本次结论 → 返回；`resolution` 非空或 `verdict != "confirm"` → `DecisionNotWaiting`；`wait_until is None`、`now < wait_until`、`tainted`、`origin == EXTERNAL_DERIVED`、`answers` 非空、`effect not in {"outward","commitment"}` → `SilenceNotDue`；`check_summary(reason)`。
 
-- [ ] **Step 1: 写失败的测试**（假时钟 `clock.now` 可拨；先用 Task 4 的 `decide` 造一件 `wait_until = T+24h` 的 `confirm`，管家 `BUTLER_DRAFTED`、`deferral_ref="dfr_1"`）：
+- [x] **Step 1: 写失败的测试**（假时钟 `clock.now` 可拨；先用 Task 4 的 `decide` 造一件 `wait_until = T+24h` 的 `confirm`，管家 `BUTLER_DRAFTED`、`deferral_ref="dfr_1"`）：
   - `test_settle_before_wait_until_raises`：`now = T+23h59m` → `SilenceNotDue`。
   - `test_settle_at_wait_until_ok`：`now = T+24h`、`act=True`、`reason="你一天没回，按说好的发了"` → 判定 `resolution == "silence_act"`、`basis == "silence_rule"`、`settle_reason` 同；`SilenceSettled` 载荷 `== {"decision_id":…, "act": True, "reason": …, "deferral_ref": "dfr_1"}`；留痕行 `kind == "settled"`、`basis == "silence_rule"`；之后 `record(outcome="done")` 不抛。
   - `test_settle_by_owner_denied`：主人本人作用域 → `PermissionDeniedError`。
@@ -250,10 +250,10 @@
   - `test_withdraw_only_waiting`：`withdraw(reason="拟稿删了")` → `resolution == "withdrawn"`、`DecisionWithdrawn` 一条；再 `withdraw` → `DecisionNotWaiting`；主人本人 → `PermissionDeniedError`。
   - `test_resolve_approved_sets_basis_owner_said`：`table="v2"` 批准 → `basis == "owner_said"`；`DecisionMade` 载荷 `== {"decision_id":…, "resolution":"approved", "deferral_ref":"dfr_1", "action":"test.act"}`。
   - `test_v1_resolve_payload_unchanged`：`table="v1"`（`policy` 注入一个产生 `confirm` 的假判定，同 L6 的测法）批准 → `DecisionMade` 载荷键 `== {"decision_id","resolution"}`、`basis is None`。
-- [ ] **Step 2: 跑测试确认失败**。
-- [ ] **Step 3: 实现**（`settle` 的检查拆成 `_check_settle(decision, act, now) -> bool`，交回「是否空操作」）。
-- [ ] **Step 4: 跑测试确认通过**：本文件、`test_gate_v2_contract.py` 与 `tests/contracts/test_gate_table_v2.py` 全部用例（两种闸门都过 settle、withdraw 的契约）、`uv run pytest tests/server/governance tests/contracts tests/server/test_evals.py -q`；ruff；`uv run mypy server web cli spec sdk finance plugins evals`（协议加了方法，全部实现者都要符合）。
-- [ ] **Step 5: 提交**：「W3-0b：闸门协议加久不回结论与收回，真闸门、假闸门与评测替身一并实现」。
+- [x] **Step 2: 跑测试确认失败**。
+- [x] **Step 3: 实现**（`settle` 的检查拆成 `_check_settle(decision, act, now) -> bool`，交回「是否空操作」）。
+- [x] **Step 4: 跑测试确认通过**：本文件、`test_gate_v2_contract.py` 与 `tests/contracts/test_gate_table_v2.py` 全部用例（两种闸门都过 settle、withdraw 的契约）、`uv run pytest tests/server/governance tests/contracts tests/server/test_evals.py -q`；ruff；`uv run mypy server web cli spec sdk finance plugins evals`（协议加了方法，全部实现者都要符合）。
+- [x] **Step 5: 提交**：「W3-0b：闸门协议加久不回结论与收回，真闸门、假闸门与评测替身一并实现」。
 
 ### Task 6: 「等我」的读面与通知：新字段、`/v2/decisions`、概览与每件一条的通知
 

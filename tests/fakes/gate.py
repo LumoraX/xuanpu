@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ulid import ULID
 
+from server.kernel.errors import PermissionDeniedError
 from server.kernel.gate.ports import (
     Basis,
     DecisionNotFound,
@@ -32,7 +33,7 @@ from server.kernel.gate.ports import (
 from tests.fakes.gate_v2 import FakeGrants as FakeGrants
 from tests.fakes.gate_v2 import FakeOwnerWords as FakeOwnerWords
 from tests.fakes.gate_v2 import FakeSilence as FakeSilence
-from tests.fakes.gate_v2 import V2Table
+from tests.fakes.gate_v2 import V2Table, settle_record, withdraw_record
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -81,8 +82,10 @@ class DecisionRecord:
     grant_id: str | None = None
     wait_until: datetime | None = None
     resolution: str | None = None
-    """主人或久不回的结论：``approved``、``rejected``；没有为 None。"""
+    """主人、久不回或收回的结论：``approved``、``rejected``、``silence_act``、``silence_skip``、
+    ``withdrawn``；没有为 None。"""
     facts: GateFacts | None = None
+    settle_reason: str | None = None
 
 
 def _has_external(request: GateRequest) -> bool:
@@ -136,6 +139,7 @@ class TableGate:
         self.grant_used: list[tuple[str, str]] = []
         """（主人，判定号）：R11 放行时与记授权用到同一事务记下。"""
         self._v2: V2Table | None = None
+        self._clock = clock
         if table == "v1":
             if grants is not None or silence is not None or seal_key is not None \
                     or storage is not None:
@@ -197,7 +201,8 @@ class TableGate:
                      receipt_ref: str | None) -> None:
         """记下放行（或主人批准了的 confirm）之后动作的结果；结果不明时按 key 挂起，等主人看。"""
         record = self._mine(scope, decision_id)
-        approved_confirm = record.verdict == "confirm" and record.resolution == "approved"
+        approved_confirm = record.verdict == "confirm" and record.resolution in (
+            "approved", "silence_act")
         if record.verdict != "allow" and not approved_confirm:
             raise ValueError(f"判定 {decision_id} 没放行，不能记结果")
         record.outcome, record.receipt_ref = outcome, receipt_ref
@@ -218,6 +223,23 @@ class TableGate:
         key = record.request.idempotency_key
         if key is not None and self._unclear.get((scope.owner_id, key)) == decision_id:
             del self._unclear[(scope.owner_id, key)]
+
+    async def settle(self, scope: Scope, decision_id: str, *, act: bool, reason: str) -> None:
+        """久不回到点后管家的结论；规则与真闸门同（契约稿第 3.5 节，见 ``gate_v2.settle_record``）。"""
+        _refuse_owner(scope, "主人拍板走 resolve，久不回的结论由管家记")
+        settle_record(self._mine(scope, decision_id), decision_id, act=act, reason=reason,
+                      clock=self._clock)
+
+    async def withdraw(self, scope: Scope, decision_id: str, *, reason: str) -> None:
+        """收回一件还在等的事；主人本人不收回（用 ``resolve(approved=False)``）。"""
+        _refuse_owner(scope, "主人不要这件事用 resolve(approved=False)")
+        withdraw_record(self._mine(scope, decision_id), decision_id, reason=reason)
+
+
+def _refuse_owner(scope: Scope, message: str) -> None:
+    """执行者是主人本人时抛 ``PermissionDeniedError``。"""
+    if scope.actor.kind == "owner" and scope.actor.id == scope.owner_id:
+        raise PermissionDeniedError(message)
 
 
 UNDO_WINDOW = timedelta(days=30)

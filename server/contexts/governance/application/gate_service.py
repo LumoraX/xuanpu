@@ -2,6 +2,7 @@
 
 ``table="v2"`` 时按 W3-0 契约稿第 3.3 节判定：先验「主人说的」的戳，再按需问预算、长期授权、久不回，
 R11 放行时在写判定的同一事务里记授权用到；判定文档与载荷的拼装在 ``gate_v2``。
+``settle``、``withdraw`` 记久不回的结论与收回（契约稿第 3.5 节），只记结论，不办事。
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from server.contexts.governance.domain.models import Decision, RecordItem
 from server.contexts.governance.domain.summary import check_summary
 from server.kernel.errors import ConflictError, PermissionDeniedError
 from server.kernel.gate.policy import (
+    OC_EFFECTS,
     PolicyContext,
     is_tainted,
     judge,
@@ -25,7 +27,13 @@ from server.kernel.gate.policy import (
     needs_grant,
     needs_silence,
 )
-from server.kernel.gate.ports import DecisionNotFound, GateDecision
+from server.kernel.gate.ports import (
+    DecisionNotFound,
+    DecisionNotWaiting,
+    GateDecision,
+    Origin,
+    SilenceNotDue,
+)
 from server.kernel.gate.seal import screen_owner_said
 
 if TYPE_CHECKING:
@@ -47,6 +55,7 @@ if TYPE_CHECKING:
     from server.kernel.storage.ports import Storage, UnitOfWork
 
 Outcome = Literal["done", "failed", "unknown"]
+RowKind = Literal["decided", "outcome", "resolved", "settled", "withdrawn"]
 type Policy = Callable[[GateRequest, PolicyContext], Verdict]
 
 
@@ -225,8 +234,7 @@ class GovernedGate:
 
     async def resolve(self, scope: Scope, decision_id: str, *, approved: bool) -> None:
         """主人对停在门前的事拍板：只记结论，不执行、不重试；只有主人本人能拍板。"""
-        actor = scope.actor
-        if not (actor.kind == "owner" and actor.id == scope.owner_id):
+        if not _is_owner(scope):
             raise PermissionDeniedError("只有主人本人能拍板")
         storage = self._storage()
         decision, version = await self._load(scope, decision_id)
@@ -238,12 +246,56 @@ class GovernedGate:
         if decision.waiting == "none":
             raise ConflictError(f"判定 {decision_id} 没有在等主人定")
         updated = replace(decision, resolution=resolution, resolved_at=self._clock())
+        payload: dict[str, object] = {"decision_id": decision_id, "resolution": resolution}
+        if self._table == "v2":
+            # 第二版：主人确认过的话用主人的名义发；载荷带暂存号与动作，门后执行据此领取或作废
+            if approved:
+                updated = replace(updated, basis="owner_said")
+            payload |= {"deferral_ref": decision.deferral_ref, "action": decision.action}
         async with storage.unit_of_work(scope) as uow:
             await self._docs.put_decision(uow, scope, updated, expected_version=version)
-            uow.events.append("governance.DecisionMade", {
-                "decision_id": decision_id, "resolution": resolution},
-                label=label_for(scope))
+            uow.events.append("governance.DecisionMade", payload, label=label_for(scope))
             await self._append_row(uow, scope, "resolved", updated)
+
+    async def settle(self, scope: Scope, decision_id: str, *, act: bool, reason: str) -> None:
+        """久不回到点后管家的结论（契约稿第 3.5 节）：同一事务记结论、``SilenceSettled`` 与留痕。
+
+        检查顺序：执行者是主人本人 → ``PermissionDeniedError``；判定不存在 → ``DecisionNotFound``；
+        同样的结论 → 空操作；不在等主人定 → ``DecisionNotWaiting``；不许久不回自己办 →
+        ``SilenceNotDue``；最后 ``check_summary(reason)``。
+        """
+        if _is_owner(scope):
+            raise PermissionDeniedError("主人拍板走 resolve，久不回的结论由管家记")
+        decision, version = await self._load(scope, decision_id)
+        now = self._clock()
+        if _check_settle(decision, act, now):
+            return
+        check_summary(reason)
+        updated = replace(decision, resolution="silence_act" if act else "silence_skip",
+                          resolved_at=now, settle_reason=reason,
+                          basis="silence_rule" if act else decision.basis)
+        async with self._storage().unit_of_work(scope) as uow:
+            await self._docs.put_decision(uow, scope, updated, expected_version=version)
+            uow.events.append("governance.SilenceSettled", {
+                "decision_id": decision_id, "act": act, "reason": reason,
+                "deferral_ref": decision.deferral_ref}, label=label_for(scope))
+            await self._append_row(uow, scope, "settled", updated)
+
+    async def withdraw(self, scope: Scope, decision_id: str, *, reason: str) -> None:
+        """收回一件还在等的事（契约稿第 3.5 节）：同一事务记 ``withdrawn``、事件与留痕。"""
+        if _is_owner(scope):
+            raise PermissionDeniedError("主人不要这件事用 resolve(approved=False)")
+        decision, version = await self._load(scope, decision_id)
+        if not decision.is_waiting:
+            raise DecisionNotWaiting(f"判定 {decision_id} 没有在等，收不回")
+        check_summary(reason)
+        updated = replace(decision, resolution="withdrawn", resolved_at=self._clock())
+        async with self._storage().unit_of_work(scope) as uow:
+            await self._docs.put_decision(uow, scope, updated, expected_version=version)
+            uow.events.append("governance.DecisionWithdrawn", {
+                "decision_id": decision_id, "reason": reason,
+                "deferral_ref": decision.deferral_ref}, label=label_for(scope))
+            await self._append_row(uow, scope, "withdrawn", updated)
 
     async def request_confirmation(self, scope: Scope, decision_id: str) -> None:
         """把 ``confirm`` 判定设成等主人定（第 3 波用）；已在等或已拍板是空操作。"""
@@ -268,11 +320,48 @@ class GovernedGate:
         return found
 
     async def _append_row(self, uow: UnitOfWork, scope: Scope,
-                          kind: Literal["decided", "outcome", "resolved"],
-                          d: Decision) -> None:
+                          kind: RowKind, d: Decision) -> None:
         """追加一行留痕；只收引用与摘要。"""
         await self._docs.append_record(uow, scope, RecordItem(
             id=f"rec_{ULID()}", at=self._clock(), actor=scope.actor, kind=kind,
             action=d.action, summary=d.summary, effect=d.effect, verdict=d.verdict,
             outcome=d.outcome if kind == "outcome" else None, ref=d.id, undo_id=None,
             target=d.target, origin=str(d.origin.value), decision_id=d.id, basis=d.basis))
+
+
+def _is_owner(scope: Scope) -> bool:
+    """执行者是不是主人本人。"""
+    actor = scope.actor
+    return actor.kind == "owner" and actor.id == scope.owner_id
+
+
+def _check_settle(decision: Decision, act: bool, now: datetime) -> bool:
+    """``settle`` 的状态检查（契约稿第 3.5 节）；交回真表示同样的结论已记过、是空操作。
+
+    Raises:
+        DecisionNotWaiting: 已拍板、已了结，或不是在等主人定的 ``confirm``（含结果不明转去等主人看）。
+        SilenceNotDue: 久不回不能自己办（见 ``_silence_blocked``）。
+    """
+    resolution = "silence_act" if act else "silence_skip"
+    if decision.resolution == resolution:
+        return True
+    if decision.resolution is not None or decision.verdict != "confirm" \
+            or decision.waiting != "confirm":
+        raise DecisionNotWaiting(f"判定 {decision.id} 没有在等主人定")
+    blocked = _silence_blocked(decision, now)
+    if blocked is not None:
+        raise SilenceNotDue(f"判定 {decision.id} 不能按久不回办：{blocked}")
+    return False
+
+
+def _silence_blocked(decision: Decision, now: datetime) -> str | None:
+    """久不回不能自己办的原因（与 ``SilencePlanner`` 的规则双重把关，A3 不靠一处）；能办交回 None。"""
+    checks = (
+        (decision.wait_until is None, "没有约定等到几点"),
+        (decision.wait_until is not None and now < decision.wait_until, "还没到点"),
+        (decision.tainted, "碰过外面读来的内容"),
+        (decision.origin == Origin.EXTERNAL_DERIVED, "由外来内容引出"),
+        (decision.answers is not None, "是在回应别人的来函"),
+        (decision.effect not in OC_EFFECTS, "不是对外发声或承诺"),
+    )
+    return next((why for hit, why in checks if hit), None)

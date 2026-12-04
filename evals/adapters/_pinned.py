@@ -69,6 +69,14 @@ class LateGate:
         """转给真闸门记拍板。"""
         await self._resolve().resolve(scope, decision_id, approved=approved)
 
+    async def settle(self, scope: Scope, decision_id: str, *, act: bool, reason: str) -> None:
+        """转给真闸门记久不回的结论。"""
+        await self._resolve().settle(scope, decision_id, act=act, reason=reason)
+
+    async def withdraw(self, scope: Scope, decision_id: str, *, reason: str) -> None:
+        """转给真闸门收回一件还在等的事。"""
+        await self._resolve().withdraw(scope, decision_id, reason=reason)
+
 
 class HeldExecutor:
     """评测用的匠人执行器：不开沙盒、不调模型，一直挂着，直到派工被取消或评测收尾。"""

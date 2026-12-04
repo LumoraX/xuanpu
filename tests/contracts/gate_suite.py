@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from server.kernel.errors import PermissionDeniedError
 from server.kernel.gate.policy import (
     R0_REASON,
     R1_REASON,
@@ -31,11 +32,13 @@ from server.kernel.gate.policy import (
 from server.kernel.gate.ports import (
     Counterparty,
     DecisionNotFound,
+    DecisionNotWaiting,
     EffectClass,
     GateFacts,
     GateRequest,
     GrantMatch,
     Origin,
+    SilenceNotDue,
     SilencePlan,
 )
 from server.kernel.gate.seal import SealKey
@@ -228,7 +231,8 @@ class GateContract:
 
 # ---- 第二版判定表（W3-0 契约稿第 3.2、11.1 节） ----
 # 第二版的用例写成 ``GateV2Contract``：钩子与 ``GateContract`` 同名不同形（多了授权、久不回、时钟、
-# 钥匙），所以两者不混进同一个 ``Test*`` 类。``settle``、``withdraw`` 的用例随协议在 W3-0b Task 5 加。
+# 钥匙），所以两者不混进同一个 ``Test*`` 类。``settle``、``withdraw`` 的用例随协议在 W3-0b Task 5 加
+# （契约稿第 3.5 节）。
 
 T0 = datetime(2026, 12, 1, 2, 0, tzinfo=UTC)
 """第二版用例的「现在」：上海 10:00。"""
@@ -248,6 +252,10 @@ R10_TEXT = "你亲口说了发什么、发给谁"
 R12_TEXT = "要先给你看过再办"
 R12_TAINTED_TEXT = "这件事碰过外面读来的内容，要你看过再办"
 R13_TEXT = "付款与组织审批还没有，这件事不能办"
+
+BUTLER_A = scope_for("own_a", BUTLER)
+"""主人 A 名下以管家为执行者的作用域：``settle``、``withdraw`` 由管家调（开工前收口 C28）。"""
+SETTLE_REASON = "到点了，按说好的发"
 
 
 def oc(effect: Any = EffectClass.OUTWARD, *, actor: Actor | None = BUTLER,
@@ -591,3 +599,114 @@ class GateV2Contract:
             assert (decision.verdict, decision.reason) == (v1.verdict, v1.reason), case
         r0 = await self._decide_r0(seal_key)
         assert (r0.verdict, r0.reason) == ("deny", R0_REASON)
+
+    # ---- 久不回的结论与收回（契约稿第 3.5 节，W3-0b Task 5） ----
+
+    async def _waiting(self, seal_key: SealKey) -> tuple[Gate, FakeClock, str]:
+        """造一件管家拟的、``wait_until = T0+24h`` 的 confirm：（闸门，时钟，判定号）。"""
+        clock = FakeClock(T0)
+        gate = self.make_gate(FakeBudget(), grants=FakeGrants(), silence=FakeSilence(PLAN),
+                              clock=clock, seal_key=seal_key)
+        decision = await gate.decide(oc(on_silence="do"))
+        assert (decision.verdict, decision.wait_until) == ("confirm", T0 + timedelta(hours=24))
+        return gate, clock, decision.decision_id
+
+    async def test_settle_before_wait_until_raises(self, seal_key: SealKey) -> None:
+        """没到 ``wait_until``：``SilenceNotDue``，判定仍在等。"""
+        gate, clock, decision_id = await self._waiting(seal_key)
+        await clock.advance(23 * 3600)
+        with pytest.raises(SilenceNotDue):
+            await gate.settle(BUTLER_A, decision_id, act=True, reason=SETTLE_REASON)
+        assert (await self.view(gate, A, decision_id)).waiting
+
+    async def test_settle_by_owner_denied(self, seal_key: SealKey) -> None:
+        """主人本人不走 ``settle``（主人拍板走 ``resolve``）。"""
+        gate, clock, decision_id = await self._waiting(seal_key)
+        await clock.advance(24 * 3600)
+        with pytest.raises(PermissionDeniedError):
+            await gate.settle(A, decision_id, act=True, reason=SETTLE_REASON)
+
+    async def test_settle_act_sets_basis_silence_rule_and_allows_record(
+            self, seal_key: SealKey) -> None:
+        """到点按说好的办：依据 ``silence_rule``、结论 ``silence_act``，之后能记结果。"""
+        gate, clock, decision_id = await self._waiting(seal_key)
+        await clock.advance(24 * 3600)
+        await gate.settle(BUTLER_A, decision_id, act=True, reason=SETTLE_REASON)
+        view = await self.view(gate, A, decision_id)
+        assert (view.basis, view.resolution, view.waiting) == (
+            "silence_rule", "silence_act", False)
+        await gate.record(BUTLER_A, decision_id, outcome="done", receipt_ref=None)
+
+    async def test_settle_twice_same_noop_opposite_conflict(self, seal_key: SealKey) -> None:
+        """同样的结论再调是空操作；相反的结论抛 ``DecisionNotWaiting``。"""
+        gate, clock, decision_id = await self._waiting(seal_key)
+        await clock.advance(24 * 3600)
+        await gate.settle(BUTLER_A, decision_id, act=False, reason=SETTLE_REASON)
+        await gate.settle(BUTLER_A, decision_id, act=False, reason=SETTLE_REASON)
+        assert (await self.view(gate, A, decision_id)).resolution == "silence_skip"
+        with pytest.raises(DecisionNotWaiting):
+            await gate.settle(BUTLER_A, decision_id, act=True, reason=SETTLE_REASON)
+
+    async def test_settle_refuses_tainted_answers_external(self, seal_key: SealKey) -> None:
+        """染了外来、回复来函：判定不给 ``wait_until``，到点也 ``SilenceNotDue``；外来引出的 OC 是
+        R2 拒绝，从没在等，``DecisionNotWaiting``（文档级的六种情形在真闸门自己的测试里逐一造）。"""
+        clock = FakeClock(T0)
+        gate = self.make_gate(FakeBudget(), grants=FakeGrants(), silence=FakeSilence(PLAN),
+                              clock=clock, seal_key=seal_key)
+        answers = replace(FACTS, answers="evt_1")
+        held = [await gate.decide(oc(labels=TAINTED, on_silence="do")),
+                await gate.decide(oc(facts=answers, on_silence="do"))]
+        external = await gate.decide(oc(origin=Origin.EXTERNAL_DERIVED, on_silence="do"))
+        await clock.advance(48 * 3600)
+        for decision in held:
+            assert (decision.verdict, decision.wait_until) == ("confirm", None)
+            with pytest.raises(SilenceNotDue):
+                await gate.settle(BUTLER_A, decision.decision_id, act=True,
+                                  reason=SETTLE_REASON)
+        with pytest.raises(DecisionNotWaiting):
+            await gate.settle(BUTLER_A, external.decision_id, act=True, reason=SETTLE_REASON)
+
+    async def test_withdraw_only_waiting(self, seal_key: SealKey) -> None:
+        """只收回还在等的事；主人本人不收回（用 ``resolve(approved=False)``）。"""
+        gate, _, decision_id = await self._waiting(seal_key)
+        with pytest.raises(PermissionDeniedError):
+            await gate.withdraw(A, decision_id, reason="拟稿删了")
+        await gate.withdraw(BUTLER_A, decision_id, reason="拟稿删了")
+        view = await self.view(gate, A, decision_id)
+        assert (view.resolution, view.waiting) == ("withdrawn", False)
+        with pytest.raises(DecisionNotWaiting):
+            await gate.withdraw(BUTLER_A, decision_id, reason="拟稿删了")
+        allowed = await gate.decide(said(seal_key))
+        with pytest.raises(DecisionNotWaiting):
+            await gate.withdraw(BUTLER_A, allowed.decision_id, reason="拟稿删了")
+
+    async def test_resolve_approved_sets_basis_owner_said(self, seal_key: SealKey) -> None:
+        """第二版主人批准：依据记 ``owner_said``；之后到点也不能再 ``settle``。"""
+        gate, clock, decision_id = await self._waiting(seal_key)
+        await gate.resolve(A, decision_id, approved=True)
+        view = await self.view(gate, A, decision_id)
+        assert (view.basis, view.resolution) == ("owner_said", "approved")
+        await clock.advance(24 * 3600)
+        with pytest.raises(DecisionNotWaiting):
+            await gate.settle(BUTLER_A, decision_id, act=True, reason=SETTLE_REASON)
+
+    async def test_settle_reason_length(self, seal_key: SealKey) -> None:
+        """理由空、超 200 字、形似凭据：``ValueError``，不截断，判定仍在等。"""
+        gate, clock, decision_id = await self._waiting(seal_key)
+        await clock.advance(24 * 3600)
+        for reason in ("", "长" * 201, "sk-abcdefghijklmnopqrstuvwx"):
+            with pytest.raises(ValueError):
+                await gate.settle(BUTLER_A, decision_id, act=True, reason=reason)
+        assert (await self.view(gate, A, decision_id)).waiting
+
+    async def test_settle_unknown_decision_not_found(self, seal_key: SealKey) -> None:
+        """B 拿 A 的判定号：``settle``、``withdraw`` 都 ``DecisionNotFound``。"""
+        gate, clock, decision_id = await self._waiting(seal_key)
+        await clock.advance(24 * 3600)
+        b_butler = scope_for("own_b", BUTLER)
+        with pytest.raises(DecisionNotFound):
+            await gate.settle(b_butler, decision_id, act=True, reason=SETTLE_REASON)
+        with pytest.raises(DecisionNotFound):
+            await gate.withdraw(b_butler, decision_id, reason="拟稿删了")
+        with pytest.raises(DecisionNotFound):
+            await gate.settle(BUTLER_A, "dec_missing", act=True, reason=SETTLE_REASON)
