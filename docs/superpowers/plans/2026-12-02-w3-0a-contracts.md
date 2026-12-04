@@ -667,7 +667,7 @@ async def test_v1_table_unchanged_when_table_v1(self): ...   # make_gate 的 v1 
 **Interfaces:**
 - Produces（契约稿第 6.3、10.3 节）：`decision` 加可选 `wait_until`（`string`、`date-time`）、`on_silence`（`enum ["do","skip"]`）、`basis`（`enum ["owner_said","grant","silence_rule"]`）、`draft_ref`（`string`）——都不进 `required`，与「为空就不出键」对上。四种新卡 `additionalProperties: false`，**全部字段都 `required`**，可空的写 `["string","null"]`：`draft`（`draft_id`、`channel` enum 4、`to: string[]`、`subject`、`preview` maxLength 500、`sign_as` enum 3、`decision_id`）；`grant`（`grant_id`、`state` enum 4、`summary`、`counterparty`、`actions`、`conditions`、`until` date-time、`reading` enum 2）；`inquiry`（`inquiry_id`、`question`、`state` enum 4、`findings` 每条 maxLength 200、`sources` 每项是两元数组 `prefixItems [string, string]`、`items: false`、`agreeing_sources` integer ≥ 0）；`consult`（`consult_id`、`question`、`artisan_ids`、`state` enum 3、`conclusion`、`disagreements`）。W3-0b Task 11 的 `_card_json` 照此总是输出这些键（契约稿第 6.3 节，开工前收口 C13）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```python
 # experience_samples.py：CONVERSATION_MESSAGE_VALID 加 m-6，cards 依次为
@@ -683,10 +683,10 @@ def test_inquiry_source_pair_strict():
     assert not _validator("conversation-message").is_valid(m)
 ```
 
-- [ ] **Step 2:** `uv run pytest tests/spec/test_experience_schemas.py -v`，预期 FAIL：`conversation-message-valid-2` 不过（`oneOf` 不认 `draft`）。
-- [ ] **Step 3:** 改 schema。
-- [ ] **Step 4:** `uv run pytest tests/spec tests/server/steward/test_merge_review.py tests/server/steward/test_http.py tests/web/v1/test_fixtures.py -q` PASS（第一版的卡片 JSON 仍过）；门禁全绿。
-- [ ] **Step 5:** 提交 `W3-0a：对话消息形状加拟稿、授权、查证、会诊四种卡与等我卡的四个可选键（spec 只加不改）`。
+- [x] **Step 2:** `uv run pytest tests/spec/test_experience_schemas.py -v`，预期 FAIL：`conversation-message-valid-2` 不过（`oneOf` 不认 `draft`）。
+- [x] **Step 3:** 改 schema。
+- [x] **Step 4:** `uv run pytest tests/spec tests/server/steward/test_merge_review.py tests/server/steward/test_http.py tests/web/v1/test_fixtures.py -q` PASS（第一版的卡片 JSON 仍过）；门禁全绿。
+- [x] **Step 5:** 提交 `W3-0a：对话消息形状加拟稿、授权、查证、会诊四种卡与等我卡的四个可选键（spec 只加不改）`。
 
 ### Task 14: 组合用的假实现接上第二版端口
 

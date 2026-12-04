@@ -117,3 +117,24 @@ def test_spec_experience_is_json_only() -> None:
     """红线 9：spec/experience 只有 JSON。"""
     d = files("spec") / "experience" / "v1"
     assert sorted(p.name for p in d.iterdir()) == sorted(f"{n}.schema.json" for n in NAMES)
+
+
+def test_v1_message_samples_unchanged() -> None:
+    """第一版的两条合法消息原样排在前面，第二版样例只追加在后。"""
+    assert [m["id"] for m in s.CONVERSATION_MESSAGE_VALID[:2]] == ["m-1", "m-2"]
+
+
+def _inquiry_card(message: dict[str, Any]) -> dict[str, Any]:
+    """从消息里取出查证卡。"""
+    return next(c for c in message["cards"] if c["kind"] == "inquiry")
+
+
+def test_inquiry_source_pair_strict() -> None:
+    """查证卡的出处必须是（标题，链接）两元数组，少一项、多一项都不收。"""
+    v = _validator("conversation-message")
+    m = copy.deepcopy(s.CONVERSATION_MESSAGE_VALID[2])
+    v.validate(m)
+    _inquiry_card(m)["sources"] = [["标题"]]
+    assert not v.is_valid(m)
+    _inquiry_card(m)["sources"] = [["标题", "https://example.com", "多余"]]
+    assert not v.is_valid(m)

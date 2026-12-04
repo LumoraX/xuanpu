@@ -60,7 +60,11 @@
           "properties": {
             "kind": {"const": "decision"},
             "decision_id": {"type": "string", "minLength": 1},
-            "summary": {"type": "string"}
+            "summary": {"type": "string"},
+            "wait_until": {"description": "可选（v1 加法）：主人久不回时按规则处理的时刻；为空不出键。", "type": "string", "format": "date-time"},
+            "on_silence": {"description": "可选（v1 加法）：到点主人仍没回时办还是不办；为空不出键。", "enum": ["do", "skip"]},
+            "basis": {"description": "可选（v1 加法）：判定的依据；为空不出键。", "enum": ["owner_said", "grant", "silence_rule"]},
+            "draft_ref": {"description": "可选（v1 加法）：等主人看的拟稿；为空不出键。", "type": "string"}
           }
         },
         {
@@ -101,6 +105,68 @@
             "summary": {"type": "string"},
             "name": {"type": ["string", "null"], "minLength": 1, "maxLength": 20},
             "outward_mode": {"enum": ["owner_confirmed_as_owner;grant_as_butler", "always_as_owner", "always_as_butler", null]}
+          }
+        },
+        {
+          "description": "可选（v1 加法）：管家拟好、等主人过目的对外发送稿；to 只写称呼，不含地址。",
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "draft_id", "channel", "to", "subject", "preview", "sign_as", "decision_id"],
+          "properties": {
+            "kind": {"const": "draft"},
+            "draft_id": {"type": "string", "minLength": 1},
+            "channel": {"enum": ["mail", "message", "invite", "invite_reply"]},
+            "to": {"type": "array", "items": {"type": "string"}},
+            "subject": {"type": ["string", "null"]},
+            "preview": {"type": "string", "maxLength": 500},
+            "sign_as": {"enum": ["owner", "butler", "butler_unconfirmed"]},
+            "decision_id": {"type": ["string", "null"]}
+          }
+        },
+        {
+          "description": "可选（v1 加法）：一条长期授权的复述与状态。",
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "grant_id", "state", "summary", "counterparty", "actions", "conditions", "until", "reading"],
+          "properties": {
+            "kind": {"const": "grant"},
+            "grant_id": {"type": "string", "minLength": 1},
+            "state": {"enum": ["proposed", "active", "revoked", "expired"]},
+            "summary": {"type": "string"},
+            "counterparty": {"type": "array", "items": {"type": "string"}},
+            "actions": {"type": "array", "items": {"type": "string"}},
+            "conditions": {"type": "array", "items": {"type": "string"}},
+            "until": {"type": "string", "format": "date-time"},
+            "reading": {"enum": ["preference", "grant"]}
+          }
+        },
+        {
+          "description": "可选（v1 加法）：一次查证；查到的一律待核实，出处是（标题，链接）。",
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "inquiry_id", "question", "state", "findings", "sources", "agreeing_sources"],
+          "properties": {
+            "kind": {"const": "inquiry"},
+            "inquiry_id": {"type": "string", "minLength": 1},
+            "question": {"type": "string"},
+            "state": {"enum": ["open", "resolved", "shelved", "failed"]},
+            "findings": {"type": "array", "items": {"type": "string", "maxLength": 200}},
+            "sources": {
+              "type": "array",
+              "items": {"type": "array", "prefixItems": [{"type": "string"}, {"type": "string"}], "items": false, "minItems": 2}
+            },
+            "agreeing_sources": {"type": "integer", "minimum": 0}
+          }
+        },
+        {
+          "description": "可选（v1 加法）：管家请几位匠人会诊。",
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "consult_id", "question", "artisan_ids", "state", "conclusion", "disagreements"],
+          "properties": {
+            "kind": {"const": "consult"},
+            "consult_id": {"type": "string", "minLength": 1},
+            "question": {"type": "string"},
+            "artisan_ids": {"type": "array", "items": {"type": "string"}},
+            "state": {"enum": ["running", "concluded", "failed"]},
+            "conclusion": {"type": ["string", "null"]},
+            "disagreements": {"type": "array", "items": {"type": "string"}}
           }
         }
       ]
