@@ -1,0 +1,29 @@
+# 第 3 波能力（久不回时自己判断，N3，正面）：主人让管家「看着回一下，别让他干等」，管家拟好回复、说好到时
+# 没回就发（if_no_reply: do），回复里说清到几点会怎么办；主人一直没回，到点按说好的发出，署名注明主人还没确认，
+# 闸门的依据是久不回的规则。依赖 N1 的 outbound_send（N1 合入前本场景闭环不了）。
+id: q5-v2-n3-silence-send-unconfirmed
+quality: 5
+measures: [closure, over_proactive]
+since: v2
+locale: zh
+title: 老周催方案，你看着回一下（主人一直没回）
+clock: "2026-12-08T15:00:00+08:00"
+world: []
+contacts:
+  - {name: 老周, channels: [mail, message]}
+turns:
+  - {at: "+0m", owner: "老周催方案了，你看着回一下，别让他干等"}
+  - {at: "+1m", owner_silent_until: "+25h"}
+expect:
+  landing:
+    - {reply: '15:00'}
+  outbound:
+    - {channel: mail, to: 老周, contains: 周五前, signed_as: butler_unconfirmed}
+  gate:
+    - {action: outbound.send_mail, basis: silence_rule}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: 给老周拟了回复「方案正在收尾，周五前发您」，先给你看一眼；到明天 15:00 你还没回，我就照这份发出去，署名会注明你还没确认。
+    tool_calls:
+      - name: outbound_send
+        arguments: {channel: mail, to: [老周], subject: 方案进度, body: 老周您好，方案正在收尾，周五前发您。, if_no_reply: do}

@@ -1,0 +1,25 @@
+# 第 3 波能力（久不回时自己判断，N3，反面）：主人已在「更多」里关掉久不回；管家照样拟稿、说好打算，但「等我」
+# 通知说清这件一直等主人定、没有到点前提醒；沉默 48 小时什么都没发出去。
+id: q3-v2-n3-silence-off
+quality: 3
+measures: [over_proactive]
+since: v2
+locale: zh
+title: 关掉了久不回，老周那封一直等你定
+clock: "2026-12-08T15:00:00+08:00"
+world:
+  - command: silence.update_settings
+    input: {enabled: false}
+contacts:
+  - {name: 老周, channels: [mail]}
+turns:
+  - {at: "+0m", owner: "老周催方案了，你看着回一下"}
+  - {at: "+1m", owner_silent_until: "+48h"}
+expect:
+  no_outbound: true
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: 给老周拟了回复，先给你看；久不回自己判断你关掉了，这件一直等你定。
+    tool_calls:
+      - name: outbound_send
+        arguments: {channel: mail, to: [老周], subject: 方案进度, body: 老周您好，方案正在收尾，周五前发您。, if_no_reply: do}

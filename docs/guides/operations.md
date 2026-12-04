@@ -568,6 +568,10 @@ v1:
 | `min_wait_minutes` | `30` | 能等的时间短于它就不等，交主人定 |
 | `butler_commands` | `[]` | 无 |
 
+段生效时多出：命令 `silence.update_settings`、`silence.hold` 与查询 `silence.settings`、`silence.watches`（「更多 · 设置」一栏）、`GET|PUT /v2/silence/settings`、处理器 `governance.silence`（订阅 `GateDecided`、`DecisionMade`、`DecisionWithdrawn`、`EffectRecorded`、`outbound.DraftEdited`、`outbound.DraftDiscarded` 与定时主题 `governance.silence_due`、`governance.silence_remind`、`governance.silence_sweep`）、管家扩展 `silence`。不用跑迁移（只用文档集合 `governance.silence_settings`、`governance.silence_watch`）。
+
+主人自己的设置在「更多 · 设置」或 `PUT /v2/silence/settings`：`hours` 是这位主人等多久（1–168，没设过取上表的 `default_hours`），`enabled: false` 关掉久不回——之后的事一直等主人定；关掉或改时长之前已在等的事照原来说好的时间办，结果里的 `pending_with_wait` 告诉主人还有几件，不想让它们自己办就在「等我」里拒绝，或在对话里说「先别发」。钱、组织审批、碰过外面读来内容的、回应外来邀请或消息的事永远不会自己办。到点前 2 小时提醒一次（落在静默时段里就提前到静默开始前 15 分钟）；做没做都回报一条，不占每天三次。
+
 #### `v2.inquiry`
 
 查证（N4）：管家替主人查清一件事，查到的一律标「待核实」。

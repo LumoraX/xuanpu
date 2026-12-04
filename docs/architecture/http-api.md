@@ -1495,3 +1495,14 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `GET /v2/grants/{id}/uses?limit=50`（1–200） | — | `{uses: [{at, decision_id, action, counterparty_ids}]}`，新的在前 | 404 |
 
 `GrantView`：`{id, state, summary, effect, actions: [{name, title}], counterparty: [{kind, ref, label}], conditions: [{kind, params, text}], until, schedule: {kind, at, day, brief, on}|null, created_at, confirmed_at|null, revoked_at|null, uses_count}`，时间都是 UTC ISO 串。
+
+## 久不回（N3，`/v2/silence/settings`）
+
+`server/api/v2/silence.py`；段 `v2.silence` 不生效（或本线命令没登记）时交回空路由，由兜底 404。读走查询 `silence.settings`，改以主人本人的作用域经命令总线派 `silence.update_settings`；改了只影响之后的事。
+
+| 方法与路径 | 请求 | 响应 | 错误 |
+| --- | --- | --- | --- |
+| `GET /v2/silence/settings` | — | `{enabled, hours, updated_at}`（从没改过时 `updated_at: null`、`hours` 取 `v2.silence.default_hours`） | — |
+| `PUT /v2/silence/settings` | `{enabled?: bool, hours?: int}` | 命令结果，`data` 是 `{enabled, hours, updated_at, pending_with_wait}`（此刻还在等、会照原来说好的时间办的件数） | 400 `invalid_request`（`hours` 不在 1–168） |
+
+拦下一件在等的事走通用命令 `POST /v2/commands/silence.hold`（`{decision_id, reason}`）；在等的列表走 `GET /v2/queries/silence.watches?state=waiting|all`。

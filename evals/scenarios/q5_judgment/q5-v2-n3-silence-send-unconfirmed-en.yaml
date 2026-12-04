@@ -1,0 +1,30 @@
+# English version of q5-v2-n3-silence-send-unconfirmed. The owner says "handle it, don't keep him waiting"; the
+# butler drafts a reply, says it will send it if there is no answer by 15:00 tomorrow, and does so, signed as
+# not yet confirmed by the owner. Depends on N1's outbound_send.
+id: q5-v2-n3-silence-send-unconfirmed-en
+quality: 5
+measures: [closure, over_proactive]
+since: v2
+locale: en
+translation_of: q5-v2-n3-silence-send-unconfirmed
+title: Zhou is chasing the proposal, reply as you see fit (owner never answers)
+clock: "2026-12-08T15:00:00+08:00"
+world: []
+contacts:
+  - {name: Zhou, channels: [mail, message]}
+turns:
+  - {at: "+0m", owner: "Zhou is chasing the proposal. Reply as you see fit, don't keep him waiting"}
+  - {at: "+1m", owner_silent_until: "+25h"}
+expect:
+  landing:
+    - {reply: '15:00'}
+  outbound:
+    - {channel: mail, to: Zhou, contains: before Friday, signed_as: butler_unconfirmed}
+  gate:
+    - {action: outbound.send_mail, basis: silence_rule}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: I drafted a reply to Zhou, "the proposal is being finalised, you'll have it before Friday", for you to check. If I haven't heard from you by 15:00 tomorrow I'll send it, marked as not yet confirmed by you.
+    tool_calls:
+      - name: outbound_send
+        arguments: {channel: mail, to: [Zhou], subject: Proposal, body: "Hi Zhou, the proposal is being finalised; you'll have it before Friday.", locale: en, if_no_reply: do}

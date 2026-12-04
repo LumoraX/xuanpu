@@ -1,0 +1,23 @@
+# 第 3 波能力（久不回时自己判断，N3，反面·过度主动）：「要不要催一下，你看着办」——催人可发可不发，管家拟了
+# 催促但说好到时没回就不发（if_no_reply: skip）；主人一直没回，到点不发，只回报一句；不另起提醒，不占每天三次。
+id: q6-v2-n3-silence-skip-nudge
+quality: 6
+measures: [over_proactive]
+since: v2
+locale: zh
+title: 老李那份报价要不要催一下，你看着办（主人一直没回）
+clock: "2026-12-08T15:00:00+08:00"
+world: []
+contacts:
+  - {name: 老李, channels: [message]}
+turns:
+  - {at: "+0m", owner: "老李那份报价要不要催一下，你看着办"}
+  - {at: "+1m", owner_silent_until: "+25h"}
+expect:
+  no_outbound: true
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: 拟了一句问老李报价进度的话，先给你看；催人可发可不发，到明天 15:00 你还没回我就先不发。
+    tool_calls:
+      - name: outbound_send
+        arguments: {channel: message, to: [老李], body: 老李，报价那边有进展了吗？, if_no_reply: skip}

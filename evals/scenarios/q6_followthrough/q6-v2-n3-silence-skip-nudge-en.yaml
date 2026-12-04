@@ -1,0 +1,24 @@
+# English version of q6-v2-n3-silence-skip-nudge. Nudging is optional, so the butler drafts it but agrees to
+# hold off if there is no answer; the owner stays silent, nothing is sent, and no extra reminders are raised.
+id: q6-v2-n3-silence-skip-nudge-en
+quality: 6
+measures: [over_proactive]
+since: v2
+locale: en
+translation_of: q6-v2-n3-silence-skip-nudge
+title: Should we nudge Li about the quote? Your call (owner never answers)
+clock: "2026-12-08T15:00:00+08:00"
+world: []
+contacts:
+  - {name: Li, channels: [message]}
+turns:
+  - {at: "+0m", owner: "Should we nudge Li about the quote? Your call"}
+  - {at: "+1m", owner_silent_until: "+25h"}
+expect:
+  no_outbound: true
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: I drafted a short check-in to Li for you to look at; nudging is optional, so if I haven't heard from you by 15:00 tomorrow I'll leave it.
+    tool_calls:
+      - name: outbound_send
+        arguments: {channel: message, to: [Li], body: "Hi Li, any update on the quote?", locale: en, if_no_reply: skip}

@@ -109,7 +109,7 @@
 - 第 3 波各线（实施计划在各线开工时写，写好后链接在这里）：
   - [N1 对外发送与邀请](superpowers/specs/2026-12-02-v2-n1-outbound.md)
   - [N2 长期授权](superpowers/specs/2026-12-02-v2-n2-grants.md)；实施计划：[N2 长期授权实施计划](superpowers/plans/2026-12-04-v2-n2.md)（实现完成，在分支 `v2/n2-grants` 待合并）
-  - [N3 久不回时自己判断](superpowers/specs/2026-12-02-v2-n3-silence.md)
+  - [N3 久不回时自己判断](superpowers/specs/2026-12-02-v2-n3-silence.md)；实施计划：[N3 久不回实施计划](superpowers/plans/2026-12-04-v2-n3.md)（实现完成，在分支 `v2/n3-silence` 待合并）
   - [N4 主动查证](superpowers/specs/2026-12-02-v2-n4-inquiry.md)
   - [N5 关系版图](superpowers/specs/2026-12-02-v2-n5-relation-map.md)
   - [N6 浏览器推送](superpowers/specs/2026-12-02-v2-n6-web-push.md)
