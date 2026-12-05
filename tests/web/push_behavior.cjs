@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const nodeCrypto = require("node:crypto");
 const h = require("./v1/harness.cjs");
 
 const EXPECTED_ID = process.env.PUSH_EXPECTED_ID || "";
@@ -27,6 +28,13 @@ function bytes(text) {
 /** 一台假浏览器的推送能力：Notification、PushManager、serviceWorker，记下每次调用。 */
 function fakeBrowser(win, opts = {}) {
   const log = { requestPermission: 0, register: [], subscribe: [], unsubscribe: 0 };
+  // 订阅号的 SHA-256 换成同步算好再交回：真 crypto.subtle 在 Node 的线程池里算，满载机器上 env.flush()
+  // 的固定轮数内可能还没算完，用例会偶发失败（全量里出现过两次）；算法与结果不变，只去掉对线程池时序的依赖。
+  win.crypto = { ...win.crypto, subtle: { digest: async (alg, data) => {
+    assert.equal(alg, "SHA-256");
+    const out = nodeCrypto.createHash("sha256").update(Buffer.from(data)).digest();
+    return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength);
+  } } };
   let subscription = opts.subscribed ? makeSub(opts.subscribed.endpoint, opts.subscribed.key) : null;
   function makeSub(endpoint, key) {
     return {
