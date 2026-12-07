@@ -16,8 +16,10 @@ if TYPE_CHECKING:
 
 
 def compose(composer: Composer) -> None:
-    """只给没交出、也不会有的端口接上假实现；第二版开着时新端口也补（契约稿第 11.2 节）。"""
+    """只给没交出、也不会有的端口接上假实现；第二、三版开着时新端口也补（W3-0 契约稿第 11.2 节、
+    W4-0 契约稿第 11 节）。"""
     taken = set(composer.ports()) | composer.promised_ports()
-    for port_type, impl in fake_ports(v2=composer.v2_active()).items():
+    for port_type, impl in fake_ports(v2=composer.v2_active(),
+                                      v3=composer.v3_active()).items():
         if port_type not in taken:
             composer.provide(port_type, impl)

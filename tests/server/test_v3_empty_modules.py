@@ -10,6 +10,7 @@ import pytest
 from server.api.v2 import _v3
 from server.composition import CORE_MIGRATION_SET, Composer, lane_modules
 from server.kernel.config_sections import V1Config, V2Config, V3Config
+from tests.fakes import composition_filler
 
 SEGMENT_MODULES = {"federation": "server.composition.federation",
                    "organization": "server.composition.organization",
@@ -56,3 +57,20 @@ def test_route_helper() -> None:
         _v3.v3_active(on, "nope")
     with pytest.raises(KeyError):
         _v3.v3_active(composer_for(v3_on=False), "nope")
+
+
+V3_FAKE_PORTS = {"OrgAdminVerifier", "CompartmentAccess", "FederationIdentity", "FederationOutbox",
+                 "FederationInbox", "MembershipRegistry", "OrganizationApi", "CompartmentsApi",
+                 "MarketCatalogPort", "OwnerPluginHost", "SandboxTestRunner", "EvolutionApi"}
+
+
+@pytest.mark.parametrize("v3_on", [False, True])
+def test_filler_adds_v3_fakes_only_when_v3_active(v3_on: bool) -> None:
+    """补端口的假实现模块：第三版生效时补齐十二个新端口，关着时一个都不补（与合并前相同）。"""
+    composer = composer_for(v3_on=v3_on)
+    composition_filler.compose(composer)
+    names = {port.__name__ for port in composer.ports()}
+    if v3_on:
+        assert V3_FAKE_PORTS <= names
+    else:
+        assert not V3_FAKE_PORTS & names

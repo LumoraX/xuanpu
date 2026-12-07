@@ -44,6 +44,7 @@ from server.kernel.storage.vector import InMemoryVectorIndex, VectorIndex
 from server.kernel.workflow.ports import Scheduler
 from tests.fakes.agenda import FakeAgenda
 from tests.fakes.commission import FakeCommission
+from tests.fakes.composition_v3 import v3_ports
 from tests.fakes.events import FakePresence
 from tests.fakes.gate import FakeOwnerWords, FakeSilence, FakeUndo, TableGate
 from tests.fakes.governance import FakeGovernance, FakeGrantsApi
@@ -96,8 +97,11 @@ def _v2_ports(storage: MemoryStorage, budget: FakeBudget, profiles: FakeOwnerPro
     }
 
 
-def fake_ports(*, v2: bool = False) -> dict[type[Any], object]:
-    """造一整套互相接好的假实现，以端口类型为键；``v2`` 时另接第 3 波的新端口。"""
+def fake_ports(*, v2: bool = False, v3: bool = False) -> dict[type[Any], object]:
+    """造一整套互相接好的假实现，以端口类型为键。
+
+    ``v2`` 时另接第 3 波的新端口，``v3`` 时再接第 4 波的（``tests.fakes.composition_v3``）。
+    """
     clock = FakeClock(START)
 
     def now() -> datetime:
@@ -111,6 +115,8 @@ def fake_ports(*, v2: bool = False) -> dict[type[Any], object]:
     agenda = FakeAgenda(storage, profiles=profiles, clock=now)
     memory = FakeMemory(storage, clock=now)
     extra = _v2_ports(storage, budget, profiles, agenda, memory, now) if v2 else {}
+    if v3:
+        extra |= v3_ports(profiles, now)
     gate = cast("Gate", extra[Gate]) if v2 else TableGate(budget)
     bus = InMemoryCommandBus(gate)
     events = InMemoryEventBus(storage, issuer=issuer)
@@ -145,13 +151,15 @@ def fake_ports(*, v2: bool = False) -> dict[type[Any], object]:
     } | extra
 
 
-def wire(composer: Composer, *, without: Collection[type[Any]] = (), v2: bool = False) -> None:
-    """把假实现交给组合根；``without`` 里的端口不接（测缺端口用），``v2`` 时连新端口一起接。"""
-    for port_type, impl in fake_ports(v2=v2).items():
+def wire(composer: Composer, *, without: Collection[type[Any]] = (), v2: bool = False,
+         v3: bool = False) -> None:
+    """把假实现交给组合根；``without`` 里的端口不接（测缺端口用），``v2``、``v3`` 时连新端口
+    一起接。"""
+    for port_type, impl in fake_ports(v2=v2, v3=v3).items():
         if port_type not in without:
             composer.provide(port_type, impl)
 
 
 def compose(composer: Composer) -> None:
-    """接上全部假实现；组合根的第二版开着时连新端口一起接。"""
-    wire(composer, v2=composer.v2_active())
+    """接上全部假实现；组合根的第二、三版开着时连新端口一起接。"""
+    wire(composer, v2=composer.v2_active(), v3=composer.v3_active())
