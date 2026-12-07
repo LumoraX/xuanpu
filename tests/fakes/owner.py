@@ -28,7 +28,7 @@ class FakeOwnerProfiles:
         """改某位主人的资料（字段同 ``OwnerProfile``）。"""
         if "timezone" in changes:
             ZoneInfo(changes["timezone"])
-        unknown = set(changes) - {"display_name", "email", "locale", "timezone"}
+        unknown = set(changes) - {"display_name", "email", "locale", "timezone", "kind"}
         if unknown:
             raise ValueError(f"OwnerProfile 没有字段 {sorted(unknown)}")
         self._overrides.setdefault(owner_id, {}).update(changes)

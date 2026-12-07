@@ -23,10 +23,11 @@ CONTEXTS = tuple(
         if d.is_dir() and (d / "__init__.py").is_file()
     )
 )
-# 各上下文公开入口：自己的 api、events，以及 steward.commission 的 api、events
+# 各上下文公开入口：自己的 api、events，steward.commission 的 api、events，steward.inquiry.events，
+# 以及治理的隔间端口 governance.compartments_api（W4-0）
 PUBLIC = {"api", "events"}
 PUBLIC_EXTRA = {"server.contexts.steward.commission.api", "server.contexts.steward.commission.events",
-                "server.contexts.steward.inquiry.events"}
+                "server.contexts.steward.inquiry.events", "server.contexts.governance.compartments_api"}
 # domain 不得直接 import 的 IO 库（与 .importlinter 的 domain_no_io 一致）
 IO_ROOTS = {"asyncpg", "aiosqlite", "httpx", "boto3", "fastapi", "starlette", "sqlite3", "socket", "subprocess"}
 # 分层，自上而下
