@@ -1,0 +1,106 @@
+"""第三版官方市场与插件签名实现（M1）：静态安全硬门禁、Ed25519 双轨验签、匿名索引与风险令牌。"""
+
+from __future__ import annotations
+
+from server.kernel.plugins.market_v3.commands import (
+    InstallExternalInput,
+    InstallOfficialInput,
+    MarketCommands,
+    MarketInspectQuery,
+    MarketItemsQuery,
+    command_specs,
+    query_specs,
+)
+from server.kernel.plugins.market_v3.crypto import (
+    INDEX_SCHEMA_VERSION,
+    INDEX_SIGNATURE_DOMAIN,
+    MarketIndexEntry,
+    RevokedEntry,
+    SignedMarketIndex,
+    index_signing_bytes,
+    sign_index_document,
+    signature_from_dict,
+    signature_to_dict,
+    verify_archive_strict,
+    verify_index_document,
+)
+from server.kernel.plugins.market_v3.deps_resolver import extract_uses, resolve_install_order
+from server.kernel.plugins.market_v3.errors import (
+    PluginUnsafeError,
+    RiskAcceptanceRequiredError,
+    SignatureTamperedError,
+)
+from server.kernel.plugins.market_v3.index_client import (
+    MARKET_CACHE_COLLECTION,
+    CatalogSnapshot,
+    HttpResponse,
+    HttpxMarketHttpClient,
+    MarketHttpClient,
+    MarketIndexClient,
+    ResolvedRelease,
+    validate_market_url,
+)
+from server.kernel.plugins.market_v3.scanner import (
+    DEFAULT_KERNEL_VERSION,
+    DEFAULT_MAX_ARCHIVE_BYTES,
+    MAX_ARCHIVE_ENTRIES,
+    ScannedArchive,
+    find_duplicate_entries,
+    is_kernel_compatible,
+    scan_archive,
+)
+from server.kernel.plugins.market_v3.service import (
+    RISK_TOKEN_COLLECTION,
+    RISK_TOKEN_TTL,
+    InspectedArchive,
+    MarketCatalogService,
+    is_owner_actor,
+    require_owner_actor,
+)
+
+__all__ = [
+    "DEFAULT_KERNEL_VERSION",
+    "DEFAULT_MAX_ARCHIVE_BYTES",
+    "INDEX_SCHEMA_VERSION",
+    "INDEX_SIGNATURE_DOMAIN",
+    "MARKET_CACHE_COLLECTION",
+    "MAX_ARCHIVE_ENTRIES",
+    "RISK_TOKEN_COLLECTION",
+    "RISK_TOKEN_TTL",
+    "CatalogSnapshot",
+    "HttpResponse",
+    "HttpxMarketHttpClient",
+    "InspectedArchive",
+    "InstallExternalInput",
+    "InstallOfficialInput",
+    "MarketCatalogService",
+    "MarketCommands",
+    "MarketHttpClient",
+    "MarketIndexClient",
+    "MarketIndexEntry",
+    "MarketInspectQuery",
+    "MarketItemsQuery",
+    "PluginUnsafeError",
+    "ResolvedRelease",
+    "RevokedEntry",
+    "RiskAcceptanceRequiredError",
+    "ScannedArchive",
+    "SignatureTamperedError",
+    "SignedMarketIndex",
+    "command_specs",
+    "extract_uses",
+    "find_duplicate_entries",
+    "index_signing_bytes",
+    "is_kernel_compatible",
+    "is_owner_actor",
+    "query_specs",
+    "require_owner_actor",
+    "resolve_install_order",
+    "scan_archive",
+    "sign_index_document",
+    "signature_from_dict",
+    "signature_to_dict",
+    "validate_market_url",
+    "verify_archive_strict",
+    "verify_index_document",
+]

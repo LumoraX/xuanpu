@@ -16,6 +16,7 @@
 | `xuanpu migrate --config <文件>` | 平台管理员 | 迁移控制面的表结构 |
 | `xuanpu serve --config <文件>` | 平台管理员 | 启动平台服务 |
 | `xuanpu up` | 自托管的主人 | 单人自托管：检查本机、首次初始化、迁移并起服务 |
+| `xuanpu plugin-sign keygen\|sign\|verify` | 市场维护者与插件作者 | 生成 Ed25519 密钥对、对插件包打包签名、产出静态 `index.json` 与离线验签 |
 
 退出码：`0` 成功；`1` 失败（校验不通过、评测有用例未通过、配置不合法、表结构迁移失败等）；`2` 用法错误。
 
@@ -219,3 +220,29 @@ SDK经合成租户的正式ASGI/认证/双后端测试验证，真实员工使�
 `xuanpu capabilities --credentials <私有JSON> list|mine|register|install-preview|install|state`使用公开SDK。写入传`--body`文件；install-preview/install/state还需精确记录编号。凭据文件权限须仅当前用户可读，含base_url/api_key及可选act_as_user；拒绝正文覆盖身份。保留原操作号重试，confirmed必须由调用者明确提供。当前不激活或分配运行；[手册和实际本地命令](../docs/guides/capability-delivery.md)。
 
 `xuanpu knowledge --credentials <私有JSON> sources|register|search|contexts|context|pin|ask|memories|outcomes|admin-outcomes|batch`经公开SDK操作本人知识来源、依据材料提问、工作记忆与能力结果（R4-D/F）。`register <item_id> <revision>`登记本人文件的明确版本；`search <词> --limit N`；`pin --request-id <操作号> --source <来源ID:块序号>`（可重复，来自检索结果）建问答；`ask <上下文ID> --request-id <操作号> --question <问题>`只依据选定片段回答并带引用；`outcomes`/`admin-outcomes`可带`--since`、`--until`（受理时间，秒）；`batch <批次ID>`看验收核实通过率。凭据规则同`capabilities`；不自动选依据、确认记忆或登记核实结论。依据来源失效时提示重新检索。[使用说明](../docs/guides/knowledge-memory.md)。
+
+## 插件签名与静态市场索引（`plugin-sign`）
+
+`xuanpu plugin-sign` 用于生成 Ed25519 签名密钥对、对 `plugin/1` 或 `xuanpu/v1` 插件包过静态安全硬门禁后确定性打包签名、更新静态官方市场 `index.json`，以及离线验签。
+
+```bash
+# 1. 生成 Ed25519 密钥对（私钥 0600 权限）
+xuanpu plugin-sign keygen --private-out root.key --public-out root.pub
+
+# 2. 对插件目录打包、签名并写入静态市场 index.json
+xuanpu plugin-sign sign ./my-artisan --key root.key --output-dir ./mirror \
+  --issuer lumorax_market --eval-score 0.92 --index ./mirror/index.json \
+  --base-url https://market.lumorax.ai/v1/archives \
+  --display-name "zh-CN=文档匠人" --summary "zh-CN=整理文档" --uses example.skill.common
+
+# 3. 离线验签归档与索引
+xuanpu plugin-sign verify ./mirror/example.artisan.docs-1.0.0.zip \
+  --signature ./mirror/example.artisan.docs-1.0.0.sig.json \
+  --public-key ./root.pub --index ./mirror/index.json
+```
+
+| 子命令与选项 | 说明 |
+| --- | --- |
+| `keygen`：`--private-out`、`--public-out`、`--force`、`--json` | 生成 32 字节 Ed25519 密钥对；默认拒绝覆盖已有文件（传 `--force` 覆盖）；`--json` 输出 JSON |
+| `sign <source>`：`--key`、`--output`（`-o`）、`--output-dir`、`--issuer`、`--eval-score`、`--index`、`--base-url`、`--display-name`、`--summary`、`--uses`、`--revoke` | 先跑静态安全硬门禁再签名写出 `.zip` 与 `.sig.json`；给 `--index` 时同时更新并签名静态 `index.json`（含 `plugins`、`uses` 与可选 `--revoke` 吊销记录） |
+| `verify <archive>`：`--signature`、`--public-key`、`--index` | 离线校验 Ed25519 归档签名、防 Zip-Confusion 与静态硬门禁；给 `--index` 时一并验签市场索引 |
