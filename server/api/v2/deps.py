@@ -112,6 +112,8 @@ async def _issue(composer: Composer, owner_id: OwnerId, *,
     """经 ``ScopeIssuer`` 签发主人本人的作用域；主人不可用按 401。"""
     issuer = cast("ScopeIssuer", composer.port(ScopeIssuer))
     try:
+        if compartment is None:
+            return await issuer.owner(owner_id)
         return await issuer.owner(owner_id, compartment=compartment)
     except OwnerInactive:
         raise AuthenticationError("账号不可用") from None
