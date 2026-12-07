@@ -1,8 +1,9 @@
-"""L0 隔离 Git Worktree 自进化与蓝绿上游槽位原子切换器（ADR 0027）。
+"""L0 隔离 Git Worktree 自进化与蓝绿上游槽位原子切换器（ADR 0027、ADR 0038）。
 
 - L3 内核自进化永不原地修改正在运行的主仓库，始终经 ``git worktree add`` 在独立隔离工作树中构造与验证；
-- 采集工作树相对基线的真实变更文件与新增 SQL 迁移，交由 ``L0Supervisor`` 执行防自篡改检查与 Expand-and-Contract 检查；
-- 切流必须带与候选版本对得上的人工批准（``HumanApproval``），并且配置了门禁，原样交给 ``L0Supervisor`` 核对；
+- 采集工作树相对基线的真实变更文件与新增 SQL 迁移（含按集合组织的 ``migrations/<collection>/*.sql``），
+  交由 ``L0Supervisor`` 执行防自篡改检查、Expand-and-Contract 检查、七条素养五度量与影子回放；
+- 切流必须带与候选版本（及可选随版评测报告 ``report_sha256``）对得上的人工批准（``HumanApproval``）；
 - 蓝绿切流与自动熔断回滚同步原子更新反向代理上游配置（``active_upstream.conf``），确保流量指向与账本一致。
 """
 
@@ -19,6 +20,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from warden.approval import HumanApproval
+    from warden.golden_evals import V2EvalSuiteGateRunner
+    from warden.shadow_replay import ShadowReplayGateRunner
     from warden.supervisor import L0PromotionOutcome, L0Supervisor
 
 
@@ -61,7 +64,7 @@ def remove_isolated_worktree(repo_root: Path, worktree_dir: Path) -> None:
 def collect_worktree_changes(
     worktree_dir: Path, *, base_ref: str = "HEAD",
 ) -> tuple[list[str], dict[str, str]]:
-    """收集工作树相对基线的变更文件清单及新增/修改的 SQL 迁移脚本内容。"""
+    """收集工作树相对基线的变更文件清单及新增/修改的 SQL 迁移脚本内容（支持按集合子目录）。"""
     tracked = subprocess.run(
         ["git", "-C", str(worktree_dir), "diff", "--name-only", base_ref],
         check=True,
@@ -80,7 +83,8 @@ def collect_worktree_changes(
         if rel.endswith(".sql") and "migrations/" in rel:
             full = worktree_dir / rel
             if full.is_file():
-                migrations[full.name] = full.read_text(encoding="utf-8")
+                # 使用相对路径保留集合目录名，防止不同集合中同名迁移文件互相覆盖
+                migrations[rel] = full.read_text(encoding="utf-8")
     return changed, migrations
 
 
@@ -112,12 +116,16 @@ def evolve_kernel_from_worktree(
     endpoints: SlotEndpoints | None = None,
     base_ref: str = "HEAD",
     gate_runner: Callable[[], list[str]] | None = None,
+    eval_gate: V2EvalSuiteGateRunner | None = None,
+    shadow_replay: ShadowReplayGateRunner | None = None,
     shadow_health_url: str | None = None,
     active_health_url: str | None = None,
     health_probe: Callable[[str], bool] | None = None,
     reload_proxy: Callable[[Path], None] | None = None,
+    report_path: Path | None = None,
+    report_sha256: str | None = None,
 ) -> L0PromotionOutcome:
-    """端到端 L3 内核自进化闭环：采集 Worktree 变更 → 人工批准与 L0 门禁、观察窗切流 → 原子同步反代上游（异常自动回切）。"""
+    """端到端 L3 内核自进化闭环：采集 Worktree 变更 → 人工批准与 L0 门禁、观察窗切流 → 原子同步反代上游。"""
     ep = endpoints or SlotEndpoints()
     changed, migrations = collect_worktree_changes(worktree_dir, base_ref=base_ref)
     outcome = supervisor.promote_with_watchdog(
@@ -128,9 +136,13 @@ def evolve_kernel_from_worktree(
         approval=approval,
         candidate_migrations=migrations,
         gate_runner=gate_runner,
+        eval_gate=eval_gate,
+        shadow_replay=shadow_replay,
         shadow_health_url=shadow_health_url,
         active_health_url=active_health_url,
         health_probe=health_probe,
+        report_path=report_path,
+        report_sha256=report_sha256,
     )
     if outcome.active_node is not None:
         write_upstream_config(upstream_path, slot=outcome.active_node.slot, endpoints=ep)
