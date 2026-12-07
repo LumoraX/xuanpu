@@ -1,0 +1,95 @@
+{
+  "cross_waiting": {
+    "kind": "cross_compartment",
+    "decision_id": "dec_v3_cross_1",
+    "summary": "把私人笔记里的供应商联系方式带进星河工作室隔间",
+    "from_compartments": ["private"],
+    "to_compartment": "realm:rlm_xinghe",
+    "state": "waiting"
+  },
+  "cross_approved": {
+    "kind": "cross_compartment",
+    "decision_id": "dec_v3_cross_2",
+    "summary": "把项目会议纪要带回私人隔间做个人复盘",
+    "from_compartments": ["realm:rlm_xinghe"],
+    "to_compartment": "private",
+    "state": "approved"
+  },
+  "org_invite": {
+    "kind": "org_item",
+    "item_kind": "invite",
+    "ref_id": "inv_v3_01",
+    "org_name": "星河工作室",
+    "seat_name": null,
+    "summary": "邀请你加入星河工作室，已通过 Ed25519 公钥验签",
+    "due_at": "2026-12-11T08:00:00Z",
+    "state": "pending"
+  },
+  "org_assignment": {
+    "kind": "org_item",
+    "item_kind": "assignment",
+    "ref_id": "asg_v3_01",
+    "org_name": "星河工作室",
+    "seat_name": "合同初审",
+    "summary": "复核第四季度云服务采购合同的 SLA 条款",
+    "due_at": "2026-12-10T10:00:00Z",
+    "state": "dispatched"
+  },
+  "org_approval": {
+    "kind": "org_item",
+    "item_kind": "approval",
+    "ref_id": "dec_v3_appr_1",
+    "org_name": "星河工作室",
+    "seat_name": "财务审核",
+    "summary": "批准采购设计协作工具年度订阅",
+    "due_at": null,
+    "state": "waiting"
+  },
+  "market_risk_pending": {
+    "kind": "market_risk",
+    "install_token": "tok_risk_01",
+    "plugin_id": "third.party.scraper",
+    "display_name": "行业快讯抓取器",
+    "version": "0.4.2",
+    "warnings": [
+      "not_from_official_market",
+      "requests_network:feeds.example.org"
+    ],
+    "network_hosts": ["feeds.example.org"],
+    "state": "pending"
+  },
+  "market_risk_installed": {
+    "kind": "market_risk",
+    "install_token": "tok_risk_02",
+    "plugin_id": "third.party.notes",
+    "display_name": "外部笔记导入",
+    "version": "1.0.0",
+    "warnings": ["not_from_official_market"],
+    "network_hosts": [],
+    "state": "installed"
+  },
+  "skill_proposal_pending": {
+    "kind": "skill_proposal",
+    "proposal_id": "prp_v3_01",
+    "plugin_id": "owner.skill.weekly_digest",
+    "capability_kind": "skill",
+    "title": "周五例会纪要自动汇总",
+    "why_repeated": "近两周连续 4 次把散落纪要按同一模板整理发给固定对象",
+    "tests_passed": 8,
+    "eval_closure": 0.92,
+    "previous_version": "0.1.0",
+    "state": "pending_owner"
+  },
+  "skill_proposal_approved": {
+    "kind": "skill_proposal",
+    "proposal_id": "prp_v3_02",
+    "plugin_id": "owner.artisan.contract_check",
+    "capability_kind": "artisan",
+    "title": "合同关键条款核对匠人",
+    "why_repeated": "多次重复人工核对保密与违约条款清单",
+    "tests_passed": 12,
+    "eval_closure": 0.95,
+    "previous_version": "0.9.0",
+    "state": "approved"
+  }
+}

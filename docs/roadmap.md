@@ -131,7 +131,7 @@
   - [M2 插件出进程与按主人托管](superpowers/specs/2026-12-06-v3-m2-plugin-host.md)（[计划](superpowers/plans/2026-12-07-v3-m2-plugin-host.md)）
   - [E1 进化流水线与 L0 裁判](superpowers/specs/2026-12-06-v3-e1-evolution.md)（[计划](superpowers/plans/2026-12-07-v3-e1-evolution.md)）
   - [E2 越用越懂与自己长本事](superpowers/specs/2026-12-06-v3-e2-learning.md)（[计划](superpowers/plans/2026-12-07-v3-e2-learning.md)）
-  - [U1 第三版界面](superpowers/specs/2026-12-06-v3-u1-web.md)
+  - [U1 第三版界面](superpowers/specs/2026-12-06-v3-u1-web.md)（[计划](superpowers/plans/2026-12-07-v3-u1-web.md)）
 
 ### 内容工作台计划
 

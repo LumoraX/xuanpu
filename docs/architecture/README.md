@@ -2,7 +2,7 @@
 
 > 本目录只描述**现有代码怎么工作**。现有代码仍以租户为根、员工经企业进入，这与[产品目标](../product.md)相反，差距见[产品差距](../product-gap.md)；新功能按[目标架构](../target-architecture.md)与[现行决策](../decisions/README.md)写，不照着这里的旧形态扩展。
 >
-> 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [记忆账本（L7）](memory-ledger.md) · [匠人与资料库（L9）](artisans.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md) · [边界报告](boundaries.md) · [素养评测](evals.md) · [对外发送与邀请（N1）](outbound.md) · [签名身份与互联（O1）](federation.md) · [隔间、跨隔间与退出（O3）](compartments.md) · [官方市场与插件签名（M1）](market.md) · [插件出进程与托管（M2）](plugins.md) · [进化流水线与 L0 裁判（E1）](evolution.md) · [管家纠偏学习（E2）](steward-learning.md)
+> 相关：[内核对接口缺口清单](kernel-seam-backlog.md) · [HTTP 接口](http-api.md) · [记忆账本（L7）](memory-ledger.md) · [匠人与资料库（L9）](artisans.md) · [业务包规范](package-spec.md) · [员工工作任务](work-tasks.md) · [边界报告](boundaries.md) · [素养评测](evals.md) · [对外发送与邀请（N1）](outbound.md) · [签名身份与互联（O1）](federation.md) · [隔间、跨隔间与退出（O3）](compartments.md) · [官方市场与插件签名（M1）](market.md) · [插件出进程与托管（M2）](plugins.md) · [进化流水线与 L0 裁判（E1）](evolution.md) · [管家纠偏学习（E2）](steward-learning.md) · [第三版界面（U1）](web-v3.md)
 >
 > 怎么用平台（而不是它怎么设计的）见[使用手册](../guides/README.md)。
 
@@ -115,6 +115,8 @@ class TestFakeMemory(MemoryContract, MemoryV2Contract):  # tests/contracts/test_
 **第三版假端口的接线。** `tests/fakes/composition_v3.py::v3_ports` 把上面十二个新端口的假实现（`OrgAdminVerifier`、`CompartmentAccess`、互联四个端口共用一张假网络、`OrganizationApi`、`CompartmentsApi`、`MarketCatalogPort`、`OwnerPluginHost`、`SandboxTestRunner`、`EvolutionApi`）一起造好；`tests/fakes/composition.py::fake_ports(v3=True)` 与补端口模块 `composition_filler` 在 `composer.v3_active()` 为真时接上它们（各线真组合模块已交出的不补），第三版关着时一个都不接。`BrowserSandboxPort` 没有假实现。
 
 **第三版判定表、真闸门与门后执行。** `server/kernel/gate/policy_v3.py::judge_v3`，`PolicyContext(table="v3")` 时由 `judge` 转去：R0 → R1 → R2 → **R14** → R3 → R4 → R10 → R11 → R12 → **R15** → R13 → R8 → R7 → R9，仍是零 IO 纯函数。R14 跨隔间：`seal.is_cross_compartment(request)` 收集输入标签与 `facts.carried_labels` 里隔间不等于目标隔间（`target_compartment`，缺省为作用域的隔间）的源隔间，非空即跨；不是「主人本人（或经签发的组织管理员）且 `cross_compartment_confirmed`」就停下——有暂存号（命令总线派发）等主人当次确认、不给 `wait_until`，没暂存（直调）就拒；它排在 R3、R10、R11、R12 之前，长期授权与写本地都绕不过去。R15 组织审批（`APPROVAL`）：个人主人下拒；组织主人下管理员亲手批且没染外来放行（依据 `owner_said`），席位验收章验过（`PolicyContext.seat_vouched`）且没染外来放行（依据 `seat_accepted`），其余等负责席位或管理员拍板、不给 `wait_until`。R13 在第三版只拒 `MONEY`。第三版的理由句子与英文对照 `REASON_EN_V3` 都在 `policy_v3.py`。R1 保护的对象加了 `plugin`、`federation`、`org_policy`（`Protected`），哪怕 `change="create"`。`seal.owner_actor(..., allow_org_admin=True)` 认经签发的组织管理员（`actor.kind == "owner"` 且 id 非空）；R10 在第三版表里用它。`GateRequest` 末尾加 `target_compartment`、`cross_compartment_confirmed`、`seat_seal`（戳与章都不进 `seal_digest`）；`PolicyContext` 加 `owner_kind`、`seat_vouched`，第一、二版表收到它们就报调用方的错。`GovernedGate` 与 `TableGate` 均已接入 `table="v3"` 并通过 `GateV3Contract`；`InMemoryCommandBus(..., v3=composer.v3_active())` 配合 `server/kernel/commands_v3.py` 对跨隔间与 `APPROVAL` 命令落暂存、批准后由 `DeferredRunner` 恰好执行一次。`table="v1"`、`"v2"` 的判定与 `v3.enabled=False` 下的行为逐字不变。
+
+**第三版界面（U1）。** 在不改「四样画面」、`cards.js` 与 `v2/*.js` 的前提下，主壳 `web/static/v1/` 已接入顶栏显式「我 / 组织」切换器（`v3/org-switch.js`，`X-Xuanpu-Owner` 头 + 常驻组织横幅）、四张第三版对话卡（`v3/cards.js`：`cross_compartment`、`org_item`、`market_risk`、`skill_proposal`）、按需市场/插件/隔间与组织席位目标面板（`more/market.js`、`more/organization.js`）、「我」页纠偏洞察/回退与脱敏对话分享，以及第三方皮肤无 `allow-same-origin` 沙盒 `iframe`；第三版关着时零差异，详见[第三版界面（U1）](web-v3.md)。
 
 ## 闸门与撤回（L6）
 

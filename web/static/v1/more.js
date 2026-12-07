@@ -21,6 +21,7 @@
   const SECTION_SCRIPTS = { "memory.related": "more/people.js", "memory.contradictions": "more/people.js" };
   const itemViews = XV1.moreItemViews = XV1.moreItemViews || {};
   XV1.moreSections = XV1.moreSections || {};
+  XV1.moreV3Sections = XV1.moreV3Sections || {};
 
   /** 登记第二版的一种面板为列表项视图（模块没加载时不登记，照旧画键值）。 */
   function registerPanel(query, make) {
@@ -153,6 +154,7 @@
     for (const list of state.lists) report(loadList(state, list.box, list.query, list.labels));
     if (state.records) report(state.records.reload());
     if (state.sectionView) state.sectionView.reload();
+    if (state.v3SectionView && typeof state.v3SectionView.reload === "function") state.v3SectionView.reload();
   }
 
   /** 后台跑的 Promise：拒绝时记控制台，不让它变成没人接的拒绝。 */
@@ -350,13 +352,14 @@
     body.setAttribute("data-section-body", section);
     body.appendChild(el(doc, "h2", null, sectionTitle(state.t, section)));
     const owned = mountSectionView(state, section, forms, body);
+    const hasV3 = mountV3SectionView(state, section, body);
     drawLists(state, forms, body, owned);
     if (section === RECORDS_SECTION) {
       state.records = recordsBox(state);
       body.appendChild(state.records.box);
       report(state.records.load());
     }
-    if (forms.length === 0 && section !== RECORDS_SECTION) {
+    if (forms.length === 0 && section !== RECORDS_SECTION && !hasV3) {
       body.appendChild(el(doc, "p", "xv1-empty", state.t(section === GRANTS_SECTION ? "more_grants_empty" : "more_section_empty")));
     }
     const cards = el(doc, "div", "xv1-more-cards");
@@ -425,11 +428,32 @@
     host.replaceChildren(drawNav(state, sections, active), drawSection(state, active));
   }
 
+  /** 第三版按需栏目脚本：仅在服务端启用第三版（me.kind 存在）时按栏目加载。 */
+  function v3SectionScripts(state, section) {
+    const me = state.deps && state.deps.me;
+    if (!me || typeof me.kind !== "string") return [];
+    if (section === CONNECTIONS_SECTION) return ["more/market.js"];
+    if (me.kind === "organization" && (section === "people" || section === "matters")) return ["more/organization.js"];
+    return [];
+  }
+
+  /** 本栏的第三版栏目视图（市场/插件、组织席位/目标）；挂在通用列表之上。 */
+  function mountV3SectionView(state, section, body) {
+    if (!v3SectionScripts(state, section).length) return false;
+    const spec = XV1.moreV3Sections && XV1.moreV3Sections[section];
+    if (!spec || typeof spec.mount !== "function") return false;
+    state.v3SectionView = spec.mount(cardContext(state), state.deps);
+    if (state.v3SectionView && state.v3SectionView.node) body.appendChild(state.v3SectionView.node);
+    return Boolean(state.v3SectionView);
+  }
+
   /** 先加载当前栏要的栏目视图脚本；加载失败记错误，这一栏照旧只画通用列表与表单。 */
   async function loadSectionScripts(state) {
-    const forms = state.forms.filter(f => f.section === (state.requested || SECTIONS[0]));
+    const active = state.requested || SECTIONS[0];
+    const forms = state.forms.filter(f => f.section === active);
+    const scripts = [...new Set([...sectionScripts(forms), ...v3SectionScripts(state, active)])];
     try {
-      await Promise.all(sectionScripts(forms).map(name => state.loader.load(name)));
+      await Promise.all(scripts.map(name => state.loader.load(name)));
     } catch (err) {
       root.console.error(err);
     }
@@ -454,7 +478,7 @@
     const state = {
       doc, deps, t: deps.t, api: deps.api, loader: deps.loader, locale: deps.locale, formatDateTime: deps.formatDateTime,
       requested: deps.route && deps.route.rest && deps.route.rest[0] ? deps.route.rest[0] : null,
-      alive: true, forms: [], lists: [], records: null, secrets: new Set(), ctx: null, sectionView: null,
+      alive: true, forms: [], lists: [], records: null, secrets: new Set(), ctx: null, sectionView: null, v3SectionView: null,
     };
     const host = el(doc, "div", "xv1-more");
     host.appendChild(el(doc, "p", "xv1-muted", deps.t("loading")));
@@ -465,6 +489,7 @@
         state.alive = false;
         for (const list of state.lists) disposeViews(list.box);
         if (state.sectionView) state.sectionView.dispose();
+        if (state.v3SectionView && typeof state.v3SectionView.dispose === "function") state.v3SectionView.dispose();
       },
     };
   }

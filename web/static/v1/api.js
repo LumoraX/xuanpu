@@ -91,7 +91,8 @@
     /** 发一次请求，返回原生 Response（已检查状态）。 */
     async function raw(method, path, options) {
       const o = options || {};
-      const headers = { "X-Requested-By": REQUESTED_BY, "Accept-Language": XV1.i18n.tag(currentLocale()), ...(o.headers || {}) };
+      const extra = typeof opts.extraHeaders === "function" && String(path || "").startsWith("/v2/") ? opts.extraHeaders() : null;
+      const headers = { "X-Requested-By": REQUESTED_BY, "Accept-Language": XV1.i18n.tag(currentLocale()), ...(extra || {}), ...(o.headers || {}) };
       const init = { method, headers, credentials: "same-origin" };
       if (o.signal) init.signal = o.signal;
       if (o.body !== undefined && o.body !== null) {
@@ -155,6 +156,11 @@
       for (const key of LOCAL_KEYS) win.localStorage.removeItem(key);
     } catch (err) {
       root.console.warn("xv1: local storage unavailable, nothing to clear", err);
+    }
+    try {
+      if (win.sessionStorage) win.sessionStorage.removeItem("xv1.active_org");
+    } catch (err) {
+      root.console.warn("xv1: session storage unavailable, nothing to clear", err);
     }
   }
 

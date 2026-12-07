@@ -155,10 +155,161 @@
     return block;
   }
 
+  // 脱敏代号高亮匹配（[PERSON_1]、[ORG_1]、[EMAIL_1]、[PHONE_1]、[SECRET] 等）
+  const REDACTED_TOKEN = /(\[[A-Z]+(?:_\d+)?\])/g;
+
+  /** 用纯 DOM 切分脱敏文字并高亮代号标记。 */
+  function appendRedactedText(doc, parent, text) {
+    const parts = String(text || "").split(REDACTED_TOKEN);
+    for (let i = 0; i < parts.length; i += 1) {
+      if (!parts[i]) continue;
+      if (i % 2 === 1) {
+        const mark = doc.createElement("mark");
+        mark.className = "xv1-v3-redacted";
+        mark.textContent = parts[i];
+        parent.appendChild(mark);
+      } else {
+        parent.appendChild(doc.createTextNode(parts[i]));
+      }
+    }
+  }
+
+  /** 第三版「主动分享一段对话帮助改进管家」一块：选消息 → 预览脱敏稿 → 确认分享。 */
+  function shareBlock(view) {
+    const { ctx, kit } = view;
+    const { doc, t } = ctx;
+    const block = kit.section(doc, t("v3_share_title"), "share");
+    block.appendChild(kit.el(doc, "p", "xv1-muted", t("v3_share_hint")));
+    const pickerBox = kit.el(doc, "div", null);
+    pickerBox.setAttribute("data-role", "share-picker");
+    const previewBox = kit.el(doc, "div", "xv1-v3-preview-box");
+    previewBox.setAttribute("data-role", "share-preview-box");
+    previewBox.hidden = true;
+    const previewBtn = kit.button(doc, null, t("v3_share_preview_btn"), "share-preview");
+    const confirmBtn = kit.button(doc, "xv1-button--primary", t("v3_share_confirm_btn"), "share-confirm");
+    confirmBtn.disabled = true;
+    const shareStatus = kit.status(doc, "share-status");
+    const foot = kit.el(doc, "div", "xv1-me-foot");
+    foot.append(previewBtn, confirmBtn, shareStatus);
+    block.append(pickerBox, previewBox, foot);
+
+    const selected = new Set();
+    let currentPreviewId = null;
+
+    const resetPreview = () => {
+      currentPreviewId = null;
+      confirmBtn.disabled = true;
+      previewBox.hidden = true;
+      previewBox.replaceChildren();
+    };
+
+    const loadRecent = async () => {
+      pickerBox.replaceChildren(kit.el(doc, "p", "xv1-muted", t("loading")));
+      let res;
+      try {
+        res = await ctx.api.get("/v2/conversation/messages", { limit: 20 });
+      } catch (err) {
+        if (!ctx.alive()) return;
+        if (err instanceof XV1.ApiError && err.status === 404) { block.hidden = true; return; }
+        pickerBox.replaceChildren(kit.el(doc, "p", "xv1-error", kit.errorText(t, err)));
+        return;
+      }
+      if (!ctx.alive()) return;
+      const items = Array.isArray(res && res.items) ? res.items : [];
+      if (!items.length) {
+        pickerBox.replaceChildren(kit.el(doc, "p", "xv1-muted", t("v3_share_empty")));
+        return;
+      }
+      const ul = kit.el(doc, "ul", "xv1-v3-share-list");
+      for (const msg of items) {
+        const li = kit.el(doc, "li", "xv1-v3-share-item");
+        const label = kit.el(doc, "label", "xv1-v3-radio-option");
+        const box = doc.createElement("input");
+        box.type = "checkbox";
+        box.setAttribute("data-message-id", String(msg.id));
+        box.addEventListener("change", () => {
+          if (box.checked) selected.add(String(msg.id));
+          else selected.delete(String(msg.id));
+          resetPreview();
+        });
+        const roleLabel = t(msg.role === "owner" ? "role_owner" : "role_butler");
+        const snippet = String(msg.text || "").slice(0, 100);
+        label.append(box, doc.createTextNode(roleLabel + ": " + snippet));
+        li.appendChild(label);
+        ul.appendChild(li);
+      }
+      pickerBox.replaceChildren(ul);
+    };
+
+    previewBtn.addEventListener("click", async () => {
+      const ids = [...selected];
+      if (!ids.length) { shareStatus.textContent = t("v3_share_need_select"); return; }
+      previewBtn.disabled = true;
+      confirmBtn.disabled = true;
+      shareStatus.textContent = t("loading");
+      try {
+        const res = await ctx.api.post("/v2/evolution/shares/preview", { message_ids: ids });
+        if (!ctx.alive()) return;
+        currentPreviewId = res && res.preview_id ? String(res.preview_id) : null;
+        previewBox.replaceChildren();
+        previewBox.appendChild(kit.el(doc, "p", "xv1-muted", t("v3_share_preview_summary", { count: Number((res && res.redacted_entities) || 0) })));
+        for (const turn of (res && res.turns) || []) {
+          const p = kit.el(doc, "p", null);
+          p.setAttribute("data-role", "redacted-turn");
+          p.appendChild(kit.el(doc, "strong", null, t(turn.role === "owner" ? "role_owner" : "role_butler") + ": "));
+          appendRedactedText(doc, p, turn.redacted_text);
+          previewBox.appendChild(p);
+        }
+        previewBox.hidden = false;
+        confirmBtn.disabled = !currentPreviewId;
+        shareStatus.textContent = "";
+      } catch (err) {
+        if (!ctx.alive()) return;
+        if (err instanceof XV1.ApiError && err.status === 404) { block.hidden = true; return; }
+        shareStatus.textContent = kit.errorText(t, err);
+      } finally {
+        previewBtn.disabled = false;
+      }
+    });
+
+    confirmBtn.addEventListener("click", async () => {
+      if (!currentPreviewId) return;
+      confirmBtn.disabled = true;
+      shareStatus.textContent = t("more_submitting");
+      try {
+        const res = await ctx.api.post("/v2/evolution/shares/confirm", { preview_id: currentPreviewId });
+        if (!ctx.alive()) return;
+        const id = (res && (res.trajectory_id || res.share_id || res.id)) || currentPreviewId;
+        shareStatus.textContent = t("v3_share_confirmed", { id: String(id) });
+        resetPreview();
+      } catch (err) {
+        if (!ctx.alive()) return;
+        shareStatus.textContent = kit.errorText(t, err);
+        confirmBtn.disabled = false;
+      }
+    });
+
+    kit.report(loadRecent());
+    return block;
+  }
+
+  /** 组织视角下的账号说明块：隐藏个人注销防误触。 */
+  function orgNoticeBlock(view) {
+    const { ctx, kit } = view;
+    const block = kit.section(ctx.doc, ctx.t("v3_org_account_notice_title"), "org-notice");
+    block.appendChild(kit.el(ctx.doc, "p", "xv1-muted", ctx.t("v3_org_account_notice_body")));
+    return block;
+  }
+
   /** 画导出与注销页；离开时停掉轮询。 */
   function mount(host, ctx) {
     const view = { ctx, kit: ctx.kit, timer: null };
-    host.replaceChildren(exportBlock(view), logoutBlock(view), deleteBlock(view));
+    const isV3 = Boolean(ctx.me && typeof ctx.me.kind === "string");
+    const isOrg = Boolean(ctx.me && ctx.me.kind === "organization");
+    const blocks = [exportBlock(view), logoutBlock(view)];
+    if (isV3) blocks.push(shareBlock(view));
+    blocks.push(isOrg ? orgNoticeBlock(view) : deleteBlock(view));
+    host.replaceChildren(...blocks);
     return {
       unmount() {
         if (view.timer !== null) ctx.clearTimeout(view.timer);

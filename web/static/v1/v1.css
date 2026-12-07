@@ -3342,3 +3342,210 @@ body.xp-is-dragging {
     max-height: 240px;
   }
 }
+
+/* ---------- 第三版界面（U1）：组织切换、四张新卡、市场与组织面板、脱敏分享与沙盒皮肤 ---------- */
+.xv1-org-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.xv1-org-select {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 10px;
+  border-radius: var(--xv1-radius-sm);
+  border: 1px solid var(--xv1-line);
+  background: var(--xv1-surface);
+  color: var(--xv1-ink);
+  max-width: 240px;
+  min-width: 0;
+}
+
+.xv1-org-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  background: color-mix(in srgb, var(--xv1-attention) 16%, var(--xv1-surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--xv1-attention) 42%, transparent);
+  color: var(--xv1-ink);
+  font-size: 13px;
+}
+
+.xv1-org-banner-text {
+  margin: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.xv1-v3-risk-banner {
+  margin: 4px 0 6px;
+  padding: 6px 10px;
+  border-radius: var(--xv1-radius-sm);
+  background: color-mix(in srgb, var(--xv1-attention) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--xv1-attention) 45%, transparent);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.xv1-v3-flow {
+  margin: 4px 0;
+  padding: 6px 10px;
+  border-radius: var(--xv1-radius-sm);
+  background: var(--xv1-surface-2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.xv1-v3-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--xv1-surface-2);
+  border: 1px solid var(--xv1-line);
+  color: var(--xv1-ink-soft);
+}
+
+.xv1-v3-badge--official {
+  background: var(--xv1-accent-soft);
+  border-color: color-mix(in srgb, var(--xv1-accent) 40%, transparent);
+  color: var(--xv1-accent);
+}
+
+.xv1-v3-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 16px;
+  min-width: 0;
+}
+
+.xv1-v3-block {
+  background: var(--xv1-surface);
+  border: 1px solid var(--xv1-line);
+  border-radius: var(--xv1-radius);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.xv1-v3-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.xv1-v3-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.xv1-v3-inline-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.xv1-v3-inline-form .xv1-input,
+.xv1-v3-inline-form select {
+  flex: 1 1 140px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.xv1-v3-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  margin-top: 8px;
+  border-radius: var(--xv1-radius-sm);
+  border: 1px solid var(--xv1-line);
+  background: var(--xv1-surface-2);
+}
+
+.xv1-v3-radio-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.xv1-v3-redacted {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--xv1-attention) 26%, transparent);
+  color: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.92em;
+}
+
+.xv1-v3-share-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.xv1-v3-share-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--xv1-line);
+  border-radius: var(--xv1-radius-sm);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.xv1-v3-preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--xv1-radius-sm);
+  border: 1px solid var(--xv1-line);
+  background: var(--xv1-surface-2);
+}
+
+.xv1-stage-sandbox-frame {
+  width: 100%;
+  height: 100%;
+  min-height: 220px;
+  border: 0;
+  display: block;
+  background: transparent;
+}
+
+@media (max-width: 600px) {
+  .xv1-org-switch {
+    width: 100%;
+  }
+  .xv1-org-select {
+    width: 100%;
+    max-width: 100%;
+  }
+  .xv1-org-banner {
+    padding: 8px 12px;
+  }
+  .xv1-v3-block {
+    padding: 12px;
+  }
+}
