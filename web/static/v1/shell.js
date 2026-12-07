@@ -160,12 +160,17 @@
     return Promise.resolve(promise).catch(err => { root.console.error("xv1: " + what + " failed", err); });
   }
 
-  /** 取 /v2/me：401 视为未登录（api 已负责转 /login），其他错误照常抛出。 */
-  async function loadMe(api) {
+  /** 取 /v2/me：401 视为未登录（api 已负责转 /login）；组织头失效（403 not_org_admin）时清掉组织态并重试个人身份。 */
+  async function loadMe(api, env) {
     try {
       return await api.get("/v2/me");
     } catch (err) {
       if (err instanceof XV1.ApiError && err.status === 401) return null;
+      const orgSwitch = XV1.v3 && XV1.v3.orgSwitch;
+      if (err instanceof XV1.ApiError && err.status === 403 && err.code === "not_org_admin" && orgSwitch && orgSwitch.getActive(env && env.win)) {
+        orgSwitch.setActive(env.win, null);
+        return loadMe(api, env);
+      }
       throw err;
     }
   }
@@ -194,6 +199,7 @@
     }
     // 舞台在时由它定起点再开流；舞台没挂上时这里直接从头开（只会多补发，不会漏）。
     if (!stageMounted && shell.stream && typeof shell.stream.start === "function") shell.stream.start();
+    if (XV1.v3 && XV1.v3.orgSwitch) XV1.v3.orgSwitch.syncComposer(doc, shell.me);
   }
 
   /** 卸下首页模块（会话失效、换了主人时）：有 unmount 的调用它，清空挂载点，下次显示首页时重挂。 */
@@ -334,10 +340,11 @@
        */
       async refresh(path) {
         const before = shell.me;
-        shell.me = await loadMe(shell.api);
+        shell.me = await loadMe(shell.api, env);
         if (before && (!shell.me || shell.me.owner_id !== before.owner_id)) dropSession(shell);
         shell.locale = applyLocale(env, shell.me);
         shell.badgeNode = drawTopbar(env, shell.me);
+        if (XV1.v3 && XV1.v3.orgSwitch) XV1.v3.orgSwitch.sync(env, shell.me, () => report(shell.refresh(), "org switch"));
         ensureStream(shell);
         if (path && !shell.me) return null;
         if (path) {
@@ -352,9 +359,10 @@
        * 并告诉首页模块（有 meChanged(me) 的调用它，如概览收起密钥提示）；换了主人或没登录时退回 refresh()。
        */
       async reloadMe() {
-        const me = await loadMe(shell.api);
+        const me = await loadMe(shell.api, env);
         if (!me || !shell.me || me.owner_id !== shell.me.owner_id) return shell.refresh();
         shell.me = me;
+        if (XV1.v3 && XV1.v3.orgSwitch) XV1.v3.orgSwitch.sync(env, shell.me, () => report(shell.refresh(), "org switch"));
         for (const handle of shell.homeHandles) {
           if (typeof handle.meChanged !== "function") continue;
           try { handle.meChanged(me); } catch (err) { root.console.error("xv1: home module failed to take the new me", err); }
@@ -368,6 +376,7 @@
         shell.me = null;
         dropSession(shell);
         shell.badgeNode = drawTopbar(env, null);
+        if (XV1.v3 && XV1.v3.orgSwitch) XV1.v3.orgSwitch.clearBanner(env.document);
         return shell.navigate(target, { replace: true });
       },
     };
@@ -388,12 +397,13 @@
     const env = shell.env;
     shell.api = XV1.api.create({
       fetch: env.fetch, locale: () => XV1.i18n.locale(), location: env.location,
+      extraHeaders: () => (XV1.v3 && XV1.v3.orgSwitch ? XV1.v3.orgSwitch.headers(env.win) : null),
       onUnauthorized: () => { report(shell.lostSession(), "sign-in redirect"); },
     });
     shell.loader = XV1.loader.create({ document: env.document });
     XV1.load = shell.loader.load;
     try {
-      shell.me = await loadMe(shell.api);
+      shell.me = await loadMe(shell.api, env);
     } catch (err) {
       // 服务不可用等：页面上说明，并把错误原样抛给调用方
       const page = env.document.getElementById("xv1-page");
@@ -403,6 +413,7 @@
     }
     shell.locale = applyLocale(env, shell.me);
     shell.badgeNode = drawTopbar(env, shell.me);
+    if (XV1.v3 && XV1.v3.orgSwitch) XV1.v3.orgSwitch.sync(env, shell.me, () => report(shell.refresh(), "org switch"));
     ensureStream(shell);
     env.win.addEventListener("popstate", () => { report(shell.render(), "history navigation"); });
     env.document.addEventListener("click", linkHandler(shell));

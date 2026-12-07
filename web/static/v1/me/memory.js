@@ -106,7 +106,101 @@
     view.list.replaceChildren(ul);
   }
 
-  /** 画记忆页：搜索框、结果、状态行。 */
+  /** 第三版「越用越懂」区块：GET /v2/learning/insights，404 时整块隐藏。 */
+  async function loadLearning(view, host) {
+    const { ctx, kit } = view;
+    const { doc, t } = ctx;
+    let res;
+    try {
+      res = await ctx.api.get("/v2/learning/insights");
+    } catch (err) {
+      if (!ctx.alive()) return;
+      if (err instanceof XV1.ApiError && err.status === 404) return;
+      root.console.warn("xv1: could not load learning insights", err);
+      return;
+    }
+    if (!ctx.alive() || !res) return;
+    const block = kit.section(doc, t("v3_learning_title"), "learning");
+    const prefs = Array.isArray(res.preferences) ? res.preferences : (Array.isArray(res.assertions) ? res.assertions : []);
+    if (!prefs.length) {
+      block.appendChild(kit.el(doc, "p", "xv1-muted", t("v3_learning_empty")));
+    } else {
+      const ul = kit.el(doc, "ul", "xv1-more-list");
+      for (const item of prefs) {
+        const li = kit.el(doc, "li", "xv1-more-item");
+        li.appendChild(kit.el(doc, "span", null, String(item.summary || item.value || "")));
+        ul.appendChild(li);
+      }
+      block.appendChild(ul);
+    }
+    const counts = res.counts || res.anonymous_counts;
+    if (counts && typeof counts === "object") {
+      const cBox = kit.el(doc, "div", "xv1-msg-card-meta");
+      cBox.setAttribute("data-role", "learning-counts");
+      cBox.append(
+        kit.el(doc, "p", "xv1-muted", t("v3_learning_counts")),
+        kit.el(doc, "p", null, t("v3_learning_count_repeats", { count: Number(counts.repeated_instructions || counts.repeats || 0) })),
+        kit.el(doc, "p", null, t("v3_learning_count_dismissed", { count: Number(counts.dismissed_reminders || counts.dismissed || 0) }))
+      );
+      block.appendChild(cBox);
+    }
+    host.insertBefore(block, host.firstChild);
+  }
+
+  /** 第三版「自造技能与匠人版本」区块：GET /v2/evolution/proposals，404 时整块隐藏。 */
+  async function loadProposals(view, host) {
+    const { ctx, kit } = view;
+    const { doc, t } = ctx;
+    let res;
+    try {
+      res = await ctx.api.get("/v2/evolution/proposals");
+    } catch (err) {
+      if (!ctx.alive()) return;
+      if (err instanceof XV1.ApiError && err.status === 404) return;
+      root.console.warn("xv1: could not load evolution proposals", err);
+      return;
+    }
+    if (!ctx.alive() || !res) return;
+    const block = kit.section(doc, t("v3_proposals_title"), "proposals");
+    const status = kit.status(doc, "proposals-status");
+    const items = Array.isArray(res.proposals) ? res.proposals : [];
+    if (!items.length) {
+      block.append(kit.el(doc, "p", "xv1-muted", t("v3_proposals_empty")), status);
+    } else {
+      const ul = kit.el(doc, "ul", "xv1-more-list");
+      for (const p of items) {
+        const li = kit.el(doc, "li", "xv1-more-item");
+        li.setAttribute("data-proposal-id", String(p.proposal_id));
+        const row = kit.el(doc, "div", "xv1-v3-row");
+        row.append(
+          kit.el(doc, "strong", null, String(p.title || p.plugin_id) + " v" + String(p.version || "")),
+          kit.el(doc, "span", "xv1-v3-badge", String(p.state || ""))
+        );
+        if (p.state === "approved" && p.previous_version) {
+          const rb = kit.button(doc, "xv1-button--quiet", t("v3_proposal_rollback"), "rollback");
+          rb.addEventListener("click", async () => {
+            rb.disabled = true;
+            try {
+              await ctx.api.post("/v2/plugins/" + encodeURIComponent(p.plugin_id) + "/rollback", {});
+              if (!ctx.alive()) return;
+              status.textContent = t("v3_proposal_rolled_back_to", { version: String(p.previous_version) });
+              rb.remove();
+            } catch (err) {
+              if (ctx.alive()) status.textContent = kit.errorText(t, err);
+              rb.disabled = false;
+            }
+          });
+          row.appendChild(rb);
+        }
+        li.appendChild(row);
+        ul.appendChild(li);
+      }
+      block.append(ul, status);
+    }
+    host.insertBefore(block, host.firstChild);
+  }
+
+  /** 画记忆页：搜索框、结果、状态行；第三版开启时顶部挂越用越懂与自造版本块。 */
   async function mount(host, ctx) {
     const kit = ctx.kit;
     const doc = ctx.doc;
@@ -127,7 +221,11 @@
     view.list = kit.el(doc, "div", "xv1-me-memory-list");
     block.append(kit.el(doc, "p", "xv1-muted", ctx.t("me_memory_hint")), form, foot, view.list);
     host.replaceChildren(block);
-    await search(view);
+    const jobs = [search(view)];
+    if (ctx.me && typeof ctx.me.kind === "string") {
+      jobs.push(loadProposals(view, host), loadLearning(view, host));
+    }
+    await Promise.all(jobs);
     return null;
   }
 

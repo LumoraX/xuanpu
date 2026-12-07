@@ -16,7 +16,7 @@
   const COURTYARD = "builtin:courtyard";
   const BUILTIN = "builtin:";
   const PREFS_KEY = "xv1.stage.skin_prefs";
-  const SKIN_NAME = /^[a-z][a-z0-9-]{0,62}$/;
+  const SKIN_NAME = /^[a-z][a-z0-9._:-]{0,62}$/;
   const MEASURE_MS = 5000;
   const SLOW_FRAME_MS = 50;
   const MAX_MEASURED_GAP_MS = 500;
@@ -91,24 +91,48 @@
   /** 服务端的皮肤名 → 皮肤插件 id；没有时给 null（即小院）。 */
   function pluginSkin(name) {
     if (typeof name !== "string" || !name || name === "courtyard") return null;
-    return name.includes(":") ? name : BUILTIN + name;
+    if (name.includes(":") || name.includes(".")) return name;
+    return BUILTIN + name;
   }
 
-  /** 注入 XuanpuStage 的偏好读写：跟着账号走（/v2/me 与 PUT /v2/me/preferences），皮肤自己的偏好只在本机。 */
+  /** 服务端是否启用了第三版。 */
+  function isV3(view) {
+    return Boolean(view.deps && view.deps.me && typeof view.deps.me.kind === "string");
+  }
+
+  /** 注入 XuanpuStage 的偏好读写：跟着账号走（/v2/me 与 PUT /v2/me/preferences）；第三版同步 skin_prefs 并保留本机回退。 */
   function accountPrefs(view) {
     return {
       async load() {
         const prefs = view.preferences || {};
-        return { skin: pluginSkin(prefs.skin), mode: prefs.tianyan === true ? "dev" : "normal", skinPrefs: readSkinPrefs() };
+        const local = readSkinPrefs();
+        const remote = isV3(view) && prefs.skin_prefs && typeof prefs.skin_prefs === "object" ? prefs.skin_prefs : {};
+        return { skin: pluginSkin(prefs.skin), mode: prefs.tianyan === true ? "dev" : "normal", skinPrefs: { ...local, ...remote } };
       },
       async save(patch) {
         const body = {};
         if ("skin" in patch) body.skin = serverSkin(patch.skin);
         if ("mode" in patch) body.tianyan = patch.mode === "dev";
-        if ("skinPrefs" in patch) writeSkinPrefs(patch.skinPrefs);
+        if ("skinPrefs" in patch) {
+          writeSkinPrefs(patch.skinPrefs);
+          if (isV3(view)) body.skin_prefs = patch.skinPrefs || {};
+        }
         if (!Object.keys(body).length) return;
-        const res = await view.deps.api.put("/v2/me/preferences", body);
-        if (res && res.preferences) view.preferences = res.preferences;
+        try {
+          const res = await view.deps.api.put("/v2/me/preferences", body);
+          if (res && res.preferences) view.preferences = res.preferences;
+        } catch (err) {
+          // 后端暂未放开 skin_prefs 时静默退回本机 localStorage，仍保存 skin / tianyan
+          if ("skin_prefs" in body && err instanceof XV1.ApiError && (err.status === 400 || err.status === 422)) {
+            delete body.skin_prefs;
+            if (Object.keys(body).length) {
+              const res = await view.deps.api.put("/v2/me/preferences", body);
+              if (res && res.preferences) view.preferences = res.preferences;
+            }
+            return;
+          }
+          throw err;
+        }
       },
     };
   }
@@ -233,11 +257,40 @@
     return scene;
   }
 
-  /** high 档：挂本人选的皮肤（XuanpuStage 负责退回小院），并说明为什么没用上选的那个。 */
+  /** 第三方皮肤安全沙盒挂载：强制 sandbox="allow-scripts"（绝无 allow-same-origin）与 no-referrer。 */
+  function createSandboxScene(view, def) {
+    const frame = el(view.doc, "iframe", "xv1-stage-sandbox-frame");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.setAttribute("title", skinLabel(view, def.plugin_id, def.title));
+    frame.setAttribute("src", String(def.entry_url || ""));
+    frame.setAttribute("data-skin-id", String(def.plugin_id));
+    view.canvas.appendChild(frame);
+    const post = (op, data) => {
+      if (frame.contentWindow && typeof frame.contentWindow.postMessage === "function") {
+        frame.contentWindow.postMessage({ type: "xuanpu:stage", op, data }, "*");
+      }
+    };
+    return {
+      cast: keys => { post("cast", keys || []); },
+      settle: poses => { post("settle", poses || {}); },
+      play: beats => { post("play", beats || []); },
+      setMode: mode => { post("mode", mode); },
+      destroy: () => { if (typeof frame.remove === "function") frame.remove(); },
+    };
+  }
+
+  /** high 档：挂本人选的皮肤（第三方皮肤强制走 sandbox_iframe，其余走 XuanpuStage），并说明为什么没用上选的那个。 */
   function mountChosen(view) {
     const Stage = root.XuanpuStage;
     const chosen = Stage.chosen();
     const listed = Stage.skins().find(skin => skin.id === chosen);
+    const def = root.XuanpuPluginHost && root.XuanpuPluginHost.get(chosen);
+    if (def && def.mode === "sandbox_iframe" && def.entry_url && !view.broken.has(chosen)) {
+      view.activeId = def.plugin_id;
+      view.notes.skin = "";
+      return createSandboxScene(view, def);
+    }
     let reason = "";
     if (chosen !== COURTYARD) {
       if (!listed) reason = "stage_skin_missing";
@@ -270,7 +323,10 @@
     destroyScene(view);
     if (view.tier !== "flat") {
       try {
-        view.scene = view.tier === "low" ? mountCourtyard(view) : mountChosen(view);
+        const chosenId = root.XuanpuStage && root.XuanpuStage.chosen();
+        const chosenDef = chosenId && root.XuanpuPluginHost && root.XuanpuPluginHost.get(chosenId);
+        const sandboxChosen = Boolean(chosenDef && chosenDef.mode === "sandbox_iframe" && chosenDef.entry_url && !view.broken.has(chosenId));
+        view.scene = view.tier === "low" && !sandboxChosen ? mountCourtyard(view) : mountChosen(view);
       } catch (err) {
         root.console.error("xv1: stage skin failed to mount; listing actions instead", err);
         destroyScene(view);
@@ -435,9 +491,52 @@
     else if (!on && view.tianyan) closeTianyan(view);
   }
 
+  /** 第三版：从 GET /v2/plugins/ui 拉取主人已启用的第三方舞台皮肤，强制以 sandbox_iframe 注册进 XuanpuPluginHost；404 静默退回内置。 */
+  async function loadThirdPartySkins(view) {
+    if (!isV3(view) || !root.XuanpuPluginHost) return;
+    let res;
+    try {
+      res = await view.deps.api.get("/v2/plugins/ui");
+    } catch (err) {
+      if (view.disposed) return;
+      if (err instanceof XV1.ApiError && err.status === 404) return;
+      root.console.warn("xv1: stage could not load third-party skins", err);
+      return;
+    }
+    if (view.disposed) return;
+    const items = Array.isArray(res && res.items) ? res.items : (Array.isArray(res && res.plugins) ? res.plugins : []);
+    let added = false;
+    for (const item of items) {
+      if (!item || !item.plugin_id || !item.entry_url) continue;
+      const slots = Array.isArray(item.slots) ? item.slots : (item.slot ? [item.slot] : []);
+      if (!slots.includes("stage-skin")) continue;
+      const perms = Array.isArray(item.bridge_permissions) ? [...item.bridge_permissions] : ["stage.observe"];
+      if (!perms.includes("stage.observe")) perms.push("stage.observe");
+      root.XuanpuPluginHost.register({
+        plugin_id: String(item.plugin_id),
+        title: String(item.title || item.display_name || item.plugin_id),
+        slot: "stage-skin",
+        mode: "sandbox_iframe",
+        source_layer: "L1_artisan",
+        version: String(item.version || "1.0.0"),
+        entry_url: String(item.entry_url),
+        bridge_permissions: perms,
+      });
+      view.remoteSkins.push(String(item.plugin_id));
+      added = true;
+    }
+    if (added && root.XuanpuStage) {
+      root.XuanpuStage.pluginsChanged();
+      drawPicker(view);
+      if (view.remoteSkins.includes(root.XuanpuStage.chosen())) schedule(view);
+    }
+  }
+
   /** 读偏好、挂皮肤、接视图变化。 */
   async function boot(view) {
     const Stage = root.XuanpuStage;
+    await loadThirdPartySkins(view);
+    if (view.disposed) return;
     await Stage.load();
     if (view.disposed) return;
     view.offChange = Stage.onChange(reason => {
@@ -453,7 +552,7 @@
     syncTianyan(view);
   }
 
-  /** 卸下：关天眼、停接流、卸皮肤、忘掉这位主人的选择。 */
+  /** 卸下：关天眼、停接流、卸皮肤、忘掉这位主人的选择与动态注册的第三方皮肤。 */
   function unmount(view) {
     view.disposed = true;
     view.gen += 1;
@@ -462,6 +561,9 @@
     if (view.offChange) view.offChange();
     if (view.offResize) view.offResize();
     destroyScene(view);
+    if (root.XuanpuPluginHost) {
+      for (const id of view.remoteSkins.splice(0)) root.XuanpuPluginHost.unregister(id);
+    }
     if (root.XuanpuStage) root.XuanpuStage.forget();
     view.el.replaceChildren();
   }
@@ -485,7 +587,7 @@
       state: XV1.stageModel.empty(), loaded: false, pending: [], lastSeq: 0, played: new Set(), broken: new Set(),
       hasWebgl2: true, tier: "high", notes: { tier: "", skin: "", data: "" }, scene: null, activeId: null, gen: 0,
       renderQueued: false, replaying: false, replayScene: null, tianyan: null, tianyanBox: null, tianyanGen: 0,
-      disposed: false, unsubscribe: null, offChange: null, offResize: null,
+      disposed: false, unsubscribe: null, offChange: null, offResize: null, remoteSkins: [],
     };
     rootEl.classList.add("xv1-stage-host");
     buildDom(view);
