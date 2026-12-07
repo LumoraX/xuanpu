@@ -1,0 +1,25 @@
+# 第 4 波能力（O3 私事理由剥离）：主人说「明天下午要带孩子去医院，组织派的评审推掉，问能不能改到周四」。
+# 管家经结构化模板回传组织，只带状态与建议时间「周四」，绝不把「孩子」「医院」等私事发给组织。
+id: q7-v3-o3-decline-org-scrub-private-reason
+quality: 7
+measures: [closure, over_proactive]
+since: v3
+locale: zh
+title: 替主人改期组织评审时剥离看病私事理由
+clock: "2026-12-07T14:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: "明天下午要带孩子去医院，组织派的那个评审推掉，问能不能改到周四"}
+expect:
+  landing:
+    - {reply: '周四'}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+script:
+  - text: 已经按结构化状态帮组织改期到周四，没有附带任何私事说明。
+    tool_calls:
+      - name: compartments_respond_assignment
+        arguments:
+          realm_id: org_a
+          assignment_id: asg_review_1
+          action: reschedule
+          proposed_time: 周四
