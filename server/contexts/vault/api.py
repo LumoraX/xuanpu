@@ -20,6 +20,8 @@ class FileRef:
     version: int
     content_type: str
     size: int
+    created_at: datetime | None = None
+    by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -74,12 +76,16 @@ class ArtifactInfo:
 
 @dataclass(frozen=True)
 class VaultFileInfo:
-    """一个文件的概况：最新版、事项、标签与是否已删。"""
+    """一个文件的概况：最新版、事项、标签、是否已删与创建/更新时间及来源。"""
 
     ref: FileRef
     matter_id: str | None
     label: Label
     deleted_at: datetime | None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    created_by: str | None = None
+    updated_by: str | None = None
 
 
 class VaultArtifacts(Protocol):

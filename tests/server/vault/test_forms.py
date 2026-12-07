@@ -195,6 +195,40 @@ async def test_commands_isolate_owners() -> None:
     assert len(await _files(env)) == 1
 
 
+async def test_files_and_versions_expose_timestamps_actor_and_label() -> None:
+    """vault.files 与 vault.versions 交回创建/更新时间、来源操作者与安全标签；加版本后创建时间保持首版不变。"""
+    env = Env()
+    res = await env.upload(name="notes.md", matter_id="m1")
+    fid = res.data["file_id"]
+    first_files = await _files(env)
+    assert len(first_files) == 1
+    f1 = first_files[0]
+    assert f1["created_at"] is not None
+    assert f1["updated_at"] == f1["created_at"]
+    assert f1["created_by"] == "owner"
+    assert f1["updated_by"] == "owner"
+    assert f1["label"] == {"trust": "owner", "sensitivity": "normal"}
+
+    await env.clock.advance(3600)
+    ref2 = await env.storage.blobs.put(A, "uploads/upl_v2", b"# v2",
+                                       content_type="text/markdown", label=OWNER_LABEL)
+    rep = await env.bus.dispatch(A, "vault.replace_file", {"file_id": fid, "file": ref2})
+    assert rep.ok
+
+    f2 = (await _files(env))[0]
+    assert f2["created_at"] == f1["created_at"]
+    assert f2["updated_at"] != f1["created_at"]
+    assert f2["created_by"] == "owner"
+    assert f2["updated_by"] == "owner"
+
+    v_out = await env.bus.query(A, "vault.versions", {"file_id": fid})
+    vers = v_out["versions"]
+    assert len(vers) == 2
+    assert vers[0]["created_at"] == f1["created_at"]
+    assert vers[1]["created_at"] == f2["updated_at"]
+    assert [v["by"] for v in vers] == ["owner", "owner"]
+
+
 async def _versions(env: Env, fid: str) -> list[Any]:
     """读文件文档里的版本链（含 blob key）。"""
     from server.contexts.vault.adapters.documents import VaultDocuments

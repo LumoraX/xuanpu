@@ -9,6 +9,58 @@
   const TABS = ["files", "matters", "todos", "people", "graph"];
   const TEXT_MIME = /^(text\/|application\/(json|xml|javascript|x-yaml))/i;
   const IMAGE_MIME = /^image\/(png|jpeg|jpg|gif|webp)$/i;
+  const EDITOR_BUNDLE_URL = "/assets/vendor/editor/xuanpu-editor.min.js";
+  let editorModPromise = null;
+
+  /** 真浏览器环境下按需动态加载所见即所得块级编辑器；假 DOM 测试环境优雅退回纯 DOM 渲染。 */
+  function loadWysiwygEditor(doc) {
+    if (!doc || typeof doc.createRange !== "function") return Promise.resolve(null);
+    if (!editorModPromise) {
+      editorModPromise = import(EDITOR_BUNDLE_URL).catch(err => {
+        root.console.warn("xv1: wysiwyg editor load failed, falling back to static renderer", err);
+        return null;
+      });
+    }
+    return editorModPromise;
+  }
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const ICONS = {
+    doc: ["M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z", "M9.5 2.5V6H13", "M5.5 9h5", "M5.5 11.5h3.5"],
+    folder: ["M2.5 4.5a1 1 0 0 1 1-1H6l1.3 1.5h5.2a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-8Z"],
+    calendar: ["M3 4.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z", "M5.5 2.5v3", "M10.5 2.5v3", "M2 7.5h12"],
+    clock: ["M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z", "M8 5v3.2l2.2 1.3"],
+    size: ["M3 4h10", "M3 8h7", "M3 12h10"],
+    user: ["M8 3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z", "M3.5 13.5a4.5 4.5 0 0 1 9 0"],
+    shield: ["M8 2.2 13 4.2v3.6c0 3-2.1 5.1-5 6-2.9-.9-5-3-5-6V4.2L8 2.2Z"],
+    tag: ["M3 8.2V3.5a.5.5 0 0 1 .5-.5h4.7l5.1 5.1a.8.8 0 0 1 0 1.1l-4.1 4.1a.8.8 0 0 1-1.1 0L3 8.2Z", "M5.8 5.8h.01"],
+    history: ["M3 8a5 5 0 1 0 1.5-3.6L3 6", "M3 3v3h3", "M8 5.2V8l2 1.2"],
+    info: ["M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z", "M8 7.5v3.2", "M8 5.2h.01"],
+    code: ["M5.5 5 2.5 8l3 3", "M10.5 5 13.5 8l-3 3", "M9 3.5 7 12.5"],
+    download: ["M8 2.5v7.5", "M5 7.5 8 10.5 11 7.5", "M3 13h10"],
+    plus: ["M8 3.5v9", "M3.5 8h9"],
+  };
+
+  /** 纯 DOM 构造 AFFiNE 风格 1.5px 极简线性 SVG 图标。 */
+  function svgIcon(doc, name, cls) {
+    const svg = doc.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("width", "15");
+    svg.setAttribute("height", "15");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.45");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", "xv1-sp-ico" + (cls ? " " + cls : ""));
+    for (const d of ICONS[name] || []) {
+      const p = doc.createElementNS(SVG_NS, "path");
+      p.setAttribute("d", d);
+      svg.appendChild(p);
+    }
+    return svg;
+  }
 
   /** 建一个元素，可带类名与文字。 */
   function el(doc, tag, cls, text) {
@@ -64,73 +116,125 @@
     return { name, type, text: async () => text, size: text.length };
   }
 
-  /** 纯 DOM 渲染 Markdown（标题、列表、引用、段落，以及可点击的 @实体/@项目 引用）。 */
+  /** 安全格式化日期时间（缺值返回空串）。 */
+  function safeFormatDateTime(st, iso) {
+    if (!iso || typeof st.formatDateTime !== "function") return "";
+    try { return st.formatDateTime(iso); } catch (_) { return ""; }
+  }
+
+  /** 将 MIME 类型转为易读类型名。 */
+  function friendlyMime(st, mime) {
+    const m = String(mime || "").toLowerCase();
+    if (m.includes("markdown") || m.endsWith("/md")) return st.t("space_file_type_markdown");
+    if (m === "text/plain") return st.t("space_file_type_text");
+    if (m.includes("json")) return st.t("space_file_type_json");
+    if (IMAGE_MIME.test(m)) return st.t("space_file_type_image");
+    return mime || st.t("space_file_type_binary");
+  }
+
+  /** 将操作者种类转为本地化文案。 */
+  function actorLabel(st, by) {
+    if (!by) return "";
+    const map = {
+      owner: "space_actor_owner",
+      butler: "space_actor_butler",
+      artisan: "space_actor_artisan",
+      system: "space_actor_system",
+    };
+    return map[by] ? st.t(map[by]) : String(by);
+  }
+
+  /** 将文件安全标签转为本地化文案。 */
+  function formatFileLabel(st, label) {
+    if (!label || typeof label !== "object") return "";
+    const trustMap = {
+      owner: "space_trust_owner",
+      verified: "space_trust_verified",
+      inferred: "space_trust_inferred",
+      external: "space_trust_external",
+    };
+    const sensMap = {
+      normal: "space_sens_normal",
+      private: "space_sens_private",
+      secret: "space_sens_secret",
+    };
+    const parts = [];
+    if (label.trust && trustMap[label.trust]) parts.push(st.t(trustMap[label.trust]));
+    if (label.sensitivity && sensMap[label.sensitivity]) parts.push(st.t(sensMap[label.sensitivity]));
+    return parts.join(" · ");
+  }
+
+  /** 在光标位置应用 Markdown 快捷格式，并触发 input 以刷新实时预览。 */
+  function applyMarkdownFormat(area, action) {
+    const val = area.value || "";
+    const start = typeof area.selectionStart === "number" ? area.selectionStart : val.length;
+    const end = typeof area.selectionEnd === "number" ? area.selectionEnd : val.length;
+    const sel = val.slice(start, end);
+    const wrap = (before, after, fallback) => {
+      const inner = sel || fallback;
+      return { text: before + inner + after, caretStart: start + before.length, caretEnd: start + before.length + inner.length };
+    };
+    const linePrefix = (prefix, fallback) => {
+      const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+      const body = sel || fallback;
+      const prefixed = body.split("\n").map(l => prefix + l).join("\n");
+      if (!sel && start === lineStart) {
+        return { text: prefixed, caretStart: start + prefix.length, caretEnd: start + prefixed.length };
+      }
+      const lead = start > 0 && val[start - 1] !== "\n" ? "\n" : "";
+      return { text: lead + prefixed, caretStart: start + lead.length + prefix.length, caretEnd: start + lead.length + prefixed.length };
+    };
+
+    let patch;
+    if (action === "h1") patch = linePrefix("# ", "Heading");
+    else if (action === "h2") patch = linePrefix("## ", "Section");
+    else if (action === "h3") patch = linePrefix("### ", "Subsection");
+    else if (action === "bold") patch = wrap("**", "**", "bold");
+    else if (action === "italic") patch = wrap("*", "*", "italic");
+    else if (action === "strike") patch = wrap("~~", "~~", "text");
+    else if (action === "code") patch = wrap("`", "`", "code");
+    else if (action === "ul") patch = linePrefix("- ", "item");
+    else if (action === "ol") patch = linePrefix("1. ", "item");
+    else if (action === "task") patch = linePrefix("- [ ] ", "task");
+    else if (action === "quote") patch = linePrefix("> ", "quote");
+    else if (action === "hr") {
+      const lead = start > 0 && val[start - 1] !== "\n" ? "\n\n" : "\n";
+      const ins = lead + "---\n\n";
+      patch = { text: ins, caretStart: start + ins.length, caretEnd: start + ins.length };
+    } else if (action === "codeblock") {
+      const lead = start > 0 && val[start - 1] !== "\n" ? "\n" : "";
+      const inner = sel || "code";
+      const ins = lead + "```\n" + inner + "\n```\n";
+      patch = { text: ins, caretStart: start + lead.length + 4, caretEnd: start + lead.length + 4 + inner.length };
+    } else if (action === "table") {
+      const lead = start > 0 && val[start - 1] !== "\n" ? "\n\n" : "";
+      const ins = lead + "| Column 1 | Column 2 |\n| --- | --- |\n| Value 1 | Value 2 |\n";
+      patch = { text: ins, caretStart: start + ins.length, caretEnd: start + ins.length };
+    } else {
+      return;
+    }
+
+    area.value = val.slice(0, start) + patch.text + val.slice(end);
+    if (typeof area.setSelectionRange === "function") area.setSelectionRange(patch.caretStart, patch.caretEnd);
+    if (typeof area.focus === "function") area.focus();
+    area.dispatchEvent(new root.Event("input", { bubbles: true }));
+  }
+
+  /** 纯 DOM 渲染 Markdown（优先委托按需加载的 XV1.spaceMarkdown；兜底纯文本段落）。 */
   function renderMarkdown(doc, text, st, onJump) {
+    if (XV1.spaceMarkdown && typeof XV1.spaceMarkdown.render === "function") {
+      return XV1.spaceMarkdown.render(doc, text, {
+        entities: st.data.entities,
+        matters: st.data.matters,
+        onJump,
+        t: st.t,
+      });
+    }
     const frag = doc.createDocumentFragment();
-    const lines = String(text || "").split(/\r?\n/);
-    let ul = null;
-
-    function flushList() {
-      if (ul) { frag.appendChild(ul); ul = null; }
+    for (const line of String(text || "").split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      frag.appendChild(el(doc, "p", "xv1-sp-md-p", line));
     }
-
-    function appendInline(parent, line) {
-      const re = /@([^\s,.;:!?()[\]{}<>"']+)/g;
-      let cursor = 0;
-      let match;
-      while ((match = re.exec(line)) !== null) {
-        if (match.index > cursor) parent.appendChild(doc.createTextNode(line.slice(cursor, match.index)));
-        const name = match[1];
-        const ent = st.data.entities.find(e => e.name === name);
-        const mat = st.data.matters.find(m => m.title === name);
-        if (ent || mat) {
-          const chip = button(doc, "xv1-sp-mention", "@" + name);
-          chip.addEventListener("click", () => onJump(ent ? "people" : "matters", ent ? ent.id : mat.id));
-          parent.appendChild(chip);
-        } else {
-          parent.appendChild(el(doc, "span", "xv1-sp-mention-static", "@" + name));
-        }
-        cursor = match.index + match[0].length;
-      }
-      if (cursor < line.length) parent.appendChild(doc.createTextNode(line.slice(cursor)));
-    }
-
-    for (const raw of lines) {
-      const line = raw.trim();
-      if (!line) { flushList(); continue; }
-      if (line.startsWith("# ")) {
-        flushList();
-        const h = el(doc, "h2", "xv1-sp-md-h1");
-        appendInline(h, line.slice(2));
-        frag.appendChild(h);
-      } else if (line.startsWith("## ")) {
-        flushList();
-        const h = el(doc, "h3", "xv1-sp-md-h2");
-        appendInline(h, line.slice(3));
-        frag.appendChild(h);
-      } else if (line.startsWith("### ")) {
-        flushList();
-        const h = el(doc, "h4", "xv1-sp-md-h3");
-        appendInline(h, line.slice(4));
-        frag.appendChild(h);
-      } else if (line.startsWith("> ")) {
-        flushList();
-        const bq = el(doc, "blockquote", "xv1-sp-md-quote");
-        appendInline(bq, line.slice(2));
-        frag.appendChild(bq);
-      } else if (line.startsWith("- ") || line.startsWith("* ")) {
-        if (!ul) ul = el(doc, "ul", "xv1-sp-md-list");
-        const li = el(doc, "li");
-        appendInline(li, line.slice(2));
-        ul.appendChild(li);
-      } else {
-        flushList();
-        const p = el(doc, "p", "xv1-sp-md-p");
-        appendInline(p, raw);
-        frag.appendChild(p);
-      }
-    }
-    flushList();
     return frag;
   }
 
@@ -201,6 +305,21 @@
       fileLoading: false,
       editingFile: false,
       creatingFile: false,
+      showFileProps: true,
+      inspectorTab: "props",
+      showVersionHistory: false,
+      editorMode: "split",
+      draftName: null,
+      draftText: null,
+      wysiwygDirty: false,
+      wysiwygSaving: false,
+      wysiwygSavedNotice: false,
+      wysiwygHandle: null,
+      editorMod: null,
+      fileHeadings: [],
+      addingCustomProp: false,
+      pendingLeave: null,
+      currentSaveFn: null,
       selectedMatterId: null,
       todoFilter: "all",
       kindFilter: "all",
@@ -209,6 +328,86 @@
       graphHandle: null,
       statusText: "",
     };
+
+    function destroyWysiwyg() {
+      if (st.wysiwygHandle) {
+        try { st.wysiwygHandle.destroy(); } catch (_) {}
+        st.wysiwygHandle = null;
+      }
+    }
+
+    /** 清空当前文档的未保存草稿与离开拦截态。 */
+    function clearDraftState() {
+      st.draftName = null;
+      st.draftText = null;
+      st.wysiwygDirty = false;
+      st.wysiwygSavedNotice = false;
+      st.addingCustomProp = false;
+      st.pendingLeave = null;
+    }
+
+    /** 有未保存修改时弹出文档内确认条，无修改则直接放行。 */
+    function guardDirty(action) {
+      if (!st.wysiwygDirty) {
+        st.pendingLeave = null;
+        action();
+        return;
+      }
+      st.pendingLeave = action;
+      if (st.guardHostEl) {
+        renderUnsavedGuard(st.guardHostEl);
+      } else {
+        renderBody();
+      }
+    }
+
+    /** 渲染文档顶部的非阻塞「未保存更改」确认横幅。 */
+    function renderUnsavedGuard(container) {
+      if (!container) return;
+      if (!st.pendingLeave) {
+        container.replaceChildren();
+        container.hidden = true;
+        return;
+      }
+      const box = el(doc, "div", "xv1-sp-guard-banner");
+      box.setAttribute("data-role", "unsaved-guard");
+      const acts = el(doc, "div", "xv1-sp-history-actions");
+      const saveGo = button(doc, "xv1-button xv1-button--primary", st.t("space_file_unsaved_save_continue"), "unsaved-save-continue");
+      saveGo.addEventListener("click", () => {
+        const next = st.pendingLeave;
+        st.pendingLeave = null;
+        if (typeof st.currentSaveFn === "function") {
+          st.currentSaveFn(() => { if (typeof next === "function") next(); });
+        } else {
+          clearDraftState();
+          if (typeof next === "function") next();
+        }
+      });
+      const discardBtn = button(doc, "xv1-button xv1-button--danger", st.t("space_file_unsaved_discard"), "unsaved-discard");
+      discardBtn.addEventListener("click", () => {
+        const next = st.pendingLeave;
+        clearDraftState();
+        if (typeof next === "function") next();
+      });
+      const stayBtn = button(doc, "xv1-button xv1-button--quiet", st.t("space_file_unsaved_stay"), "unsaved-stay");
+      stayBtn.addEventListener("click", () => {
+        st.pendingLeave = null;
+        renderUnsavedGuard(container);
+      });
+      acts.append(saveGo, discardBtn, stayBtn);
+      box.append(el(doc, "span", null, st.t("space_file_unsaved_guard")), acts);
+      container.replaceChildren(box);
+      container.hidden = false;
+    }
+
+    const onBeforeUnload = ev => {
+      if (!st.wysiwygDirty) return;
+      ev.preventDefault();
+      ev.returnValue = "";
+    };
+    if (root.window && typeof root.window.addEventListener === "function") {
+      root.window.addEventListener("beforeunload", onBeforeUnload);
+    }
 
     const wrap = el(doc, "div", "xv1-space");
     const header = el(doc, "header", "xv1-space-head");
@@ -242,24 +441,32 @@
     }
 
     function jumpTo(tab, id) {
-      st.tab = TABS.includes(tab) ? tab : "files";
-      st.editingFile = false;
-      st.creatingFile = false;
-      let fileToLoad = null;
-      if (st.tab === "files" && id) {
-        st.selectedFileId = id;
-        st.selectedFileVersion = null;
-        st.fileText = null;
-        fileToLoad = st.data.files.find(f => f.id === id) || null;
-        if (fileToLoad) st.selectedFileVersion = fileToLoad.version;
+      const targetTab = TABS.includes(tab) ? tab : "files";
+      const doJump = () => {
+        st.tab = targetTab;
+        st.editingFile = false;
+        st.creatingFile = false;
+        let fileToLoad = null;
+        if (st.tab === "files" && id) {
+          st.selectedFileId = id;
+          st.selectedFileVersion = null;
+          st.fileText = null;
+          fileToLoad = st.data.files.find(f => f.id === id) || null;
+          if (fileToLoad) st.selectedFileVersion = fileToLoad.version;
+        }
+        if (st.tab === "matters" && id) st.selectedMatterId = id;
+        if (st.tab === "people" && id) st.selectedEntityId = id;
+        if (st.tab === "graph" && id) st.graphFocusId = id;
+        syncTabUrl(st.tab);
+        renderTabs();
+        if (fileToLoad) report(loadFileDetail(fileToLoad, fileToLoad.version));
+        else renderBody();
+      };
+      if (st.tab === "files" && (targetTab !== "files" || (id && id !== st.selectedFileId))) {
+        guardDirty(doJump);
+      } else {
+        doJump();
       }
-      if (st.tab === "matters" && id) st.selectedMatterId = id;
-      if (st.tab === "people" && id) st.selectedEntityId = id;
-      if (st.tab === "graph" && id) st.graphFocusId = id;
-      syncTabUrl(st.tab);
-      renderTabs();
-      if (fileToLoad) report(loadFileDetail(fileToLoad, fileToLoad.version));
-      else renderBody();
     }
 
     function renderTabs() {
@@ -280,16 +487,19 @@
         a.addEventListener("click", ev => {
           if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
           ev.preventDefault();
-          st.tab = tab;
-          st.editingFile = false;
-          st.creatingFile = false;
-          syncTabUrl(tab);
-          renderTabs();
-          if (tab === "files" && st.selectedFileId && st.fileText === null && !st.fileLoading) {
-            const cur = st.data.files.find(f => f.id === st.selectedFileId);
-            if (cur) { report(loadFileDetail(cur, st.selectedFileVersion || cur.version)); return; }
-          }
-          renderBody();
+          if (tab === st.tab) return;
+          guardDirty(() => {
+            st.tab = tab;
+            st.editingFile = false;
+            st.creatingFile = false;
+            syncTabUrl(tab);
+            renderTabs();
+            if (tab === "files" && st.selectedFileId && st.fileText === null && !st.fileLoading) {
+              const cur = st.data.files.find(f => f.id === st.selectedFileId);
+              if (cur) { report(loadFileDetail(cur, st.selectedFileVersion || cur.version)); return; }
+            }
+            renderBody();
+          });
         });
         return a;
       });
@@ -332,7 +542,7 @@
 
     // ---- TAB: 文件工作台 ----
     function renderFilesTab() {
-      const split = el(doc, "div", "xv1-sp-split");
+      const split = el(doc, "div", "xv1-sp-split xv1-sp-files-shell");
       const aside = el(doc, "aside", "xv1-sp-aside");
       const bar = el(doc, "div", "xv1-sp-aside-bar");
 
@@ -348,8 +558,11 @@
       }
       filter.addEventListener("change", () => { st.fileMatterFilter = filter.value; renderBody(); });
 
-      const newBtn = button(doc, "xv1-button xv1-button--primary", st.t("space_file_new"), "new-file");
-      newBtn.addEventListener("click", () => { st.creatingFile = true; st.editingFile = false; renderBody(); });
+      const newBtn = button(doc, "xv1-button xv1-button--primary xv1-sp-new-btn", null, "new-file");
+      newBtn.append(svgIcon(doc, "plus"), el(doc, "span", null, st.t("space_file_new")));
+      newBtn.addEventListener("click", () => {
+        guardDirty(() => { st.creatingFile = true; st.editingFile = false; renderBody(); });
+      });
       bar.append(filter, newBtn);
       aside.appendChild(bar);
 
@@ -368,16 +581,27 @@
           const li = el(doc, "li");
           const item = button(doc, "xv1-sp-list-btn" + (!st.creatingFile && f.id === st.selectedFileId ? " is-active" : ""));
           item.setAttribute("data-file-id", f.id);
+          const dateStr = safeFormatDateTime(st, f.updated_at || f.created_at);
+          const metaParts = [];
+          if (dateStr) metaParts.push(dateStr);
+          metaParts.push(formatSize(f.size));
+          const nameRow = el(doc, "span", "xv1-sp-list-title-row");
+          nameRow.append(svgIcon(doc, "doc", "xv1-sp-list-ico"), el(doc, "span", "xv1-sp-list-name", f.name));
           item.append(
-            el(doc, "span", "xv1-sp-list-name", f.name),
-            el(doc, "span", "xv1-sp-list-meta", "v" + String(f.version) + " · " + formatSize(f.size)),
+            nameRow,
+            el(doc, "span", "xv1-sp-list-meta", metaParts.join(" · ")),
           );
           item.addEventListener("click", () => {
-            st.creatingFile = false;
-            st.editingFile = false;
-            st.selectedFileId = f.id;
-            st.selectedFileVersion = f.version;
-            report(loadFileDetail(f, f.version));
+            if (!st.creatingFile && f.id === st.selectedFileId && st.selectedFileVersion === f.version) return;
+            guardDirty(() => {
+              st.creatingFile = false;
+              st.editingFile = false;
+              clearDraftState();
+              st.showVersionHistory = false;
+              st.selectedFileId = f.id;
+              st.selectedFileVersion = f.version;
+              report(loadFileDetail(f, f.version));
+            });
           });
           li.appendChild(item);
           list.appendChild(li);
@@ -481,43 +705,741 @@
       main.appendChild(card);
     }
 
-    function renderFileViewer(main, file) {
-      const ver = st.selectedFileVersion || file.version;
-      const isLatest = ver === file.version;
-      const verObj = st.fileVersions.find(v => v.version === ver) || file;
-      const mime = String(verObj.content_type || file.content_type || "");
-      const isText = TEXT_MIME.test(mime);
-      const isImage = IMAGE_MIME.test(mime);
-      const matter = st.data.matters.find(m => m.id === file.matter_id) || null;
+    /** 构造所见即所得编辑器的本地化文案表。 */
+    function editorLabels() {
+      return {
+        placeholder: st.t("space_editor_placeholder"),
+        slash_title: st.t("space_editor_slash_title"),
+        slash_callout: st.t("space_editor_slash_callout"),
+        fmt_h1: st.t("space_editor_fmt_h1"),
+        fmt_h2: st.t("space_editor_fmt_h2"),
+        fmt_h3: st.t("space_editor_fmt_h3"),
+        fmt_bold: st.t("space_editor_fmt_bold"),
+        fmt_italic: st.t("space_editor_fmt_italic"),
+        fmt_strike: st.t("space_editor_fmt_strike"),
+        fmt_code: st.t("space_editor_fmt_code"),
+        fmt_highlight: st.t("space_editor_fmt_highlight"),
+        fmt_link: st.t("space_editor_fmt_link"),
+        fmt_ul: st.t("space_editor_fmt_ul"),
+        fmt_ol: st.t("space_editor_fmt_ol"),
+        fmt_task: st.t("space_editor_fmt_task"),
+        fmt_quote: st.t("space_editor_fmt_quote"),
+        fmt_hr: st.t("space_editor_fmt_hr"),
+        fmt_codeblock: st.t("space_editor_fmt_codeblock"),
+        fmt_table: st.t("space_editor_fmt_table"),
+        callout_note: st.t("space_callout_note"),
+        callout_tip: st.t("space_callout_tip"),
+        callout_important: st.t("space_callout_important"),
+        callout_warning: st.t("space_callout_warning"),
+        callout_caution: st.t("space_callout_caution"),
+        type_person: st.t("space_type_person"),
+        type_org: st.t("space_type_org"),
+        type_matter: st.t("space_type_matter"),
+        save: st.t("space_save"),
+        block_add: st.t("space_editor_block_add"),
+        block_actions: st.t("space_editor_block_actions"),
+        block_drag_hint: st.t("space_editor_block_drag_hint"),
+        block_move_up: st.t("space_editor_block_move_up"),
+        block_move_down: st.t("space_editor_block_move_down"),
+        block_duplicate: st.t("space_editor_block_duplicate"),
+        block_delete: st.t("space_editor_block_delete"),
+        code_copy: st.t("space_code_copy"),
+        code_copied: st.t("space_code_copied"),
+        table_row_before: st.t("space_table_row_before"),
+        table_row_after: st.t("space_table_row_after"),
+        table_del_row: st.t("space_table_del_row"),
+        table_col_before: st.t("space_table_col_before"),
+        table_col_after: st.t("space_table_col_after"),
+        table_del_col: st.t("space_table_del_col"),
+        table_toggle_header: st.t("space_table_toggle_header"),
+        table_delete: st.t("space_table_delete"),
+      };
+    }
 
-      const toolbar = el(doc, "div", "xv1-sp-toolbar");
-      const meta = el(doc, "div", "xv1-sp-toolbar-meta");
-      if (matter) {
-        const mBtn = button(doc, "xv1-sp-pill", matter.title);
-        mBtn.addEventListener("click", () => jumpTo("matters", matter.id));
-        meta.appendChild(mBtn);
+    /** 提取文本里的标题目录（供纯 DOM 兜底与初始目录展示）。 */
+    function extractMarkdownHeadings(text) {
+      const parsed = XV1.spaceMarkdown && typeof XV1.spaceMarkdown.parseFrontmatter === "function"
+        ? XV1.spaceMarkdown.parseFrontmatter(text)
+        : { body: String(text || "") };
+      const out = [];
+      let inFence = false;
+      for (const raw of parsed.body.split(/\r?\n/)) {
+        if (/^\s*(?:`{3,}|~{3,})/.test(raw)) { inFence = !inFence; continue; }
+        if (inFence) continue;
+        const m = /^(#{1,4})\s+(.+?)(?:\s+#+\s*)?$/.exec(raw.trim());
+        if (m) out.push({ level: m[1].length, text: m[2], pos: null });
       }
-      meta.appendChild(el(doc, "span", "xv1-muted xv1-sp-mono", mime + " · " + formatSize(verObj.size || file.size)));
+      return out;
+    }
 
-      const ctrls = el(doc, "div", "xv1-sp-toolbar-actions");
-      const verSel = el(doc, "select", "xv1-select xv1-sp-ver-select");
+    /** 渲染标题下方的单行紧凑元信息条（不压低首屏正文）。 */
+    function renderMetaStrip(file, verObj, isText, versions) {
+      const strip = el(doc, "div", "xv1-sp-meta-strip");
+      strip.setAttribute("data-role", "file-meta-strip");
+      const oldest = versions.length ? versions[versions.length - 1] : null;
+      const latest = versions.length ? versions[0] : null;
+      const createdText = safeFormatDateTime(st, file.created_at || (oldest && oldest.created_at) || null);
+      const updatedText = safeFormatDateTime(st, file.updated_at || (latest && latest.created_at) || (verObj && verObj.created_at) || null);
+      const parts = [];
+      if (createdText) parts.push(st.t("space_file_meta_created", { time: createdText }));
+      if (updatedText && updatedText !== createdText) parts.push(st.t("space_file_meta_updated", { time: updatedText }));
+      parts.push(formatSize(verObj.size || file.size));
+      if (isText) {
+        const bodyText = st.draftText !== null ? st.draftText : (st.fileText || "");
+        if (bodyText && XV1.spaceMarkdown && typeof XV1.spaceMarkdown.computeStats === "function") {
+          const stats = XV1.spaceMarkdown.computeStats(bodyText);
+          if (stats.words > 0) parts.push(st.t("space_file_stats_words", { words: stats.words }));
+          if (stats.readingMinutes > 0) parts.push(st.t("space_file_stats_read", { minutes: stats.readingMinutes }));
+        }
+      }
+      strip.appendChild(el(doc, "span", "xv1-sp-meta-text", parts.join(" · ")));
+
+      // 若 Frontmatter 含 tags / status，以轻量胶囊展示在同一行
+      const fmSrc = st.draftText !== null ? st.draftText : (st.fileText || "");
+      if (isText && fmSrc && XV1.spaceMarkdown && typeof XV1.spaceMarkdown.parseFrontmatter === "function") {
+        const fm = XV1.spaceMarkdown.parseFrontmatter(fmSrc);
+        const tagProp = fm.properties.find(p => /^(tags|status|category)$/i.test(p.key));
+        if (tagProp && tagProp.value) {
+          const chips = el(doc, "div", "xv1-sp-meta-tags");
+          for (const item of tagProp.value.split(",").map(x => x.trim()).filter(Boolean).slice(0, 4)) {
+            chips.appendChild(el(doc, "span", "xv1-sp-meta-tag", item));
+          }
+          strip.appendChild(chips);
+        }
+      }
+      return strip;
+    }
+
+    /** 渲染右侧 AFFiNE 风格检视抽屉（属性 + 可编辑自定义属性 + 版本历史 + 目录大纲，不挤压正文首屏）。 */
+    function renderFileInspector(file, ver, verObj, mime, isText, versions, isLatest, outlineHostRef, onPropsChanged) {
+      const aside = el(doc, "aside", "xv1-sp-inspector");
+      aside.setAttribute("data-role", "file-properties");
+
+      const head = el(doc, "div", "xv1-sp-inspector-head");
+      const tabWrap = el(doc, "div", "xv1-sp-inspector-tabs");
+      for (const tabKey of ["props", "outline"]) {
+        const tb = button(
+          doc,
+          "xv1-sp-inspector-tab" + (st.inspectorTab === tabKey ? " is-active" : ""),
+          st.t("space_file_inspector_" + tabKey),
+          "inspector-tab-" + tabKey,
+        );
+        tb.addEventListener("click", () => { st.inspectorTab = tabKey; renderBody(); });
+        tabWrap.appendChild(tb);
+      }
+      const closeBtn = button(doc, "xv1-sp-props-toggle", "×", "collapse-file-properties");
+      closeBtn.setAttribute("aria-label", st.t("space_file_props_collapse"));
+      closeBtn.addEventListener("click", () => { st.showFileProps = false; renderBody(); });
+      head.append(tabWrap, closeBtn);
+      aside.appendChild(head);
+
+      if (st.inspectorTab === "outline") {
+        const outlineBox = el(doc, "div", "xv1-sp-outline");
+        outlineBox.setAttribute("data-role", "file-outline");
+        renderOutlineList(outlineBox, st.fileHeadings);
+        outlineHostRef.node = outlineBox;
+        aside.appendChild(outlineBox);
+        return aside;
+      }
+
+      const grid = el(doc, "dl", "xv1-sp-prop-grid");
+      const addRow = (labelText, valueNode, role, iconName) => {
+        const dt = el(doc, "dt", "xv1-sp-prop-key");
+        if (iconName) dt.appendChild(svgIcon(doc, iconName, "xv1-sp-prop-ico"));
+        dt.appendChild(el(doc, "span", null, labelText));
+        const dd = el(doc, "dd", "xv1-sp-prop-val");
+        if (role) dd.setAttribute("data-prop", role);
+        if (typeof valueNode === "string") dd.textContent = valueNode;
+        else dd.appendChild(valueNode);
+        grid.append(dt, dd);
+      };
+
+      const oldest = versions.length ? versions[versions.length - 1] : null;
+      const latest = versions.length ? versions[0] : null;
+      const createdIso = file.created_at || (oldest && oldest.created_at) || null;
+      const updatedIso = file.updated_at || (latest && latest.created_at) || (verObj && verObj.created_at) || null;
+      const createdText = safeFormatDateTime(st, createdIso) || "—";
+      const updatedText = safeFormatDateTime(st, updatedIso) || "—";
+
+      addRow(st.t("space_file_prop_created"), createdText, "created_at", "calendar");
+      addRow(st.t("space_file_prop_updated"), updatedText, "updated_at", "clock");
+
+      // 所属项目（可直接切换或跳转）
+      const matterWrap = el(doc, "div", "xv1-sp-prop-inline");
+      const mSel = el(doc, "select", "xv1-select xv1-sp-prop-select");
+      mSel.setAttribute("data-role", "file-matter-select");
+      const noneOpt = el(doc, "option", null, st.t("space_no_matter"));
+      noneOpt.value = "";
+      mSel.appendChild(noneOpt);
+      for (const m of st.data.matters) {
+        const o = el(doc, "option", null, m.title);
+        o.value = m.id;
+        if (m.id === file.matter_id) o.selected = true;
+        mSel.appendChild(o);
+      }
+      mSel.addEventListener("change", () => {
+        const nextMatter = mSel.value || null;
+        mSel.disabled = true;
+        report((async () => {
+          try {
+            await runCommand(st, "vault.move_file", { file_id: file.id, matter_id: nextMatter }, false);
+            await loadAllData(st);
+            if (st.alive) renderBody();
+          } catch (err) {
+            if (st.alive) { st.fileLoadError = errorText(st, err); renderBody(); }
+          }
+        })());
+      });
+      matterWrap.appendChild(mSel);
+      const curMatter = st.data.matters.find(m => m.id === file.matter_id);
+      if (curMatter) {
+        const jumpBtn = button(doc, "xv1-sp-prop-link", st.t("space_file_open_matter"));
+        jumpBtn.addEventListener("click", () => jumpTo("matters", curMatter.id));
+        matterWrap.appendChild(jumpBtn);
+      }
+      addRow(st.t("space_file_prop_matter"), matterWrap, "matter", "folder");
+
+      // 文件类型
+      const typeLabel = friendlyMime(st, mime);
+      addRow(st.t("space_file_prop_type"), typeLabel, "content_type", "doc");
+
+      // 大小与字数统计
+      const sizeParts = [formatSize(verObj.size || file.size)];
+      const bodyText = st.draftText !== null ? st.draftText : (st.fileText || "");
+      if (isText && bodyText && XV1.spaceMarkdown && typeof XV1.spaceMarkdown.computeStats === "function") {
+        const stats = XV1.spaceMarkdown.computeStats(bodyText);
+        if (stats.words > 0) sizeParts.push(st.t("space_file_stats_words", { words: stats.words }));
+        if (stats.readingMinutes > 0) sizeParts.push(st.t("space_file_stats_read", { minutes: stats.readingMinutes }));
+      }
+      addRow(st.t("space_file_prop_size"), sizeParts.join(" · "), "size", "size");
+
+      // 来源 / 创建与更新者
+      const createdBy = file.created_by || (oldest && oldest.by) || null;
+      const updatedBy = file.updated_by || (latest && latest.by) || (verObj && verObj.by) || null;
+      if (createdBy || updatedBy) {
+        const srcText = createdBy && updatedBy && createdBy !== updatedBy
+          ? actorLabel(st, createdBy) + " / " + actorLabel(st, updatedBy)
+          : actorLabel(st, createdBy || updatedBy);
+        addRow(st.t("space_file_prop_source"), srcText, "source", "user");
+      }
+
+      // 数据标签
+      const lblText = formatFileLabel(st, file.label);
+      if (lblText) addRow(st.t("space_file_prop_label"), lblText, "label", "shield");
+
+      aside.appendChild(grid);
+
+      // 自定义 Frontmatter 属性区（支持原位增、改、删并无损写回 YAML）
+      if (isText && XV1.spaceMarkdown && typeof XV1.spaceMarkdown.parseFrontmatter === "function") {
+        const customSec = el(doc, "div", "xv1-sp-inspector-sec");
+        customSec.setAttribute("data-role", "file-custom-props");
+        const cHead = el(doc, "div", "xv1-sp-inspector-sec-head");
+        cHead.appendChild(el(doc, "span", "xv1-sp-props-title", st.t("space_file_custom_props")));
+        if (isLatest) {
+          const addBtn = button(doc, "xv1-sp-prop-link", st.t("space_file_prop_add"), "add-custom-prop");
+          addBtn.addEventListener("click", () => {
+            st.addingCustomProp = !st.addingCustomProp;
+            renderCustomPropsBody();
+          });
+          cHead.appendChild(addBtn);
+        }
+        customSec.appendChild(cHead);
+        const cBody = el(doc, "div", "xv1-sp-custom-props-body");
+        customSec.appendChild(cBody);
+
+        function readProps() {
+          const curSrc = st.wysiwygHandle
+            ? st.wysiwygHandle.getMarkdown()
+            : (st.draftText !== null ? st.draftText : (st.fileText || ""));
+          return XV1.spaceMarkdown.parseFrontmatter(curSrc).properties.map(p => ({ key: p.key, value: p.value }));
+        }
+
+        function commitProps(nextProps) {
+          if (st.wysiwygHandle && typeof st.wysiwygHandle.setFrontmatterProperties === "function") {
+            st.draftText = st.wysiwygHandle.setFrontmatterProperties(nextProps);
+          } else {
+            const curSrc = st.draftText !== null ? st.draftText : (st.fileText || "");
+            st.draftText = XV1.spaceMarkdown.applyFrontmatter(curSrc, nextProps);
+          }
+          if (typeof onPropsChanged === "function") onPropsChanged();
+        }
+
+        function renderCustomPropsBody() {
+          cBody.replaceChildren();
+          const props = readProps();
+          if (props.length) {
+            const list = el(doc, "div", "xv1-sp-cprop-list");
+            props.forEach((prop, idx) => {
+              const row = el(doc, "div", "xv1-sp-cprop-row");
+              const keyEl = el(doc, "span", "xv1-sp-prop-key xv1-sp-cprop-key", prop.key);
+              if (isLatest) {
+                const valWrap = el(doc, "div", "xv1-sp-cprop-edit");
+                const valIn = el(doc, "input", "xv1-input xv1-sp-cprop-input");
+                valIn.type = "text";
+                valIn.value = prop.value || "";
+                valIn.setAttribute("data-prop", "fm-" + prop.key);
+                valIn.setAttribute("placeholder", st.t("space_file_prop_val_placeholder"));
+                valIn.addEventListener("change", () => {
+                  const latestProps = readProps();
+                  if (latestProps[idx]) latestProps[idx].value = valIn.value.trim();
+                  commitProps(latestProps);
+                });
+                const delBtn = button(doc, "xv1-sp-cprop-del", "×", "del-prop-" + prop.key);
+                delBtn.setAttribute("title", st.t("space_file_prop_delete"));
+                delBtn.setAttribute("aria-label", st.t("space_file_prop_delete"));
+                delBtn.addEventListener("click", () => {
+                  const latestProps = readProps().filter((_, i) => i !== idx);
+                  commitProps(latestProps);
+                  renderCustomPropsBody();
+                });
+                valWrap.append(valIn, delBtn);
+                row.append(keyEl, valWrap);
+              } else {
+                const valSpan = el(doc, "span", "xv1-sp-prop-val", prop.value || "—");
+                valSpan.setAttribute("data-prop", "fm-" + prop.key);
+                row.append(keyEl, valSpan);
+              }
+              list.appendChild(row);
+            });
+            cBody.appendChild(list);
+          }
+
+          if (isLatest && st.addingCustomProp) {
+            const form = el(doc, "form", "xv1-sp-cprop-form");
+            form.setAttribute("data-role", "custom-prop-form");
+            const kIn = el(doc, "input", "xv1-input xv1-sp-cprop-input");
+            kIn.type = "text";
+            kIn.required = true;
+            kIn.setAttribute("data-role", "custom-prop-key");
+            kIn.setAttribute("placeholder", st.t("space_file_prop_key_placeholder"));
+            const vIn = el(doc, "input", "xv1-input xv1-sp-cprop-input");
+            vIn.type = "text";
+            vIn.setAttribute("data-role", "custom-prop-val");
+            vIn.setAttribute("placeholder", st.t("space_file_prop_val_placeholder"));
+            const fActs = el(doc, "div", "xv1-sp-prop-inline");
+            const ok = el(doc, "button", "xv1-button xv1-button--primary xv1-sp-btn-xs", st.t("space_save"));
+            ok.type = "submit";
+            const cancel = button(doc, "xv1-button xv1-button--quiet xv1-sp-btn-xs", st.t("space_cancel"));
+            cancel.addEventListener("click", () => { st.addingCustomProp = false; renderCustomPropsBody(); });
+            fActs.append(ok, cancel);
+            form.append(kIn, vIn, fActs);
+            form.addEventListener("submit", ev => {
+              ev.preventDefault();
+              const k = kIn.value.trim();
+              if (!k) return;
+              const nextProps = readProps();
+              const existing = nextProps.find(p => p.key === k);
+              if (existing) existing.value = vIn.value.trim();
+              else nextProps.push({ key: k, value: vIn.value.trim() });
+              st.addingCustomProp = false;
+              commitProps(nextProps);
+              renderCustomPropsBody();
+            });
+            cBody.appendChild(form);
+          }
+        }
+
+        renderCustomPropsBody();
+        aside.appendChild(customSec);
+      }
+
+      // 版本历史（独立区块收纳在属性抽屉底部）
+      const verSec = el(doc, "div", "xv1-sp-inspector-sec");
+      verSec.setAttribute("data-role", "file-versions-section");
+      const verHead = el(doc, "div", "xv1-sp-inspector-sec-head");
+      verHead.appendChild(el(doc, "span", "xv1-sp-props-title", st.t("space_file_prop_versions")));
+      verHead.appendChild(el(doc, "span", "xv1-muted xv1-sp-prop-hint", st.t("space_file_version_count", { count: versions.length })));
+      verSec.appendChild(verHead);
+
+      const verTop = el(doc, "div", "xv1-sp-prop-inline");
+      const verSel = el(doc, "select", "xv1-select xv1-sp-prop-ver-select");
       verSel.setAttribute("data-role", "file-version-select");
-      const versions = st.fileVersions.length ? st.fileVersions : [{ version: file.version, name: file.name, size: file.size, content_type: file.content_type }];
       for (const v of versions) {
-        const o = el(doc, "option", null, "v" + String(v.version) + (v.version === file.version ? " (" + st.t("space_latest") + ")" : ""));
+        const suffix = v.version === file.version ? " (" + st.t("space_latest") + ")" : "";
+        const o = el(doc, "option", null, "v" + String(v.version) + suffix);
         o.value = String(v.version);
         if (v.version === ver) o.selected = true;
         verSel.appendChild(o);
       }
       verSel.addEventListener("change", () => {
-        st.editingFile = false;
-        st.selectedFileVersion = Number(verSel.value);
-        report(loadFileDetail(file, st.selectedFileVersion));
+        const nextVer = Number(verSel.value);
+        if (nextVer === st.selectedFileVersion) return;
+        verSel.value = String(st.selectedFileVersion || ver);
+        guardDirty(() => {
+          st.editingFile = false;
+          clearDraftState();
+          st.selectedFileVersion = nextVer;
+          report(loadFileDetail(file, nextVer));
+        });
       });
-      ctrls.appendChild(verSel);
+      verTop.appendChild(verSel);
+      if (versions.length > 0) {
+        const histBtn = button(
+          doc,
+          "xv1-sp-prop-link",
+          st.t(st.showVersionHistory ? "space_file_version_history_hide" : "space_file_version_history_show"),
+          "toggle-version-history",
+        );
+        histBtn.addEventListener("click", () => { st.showVersionHistory = !st.showVersionHistory; renderBody(); });
+        verTop.appendChild(histBtn);
+      }
+      verSec.appendChild(verTop);
 
+      if (st.showVersionHistory && versions.length) {
+        const ul = el(doc, "ul", "xv1-sp-ver-list");
+        ul.setAttribute("data-role", "file-version-list");
+        for (const v of versions) {
+          const li = el(doc, "li", "xv1-sp-ver-item" + (v.version === ver ? " is-active" : ""));
+          const pickBtn = button(doc, "xv1-sp-ver-btn");
+          const vHead = el(doc, "span", "xv1-sp-ver-badge", "v" + String(v.version) + (v.version === file.version ? " · " + st.t("space_latest") : ""));
+          const vMetaParts = [];
+          const vDate = safeFormatDateTime(st, v.created_at);
+          if (vDate) vMetaParts.push(vDate);
+          if (v.by) vMetaParts.push(actorLabel(st, v.by));
+          vMetaParts.push(formatSize(v.size));
+          pickBtn.append(vHead, el(doc, "span", "xv1-muted xv1-sp-ver-meta", vMetaParts.join(" · ")));
+          pickBtn.addEventListener("click", () => {
+            if (v.version === ver) return;
+            guardDirty(() => {
+              st.editingFile = false;
+              clearDraftState();
+              st.selectedFileVersion = v.version;
+              report(loadFileDetail(file, v.version));
+            });
+          });
+          li.appendChild(pickBtn);
+          ul.appendChild(li);
+        }
+        verSec.appendChild(ul);
+      }
+
+      aside.appendChild(verSec);
+      return aside;
+    }
+
+    /** 渲染目录大纲列表（点击平滑滚动到对应标题）。 */
+    function renderOutlineList(container, headings) {
+      container.replaceChildren();
+      if (!headings || !headings.length) {
+        container.appendChild(el(doc, "p", "xv1-muted xv1-sp-outline-empty", st.t("space_file_outline_empty")));
+        return;
+      }
+      const ul = el(doc, "ul", "xv1-sp-outline-list");
+      for (const h of headings) {
+        const li = el(doc, "li", "xv1-sp-outline-item is-h" + String(h.level));
+        const btn = button(doc, "xv1-sp-outline-btn", h.text);
+        btn.addEventListener("click", () => {
+          if (st.wysiwygHandle && typeof h.pos === "number") {
+            st.wysiwygHandle.scrollToPos(h.pos);
+          }
+        });
+        li.appendChild(btn);
+        ul.appendChild(li);
+      }
+      container.appendChild(ul);
+    }
+
+    /** 渲染升级版 Markdown 编辑器（格式工具栏 + 源码/分栏/预览模式）。 */
+    function renderMarkdownEditor(content, file, mime) {
+      const form = el(doc, "form", "xv1-form xv1-sp-editor-form");
+
+      const nameInput = el(doc, "input", "xv1-input xv1-sp-editor-title");
+      nameInput.type = "text";
+      nameInput.value = st.draftName !== null ? st.draftName : file.name;
+      nameInput.setAttribute("placeholder", st.t("space_file_name_placeholder"));
+      nameInput.addEventListener("input", () => { st.draftName = nameInput.value; });
+
+      const area = el(doc, "textarea", "xv1-textarea xv1-sp-textarea");
+      area.rows = 18;
+      area.value = st.draftText !== null ? st.draftText : (st.fileText || "");
+      area.setAttribute("data-role", "file-editor");
+      area.setAttribute("placeholder", st.t("space_file_content_placeholder"));
+
+      const previewPane = el(doc, "div", "xv1-sp-prose xv1-sp-editor-preview");
+      previewPane.setAttribute("data-role", "file-editor-preview");
+
+      function updatePreview() {
+        const src = area.value || "";
+        if (!src.trim()) {
+          previewPane.replaceChildren(el(doc, "p", "xv1-muted", st.t("space_file_empty_preview")));
+        } else {
+          previewPane.replaceChildren(renderMarkdown(doc, src, st, jumpTo));
+        }
+      }
+
+      area.addEventListener("input", () => {
+        st.draftText = area.value;
+        if (st.editorMode !== "write") updatePreview();
+      });
+      area.addEventListener("keydown", ev => {
+        if (ev.key === "Tab") {
+          ev.preventDefault();
+          const start = area.selectionStart || 0;
+          const end = area.selectionEnd || 0;
+          area.value = area.value.slice(0, start) + "  " + area.value.slice(end);
+          if (typeof area.setSelectionRange === "function") area.setSelectionRange(start + 2, start + 2);
+          area.dispatchEvent(new root.Event("input", { bubbles: true }));
+        }
+      });
+
+      // 格式工具栏与视图切换
+      const bar = el(doc, "div", "xv1-sp-md-toolbar");
+      const fmtGroup = el(doc, "div", "xv1-sp-md-fmt");
+      const fmtItems = [
+        ["h1", "H1", "space_editor_fmt_h1"],
+        ["h2", "H2", "space_editor_fmt_h2"],
+        ["h3", "H3", "space_editor_fmt_h3"],
+        ["bold", "B", "space_editor_fmt_bold"],
+        ["italic", "I", "space_editor_fmt_italic"],
+        ["strike", "S", "space_editor_fmt_strike"],
+        ["code", "</>", "space_editor_fmt_code"],
+        ["ul", "•", "space_editor_fmt_ul"],
+        ["ol", "1.", "space_editor_fmt_ol"],
+        ["task", "☑", "space_editor_fmt_task"],
+        ["quote", "❝", "space_editor_fmt_quote"],
+        ["hr", "—", "space_editor_fmt_hr"],
+        ["codeblock", "{}", "space_editor_fmt_codeblock"],
+        ["table", "⊞", "space_editor_fmt_table"],
+      ];
+      for (const [act, glyph, tipKey] of fmtItems) {
+        const b = button(doc, "xv1-sp-fmt-btn", glyph, "fmt-" + act);
+        b.setAttribute("title", st.t(tipKey));
+        b.setAttribute("aria-label", st.t(tipKey));
+        b.addEventListener("click", () => {
+          if (st.editorMode === "preview") { st.editorMode = "split"; renderBody(); return; }
+          applyMarkdownFormat(area, act);
+        });
+        fmtGroup.appendChild(b);
+      }
+
+      const modeGroup = el(doc, "div", "xv1-sp-md-modes");
+      for (const m of ["write", "split", "preview"]) {
+        const mb = button(
+          doc,
+          "xv1-sp-mode-btn" + (st.editorMode === m ? " is-active" : ""),
+          st.t("space_editor_mode_" + m),
+          "editor-mode-" + m,
+        );
+        mb.addEventListener("click", () => {
+          st.draftName = nameInput.value;
+          st.draftText = area.value;
+          st.editorMode = m;
+          renderBody();
+        });
+        modeGroup.appendChild(mb);
+      }
+      bar.append(fmtGroup, modeGroup);
+
+      const panes = el(doc, "div", "xv1-sp-editor-panes is-" + st.editorMode);
+      if (st.editorMode === "write") {
+        panes.appendChild(area);
+      } else if (st.editorMode === "preview") {
+        updatePreview();
+        panes.appendChild(previewPane);
+      } else {
+        updatePreview();
+        panes.append(area, previewPane);
+      }
+
+      const status = el(doc, "p", "xv1-muted");
+      const actions = el(doc, "div", "xv1-sp-actions");
+      const saveBtn = el(doc, "button", "xv1-button xv1-button--primary", st.t("space_save_new_version"));
+      saveBtn.type = "submit";
+      const cancelBtn = button(doc, "xv1-button xv1-button--quiet", st.t("space_cancel"));
+      cancelBtn.addEventListener("click", () => {
+        st.editingFile = false;
+        st.draftName = null;
+        st.draftText = null;
+        renderBody();
+      });
+      actions.append(saveBtn, cancelBtn, status);
+
+      form.append(nameInput, bar, panes, actions);
+      form.addEventListener("submit", ev => {
+        ev.preventDefault();
+        saveBtn.disabled = true;
+        status.textContent = st.t("space_saving");
+        const fd = new root.FormData();
+        const nextName = (nameInput.value || "").trim() || file.name;
+        const bodyText = st.editorMode === "preview" ? (st.draftText !== null ? st.draftText : (st.fileText || "")) : area.value;
+        fd.append("file_id", file.id);
+        fd.append("name", nextName);
+        const filename = /\.[a-z0-9]+$/i.test(nextName) ? nextName : nextName + ".md";
+        fd.append("file", makeTextFile(bodyText, filename, mime || "text/markdown"), filename);
+        report((async () => {
+          try {
+            const res = await runCommand(st, "vault.replace_file", fd, true);
+            await loadAllData(st);
+            if (!st.alive) return;
+            const updated = st.data.files.find(f => f.id === file.id);
+            const nextVer = (res && res.data && res.data.version) || (updated && updated.version) || file.version + 1;
+            st.editingFile = false;
+            st.draftName = null;
+            st.draftText = null;
+            st.selectedFileVersion = nextVer;
+            renderTabs();
+            if (updated) await loadFileDetail(updated, nextVer);
+          } catch (err) {
+            if (!st.alive) return;
+            saveBtn.disabled = false;
+            status.textContent = errorText(st, err);
+          }
+        })());
+      });
+      content.appendChild(form);
+    }
+
+    function renderFileViewer(main, file) {
+      destroyWysiwyg();
+      const ver = st.selectedFileVersion || file.version;
+      const isLatest = ver === file.version;
+      const versions = st.fileVersions.length
+        ? st.fileVersions
+        : [{
+          version: file.version,
+          name: file.name,
+          size: file.size,
+          content_type: file.content_type,
+          created_at: file.updated_at || file.created_at || null,
+          by: file.updated_by || file.created_by || null,
+        }];
+      const verObj = versions.find(v => v.version === ver) || file;
+      const mime = String(verObj.content_type || file.content_type || "");
+      const isText = TEXT_MIME.test(mime);
+      const isImage = IMAGE_MIME.test(mime);
+      const matter = st.data.matters.find(m => m.id === file.matter_id) || null;
+      const hasWysiwyg = Boolean(st.editorMod && typeof st.editorMod.mountEditor === "function");
+
+      // AFFiNE 48px 极简顶栏：左侧面包屑（项目 / 文档名）+ 保存态，右侧紧凑图标操作
+      const toolbar = el(doc, "div", "xv1-sp-toolbar");
+      const meta = el(doc, "div", "xv1-sp-toolbar-meta");
+      const crumb = el(doc, "div", "xv1-sp-breadcrumb");
+      if (matter) {
+        const mBtn = button(doc, "xv1-sp-crumb-btn");
+        mBtn.append(svgIcon(doc, "folder"), el(doc, "span", null, matter.title));
+        mBtn.addEventListener("click", () => jumpTo("matters", matter.id));
+        crumb.append(mBtn, el(doc, "span", "xv1-sp-crumb-sep", "/"));
+      }
+      const docCrumb = el(doc, "span", "xv1-sp-crumb-cur");
+      docCrumb.append(svgIcon(doc, "doc"), el(doc, "span", "xv1-sp-crumb-name", file.name));
+      crumb.appendChild(docCrumb);
+      meta.appendChild(crumb);
+
+      const saveStateEl = el(doc, "span", "xv1-sp-save-state");
+      saveStateEl.setAttribute("data-role", "doc-save-state");
+      if (st.wysiwygSaving) saveStateEl.textContent = st.t("space_saving");
+      else if (st.wysiwygDirty) saveStateEl.textContent = st.t("space_file_unsaved");
+      else if (st.wysiwygSavedNotice) saveStateEl.textContent = st.t("space_file_saved");
+      meta.appendChild(saveStateEl);
+
+      const ctrls = el(doc, "div", "xv1-sp-toolbar-actions");
+
+      const saveDocBtn = button(doc, "xv1-button xv1-button--primary", st.t("space_save"), "save-doc");
+      saveDocBtn.hidden = !(isText && isLatest && !st.editingFile && st.wysiwygDirty);
+      const performWysiwygSave = afterSave => {
+        if (st.wysiwygSaving || !isLatest || !isText) return;
+        st.wysiwygSaving = true;
+        saveDocBtn.disabled = true;
+        saveStateEl.textContent = st.t("space_saving");
+        const nextName = (st.draftName !== null ? st.draftName : file.name).trim() || file.name;
+        const bodyText = st.wysiwygHandle ? st.wysiwygHandle.getMarkdown() : (st.draftText !== null ? st.draftText : (st.fileText || ""));
+        const fd = new root.FormData();
+        fd.append("file_id", file.id);
+        fd.append("name", nextName);
+        const filename = /\.[a-z0-9]+$/i.test(nextName) ? nextName : nextName + ".md";
+        fd.append("file", makeTextFile(bodyText, filename, mime || "text/markdown"), filename);
+        report((async () => {
+          try {
+            const res = await runCommand(st, "vault.replace_file", fd, true);
+            await loadAllData(st);
+            if (!st.alive) return;
+            const updated = st.data.files.find(f => f.id === file.id);
+            const nextVer = (res && res.data && res.data.version) || (updated && updated.version) || file.version + 1;
+            st.wysiwygSaving = false;
+            clearDraftState();
+            st.wysiwygSavedNotice = true;
+            st.selectedFileVersion = nextVer;
+            renderTabs();
+            if (typeof afterSave === "function") {
+              afterSave();
+            } else if (updated) {
+              await loadFileDetail(updated, nextVer);
+            }
+          } catch (err) {
+            if (!st.alive) return;
+            st.wysiwygSaving = false;
+            saveDocBtn.disabled = false;
+            saveStateEl.textContent = errorText(st, err);
+          }
+        })());
+      };
+      st.currentSaveFn = performWysiwygSave;
+      saveDocBtn.addEventListener("click", () => performWysiwygSave());
+      ctrls.appendChild(saveDocBtn);
+
+      if (isText && isLatest) {
+        const toggleLabel = hasWysiwyg
+          ? st.t(st.editingFile ? "space_file_wysiwyg_mode" : "space_file_source_mode")
+          : st.t(st.editingFile ? "space_preview" : "space_edit");
+        const editBtn = button(
+          doc,
+          hasWysiwyg ? "xv1-sp-tool-btn" : "xv1-button xv1-button--primary",
+          null,
+          "toggle-edit",
+        );
+        editBtn.append(svgIcon(doc, "code"), el(doc, "span", null, toggleLabel));
+        editBtn.addEventListener("click", () => {
+          if (!st.editingFile && st.wysiwygHandle) {
+            st.draftText = st.wysiwygHandle.getMarkdown();
+          }
+          st.editingFile = !st.editingFile;
+          renderBody();
+        });
+        ctrls.appendChild(editBtn);
+      }
+
+      const propsBtn = button(
+        doc,
+        "xv1-sp-tool-btn" + (st.showFileProps ? " is-active" : ""),
+        null,
+        "toggle-file-properties",
+      );
+      propsBtn.append(svgIcon(doc, "info"), el(doc, "span", null, st.t("space_file_props_toggle")));
+      propsBtn.setAttribute("aria-expanded", st.showFileProps ? "true" : "false");
+      propsBtn.addEventListener("click", () => { st.showFileProps = !st.showFileProps; renderBody(); });
+      ctrls.appendChild(propsBtn);
+
+      const dl = el(doc, "a", "xv1-sp-tool-btn");
+      dl.append(svgIcon(doc, "download"), el(doc, "span", null, st.t("space_download")));
+      dl.setAttribute("href", "/v2/files/" + encodeURIComponent(file.id) + "?version=" + encodeURIComponent(String(ver)));
+      dl.setAttribute("download", file.name);
+      ctrls.appendChild(dl);
+
+      toolbar.append(meta, ctrls);
+      main.appendChild(toolbar);
+
+      // 未保存离开确认横幅挂载点
+      const guardHost = el(doc, "div", "xv1-sp-guard-host");
+      guardHost.hidden = true;
+      st.guardHostEl = guardHost;
+      renderUnsavedGuard(guardHost);
+      main.appendChild(guardHost);
+
+      // 仅在预览旧历史版本时给出明确横幅提示并提供“回到最新”与“恢复此版本”
       if (!isLatest) {
-        const restoreBtn = button(doc, "xv1-button xv1-button--quiet", st.t("space_restore_version"), "restore-version");
+        const banner = el(doc, "div", "xv1-sp-history-banner");
+        banner.setAttribute("data-role", "file-history-banner");
+        const vDate = safeFormatDateTime(st, verObj.created_at);
+        const msg = st.t("space_file_viewing_history", { version: ver }) + (vDate ? " · " + vDate : "");
+        const bActs = el(doc, "div", "xv1-sp-history-actions");
+        const backBtn = button(doc, "xv1-button xv1-button--quiet", st.t("space_file_back_latest"), "back-to-latest");
+        backBtn.addEventListener("click", () => {
+          st.editingFile = false;
+          st.wysiwygDirty = false;
+          st.selectedFileVersion = file.version;
+          report(loadFileDetail(file, file.version));
+        });
+        const restoreBtn = button(doc, "xv1-button xv1-button--primary", st.t("space_restore_version"), "restore-version");
         restoreBtn.addEventListener("click", () => {
           restoreBtn.disabled = true;
           report((async () => {
@@ -534,87 +1456,102 @@
             }
           })());
         });
-        ctrls.appendChild(restoreBtn);
+        bActs.append(backBtn, restoreBtn);
+        banner.append(el(doc, "span", null, msg), bActs);
+        main.appendChild(banner);
       }
 
-      if (isText && isLatest) {
-        const editBtn = button(doc, "xv1-button xv1-button--primary", st.t(st.editingFile ? "space_preview" : "space_edit"), "toggle-edit");
-        editBtn.addEventListener("click", () => { st.editingFile = !st.editingFile; renderBody(); });
-        ctrls.appendChild(editBtn);
-      }
-
-      const dl = el(doc, "a", "xv1-button xv1-button--quiet", st.t("space_download"));
-      dl.setAttribute("href", "/v2/files/" + encodeURIComponent(file.id) + "?version=" + encodeURIComponent(String(ver)));
-      dl.setAttribute("download", file.name);
-      ctrls.appendChild(dl);
-
-      toolbar.append(meta, ctrls);
-      main.appendChild(toolbar);
-
+      // 主画布 + 右侧 AFFiNE 属性/目录抽屉双栏布局
+      const shell = el(doc, "div", "xv1-sp-doc-shell" + (st.showFileProps && !st.editingFile ? " has-inspector" : ""));
+      const canvas = el(doc, "div", "xv1-sp-canvas");
       const content = el(doc, "div", "xv1-sp-doc");
       content.setAttribute("data-role", "file-viewer");
-      content.appendChild(el(doc, "h2", "xv1-sp-doc-title", file.name));
+
+      const markDirty = () => {
+        st.wysiwygDirty = true;
+        st.wysiwygSavedNotice = false;
+        saveStateEl.textContent = st.t("space_file_unsaved");
+        if (isText && isLatest && !st.editingFile) {
+          saveDocBtn.hidden = false;
+        }
+      };
+
+      const metaStripHost = el(doc, "div", "xv1-sp-meta-host");
+      const refreshMetaStrip = () => {
+        metaStripHost.replaceChildren(renderMetaStrip(file, verObj, isText, versions));
+      };
+
+      if (!st.editingFile) {
+        if (isText && isLatest && hasWysiwyg) {
+          const titleIn = el(doc, "input", "xv1-sp-page-title");
+          titleIn.type = "text";
+          titleIn.value = st.draftName !== null ? st.draftName : file.name;
+          titleIn.setAttribute("data-role", "doc-title-input");
+          titleIn.setAttribute("placeholder", st.t("space_file_name_placeholder"));
+          titleIn.addEventListener("input", () => {
+            st.draftName = titleIn.value;
+            markDirty();
+          });
+          titleIn.addEventListener("keydown", ev => {
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              if (st.wysiwygHandle) st.wysiwygHandle.focus();
+            } else if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") {
+              ev.preventDefault();
+              performWysiwygSave();
+            }
+          });
+          content.appendChild(titleIn);
+        } else {
+          content.appendChild(el(doc, "h1", "xv1-sp-page-title", file.name));
+        }
+        refreshMetaStrip();
+        content.appendChild(metaStripHost);
+      }
+
+      const outlineHostRef = { node: null };
 
       if (st.fileLoading) {
         content.appendChild(el(doc, "p", "xv1-muted", st.t("loading")));
       } else if (st.fileLoadError) {
         content.appendChild(el(doc, "p", "xv1-error", st.fileLoadError));
       } else if (st.editingFile && isText) {
-        const form = el(doc, "form", "xv1-form");
-        const nameInput = el(doc, "input", "xv1-input");
-        nameInput.type = "text";
-        nameInput.value = file.name;
-        const area = el(doc, "textarea", "xv1-textarea xv1-sp-textarea");
-        area.rows = 15;
-        area.value = st.fileText || "";
-        area.setAttribute("data-role", "file-editor");
-        const status = el(doc, "p", "xv1-muted");
-        const actions = el(doc, "div", "xv1-sp-actions");
-        const saveBtn = el(doc, "button", "xv1-button xv1-button--primary", st.t("space_save_new_version"));
-        saveBtn.type = "submit";
-        const cancelBtn = button(doc, "xv1-button xv1-button--quiet", st.t("space_cancel"));
-        cancelBtn.addEventListener("click", () => { st.editingFile = false; renderBody(); });
-        actions.append(saveBtn, cancelBtn, status);
-        form.append(el(doc, "label", "xv1-field-label", st.t("space_file_name")), nameInput, area, actions);
-        form.addEventListener("submit", ev => {
-          ev.preventDefault();
-          saveBtn.disabled = true;
-          status.textContent = st.t("space_saving");
-          const fd = new root.FormData();
-          const nextName = nameInput.value.trim() || file.name;
-          fd.append("file_id", file.id);
-          fd.append("name", nextName);
-          const filename = /\.[a-z0-9]+$/i.test(nextName) ? nextName : nextName + ".md";
-          fd.append("file", makeTextFile(area.value, filename, mime || "text/markdown"), filename);
-          report((async () => {
-            try {
-              const res = await runCommand(st, "vault.replace_file", fd, true);
-              await loadAllData(st);
-              if (!st.alive) return;
-              const updated = st.data.files.find(f => f.id === file.id);
-              const nextVer = (res && res.data && res.data.version) || (updated && updated.version) || file.version + 1;
-              st.editingFile = false;
-              st.selectedFileVersion = nextVer;
-              renderTabs();
-              if (updated) await loadFileDetail(updated, nextVer);
-            } catch (err) {
-              if (!st.alive) return;
-              saveBtn.disabled = false;
-              status.textContent = errorText(st, err);
-            }
-          })());
+        renderMarkdownEditor(content, file, mime);
+      } else if (isText && hasWysiwyg) {
+        const editorHost = el(doc, "div", "xv1-sp-wysiwyg-host");
+        content.appendChild(editorHost);
+        const initialMd = st.draftText !== null ? st.draftText : (st.fileText || "");
+        st.fileHeadings = extractMarkdownHeadings(initialMd);
+        st.wysiwygHandle = st.editorMod.mountEditor(editorHost, {
+          markdown: initialMd,
+          editable: isLatest,
+          entities: st.data.entities,
+          matters: st.data.matters,
+          labels: editorLabels(),
+          onJump: jumpTo,
+          onChange(nextMd) {
+            st.draftText = nextMd;
+            markDirty();
+          },
+          onHeadings(headings) {
+            st.fileHeadings = headings;
+            if (outlineHostRef.node) renderOutlineList(outlineHostRef.node, headings);
+          },
+          onSave: performWysiwygSave,
         });
-        content.appendChild(form);
       } else if (isText) {
+        st.fileHeadings = extractMarkdownHeadings(st.fileText || "");
         const prose = el(doc, "div", "xv1-sp-prose");
         prose.appendChild(renderMarkdown(doc, st.fileText || "", st, jumpTo));
         content.appendChild(prose);
       } else if (isImage) {
+        st.fileHeadings = [];
         const img = el(doc, "img", "xv1-sp-img");
         img.setAttribute("src", "/v2/files/" + encodeURIComponent(file.id) + "?version=" + encodeURIComponent(String(ver)));
         img.setAttribute("alt", file.name);
         content.appendChild(img);
       } else {
+        st.fileHeadings = [];
         const box = el(doc, "div", "xv1-card xv1-sp-binary");
         box.append(
           el(doc, "p", "xv1-muted", st.t("space_binary_preview_hint")),
@@ -623,7 +1560,15 @@
         content.appendChild(box);
       }
 
-      main.appendChild(content);
+      canvas.appendChild(content);
+      shell.appendChild(canvas);
+      if (st.showFileProps && !st.editingFile) {
+        shell.appendChild(renderFileInspector(file, ver, verObj, mime, isText, versions, isLatest, outlineHostRef, () => {
+          markDirty();
+          refreshMetaStrip();
+        }));
+      }
+      main.appendChild(shell);
     }
 
     // ---- TAB: 项目 / 事项聚合 ----
@@ -1064,6 +2009,10 @@
 
     function renderBody() {
       if (!st.alive) return;
+      if (st.tab !== "files") {
+        destroyWysiwyg();
+        st.guardHostEl = null;
+      }
       if (st.tab !== "graph" && st.graphHandle) { st.graphHandle.destroy(); st.graphHandle = null; }
       if (st.tab === "files") renderFilesTab();
       else if (st.tab === "matters") renderMattersTab();
@@ -1074,14 +2023,28 @@
 
     body.replaceChildren(el(doc, "p", "xv1-muted xv1-sp-pad", st.t("loading")));
     renderTabs();
-    await loadAllData(st);
-    if (!st.alive) return { unmount() {} };
+    const [, , editorMod] = await Promise.all([
+      loadAllData(st),
+      XV1.spaceMarkdown ? Promise.resolve() : st.loader.load("space-markdown.js").catch(err => root.console.warn("xv1: space-markdown load failed", err)),
+      loadWysiwygEditor(doc),
+    ]);
+    if (!st.alive) {
+      if (root.window && typeof root.window.removeEventListener === "function") {
+        root.window.removeEventListener("beforeunload", onBeforeUnload);
+      }
+      return { unmount() {} };
+    }
+    st.editorMod = editorMod;
     renderTabs();
     renderBody();
 
     return {
       unmount() {
         st.alive = false;
+        destroyWysiwyg();
+        if (root.window && typeof root.window.removeEventListener === "function") {
+          root.window.removeEventListener("beforeunload", onBeforeUnload);
+        }
         if (st.graphHandle) { st.graphHandle.destroy(); st.graphHandle = null; }
       },
     };

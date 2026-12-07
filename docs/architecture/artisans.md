@@ -227,8 +227,8 @@ Docker 路径照 `DockerSandboxProvider` 的现有代码写，还没有在真 Do
 
 | 查询 | 参数 | 结果 |
 | --- | --- | --- |
-| `vault.files` | `matter_id?` | `{"files": [{id, name, version, content_type, size, matter_id}]}`，不含已删的，各取最新版 |
-| `vault.versions` | `file_id` | `{"versions": [{version, name, content_type, size}]}`，旧到新 |
+| `vault.files` | `matter_id?` | `{"files": [{id, name, version, content_type, size, matter_id, created_at, updated_at, created_by, updated_by, label}]}`，不含已删的，各取最新版 |
+| `vault.versions` | `file_id` | `{"versions": [{version, name, content_type, size, created_at, by}]}`，旧到新 |
 | `workshop.jobs` | `commission_id?`、`state?` | `{"jobs": [{job_id, artisan_id, state, attempt, artifact_ids, blocker, reason_code, commission_id, created_at}]}`，先派的在前 |
 
 ## HTTP
