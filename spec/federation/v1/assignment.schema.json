@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuanpu.dev/spec/federation/v1/assignment.schema.json",
+  "title": "xuanpu federation assignment v1",
+  "description": "互联交办载荷（assignment.dispatch / assignment.update / assignment.deliver）。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["assignment_id"],
+  "properties": {
+    "assignment_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "seat_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "seat_name": {"type": "string", "minLength": 1, "maxLength": 120},
+    "commission_id": {"type": ["string", "null"], "maxLength": 128},
+    "brief": {"type": "string", "maxLength": 4000},
+    "state": {
+      "enum": [
+        "dispatched",
+        "accepted",
+        "declined",
+        "reschedule_requested",
+        "draft_ready",
+        "pending_acceptance",
+        "delivered",
+        "completed",
+        "cancelled"
+      ]
+    },
+    "due_at": {"type": ["string", "null"], "format": "date-time"},
+    "proposed_due_at": {"type": ["string", "null"], "format": "date-time"},
+    "reason": {"type": "string", "maxLength": 200},
+    "outcome_summary": {"type": ["string", "null"], "maxLength": 2000},
+    "artifact_ids": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {"type": "string", "minLength": 1, "maxLength": 128}
+    },
+    "artifacts": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {"$ref": "#/$defs/artifact_ref"}
+    }
+  },
+  "$defs": {
+    "artifact_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "content_type"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 255},
+        "content_type": {"type": "string", "minLength": 1, "maxLength": 128},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "size": {"type": "integer", "minimum": 0},
+        "content_b64": {"type": "string"}
+      }
+    }
+  }
+}

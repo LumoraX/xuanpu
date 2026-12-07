@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuanpu.dev/spec/federation/v1/envelope.schema.json",
+  "title": "xuanpu federation envelope v1",
+  "description": "玄圃互联签名信封（W4-0 契约稿第 5 节）。签名覆盖去掉 signature 后的规范 JSON。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "envelope_id",
+    "binding_id",
+    "sender_key",
+    "recipient_key",
+    "topic",
+    "payload",
+    "sent_at",
+    "nonce",
+    "signature"
+  ],
+  "properties": {
+    "envelope_id": {
+      "description": "信封编号（fenv_ + ULID），收件箱幂等键。",
+      "type": "string",
+      "pattern": "^fenv_[0-9A-Za-z_-]+$",
+      "maxLength": 128
+    },
+    "binding_id": {
+      "description": "成员绑定编号（bnd_ + ULID）。",
+      "type": "string",
+      "pattern": "^bnd_[0-9A-Za-z_-]+$",
+      "maxLength": 128
+    },
+    "sender_key": {
+      "description": "发送方 Ed25519 公钥（ed25519:<base64url>）。",
+      "type": "string",
+      "pattern": "^ed25519:[A-Za-z0-9_-]{43}$"
+    },
+    "recipient_key": {
+      "description": "接收方 Ed25519 公钥（ed25519:<base64url>）。",
+      "type": "string",
+      "pattern": "^ed25519:[A-Za-z0-9_-]{43}$"
+    },
+    "topic": {
+      "description": "信封主题。",
+      "enum": [
+        "invite.accept",
+        "member.leave",
+        "directory.sync",
+        "assignment.dispatch",
+        "assignment.update",
+        "assignment.deliver",
+        "approval.request",
+        "approval.decision",
+        "cache.purge_request",
+        "receipt.ack"
+      ]
+    },
+    "payload": {
+      "description": "按 topic 校验的业务载荷，绝不含私人隔间原文。",
+      "type": "object"
+    },
+    "sent_at": {
+      "description": "发送时刻（带时区 ISO 8601）。",
+      "type": "string",
+      "format": "date-time"
+    },
+    "nonce": {
+      "description": "防重放随机数（通常为 16 字节 hex）。",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "signature": {
+      "description": "发送方 Ed25519 签名（base64url，无填充）。",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    }
+  }
+}
