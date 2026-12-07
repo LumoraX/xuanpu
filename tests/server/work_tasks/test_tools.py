@@ -17,19 +17,18 @@ def context():
 @pytest.mark.parametrize('world', ['local', 'docker'], indirect=True)
 @pytest.mark.sandbox
 async def test_commands_and_file_tools_share_workspace(world):
-    """同一执行器写出的内容能被同后端文件工具读取，越界写入拒绝。"""
+    """办公工具只暴露沙盒内 shell_exec，不再暴露宿主进程内 file_read/file_write（底线 #9）。"""
     await world.publish()
     package = await world.platform.packages.resolve('acme', 'support-desk')
     runtime = await world.platform.runtimes.get(package)
     handle = runtime.sandbox
     policy = build_policy('relaxed', workspace_root=handle.workspace_inside)
     tools = {tool.name: tool for tool in office_tools(handle, policy)}
+    assert set(tools) == {'shell_exec'}
     result = await tools['shell_exec'].handler({'command': 'mkdir -p outputs; printf result > outputs/result.txt'}, context())
     assert not result.is_error
-    result = await tools['file_read'].handler({'path': 'outputs/result.txt'}, context())
-    assert 'result' in str(result)
-    denied = await tools['file_write'].handler({'path': 'inputs/overwrite.txt', 'content': 'bad'}, context())
-    assert denied.is_error
+    read_back = await tools['shell_exec'].handler({'command': 'cat outputs/result.txt'}, context())
+    assert not read_back.is_error and 'result' in str(read_back)
     with pytest.raises(taifeng.SuspendSignal):
         await build_policy('relaxed', {'erp.save': 'write'}, contains_external_input=True).check(
             taifeng.PermissionRequest(scope='tool_use', target='erp.save', reason='test'))
