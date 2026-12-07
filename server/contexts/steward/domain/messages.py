@@ -131,8 +131,61 @@ class ConsultCard:
     disagreements: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class CrossCompartmentCard:
+    """要把别的隔间的内容带过去，等主人当次确认（第三版 W4-0 / O3 产）。"""
+
+    decision_id: str
+    summary: str
+    from_compartments: tuple[str, ...]
+    to_compartment: str
+    state: Literal["waiting", "approved", "rejected"]
+
+
+@dataclass(frozen=True)
+class OrgItemCard:
+    """组织那边来的一件事——邀请、交办或审批（第三版 O2 / O3 产）。"""
+
+    item_kind: Literal["invite", "assignment", "approval"]
+    ref_id: str
+    org_name: str
+    seat_name: str | None
+    summary: str
+    due_at: datetime | None
+    state: str
+
+
+@dataclass(frozen=True)
+class MarketRiskCard:
+    """装官方市场之外的插件前的风险提醒，等主人确认（第三版 M1 产）。"""
+
+    install_token: str
+    plugin_id: str
+    display_name: str
+    version: str
+    warnings: tuple[str, ...]
+    network_hosts: tuple[str, ...]
+    state: Literal["pending", "installed", "cancelled"]
+
+
+@dataclass(frozen=True)
+class SkillProposalCard:
+    """管家提议一项新本事（技能或匠人），门禁全过才会有，主人同意才生效（第三版 E1 / E2 产）。"""
+
+    proposal_id: str
+    plugin_id: str
+    capability_kind: Literal["skill", "artisan"]
+    title: str
+    why_repeated: str
+    tests_passed: int
+    eval_closure: float
+    previous_version: str | None
+    state: Literal["pending_owner", "approved", "rejected", "rolled_back"]
+
+
 Card = (ResultCard | DecisionCard | ConcernCard | UndoCard | SoulProposalCard
-        | ProfileProposalCard | DraftCard | GrantCard | InquiryCard | ConsultCard)
+        | ProfileProposalCard | DraftCard | GrantCard | InquiryCard | ConsultCard
+        | CrossCompartmentCard | OrgItemCard | MarketRiskCard | SkillProposalCard)
 
 
 @dataclass(frozen=True)
@@ -192,6 +245,34 @@ def _v2_card_json(card: DraftCard | GrantCard | InquiryCard | ConsultCard) -> di
                     "disagreements": list(card.disagreements)}
 
 
+def _v3_card_json(
+    card: CrossCompartmentCard | OrgItemCard | MarketRiskCard | SkillProposalCard,
+) -> dict[str, Any]:
+    """第三版四种新卡的 JSON：总是输出全部键（schema 全部 required）。"""
+    match card:
+        case CrossCompartmentCard():
+            return {"kind": "cross_compartment", "decision_id": card.decision_id,
+                    "summary": card.summary, "from_compartments": list(card.from_compartments),
+                    "to_compartment": card.to_compartment, "state": card.state}
+        case OrgItemCard():
+            return {"kind": "org_item", "item_kind": card.item_kind, "ref_id": card.ref_id,
+                    "org_name": card.org_name, "seat_name": card.seat_name,
+                    "summary": card.summary,
+                    "due_at": None if card.due_at is None else card.due_at.isoformat(),
+                    "state": card.state}
+        case MarketRiskCard():
+            return {"kind": "market_risk", "install_token": card.install_token,
+                    "plugin_id": card.plugin_id, "display_name": card.display_name,
+                    "version": card.version, "warnings": list(card.warnings),
+                    "network_hosts": list(card.network_hosts), "state": card.state}
+        case SkillProposalCard():
+            return {"kind": "skill_proposal", "proposal_id": card.proposal_id,
+                    "plugin_id": card.plugin_id, "capability_kind": card.capability_kind,
+                    "title": card.title, "why_repeated": card.why_repeated,
+                    "tests_passed": card.tests_passed, "eval_closure": card.eval_closure,
+                    "previous_version": card.previous_version, "state": card.state}
+
+
 def _card_json(card: Card) -> dict[str, Any]:
     """卡片的对外 JSON（按 kind 分派）。"""
     match card:
@@ -213,6 +294,8 @@ def _card_json(card: Card) -> dict[str, Any]:
                     "outward_mode": card.outward_mode}
         case DraftCard() | GrantCard() | InquiryCard() | ConsultCard():
             return _v2_card_json(card)
+        case CrossCompartmentCard() | OrgItemCard() | MarketRiskCard() | SkillProposalCard():
+            return _v3_card_json(card)
 
 
 def _optional_time(value: str | None) -> datetime | None:
@@ -258,6 +341,35 @@ def _consult_from_json(data: Mapping[str, Any]) -> ConsultCard:
                        disagreements=tuple(data["disagreements"]))
 
 
+def _cross_compartment_from_json(data: Mapping[str, Any]) -> CrossCompartmentCard:
+    """跨隔间确认卡的还原。"""
+    return CrossCompartmentCard(
+        data["decision_id"], data["summary"], tuple(data["from_compartments"]),
+        data["to_compartment"], data["state"])
+
+
+def _org_item_from_json(data: Mapping[str, Any]) -> OrgItemCard:
+    """组织事项卡的还原。"""
+    return OrgItemCard(
+        data["item_kind"], data["ref_id"], data["org_name"], data["seat_name"],
+        data["summary"], _optional_time(data["due_at"]), data["state"])
+
+
+def _market_risk_from_json(data: Mapping[str, Any]) -> MarketRiskCard:
+    """市场外插件风险卡的还原。"""
+    return MarketRiskCard(
+        data["install_token"], data["plugin_id"], data["display_name"], data["version"],
+        tuple(data["warnings"]), tuple(data["network_hosts"]), data["state"])
+
+
+def _skill_proposal_from_json(data: Mapping[str, Any]) -> SkillProposalCard:
+    """新本事提议卡的还原。"""
+    return SkillProposalCard(
+        data["proposal_id"], data["plugin_id"], data["capability_kind"], data["title"],
+        data["why_repeated"], data["tests_passed"], data["eval_closure"],
+        data["previous_version"], data["state"])
+
+
 _CARD_PARSERS: Mapping[str, Callable[[Mapping[str, Any]], Card]] = {
     "result": lambda d: ResultCard(d["title"], tuple(d["artifact_ids"])),
     "decision": _decision_from_json,
@@ -271,6 +383,10 @@ _CARD_PARSERS: Mapping[str, Callable[[Mapping[str, Any]], Card]] = {
     "grant": _grant_from_json,
     "inquiry": _inquiry_from_json,
     "consult": _consult_from_json,
+    "cross_compartment": _cross_compartment_from_json,
+    "org_item": _org_item_from_json,
+    "market_risk": _market_risk_from_json,
+    "skill_proposal": _skill_proposal_from_json,
 }
 
 
