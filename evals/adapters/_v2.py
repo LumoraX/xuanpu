@@ -31,6 +31,7 @@ from server.contexts.governance.api import (
 )
 from server.kernel.commands import CommandBus
 from server.kernel.config_sections.v2 import V2_SEGMENTS
+from server.kernel.config_sections.v3 import V3_SEGMENTS
 from server.kernel.connectors.outbound import OutboundDirectory
 from server.kernel.connectors.sources import Observation
 from server.kernel.connectors.web import WebReader
@@ -67,12 +68,18 @@ def v2_section() -> dict[str, Any]:
     return {"enabled": True, **sections}
 
 
+def v3_section() -> dict[str, Any]:
+    """配置里的 ``v3`` 段：总开关与七段全开。"""
+    sections: dict[str, Any] = {name: {"enabled": True} for name in V3_SEGMENTS}
+    return {"enabled": True, **sections}
+
+
 def compose(composer: Composer) -> None:
-    """补齐还没人实现的端口（第二版的新端口一并），只是不交命令总线（见模块文档）。"""
+    """补齐还没人实现的端口（第二、三版的新端口按生效情况一并），只是不交命令总线（见模块文档）。"""
     from tests.fakes.composition import fake_ports
 
     taken = set(composer.ports()) | composer.promised_ports()
-    for port_type, impl in fake_ports(v2=composer.v2_active()).items():
+    for port_type, impl in fake_ports(v2=composer.v2_active(), v3=composer.v3_active()).items():
         if port_type not in taken and port_type is not CommandBus:
             composer.provide(port_type, impl)
 

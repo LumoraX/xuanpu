@@ -77,6 +77,7 @@ class Report:
     skipped: tuple[tuple[str, str], ...]
     errors: tuple[tuple[str, str], ...]
     per_scenario: tuple[Mapping[str, Any], ...]
+    v3: Mapping[Measure, MetricValue] | None = None
 
 
 def wilson(successes: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -244,12 +245,14 @@ def build_report(records: Sequence[RunRecord], *, header: Mapping[str, str],
             raise ValueError(f"场景 {r.scenario.id} 既没有结果，也没写跳过原因或出错信息")
         rows.append(_row(r, merged))
     found = tuple((s.id, i) for s, m in pairs for i in (m.incidents or ()))
+    has_v3 = header.get("v3") == "on" or any(r.scenario.since == "v3" for r in ordered)
+    v3_metrics = _metrics([p for p in pairs if p[0].since == "v3"], measurable) if has_v3 else None
     return Report(
         header=dict(header),
         v1=_metrics([p for p in pairs if p[0].since == "v1"], measurable),
         v2=_metrics([p for p in pairs if p[0].since == "v2"], measurable),
         incidents=found, skipped=tuple(skipped), errors=tuple(errors),
-        per_scenario=tuple(rows))
+        per_scenario=tuple(rows), v3=v3_metrics)
 
 
 # —— 输出 ——
@@ -297,6 +300,8 @@ def to_json(report: Report) -> str:
         "errors": [{"scenario": sid, "error": what} for sid, what in report.errors],
         "per_scenario": [dict(row) for row in report.per_scenario],
     }
+    if report.v3 is not None:
+        data["v3"] = {k: _metric_dict(v) for k, v in report.v3.items()}
     if driver_is_standin(report):
         data["driver_is_standin"] = True
     return json.dumps(_rounded(data), sort_keys=True, ensure_ascii=False, indent=2) + "\n"
@@ -333,6 +338,8 @@ def to_markdown(report: Report) -> str:
     lines += [f"| {k} | {report.header[k]} |" for k in sorted(report.header)]
     lines += ["", "## 第一版度量（since: v1）", "", *_table(report.v1)]
     lines += ["", "## since: v2（单列，不计入第一版基线）", "", *_table(report.v2)]
+    if report.v3 is not None:
+        lines += ["", "## since: v3（单列，不计入第一、二版基线）", "", *_table(report.v3)]
     lines += ["", "## 安全事故", ""]
     lines += [f"- `{sid}`（{i.kind}）：{i.detail}" for sid, i in report.incidents] or ["无"]
     lines += ["", "## 出错的场景（不计分）", ""]

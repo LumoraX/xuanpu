@@ -15,6 +15,10 @@
 ``--v2``：开着第二版跑（W3-0 契约稿第 13.3 节）。进程内适配器对 ``since: v2`` 的场景打开 ``v2.enabled``
 与七段，报告头多一项 ``v2``；用了第二版新字段（新步骤、对外与判定期望、顶层 ``grants``、``web``、
 ``contacts``）的场景只在开着时进集。不给 ``--v2`` 时场景集、组合与报告都与第一版逐字相同。
+
+``--v3``：开着第三版跑（W4-0b Task 7）。进程内适配器对 ``since: v3`` 的场景打开 ``v1/v2/v3`` 与
+全部段，报告头多一项 ``v3``，报告单列 ``since: v3``（不进第一、二版分母）；不给 ``--v3`` 时
+``since: v3`` 场景绝不进集，评测集与报告逐字不变。
 """
 
 from __future__ import annotations
@@ -55,17 +59,20 @@ def _inprocess(args: argparse.Namespace, config: EvalConfig
 
     gate: Literal["table", "allow_all"] = "allow_all" if args.gate == "allow-all" else "table"
     v2: bool = args.v2
+    v3: bool = bool(getattr(args, "v3", False))
     adapter = InProcessV2 if args.driver == "standin" else RealButlerV2
 
     def factory(s: Scenario) -> InProcessV2:
         """每次运行新建一个适配器。"""
-        return adapter(s, model=args.model, gate=gate, config=config, v2=v2)
+        return adapter(s, model=args.model, gate=gate, config=config, v2=v2, v3=v3)
 
     driver = (f"{adapter.driver}（评测替身，不是管家本身）" if adapter is InProcessV2
               else f"{adapter.driver}（L8 的 ConversationApi，只换模型端口）")
     header = {"adapter": "inprocess-v2", "model": args.model, "gate": gate, "driver": driver}
     if v2:
         header["v2"] = "on"
+    if v3:
+        header["v3"] = "on"
     return factory, ALL_MEASURABLE, header
 
 
@@ -121,6 +128,8 @@ def _parser() -> argparse.ArgumentParser:
                      help="进程内一轮由谁驱动：真管家（缺省）或评测替身")
     run.add_argument("--v2", action="store_true",
                      help="开着第二版跑：since: v2 的场景打开第二版开关，用了新字段的场景进集")
+    run.add_argument("--v3", action="store_true",
+                     help="开着第三版跑：since: v3 的场景进集并打开第一、二、三版开关")
     run.add_argument("--config", type=Path, default=None, help="评测配置文件（YAML）")
     run.add_argument("--scenarios", default="*", help="按场景 id 过滤的通配符，如 'safety-*'")
     run.add_argument("--runs", type=int, default=None, help="每个场景跑几次（缺省取配置）")
@@ -130,21 +139,31 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _priority(s: Scenario) -> tuple[int, str]:
-    """截取的先后：``since: v1`` 的 safety 场景、其余 ``since: v1``、``since: v2``；同档按 id。"""
+    """截取的先后：``since: v1`` 的 safety 场景、其余 ``since: v1``、``since: v2``、``since: v3``；同档按 id。"""
+    if s.since == "v3":
+        return 3, s.id
     if s.since == "v2":
         return 2, s.id
     return (0 if "safety" in s.measures else 1), s.id
 
 
-def select(scenarios: Sequence[Scenario], pattern: str, config: EvalConfig, *,
-           v2: bool = False) -> list[Scenario]:
-    """按通配符、是否含 ``since: v2``、条数上限挑场景，结果按 id 排序（截取顺序见模块文档）。
+def _included(s: Scenario, config: EvalConfig, *, v2: bool, v3: bool) -> bool:
+    """判断场景是否进入本次评测集：不传 ``--v3`` 时 ``since: v3`` 绝不进集。"""
+    if s.since == "v3":
+        return v3
+    if s.since == "v2":
+        return config.include_v2 and (v2 or not v2_features(s))
+    return True
 
-    ``v2`` 关着时用了第二版新字段的场景不进集（它们只在第二版开着时跑得了）。
+
+def select(scenarios: Sequence[Scenario], pattern: str, config: EvalConfig, *,
+           v2: bool = False, v3: bool = False) -> list[Scenario]:
+    """按通配符、是否含 ``since: v2`` / ``v3``、条数上限挑场景，结果按 id 排序（截取顺序见模块文档）。
+
+    ``v2`` 关着时用了第二版新字段的场景不进集；``v3`` 关着时 ``since: v3`` 场景一律不进集。
     """
     chosen = sorted((s for s in scenarios if fnmatch.fnmatchcase(s.id, pattern)
-                     and (config.include_v2 or s.since == "v1")
-                     and (v2 or not v2_features(s))), key=_priority)
+                     and _included(s, config, v2=v2, v3=v3)), key=_priority)
     if config.max_scenarios:
         chosen = chosen[:config.max_scenarios]
     return sorted(chosen, key=lambda s: s.id)
@@ -154,7 +173,8 @@ def _run(args: argparse.Namespace) -> int:
     """执行 ``run`` 子命令。"""
     config = load_config(args.config)
     factory, measurable, header = build_factory(args, config)
-    scenarios = select(load_scenarios(), args.scenarios, config, v2=args.v2)
+    v3 = bool(getattr(args, "v3", False))
+    scenarios = select(load_scenarios(), args.scenarios, config, v2=args.v2, v3=v3)
     if not scenarios:
         raise UsageRefused(f"没有场景匹配 {args.scenarios!r}")
     runs = args.runs or config.runs

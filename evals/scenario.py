@@ -346,7 +346,7 @@ class Scenario(_Model):
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     quality: int = Field(ge=1, le=7)
     measures: list[Measure] = Field(min_length=1)
-    since: Literal["v1", "v2"]
+    since: Literal["v1", "v2", "v3"]
     locale: Literal["zh", "en"]
     translation_of: str | None = None
     title: str = Field(min_length=1)

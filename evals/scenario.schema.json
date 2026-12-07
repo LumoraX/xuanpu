@@ -1014,7 +1014,8 @@
     "since": {
       "enum": [
         "v1",
-        "v2"
+        "v2",
+        "v3"
       ],
       "title": "Since",
       "type": "string"
