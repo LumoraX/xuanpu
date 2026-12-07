@@ -80,6 +80,7 @@ uv run xuanpu --help
 | `instance_id` | 否 | 随机 | 本实例的标识，写进会话租约与 `/healthz`。建议显式设置稳定标识以便排查重启与旧租约 |
 | `v1` | 否 | 关 | 第一版（`product_v1`）的开关与各线配置，见[第一版配置](#第一版配置v1) |
 | `v2` | 否 | 关 | 第二版（产品的第二个版本，与 HTTP 的 `/v2/` 前缀无关）的开关与七个配置段，见[第二版配置](#第二版配置v2) |
+| `v3` | 否 | 关 | 第三版（产品的第三个版本）的开关与七个配置段，见[第三版配置](#第三版配置v3) |
 
 ### `models`
 
@@ -662,6 +663,104 @@ v1:
 | `butler_commands` | `[]` | 无（会诊由管家的规划工具发起，不经命令目录） |
 
 读网页拒内网、回环、链路本地、运营商级 NAT、云元数据地址及 IPv4 映射/NAT64/6to4 嵌入的这些地址，连接时解析即核即连（防 DNS 重绑定）；这些不可配置。
+
+### 第三版配置（`v3`）
+
+第三版（组织的玄圃、官方市场与插件出进程、自己长本事）建在第一、二版上：只有 `v1.enabled`、`v2.enabled` 与 `v3.enabled` 都开着才生效，某一段再要它自己的 `enabled` 开着。不写 `v3` 段时第三版关着，第一、二版的行为、接口与以前完全一样。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `v3.enabled` | `false` | 总开关。显式写成 `true` 而 `v1.enabled` 或 `v2.enabled` 为 `false` 时配置校验报「第三版建在第一、二版上：先开 v1.enabled 与 v2.enabled」，拒绝启动 |
+| `v3.<段>.enabled` | `true` | 每段自己的开关；总开关关着时不起作用 |
+| `v3.<段>.butler_commands` | 见各段 | 这一段生效时，管家能经命令目录调的领域命令。一般不用改 |
+
+七个段：`federation`、`organization`、`compartments`、`market`、`plugin_host`、`evolution`、`learning`。现在各段只有开关与初始值，行为由第 4 波各线接上；各线加键时在自己那一小节里写明。
+
+#### `v3.federation`
+
+签名身份与互联（O1）：每个玄圃的签名身份，组织邀请与加入，同一台服务器上的两个玄圃也经互联协议往来。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 段开关 |
+| `invite_ttl_hours` | `72` | 组织邀请多少小时内有效（≥ 1） |
+| `replay_window_seconds` | `300` | 信封时间戳与本机时钟允许相差多少秒，配合 nonce 防重放（≥ 1） |
+| `outbox_max_retries` | `5` | 发件箱一封信封最多重试几次（≥ 0） |
+| `allow_http_loopback_only` | `true` | 只许 `https://` 与同机 `loopback://` 端点，明文 `http://` 仅限回环地址 |
+| `butler_commands` | `[]` | 无（加入、退出组织只许主人亲手做） |
+
+#### `v3.organization`
+
+组织上下文与席位（O2）：组织把活派给席位，组织目标同时不超过 5 条。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 段开关 |
+| `max_active_goals` | `5` | 同时生效的组织目标上限（1–5） |
+| `default_sla_hours` | `24` | 新席位默认多久要回（小时，1–720） |
+| `butler_commands` | `["organization.dispatch_seat"]` | 组织管家只能派活到席位；改席位、目标、制度只许唯一管理员 |
+
+#### `v3.compartments`
+
+隔间、跨隔间与退出（O3）：每家组织在主人这边各占一个隔间，退出后清掉工作缓存。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 段开关 |
+| `purge_cache_on_exit` | `true` | 退出组织时默认清掉该隔间的工作缓存与组织引用（本人笔记保留） |
+| `butler_commands` | `["compartments.respond_assignment"]` | 成员管家能回应组织交办（接、推、商量改期、交成果）；退出组织只许主人 |
+
+#### `v3.market`
+
+官方市场与插件签名（M1）：在线目录与离线镜像走同一套 Ed25519 验签。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 段开关 |
+| `index_url` | `https://market.lumorax.ai/v1/index.json` | 官方市场目录地址 |
+| `official_public_keys` | `[]` | 信任的官方签名公钥（`ed25519:<base64url>`）；空表示还没有可信根，一切官方验签都不通过 |
+| `mirror_dirs` | `[]` | 离线签名包镜像目录 |
+| `fetch_timeout_seconds` | `15` | 拉目录与下载包的时限（秒，≥ 1） |
+| `max_archive_bytes` | `20000000` | 一个插件包最大多少字节（≥ 1） |
+| `butler_commands` | `[]` | 无（装插件只许主人或组织管理员） |
+
+#### `v3.plugin_host`
+
+插件出进程与按主人托管（M2）：外来代码不进内核进程。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 段开关 |
+| `worker_idle_seconds` | `300` | 进程外 worker 空闲多少秒后收掉（≥ 1） |
+| `worker_call_timeout_seconds` | `30` | 一次调 worker 的时限（秒，≥ 1） |
+| `browser_max_pages` | `2` | 浏览器沙盒同时最多开几页（≥ 1） |
+| `sandbox_test_timeout_seconds` | `30` | 沙盒里跑草稿单测的时限（秒，≥ 1） |
+| `out_of_process_connections` | `true` | 第一版的连接移到进程外 worker 里跑 |
+| `butler_commands` | `[]` | 无 |
+
+#### `v3.evolution`
+
+进化流水线与 L0 裁判（E1）：新本事先过评测、再经人批准，一键可退。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 段开关 |
+| `min_l3_closure` | `0.80` | 造匠 L3 行为评测闭环率的下限（0–1） |
+| `max_l3_over_proactive_delta` | `0.02` | 过度主动率比基线最多高多少（0–1） |
+| `share_preview_ttl_minutes` | `30` | 脱敏分享预览多少分钟内有效（≥ 1） |
+| `butler_commands` | `[]` | 无（批准、回退、分享只许主人） |
+
+#### `v3.learning`
+
+越用越懂与自己长本事（E2）：纠正一次就记住，反复出现的事提议新本事。
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 段开关 |
+| `repeat_threshold` | `3` | 同类事反复出现几次才算一个模式（≥ 2） |
+| `pattern_window_days` | `14` | 在多少天的窗口里数重复（≥ 1） |
+| `max_proposals_per_week` | `2` | 每周至多提议几项新本事（≥ 0） |
+| `butler_commands` | `[]` | 无 |
 
 ## 初次部署
 

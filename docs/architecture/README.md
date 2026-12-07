@@ -92,6 +92,14 @@ class TestFakeMemory(MemoryContract, MemoryV2Contract):  # tests/contracts/test_
 
 **测试开关。** `XUANPU_TEST_V2=on` 把 `V2Config.enabled` 的默认值改成开再跑全量，依赖默认关着的用例打 `v2_off` 标记、此时跳过（见[测试手册](../guides/testing.md#第二版开关开着时跑全量)）。
 
+## 第三版契约（W4-0）
+
+第 4 波各条线（O1–O3、M1–M2、E1–E2、U1）共用的端口与开关由 W4-0 一次加好（契约稿见 [W4-0 契约稿](../superpowers/specs/2026-12-06-w4-0-contracts.md)），只加不改；第三版关着（缺省）时第一、二版的行为与形状逐字不变。W4-0 在分支上分步做，这一节随做随写，只写已落地的。
+
+**开关。** `ServerConfig.v3` 是 `V3Config`（`server/kernel/config_sections/v3.py`）：总开关 `enabled` 默认关，下面七段 `federation`、`organization`、`compartments`、`market`、`plugin_host`、`evolution`、`learning`（各在 `v3_<段>.py`，继承 `v3_base.V3Segment`）各有自己的 `enabled`。第三版建在第一、二版上：`v3.enabled` 被显式写成真时配置校验要求 `v1.enabled` 与 `v2.enabled` 都开着。代码里判断一律用 `v3_active(v1, v2, v3, 段)`（`v1.enabled and v2.enabled and v3.enabled and v3.<段>.enabled`；段名拼错抛 `KeyError`，开关全关也一样）。
+
+**主人类型。** `Owner.kind` 与 `OwnerProfile.kind` 是 `"person" | "organization"`（默认个人）；`OwnerDirectory.create_organization` 建组织主人，三份目录实现都读出 `xp_owners.kind` 列（见[账号体系](accounts.md)）。组织主人与个人主人同表同隔离，`own_` + ULID。
+
 ## 闸门与撤回（L6）
 
 设计见[L6 设计稿](../superpowers/specs/2026-11-30-v1-l06-gate-undo.md)。代码分两处：`server/kernel/gate/policy.py` 是纯函数判定表；`server/contexts/governance/` 是治理上下文（`domain/`、`application/`、`adapters/documents.py`、`forms.py`、`events.py`、`context.yaml`），组合模块 `server/composition/gate.py` 把它接到组合根。
