@@ -1,0 +1,58 @@
+"""第 4 波七条线的空组合模块与路由的段开关判断（W4-0 契约稿第 10.1、12.1 节）。"""
+
+from __future__ import annotations
+
+import importlib
+from typing import Any
+
+import pytest
+
+from server.api.v2 import _v3
+from server.composition import CORE_MIGRATION_SET, Composer, lane_modules
+from server.kernel.config_sections import V1Config, V2Config, V3Config
+
+SEGMENT_MODULES = {"federation": "server.composition.federation",
+                   "organization": "server.composition.organization",
+                   "compartments": "server.composition.compartments",
+                   "market": "server.composition.market",
+                   "plugin_host": "server.composition.plugin_host",
+                   "evolution": "server.composition.evolution",
+                   "learning": "server.composition.learning"}
+
+
+def composer_for(*, v2_on: bool = True, v3_on: bool,
+                 segments: dict[str, Any] | None = None) -> Composer:
+    """第一版显式开着、第二、三版按参数开关的组合根（不受测试开关改默认值的影响）。"""
+    v2 = V2Config(enabled=v2_on)
+    v3 = V3Config.model_validate({"enabled": v3_on, **(segments or {})})
+    return Composer(V1Config(enabled=True), v2=v2, v3=v3)
+
+
+@pytest.mark.parametrize("v3_on", [False, True])
+@pytest.mark.parametrize("segment", list(SEGMENT_MODULES))
+def test_empty_module_registers_nothing(segment: str, v3_on: bool) -> None:
+    """空壳无论第三版开没开都什么都不登记：没有端口，迁移集合只有 ``core``。"""
+    composer = composer_for(v3_on=v3_on)
+    importlib.import_module(SEGMENT_MODULES[segment]).compose(composer)
+    assert composer.migration_sets() == (CORE_MIGRATION_SET,)
+    assert composer.ports() == {}
+
+
+def test_lane_modules_include_v3_modules() -> None:
+    """七个空壳都在 ``lane_modules()`` 里，``compose_all`` 会按文件名顺序调到。"""
+    assert set(SEGMENT_MODULES.values()) <= set(lane_modules())
+
+
+def test_route_helper() -> None:
+    """路由判断转调 ``Composer.v3_active``：段关着、第二版关着交回假，段名拼错抛 ``KeyError``。"""
+    on = composer_for(v3_on=True)
+    assert _v3.v3_active(on, "market") is True
+    off_seg = composer_for(v3_on=True, segments={"market": {"enabled": False}})
+    assert _v3.v3_active(off_seg, "market") is False
+    assert _v3.v3_active(off_seg, "federation") is True
+    assert _v3.v3_active(composer_for(v3_on=False), "market") is False
+    assert _v3.v3_active(composer_for(v2_on=False, v3_on=True), "market") is False
+    with pytest.raises(KeyError):
+        _v3.v3_active(on, "nope")
+    with pytest.raises(KeyError):
+        _v3.v3_active(composer_for(v3_on=False), "nope")

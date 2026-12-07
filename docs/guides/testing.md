@@ -122,6 +122,34 @@ $ XUANPU_TEST_V1=off XUANPU_TEST_V2=on uv run pytest tests/meta -q   # 退出码
 ERROR: XUANPU_TEST_V1=off 与 XUANPU_TEST_V2=on 不能同时给：第二版建在第一版上
 ```
 
+### 第三版开关开着时跑全量
+
+第三版开关 `V3Config.enabled`（`ServerConfig.v3`）默认关着；第三版只在第一、二版都开着时生效（`v1.enabled and v2.enabled and v3.enabled`）。环境变量 `XUANPU_TEST_V3=on` 把第三版**和第二版**的默认值都改成开着（第 3 波 J1 合入前第二版默认仍关，第三版建在它上面），整场测试生效；只改默认值，用例里显式写了 `enabled` 的照旧，配置校验也只在 `v3.enabled` 被显式写成真时才要求第一、二版开着。依赖「第三版默认关着」的用例打 `v3_off` 标记，默认被改成开时跳过，原因写 `[v3_off] XUANPU_TEST_V3=on：本用例依赖默认关着`；打了 `v2_off` 的用例在它下面同样跳过（原因写 `[v2_off] XUANPU_TEST_V3=on：本用例依赖第二版默认关着`）。取值只认 `on`、`off`（或不设，等于 `off`，去空白、不分大小写），别的取值是用法错误；`XUANPU_TEST_V3=on` 与 `XUANPU_TEST_V1=off` 或 `XUANPU_TEST_V2=off` 同时给是用法错误（与 `XUANPU_TEST_V2=on` 同给可以，等于没给）。
+
+```bash
+XUANPU_TEST_V3=on uv run pytest
+```
+
+第 4 波 W4-0 合并前跑三次全量：默认、`XUANPU_TEST_V2=on`、`XUANPU_TEST_V3=on`；O/M/E/U 各线合并前跑两次：默认、`XUANPU_TEST_V3=on`。
+
+2026-12-07 实测（只跑开关自己的用例）：
+
+```text
+$ XUANPU_TEST_V3=on uv run pytest tests/server/test_v3_config.py tests/server/v3/test_composer_v3.py tests/meta -q -rs -p no:randomly
+SKIPPED [1] tests/server/test_v3_config.py:42: [v3_off] XUANPU_TEST_V3=on：本用例依赖默认关着
+SKIPPED [1] tests/server/v3/test_composer_v3.py:29: [v3_off] XUANPU_TEST_V3=on：本用例依赖默认关着
+70 passed, 2 skipped in 2.00s
+
+$ XUANPU_TEST_V3=yes uv run pytest tests/meta -q        # 退出码 4
+ERROR: XUANPU_TEST_V3 只认 on 或 off，收到 'yes'
+
+$ XUANPU_TEST_V2=off XUANPU_TEST_V3=on uv run pytest tests/meta -q   # 退出码 4
+ERROR: XUANPU_TEST_V2=off 与 XUANPU_TEST_V3=on 不能同时给：第三版建在第一、二版上
+
+$ XUANPU_TEST_V1=off XUANPU_TEST_V3=on uv run pytest tests/meta -q   # 退出码 4
+ERROR: XUANPU_TEST_V1=off 与 XUANPU_TEST_V3=on 不能同时给：第三版建在第一、二版上
+```
+
 ## 第二版前端测试（`tests/web/v2/`）
 
 第二版界面（N8，见[架构](../architecture/minimal-entry.md#第二版界面n8webstaticv1v2-等)）的测试都在 `tests/web/v2/`，随 `uv run pytest tests/web` 与全量一起跑，不要外部服务。
