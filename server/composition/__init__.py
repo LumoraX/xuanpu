@@ -35,6 +35,9 @@
 （``seal_key()``），只交给 ``_wire`` 造的命令总线与 ``server/composition/gate.py`` 造的真闸门，不进端口表；
 ``_wire`` 造的总线是第二版的（带暂存 ``DeferredStore``、时钟、``OwnerWords`` 与这把钥匙）。
 
+第三版（W4-0 契约稿第 10.1 节）：``Composer.v3`` 是第三版配置，``v3_active(段)`` 判断生效（要第一、二、
+三版都开着）、``v3_section(段)`` 取配置段；关着时组合根的行为与第二版逐字相同。
+
 ``compose_all(..., overrides={端口类型: 实现})`` 让测试与评测在任何模块组合之前先交出某些端口，之后
 模块对这些端口的 ``provide`` / ``provide_platform`` / ``add_resource(provides=...)`` 一律跳过（打一条
 DEBUG 日志），覆盖的实现始终胜出——真实现并进来之后也能强制用确定的假实现（如 ``ScriptedModel``）。
@@ -60,6 +63,7 @@ from server.kernel.clock import WallClock
 from server.kernel.commands import CommandBus, CommandSpec, InMemoryCommandBus, QuerySpec
 from server.kernel.commands_deferred import DeferredStore
 from server.kernel.config_sections.v2 import V2Config, v2_active
+from server.kernel.config_sections.v3 import V3Config, v3_active
 from server.kernel.events.ports import EventHandlerRegistry
 from server.kernel.gate.ports import Gate, OwnerWords
 from server.kernel.gate.seal import SealKey
@@ -119,14 +123,16 @@ class Composer(_Resolver):
 
     def __init__(self, v1: V1Config, *, server: ServerConfig | None = None,
                  overrides: Mapping[type[Any], object] | None = None,
-                 v2: V2Config | None = None) -> None:
+                 v2: V2Config | None = None, v3: V3Config | None = None) -> None:
         """注入第一版配置；``server`` 是完整配置（线要用数据目录等时取），测试可不给。
 
         ``overrides`` 是先交出的端口：之后模块再交同一端口时跳过，覆盖的实现胜出（测试与评测用）。
         ``v2`` 是第二版的配置；不给取 ``server.v2``，再没有就是缺省的 ``V2Config()``（关着）。
+        ``v3`` 是第三版的配置；不给取 ``server.v3``，再没有就是缺省的 ``V3Config()``（关着）。
         """
         self.v1 = v1
         self.v2 = v2 if v2 is not None else (server.v2 if server is not None else V2Config())
+        self.v3 = v3 if v3 is not None else (server.v3 if server is not None else V3Config())
         self._server = server
         self._extensions: dict[type[Any], list[Any]] = {}
         self._ports: dict[type[Any], object] = dict(overrides or {})
@@ -414,6 +420,20 @@ class Composer(_Resolver):
         """第二版某一段的配置（``v2.<name>``）；不认识的段名抛 ``KeyError``。"""
         return self.v2.segment(name)
 
+    # ---- 第三版 ----
+
+    def v3_active(self, segment: str | None = None) -> bool:
+        """第三版（及某一段）生效没有：转 ``v3_active(self.v1, self.v2, self.v3, segment)``。
+
+        Raises:
+            KeyError: 不认识的段名（开关关着也一样）。
+        """
+        return v3_active(self.v1, self.v2, self.v3, segment)
+
+    def v3_section(self, name: str) -> LaneSection:
+        """第三版某一段的配置（``v3.<name>``）；不认识的段名抛 ``KeyError``。"""
+        return self.v3.segment(name)
+
     def extend[T](self, kind: type[T], item: T) -> None:
         """往扩展登记表里登记一项 ``kind`` 种类的扩展（如 ``StewardExtension``）。
 
@@ -540,7 +560,7 @@ def declared_migration_sets(config: ServerConfig) -> tuple[str, ...]:
     ``xuanpu migrate`` 用它：迁移时各线的端口未必都接得齐（比如闸门那条线还没做），但表要先建好。
     组合模块的 ``compose`` 是同步的、不连任何东西，所以这里调一遍没有副作用。
     """
-    composer = Composer(config.v1, server=config, v2=config.v2)
+    composer = Composer(config.v1, server=config, v2=config.v2, v3=config.v3)
     _call_compose(composer, lane_modules())
     return composer.migration_sets()
 
@@ -558,7 +578,7 @@ def compose_all(config: ServerConfig, *, modules: Sequence[str] | None = None,
     Raises:
         MissingPort: 有端口被 ``require`` 了却没人实现。
     """
-    composer = Composer(config.v1, server=config, overrides=overrides, v2=config.v2)
+    composer = Composer(config.v1, server=config, overrides=overrides, v2=config.v2, v3=config.v3)
     if modules is None:
         modules = lane_modules() if config.v1.enabled else []
     if modules:
