@@ -132,7 +132,7 @@
 | K1 的前置 J1（第 3 波开关打开与端到端；等第一版验收） | [第二版总设计稿](../specs/2026-12-02-v2-program.md) | [第二版执行计划 Task 3.5](2026-12-02-v2-execution.md) | `v2/j1-integration` | |
 | W4-0 契约、开关、跨隔间闸门与组织作用域 | [契约稿](../specs/2026-12-06-w4-0-contracts.md) | [W4-0a](2026-12-06-w4-0a-contracts.md)、[W4-0b](2026-12-06-w4-0b-gate-scope.md) | `v3/w4-0` | `64ab41b3`（2026-12-07） |
 | O1 签名身份与互联 | [设计稿](../specs/2026-12-06-v3-o1-federation.md) | [计划](2026-12-07-v3-o1-federation.md) | `v3/o1-federation` | `50810bf3`（2026-12-07） |
-| O2 组织上下文与席位 | [设计稿](../specs/2026-12-06-v3-o2-organization.md) | 开工时写 | `v3/o2-organization` | |
+| O2 组织上下文与席位 | [设计稿](../specs/2026-12-06-v3-o2-organization.md) | [计划](2026-12-07-v3-o2-organization.md) | `v3/o2-organization` | `4c553ea5`（2026-12-07） |
 | O3 隔间、跨隔间与退出 | [设计稿](../specs/2026-12-06-v3-o3-compartments.md) | 开工时写 | `v3/o3-compartments` | |
 | M1 官方市场与插件签名 | [设计稿](../specs/2026-12-06-v3-m1-market.md) | 开工时写 | `v3/m1-market` | |
 | M2 插件出进程与按主人托管 | [设计稿](../specs/2026-12-06-v3-m2-plugin-host.md) | 开工时写 | `v3/m2-plugin-host` | |
