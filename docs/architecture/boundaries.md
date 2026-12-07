@@ -9,7 +9,7 @@
 | 合约（`.importlinter` 中的 name） | 含义 |
 | --- | --- |
 | 分层：api → contexts → kernel | `server.api` 可用 `server.contexts` 与 `server.kernel`，反过来不行；`server.contexts` 可用 `server.kernel`，反过来不行 |
-| 上下文之间独立，只许经 api 与 events | `server/contexts/` 下的十个上下文互不 import，只许 import 对方的 `api` 与 `events` 模块；`steward.commission.api`、`steward.commission.events`、`steward.inquiry.events` 与隔间端口 `governance.compartments_api`（W4-0）也算公开入口 |
+| 上下文之间独立，只许经 api 与 events | `server/contexts/` 下的十个上下文互不 import，只许 import 对方的 `api` 与 `events` 模块；`steward.commission.api`、`steward.commission.events`、`steward.inquiry.events`、隔间端口 `governance.compartments_api` 与纠偏学习事件 `steward.learning.events`（W4-0）也算公开入口 |
 | kernel 不依赖 contexts | `server.kernel` 不得 import `server.contexts`（[AGENTS.md](../../AGENTS.md)「不新增 kernel 对 contexts 的反向依赖」） |
 | domain 不 import IO | 各上下文的 `domain/` 包不得**直接** import `asyncpg`、`aiosqlite`、`httpx`、`boto3`、`fastapi`、`starlette`、`sqlite3`、`socket`、`subprocess`。现在还没有 `domain/` 包，合约先空转，各线新建后自动生效 |
 | plugins 不依赖 contexts 与 platform | 顶层 `plugins` 包不得 import `server.contexts` 与 `server.platform`（[ADR 0034](../decisions/0034-unified-plugins.md)） |

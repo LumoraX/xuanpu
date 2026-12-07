@@ -32,6 +32,8 @@ events:
   - steward.InquiryProgressed
   - steward.InquiryResolved
   - steward.InquiryShelved
+  - steward.CorrectionLearned
+  - steward.PatternSpotted
 subscribes:
   - workshop.JobAccepted
   - workshop.JobBlocked

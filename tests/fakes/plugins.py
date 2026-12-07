@@ -287,13 +287,23 @@ def _count_tests(source: str) -> tuple[int, int]:
     return total, failed
 
 
-def _scan_tests(package_dir: Path) -> tuple[int, int]:
-    """数 ``package_dir`` 下全部 ``test_*.py`` 里的测试条数与失败条数（同步读盘，放在线程里跑）。"""
+def static_test_result(files: Mapping[str, str]) -> SandboxTestResult:
+    """按「包内路径 → 文本」静态数测试：只看文件名形如 ``test_*.py`` 的；0 条判不通过。"""
     total = failed = 0
-    for path in sorted(package_dir.rglob("test_*.py")):
-        counted = _count_tests(path.read_text(encoding="utf-8"))
-        total, failed = total + counted[0], failed + counted[1]
-    return total, failed
+    for name in sorted(files):
+        base = name.rsplit("/", 1)[-1]
+        if base.startswith("test_") and base.endswith(".py"):
+            counted = _count_tests(files[name])
+            total, failed = total + counted[0], failed + counted[1]
+    summary = f"{total} 条测试，{failed} 条失败" if total else "没有收集到测试"
+    return SandboxTestResult(passed=total > 0 and failed == 0, total=total, failed=failed,
+                             duration_ms=0, summary=summary[:400])
+
+
+def _read_tests(package_dir: Path) -> dict[str, str]:
+    """读 ``package_dir`` 下全部 ``test_*.py``（同步读盘，放在线程里跑）。"""
+    return {path.relative_to(package_dir).as_posix(): path.read_text(encoding="utf-8")
+            for path in sorted(package_dir.rglob("test_*.py"))}
 
 
 class FakeSandboxTestRunner:
@@ -302,11 +312,7 @@ class FakeSandboxTestRunner:
     async def run_pytest(self, scope: Scope, package_dir: Path, *,
                          timeout_seconds: int = 30) -> SandboxTestResult:
         """数 ``package_dir`` 下全部 ``test_*.py``；0 条测试判不通过。"""
-        total, failed = await anyio.to_thread.run_sync(_scan_tests, package_dir)
-        passed = total > 0 and failed == 0
-        summary = (f"{total} 条测试，{failed} 条失败" if total else "没有收集到测试")
-        return SandboxTestResult(passed=passed, total=total, failed=failed, duration_ms=0,
-                                 summary=summary[:400])
+        return static_test_result(await anyio.to_thread.run_sync(_read_tests, package_dir))
 
 
 __all__ = [
@@ -316,4 +322,5 @@ __all__ = [
     "OfficialRelease",
     "build_archive",
     "read_manifest",
+    "static_test_result",
 ]

@@ -78,6 +78,8 @@ def test_counter_classifies_edges() -> None:
     assert violated("server.contexts.memory.a", "server.contexts.agenda.api") == []
     assert violated("server.contexts.memory.a", "server.contexts.steward.commission.events") == []
     assert violated("server.contexts.memory.a", "server.contexts.governance.compartments_api") == []
+    assert violated("server.contexts.memory.a", "server.contexts.steward.learning.events") == []
+    assert violated("server.contexts.memory.a", "server.contexts.evolution.api") == []
     assert violated("server.contexts.memory.a", "server.contexts.agenda.store") == ["independence"]
     assert violated("server.contexts.memory.a", "server.contexts.memory.b") == []
     assert violated("server.contexts.memory.domain.m", "httpx") == ["domain_no_io"]

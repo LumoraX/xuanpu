@@ -152,4 +152,4 @@ dispatched ────┼── artisan 坐席 ─▶ 组织工坊派工 ──
 
 ## 8. 契约变更请求
 
-（初稿无。）
+- **（W4-0 登记，O2 开工后做）交办状态推进方法。** W4-0 冻结的 `OrganizationApi`（[W4-0 契约稿](2026-12-06-w4-0-contracts.md)第 6.1 节）只有 `dispatch_to_seat` 造出 `dispatched`，没有推进交办状态的方法。O2 开工后须**以加法**给 `OrganizationApi` 加上：收成员经互联发回的回执（`accepted` / `declined` / `reschedule_requested` / 交付）、匠人交付后进 `pending_acceptance` 并经 `SeatAcceptance` 验收结案（通过才 `completed`，不过转唯一管理员「等我」）；同时把「匠人坐席未经组织管家验收不结案」补进 `tests/contracts/organization_suite.py::OrganizationContract`，假实现 `tests/fakes/organization.py` 一并跟上（W4-0 阶段 B1 因冻结签名里没有推进方法而暂缺，见契约稿第 14 节）。
