@@ -97,7 +97,7 @@ def test_v1_rejects_v2_injections() -> None:
         with pytest.raises(ValueError):
             _gate(table="v1", **kw)
     with pytest.raises(ValueError):
-        _gate(table="v3")
+        _gate(table="v4")
 
 
 async def test_r11_marks_used_same_tx() -> None:

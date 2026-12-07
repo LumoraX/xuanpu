@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Annotated, cast
 from fastapi import Depends, Request  # noqa: TC002 —— FastAPI 运行时按标注认出请求对象
 
 from server.kernel.config import LOOPBACK_HOSTS
-from server.kernel.errors import AuthenticationError
+from server.kernel.errors import AuthenticationError, InvalidRequestError
 from server.kernel.owner.accounts import OwnerAccounts
 from server.kernel.owner.identity.cookies import (
     check_cookie_request,
@@ -32,7 +32,15 @@ from server.kernel.owner.identity.cookies import (
 )
 from server.kernel.owner.legacy import LegacySessions
 from server.kernel.owner.session_context import CurrentSession, current_session
-from server.kernel.scope import OwnerId, OwnerInactive, Scope, ScopeIssuer
+from server.kernel.scope import (
+    Compartment,
+    CompartmentAccess,
+    CompartmentClosedError,
+    OwnerId,
+    OwnerInactive,
+    Scope,
+    ScopeIssuer,
+)
 
 if TYPE_CHECKING:
     from fastapi import Response
@@ -42,6 +50,8 @@ if TYPE_CHECKING:
     from server.kernel.owner.accounts import SignedIn
 
 __all__ = [
+    "COMPARTMENT_HEADER",
+    "ORG_OWNER_HEADER",
     "SESSION_COOKIE",
     "TEST_OWNER_HEADER",
     "OwnerScope",
@@ -51,6 +61,12 @@ __all__ = [
 ]
 
 TEST_OWNER_HEADER = "X-Test-Owner"
+ORG_OWNER_HEADER = "X-Xuanpu-Owner"
+"""第三版：管理员显式切到组织玄圃的请求头（W4-0 契约稿第 3.3 节）。"""
+COMPARTMENT_HEADER = "X-Xuanpu-Compartment"
+"""第三版：个人主人指定进入哪个隔间的请求头（``private`` 或 ``realm:<realm_id>``）。"""
+_WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+"""写请求方法：核验隔间准入时传 ``write=True``。"""
 _FORWARD_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip")
 """出现任何一个就说明请求经过了代理。"""
 SESSION_COOKIE = "xp_session"
@@ -80,13 +96,51 @@ def _check_csrf(request: Request, composer: Composer) -> None:
     check_cookie_request(request.method, request.headers, public_origin=origin)
 
 
-async def _issue(composer: Composer, owner_id: OwnerId) -> Scope:
+def _parse_compartment(raw: str) -> Compartment:
+    """解析 ``X-Xuanpu-Compartment``：只认 ``private`` 或 ``realm:<非空无空白>``，其余抛 400。"""
+    if raw == "private":
+        return Compartment.private()
+    if raw.startswith("realm:"):
+        realm_id = raw[len("realm:"):]
+        if realm_id and not any(ch.isspace() for ch in realm_id):
+            return Compartment("realm", realm_id)
+    raise InvalidRequestError(f"不合法的隔间头：{raw!r}")
+
+
+async def _issue(composer: Composer, owner_id: OwnerId, *,
+                 compartment: Compartment | None = None) -> Scope:
     """经 ``ScopeIssuer`` 签发主人本人的作用域；主人不可用按 401。"""
     issuer = cast("ScopeIssuer", composer.port(ScopeIssuer))
     try:
-        return await issuer.owner(owner_id)
+        if compartment is None:
+            return await issuer.owner(owner_id)
+        return await issuer.owner(owner_id, compartment=compartment)
     except OwnerInactive:
         raise AuthenticationError("账号不可用") from None
+
+
+async def _issue_for_request(request: Request, composer: Composer, person_id: OwnerId) -> Scope:
+    """按开关签发作用域：第三版关着时完全忽略组织与隔间头；开着时按契约稿第 3.3 节签发。"""
+    if not composer.v3_active():
+        return await _issue(composer, person_id)
+    org_raw = request.headers.get(ORG_OWNER_HEADER, "").strip()
+    comp_raw = request.headers.get(COMPARTMENT_HEADER, "").strip()
+    if org_raw and org_raw != person_id:
+        if comp_raw and _parse_compartment(comp_raw).kind != "private":
+            raise InvalidRequestError("组织玄圃只有私人隔间，不能同时带 realm 隔间头")
+        issuer = cast("ScopeIssuer", composer.port(ScopeIssuer))
+        return await issuer.org_admin(person_id, OwnerId(org_raw))
+    if comp_raw:
+        comp = _parse_compartment(comp_raw)
+        write = request.method.upper() in _WRITE_METHODS
+        access = cast("CompartmentAccess | None", composer.ports().get(CompartmentAccess))
+        if access is None:
+            if comp.kind == "realm":
+                raise CompartmentClosedError("隔间准入服务未接上，不能进入组织隔间")
+        elif not await access.can_enter(person_id, comp, write=write):
+            raise CompartmentClosedError("该隔间不存在或已关闭")
+        return await _issue(composer, person_id, compartment=comp)
+    return await _issue(composer, person_id)
 
 
 async def _from_session(request: Request, composer: Composer, tokens: list[str]) -> Scope:
@@ -100,7 +154,7 @@ async def _from_session(request: Request, composer: Composer, tokens: list[str])
         raise AuthenticationError("凭据无效")
     session, owner = found
     current_session.set(CurrentSession(session.token_hash, session.created_at))
-    return await _issue(composer, owner.owner_id)
+    return await _issue_for_request(request, composer, owner.owner_id)
 
 
 async def _from_legacy(request: Request, composer: Composer) -> Scope | None:
@@ -116,11 +170,11 @@ async def _from_legacy(request: Request, composer: Composer) -> Scope | None:
     owner_id = await legacy.owner_for(token)
     if owner_id is None:
         raise AuthenticationError("凭据无效")
-    return await _issue(composer, owner_id)
+    return await _issue_for_request(request, composer, owner_id)
 
 
 async def require_scope(request: Request) -> Scope:
-    """认出请求的主人，签发主人本人的作用域；认不出抛 ``AuthenticationError``（401）。"""
+    """认出请求的主人，签发作用域；认不出抛 ``AuthenticationError``（401）。"""
     composer = composer_of(request)
     # 每个请求先清掉上一个请求在同一上下文里留下的会话，再按本次凭据设置
     current_session.set(None)
@@ -129,7 +183,7 @@ async def require_scope(request: Request) -> Scope:
         return await _from_session(request, composer, tokens)
     owner = request.headers.get(TEST_OWNER_HEADER, "").strip()
     if composer.v1.test_auth and owner and _direct_local(request):
-        return await _issue(composer, OwnerId(owner))
+        return await _issue_for_request(request, composer, OwnerId(owner))
     legacy = await _from_legacy(request, composer)
     if legacy is not None:
         return legacy

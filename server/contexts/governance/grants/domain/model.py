@@ -123,12 +123,15 @@ def _check_actions(scope: GrantScope, catalog: Mapping[str, frozenset[str]]) -> 
             raise GrantInvalid(f"actions：{name} 的效应与授权的 {scope.effect} 不一致")
 
 
-def _check_rules(scope: GrantScope) -> None:
-    """规则 2：对象规则 1–20 条；``relation`` 的谓词以 ``rel.`` 开头，``contact`` 有 id。"""
+def _check_rules(scope: GrantScope, *, allow_peer: bool = False) -> None:
+    """规则 2：对象规则 1–20 条；``relation`` 的谓词以 ``rel.`` 开头，``contact`` 有 id；
+    ``peer`` 只在第三版放开。"""
     rules = scope.counterparty_rules
     if not 1 <= len(rules) <= 20:
         raise GrantInvalid("counterparty_rules：要 1–20 条")
     for rule in rules:
+        if rule.kind == "peer" and not allow_peer:
+            raise GrantInvalid("counterparty_rules：未开启第三版，不支持对另一个玄圃的授权（peer）")
         if not rule.ref.strip() or not rule.label.strip():
             raise GrantInvalid("counterparty_rules：每条要有对象与说法")
         if rule.kind == "relation" and not rule.ref.startswith("rel."):
@@ -174,7 +177,7 @@ def _check_schedule(scope: GrantScope, tz: tzinfo) -> None:
 
 
 def check_scope(scope: GrantScope, *, catalog: Mapping[str, frozenset[str]], now: datetime,
-                tz: tzinfo, limits: GrantLimits) -> None:
+                tz: tzinfo, limits: GrantLimits, allow_peer: bool = False) -> None:
     """``propose`` 与 ``create`` 共用的范围校验（设计稿第 5.2 节第 1–5 条）。
 
     Args:
@@ -183,12 +186,13 @@ def check_scope(scope: GrantScope, *, catalog: Mapping[str, frozenset[str]], now
         now: 现在。
         tz: 主人时区（一次性时间表比本地日期用）。
         limits: 上限。
+        allow_peer: 是否允许 ``peer`` 对象规则（第三版生效时为真）。
 
     Raises:
         GrantInvalid: 任一条不过；消息以规则名开头。
     """
     _check_actions(scope, catalog)
-    _check_rules(scope)
+    _check_rules(scope, allow_peer=allow_peer)
     _check_conditions(scope)
     _check_until(scope.until, now, limits)
     _check_schedule(scope, tz)

@@ -257,3 +257,50 @@ HTTP 连接器与远端 MCP 连接器把凭据放进请求头时，有共同的�
 ## 校验
 
 `xuanpu validate <目录>` 做两层检查：清单本身是否合法；清单与包内容是否对得上（入口存在、工具引用有效）。发布时平台还会让内核实际加载一遍 skill。
+
+## 统一插件清单 `plugin/1`（第三版，W4-0）
+
+> 权威定义在 `spec/plugin.py`（清单）与 `spec/signing.py`（归档签名的数据结构与摘要）；依据 [ADR 0034](../decisions/0034-unified-plugins.md) 与[目标架构](../target-architecture.md)第 5 节。第三版开关关着时平台不读它，`xuanpu/v1` 业务包的一切行为不变。
+
+连接、匠人、技能、皮肤、预见检测器与业务包都用同一种清单，放在归档根下的 `plugin.yaml`：
+
+```yaml
+id: example.search.web          # 点分小写；旧包名（support-desk）也合这个形状
+version: 1.4.0                  # 语义化版本
+kind: connection                # connection | artisan | skill | skin | detector | package
+isolation: process              # data | process | remote | frontend
+description: 搜网页、读网页
+displayName: 网页搜索           # 或按语言给多个
+contributes:
+  tools: [web.search, web.read]
+  observations: [web.page]
+activation: [on_tool:web.search]
+permissions:                    # 主人安装时逐项看见、逐项授予
+  network: [api.search.example.com]   # 出口域名白名单：小写域名，不许 * 通配、不许 IP、不带协议端口路径
+  memory.write: [observation]         # 只许写观测，不能直接写断言
+  effects: []                         # 对外动作的种类；空表示没有
+labels:
+  trust: external               # 只能是 external：第三方插件读来的一律是外来内容
+compat:
+  kernel: ">=1.0 <2"
+  spec: plugin/1                # xuanpu/v1 只出现在由旧业务包转来的清单上
+artisan:                        # 只在 kind: artisan 时可给（原 artisan.yaml 的收发与联网工具）
+  accepts: [text, docx]
+  produces: [md]                # 缺省 [md]，至少一种
+  tools: [web_search]           # 只收 web_search、web_read
+package: {...}                  # 只在 kind: package 时给，且必给：内容就是 xuanpu/v1 清单的 spec
+```
+
+字段一律禁止多余的键。规则：
+
+- `artisan` 只跟 `kind: artisan`；`package` 与 `kind: package` 互为必要；`compat.spec: xuanpu/v1` 只能是业务包。
+- `PluginManifestV1.from_package_manifest(pkg)` 把既有 `xuanpu/v1` 清单无损转过来：`metadata` 的包名、版本、说明、显示名搬到顶层，`spec` 原样放进 `package`，`isolation` 定为 `process`（业务包的脚本与 MCP server 都跑在沙盒进程里），`compat.spec` 记 `xuanpu/v1`，`permissions` 留空——旧包的出网与副作用仍由 `package` 里的连接器与沙盒声明管，统一权限模型不替它编造白名单。`to_package_manifest()` 逐字段转回去（`examples/support-desk` 有测试锁着）。
+- `parse_plugin_manifest(文本)` 两种清单都认：顶层有 `apiVersion` 的按 `xuanpu/v1` 解析再转。`read_plugin_manifest(归档字节)` 不解包，从归档根下读 `plugin.yaml`（没有就读 `xuanpu.yaml`），交回清单与清单原文字节；两份都在说不清以谁为准，拒收。`dump_plugin_manifest` 写回 YAML。
+
+### 归档签名
+
+官方市场上架的每个版本带一份 `ArchiveSignature`：`key_id`（32 字节原始公钥 SHA-256 的小写 hex，`key_id_for`）、`public_key`（`ed25519:` 加 base64url）、`archive_sha256`、`manifest_sha256`（64 位小写 hex）、`signed_at`（ISO 8601 UTC）、`issuer`（`lumorax_market` 或 `third_party`）、`eval_score`（官方随版本公开的评测分数，0..1，可空）、`signature`（Ed25519 签名的 base64url）。构造时核各字段形状。
+
+- 被签的字节 `signing_bytes(签名)`：一行域前缀 `xuanpu/plugin-signature/1` 加去掉 `signature` 后其余字段的规范 JSON（键排序、无空白、UTF-8 原样）。改任何一个字段（包括评测分数）签名就对不上。
+- `canonical_archive_digest(归档字节, 清单原文)`：域前缀 `xuanpu/plugin-archive/1`、归档 SHA-256、清单 SHA-256 再取 SHA-256，32 字节；任一边改 1 字节就变。市场索引、缓存与安装去重拿它作键。
+- 规范包只依赖 `pydantic` 与 `pyyaml`，不验签。Ed25519 的签与验在平台侧 `server/kernel/plugins/trust.py`：`verify_archive_signature` 要求两个摘要、签名都对得上，且 `lumorax_market` 签发的必须是官方根公钥（配置 `v3.market.official_public_keys`）签的；根公钥表为空时一切官方验签都不过。

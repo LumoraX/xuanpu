@@ -41,11 +41,15 @@ V1_FIELDS = ["scope", "effect", "action", "target", "input_labels", "origin", "s
 
 
 def test_gate_request_v1_fields_first_and_v2_fields_default_none() -> None:
-    """第一版十一个字段在前、顺序不变；第二版六个字段追加在后，默认都是 ``None``。"""
+    """第一版十一个字段在前、顺序不变；第二版六个字段紧随其后，默认都是 ``None``。
+
+    第三版（W4-0 契约稿第 4.1 节）只在第二版之后再追加，前十七个字段的名字与顺序不变。
+    """
     names = [f.name for f in dataclasses.fields(GateRequest)]
     assert names[:11] == V1_FIELDS
-    assert names[11:] == ["facts", "evidence_ref", "on_silence", "deferral_ref", "claimed_origin",
-                          "owner_seal"]
+    assert names[11:17] == ["facts", "evidence_ref", "on_silence", "deferral_ref", "claimed_origin",
+                            "owner_seal"]
+    assert names[17:] == ["target_compartment", "cross_compartment_confirmed", "seat_seal"]
     r = GateRequest(A, EffectClass.OUTWARD, "x.y", None, (OWNER_LABEL,), Origin.OWNER_SAID, "s")
     assert (r.facts, r.evidence_ref, r.on_silence, r.deferral_ref, r.claimed_origin,
             r.owner_seal) == (None,) * 6
@@ -83,8 +87,8 @@ def test_value_types_frozen_and_defaults() -> None:
 
 
 def test_literals_exact() -> None:
-    """依据只有三种，久不回的打算只有两种（ADR 0035 第 2 条）。"""
-    assert typing.get_args(Basis) == ("owner_said", "grant", "silence_rule")
+    """第二版的依据三种在前、顺序不变，第三版只追加席位验收；久不回的打算只有两种（ADR 0035 第 2 条）。"""
+    assert typing.get_args(Basis) == ("owner_said", "grant", "silence_rule", "seat_accepted")
     assert typing.get_args(SilenceIntent) == ("do", "skip")
 
 

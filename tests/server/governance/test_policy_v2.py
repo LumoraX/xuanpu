@@ -97,9 +97,9 @@ def test_v1_reasons_unchanged() -> None:
 
 
 def test_unknown_table_raises() -> None:
-    """不认识的表抛 ``ValueError``。"""
+    """不认识的表抛 ``ValueError``（第三版起 ``"v3"`` 是认得的表，这里换成 ``"v4"``）。"""
     with pytest.raises(ValueError):
-        judge(req2(), PolicyContext(False, table="v3"))  # type: ignore[arg-type]
+        judge(req2(), PolicyContext(False, table="v4"))  # type: ignore[arg-type]
 
 
 def test_r10_owner_actor_even_tainted() -> None:

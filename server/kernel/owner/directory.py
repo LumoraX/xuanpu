@@ -43,7 +43,16 @@ class OwnerDirectory(Protocol):
         ...
 
     async def get_owner(self, owner_id: OwnerId) -> Owner | None:
-        """按 id 取主人。"""
+        """按 id 取主人（带 ``kind``）。"""
+        ...
+
+    async def create_organization(self, owner_id: OwnerId, *, now: datetime) -> Owner:
+        """建一位组织主人：``active``、``kind="organization"``，不建登录方式，返回建好的主人。
+
+        组织玄圃不另开口令账号（ADR 0030 第 4 条），所以没有登录方式与会话；影子租户由调用方
+        （O2 的 ``OrganizationApi.create_organization``）另建，目录只管目录行。
+        ``owner_id`` 已存在抛 ``ConflictError``，不写任何行。
+        """
         ...
 
     async def set_status(self, owner_id: OwnerId, status: OwnerStatus) -> None:

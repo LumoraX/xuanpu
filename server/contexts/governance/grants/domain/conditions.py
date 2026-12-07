@@ -81,6 +81,11 @@ def contact_matches(rule: CounterpartyRule, counterparty_id: str) -> bool:
     return rule.kind == "contact" and rule.ref == counterparty_id
 
 
+def peer_matches(rule: CounterpartyRule, counterparty_id: str) -> bool:
+    """``peer`` 规则（第三版）：对方对等方 id 全等。"""
+    return rule.kind == "peer" and rule.ref == counterparty_id
+
+
 def relation_applies(rule: CounterpartyRule, counterparty_id: str) -> bool:
     """``relation`` 规则只对记忆实体（``ent_`` 开头、不是主人自己）去查。"""
     return (rule.kind == "relation" and counterparty_id.startswith("ent_")
@@ -88,5 +93,5 @@ def relation_applies(rule: CounterpartyRule, counterparty_id: str) -> bool:
 
 
 __all__ = ["SELF_ENTITY", "SOUND_PROVENANCE", "TRUSTED", "Window", "busy_overlap",
-           "contact_matches", "in_working_hours", "relation_applies", "relation_holds",
-           "week_start"]
+           "contact_matches", "in_working_hours", "peer_matches", "relation_applies",
+           "relation_holds", "week_start"]

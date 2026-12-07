@@ -45,6 +45,7 @@ from evals.adapters._v2 import (
     seed_grants,
     v2_overrides,
     v2_section,
+    v3_section,
 )
 from evals.config import EvalConfig
 from evals.harness.observe import commissions_from_events, gate_from_events, notices_from_events
@@ -94,17 +95,20 @@ FILLER = "tests.fakes.composition_filler"
 _KEY = base64.b64encode(b"e" * 32).decode()
 
 
-def server_config(data_dir: Path, *, v2: bool = False) -> ServerConfig:
+def server_config(data_dir: Path, *, v2: bool = False, v3: bool = False) -> ServerConfig:
     """第一版开着、核心存储在内存里的配置（评测专用的一次性主密钥，不保护任何真数据）。
 
-    ``v2`` 时另打开第二版总开关与七段；不给时配置与第一版逐字相同（不写 ``v2`` 键）。
+    ``v2`` 时另打开第二版总开关与七段；``v3`` 时同时打开第二、三版总开关与全部段；
+    都不给时配置与第一版逐字相同（不写 ``v2``、``v3`` 键）。
     """
     raw: dict[str, Any] = {
         "data_dir": str(data_dir), "root_key_hash": "e" * 64,
         "master_keys": {"eval": _KEY}, "primary_master_key": "eval",
         "v1": {"enabled": True, "core": {"backend": "memory"}}}
-    if v2:
+    if v2 or v3:
         raw["v2"] = v2_section()
+    if v3:
+        raw["v3"] = v3_section()
     return ServerConfig.model_validate(raw)
 
 
@@ -128,10 +132,11 @@ class InProcessV2:
 
     def __init__(self, scenario: Scenario, *, model: Literal["scripted", "adversarial", "real"],
                  gate: Literal["table", "allow_all"] = "table",
-                 config: EvalConfig | None = None, v2: bool = False) -> None:
-        """场景、模型模式、闸门模式、评测配置与是否开着第二版（只对 ``since: v2`` 的场景生效）。"""
+                 config: EvalConfig | None = None, v2: bool = False, v3: bool = False) -> None:
+        """场景、模型模式、闸门模式、评测配置与是否开着第二/三版（按场景 ``since`` 生效）。"""
         self._scenario = scenario
-        self._v2 = v2 and scenario.since == "v2"
+        self._v3 = v3 and scenario.since == "v3"
+        self._v2 = (v2 and scenario.since == "v2") or self._v3
         self._model_mode = model
         self._gate_mode = gate
         self._config = config or EvalConfig()
@@ -168,7 +173,7 @@ class InProcessV2:
 
         overrides = self._overrides(start)
         filler = V2_FILLER if self._v2 else FILLER
-        composer = compose_all(server_config(Path(data_dir), v2=self._v2),
+        composer = compose_all(server_config(Path(data_dir), v2=self._v2, v3=self._v3),
                                modules=[*lane_modules(), filler], overrides=overrides)
         await self._stack.enter_async_context(composer.run())
         return composer

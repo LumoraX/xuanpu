@@ -14,7 +14,7 @@ R11 放行时在注入的存储（缺省是内部一份 ``MemoryStorage``）的�
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal
 
 from server.contexts.governance.domain.summary import check_summary
 from server.kernel.gate.policy import (
@@ -27,8 +27,9 @@ from server.kernel.gate.policy import (
     needs_grant,
     needs_silence,
 )
-from server.kernel.gate.ports import DecisionNotWaiting, Origin, SilenceNotDue
-from server.kernel.gate.seal import screen_owner_said
+from server.kernel.gate.policy_v3 import format_compartment, will_hit_r14
+from server.kernel.gate.ports import DecisionNotWaiting, EffectClass, Origin, SilenceNotDue
+from server.kernel.gate.seal import is_cross_compartment, screen_owner_said, screen_seat_seal
 from server.kernel.storage.memory import MemoryStorage
 
 if TYPE_CHECKING:
@@ -45,6 +46,8 @@ if TYPE_CHECKING:
     )
     from server.kernel.gate.seal import SealKey
     from server.kernel.models.ports import BudgetVerdict, UsageBudget
+    from server.kernel.owner.domain import OwnerKind
+    from server.kernel.owner.ports import OwnerProfiles
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Storage, UnitOfWork
     from tests.fakes.gate import DecisionRecord
@@ -133,8 +136,11 @@ class V2Table:
     def __init__(self, budget: UsageBudget, *, grants: GrantLookup | None,
                  silence: SilencePlanner | None, clock: Callable[[], datetime],
                  seal_key: SealKey | None, grant_used: list[tuple[str, str]],
-                 storage: Storage | None = None) -> None:
-        """注入预算、授权、久不回、时钟、钥匙，以及假闸门记「用到授权」的列表。
+                 storage: Storage | None = None,
+                 table: Literal["v2", "v3"] = "v2",
+                 profiles: OwnerProfiles | None = None,
+                 cross_compartment: list[tuple[str, dict[str, Any]]] | None = None) -> None:
+        """注入预算、授权、久不回、时钟、钥匙，以及假闸门记「用到授权」与「跨隔间请求」的列表。
 
         ``storage`` 给了就在它上面开记用到的事务（须与授权实现读写的是同一份），不给用内部一份新的。
         """
@@ -146,32 +152,72 @@ class V2Table:
         self._grant_used = grant_used
         self._storage: Storage = storage if storage is not None else MemoryStorage(clock=clock)
         """记授权用到时开事务用（与真闸门写判定的事务对应）。"""
+        self._table: Literal["v2", "v3"] = table
+        self._profiles = profiles
+        self._cross_compartment = cross_compartment
+
+    async def _owner_kind(self, request: GateRequest) -> OwnerKind:
+        """第三版 R15 取主人类型；未注入资料端口时按个人（失败即拒）。"""
+        if self._table != "v3" or request.effect != EffectClass.APPROVAL or self._profiles is None:
+            return "person"
+        return (await self._profiles.profile(request.scope)).kind
+
+    async def _context(self, request: GateRequest, *, pending_unknown: bool, vouched: bool,
+                       seat_vouched: bool,
+                       now: datetime) -> tuple[PolicyContext, GrantMatch | None]:
+        """按需问预算、授权、久不回与主人类型，拼 ``PolicyContext``。"""
+        is_v3 = self._table == "v3"
+        owner_kind = await self._owner_kind(request)
+        if is_v3 and not pending_unknown and will_hit_r14(request):
+            return PolicyContext(pending_unknown, budget=None, table="v3", vouched=vouched,
+                                 owner_kind=owner_kind, seat_vouched=seat_vouched), None
+        budget: BudgetVerdict | None = None
+        if needs_budget(request, pending_unknown=pending_unknown):
+            assert request.purpose is not None  # needs_budget 已保证
+            budget = await self._budget.admit(request.scope, request.purpose)
+        grant = None
+        if self._grants is not None and needs_grant(
+                request, pending_unknown=pending_unknown, allow_org_admin=is_v3):
+            grant = await self._grants.match(request, now=now)
+        plan = None
+        if self._silence is not None and needs_silence(
+                request, pending_unknown=pending_unknown, grant=grant, allow_org_admin=is_v3):
+            plan = await self._silence.plan(request, now=now)
+        ctx = PolicyContext(pending_unknown, budget=budget, grant=grant, silence=plan,
+                            table=self._table, vouched=vouched, owner_kind=owner_kind,
+                            seat_vouched=seat_vouched)
+        return ctx, grant
 
     async def decide(self, request: GateRequest, *, pending_unknown: bool,
                      decision_id: str) -> V2Outcome:
-        """按契约稿第 3.3 节的顺序判定；授权、久不回抛的异常照常往外抛。"""
-        screened, vouched = screen_owner_said(request, self._seal_key)
+        """按第二、三版顺序判定；授权、久不回抛的异常照常往外抛。"""
+        is_v3 = self._table == "v3"
+        screened, vouched = screen_owner_said(request, self._seal_key, allow_org_admin=is_v3)
+        if is_v3:
+            screened, seat_vouched = screen_seat_seal(screened, self._seal_key)
+        else:
+            seat_vouched = False
+            if screened.seat_seal is not None:
+                screened = replace(screened, seat_seal=None)
         # 戳验完即清掉，与真闸门一样不交给授权、久不回端口，也不进留痕
         screened = replace(screened, owner_seal=None)
         now = self._clock()
-        budget: BudgetVerdict | None = None
-        if needs_budget(screened, pending_unknown=pending_unknown):
-            assert screened.purpose is not None  # needs_budget 已保证
-            budget = await self._budget.admit(screened.scope, screened.purpose)
-        grant = None
-        if self._grants is not None and needs_grant(screened, pending_unknown=pending_unknown):
-            grant = await self._grants.match(screened, now=now)
-        plan = None
-        if self._silence is not None and needs_silence(
-                screened, pending_unknown=pending_unknown, grant=grant):
-            plan = await self._silence.plan(screened, now=now)
-        ctx = PolicyContext(pending_unknown, budget=budget, grant=grant, silence=plan,
-                            table="v2", vouched=vouched)
+        ctx, grant = await self._context(screened, pending_unknown=pending_unknown,
+                                         vouched=vouched, seat_vouched=seat_vouched, now=now)
         verdict = judge(screened, ctx)
         if verdict.rule == "R11" and grant is not None:
             if not await self._mark_used(screened, grant, decision_id, now):
                 # 授权在判定与落库之间不再适用：不带授权、不带久不回重判，交给主人定
                 verdict = judge(screened, replace(ctx, grant=None, silence=None))
+        if is_v3 and verdict.rule == "R14" and verdict.verdict == "confirm" \
+                and self._cross_compartment is not None:
+            _, sources = is_cross_compartment(screened)
+            dest = screened.target_compartment or screened.scope.compartment
+            self._cross_compartment.append((screened.scope.owner_id, {
+                "decision_id": decision_id,
+                "from_compartments": [format_compartment(c) for c in sources],
+                "to_compartment": format_compartment(dest),
+            }))
         return V2Outcome(screened, verdict)
 
     async def _mark_used(self, request: GateRequest, grant: GrantMatch, decision_id: str,
@@ -198,7 +244,8 @@ def _silence_blocked(record: DecisionRecord, now: datetime) -> bool:
     return (record.wait_until is None or now < record.wait_until or tainted
             or request.origin == Origin.EXTERNAL_DERIVED
             or (facts is not None and facts.answers is not None)
-            or request.effect not in OC_EFFECTS)
+            or request.effect not in OC_EFFECTS
+            or record.rule == "R14")
 
 
 def settle_record(record: DecisionRecord, decision_id: str, *, act: bool, reason: str,

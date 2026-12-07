@@ -1573,3 +1573,87 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `GET /v2/push/sw.js` | — | `web/static/v1/sw.js` 原样，头 `Service-Worker-Allowed: /`、`Content-Type: text/javascript; charset=utf-8`、`Cache-Control: no-cache`；不要登录 | — |
 
 推送生效时，通知设置（`GET /v2/notifications/settings` 与 `PUT` 的响应、`GET /v2/notifications` 的 `settings`）另加三个键：`push_enabled`、`push_available`（服务端钥匙就绪）、`push_devices`（本主人登记的台数）；`PUT` 另收 `push_enabled`。不生效时这三个键不出现，`PUT` 带 `push_enabled` 照第一版按多余字段 422。
+
+## 第三版接口（第 4 波，`v3.enabled`）
+
+第三版（`v1.enabled and v2.enabled and v3.enabled`）的接口都在 `/v2/` 下，按各段（`v3.<segment>.enabled`）生效，段关着时一律 404；第三版总开关关着时第一、二版的接口与响应形状逐字不变。本节由 W4-0 按[W4-0 契约稿](../superpowers/specs/2026-12-06-w4-0-contracts.md)第 3.3 与 12.1 节预先登记，各路由真实现分属 O1–O3、M1–M2、E1–E2。
+
+### 组织切换、隔间请求头与 `/v2/me` 扩展（W4-0，已落地）
+
+实现在 `server/api/v2/deps.py` 与 `server/api/v2/owner.py`。第三版总开关关着时，服务端完全忽略下述两个请求头，`GET /v2/me` 响应形状与第一版逐字相同。
+
+- `X-Xuanpu-Owner`：个人主人显式切换到自己管理的组织玄圃（`org_owner_id`）。此时不得再带 `realm:*` 的 `X-Xuanpu-Compartment`（否则 400 `invalid_request`）；经 `OrgAdminVerifier` 核验不是该组织唯一管理员回 403 `not_org_admin`，通过后签发 `Scope(owner_id=org_owner_id, compartment=private, actor=Actor("owner", person_owner_id))`。
+- `X-Xuanpu-Compartment`：个人主人进入指定隔间（`private` 或 `realm:<realm_id>`）。写请求（`POST`/`PUT`/`PATCH`/`DELETE`）传 `write=True`、读请求传 `write=False` 经 `CompartmentAccess.can_enter` 核验；已退出或不允许进入的隔间回 403 `compartment_closed`。
+- `GET /v2/me`：第三版生效时额外返回三个键：`kind`（`"person"` 或 `"organization"`）、`actor_owner_id`（切到组织时为管理员个人 `owner_id`，个人视角下等于 `owner_id`）、`managed_organizations`（`[{org_owner_id, display_name, binding_id}]`，由 `OrgAdminVerifier.list_managed` 提供，未接 O2 时为 `[]`）。
+
+### 互联（O1，`v3.federation`）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/federation/identity` | 返回本玄圃公开 `PeerNode`（供互联握手核对公钥） |
+| `POST /v2/federation/inbox` | 接收签名 `FederationEnvelope`（Ed25519 公钥验签鉴权，不走会话 Cookie），返回 `202 {"accepted": true, "envelope_id": "..."}` |
+| `POST /v2/federation/invites` | 组织管理员签发成员邀请 `OrgInvite` |
+| `POST /v2/federation/invites/accept` | 个人主人接受组织邀请，建立互联绑定与组织隔间 |
+| `GET /v2/federation/bindings` | 查看本主人（或组织）的互联绑定列表 |
+| `POST /v2/federation/bindings/{binding_id}/leave` | 退出组织互联绑定 |
+
+### 组织、席位、目标与交办（O2，`v3.organization`）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `POST /v2/organizations` | 创建组织玄圃（创建者成为唯一管理员） |
+| `GET /v2/organizations` | 列出当前个人主人管理的组织玄圃 |
+| `GET /v2/organizations/seats` | 组织作用域下查看席位列表 |
+| `POST /v2/organizations/seats` | 组织作用域下新建或更新席位 |
+| `POST /v2/organizations/seats/{seat_id}/handover` | 组织作用域下交接席位负责方（保留历史记录） |
+| `GET /v2/organizations/goals` | 组织作用域下查看组织目标列表 |
+| `POST /v2/organizations/goals` | 组织作用域下新建或更新组织目标（同时生效 ≤ 5 条，超限 429 `quota_exceeded`） |
+| `DELETE /v2/organizations/goals/{goal_id}` | 组织作用域下停用一条组织目标 |
+| `GET /v2/organizations/assignments` | 组织作用域下查看派到席位的交办列表 |
+| `POST /v2/organizations/assignments` | 组织作用域下手动派活到指定席位 |
+
+### 隔间与成员视角（O3，`v3.compartments`）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/compartments` | 列出个人主人的隔间列表（私人与已加入的组织/企业账号隔间） |
+| `POST /v2/compartments/{realm_id}/exit` | 退出指定组织隔间并清理组织缓存（保留本人笔记） |
+| `GET /v2/compartments/{realm_id}/goals` | 查看该组织隔间内与本人所坐席位相关的组织目标 |
+
+### 官方市场与插件宿主（M1、M2，`v3.market`、`v3.plugin_host`）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/market/items` | 搜索官方市场插件目录 |
+| `POST /v2/market/inspect` | 对上传或指定的插件归档做清单校验、签名验签与风险预检 |
+| `POST /v2/market/install` | 安装官方或经确认风险的第三方插件（非官方需带 `risk_accepted`） |
+| `GET /v2/plugins` | 列出本主人已安装的插件 |
+| `POST /v2/plugins/{plugin_id}/toggle` | 启用或停用本主人的指定插件 |
+| `POST /v2/plugins/{plugin_id}/rollback` | 将指定插件一键退回上一版本 |
+| `DELETE /v2/plugins/{plugin_id}` | 卸载指定插件（查询参数 `?data_action=keep\|export\|delete`） |
+| `GET /v2/plugins/ui` | 返回本主人已启用且含前端槽位/皮肤的描述符（`sandbox_iframe` 挂载） |
+
+### 进化与纠偏学习（E1、E2，`v3.evolution`、`v3.learning`）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /v2/evolution/proposals` | 查看管家提议的新本事（技能/匠人）列表 |
+| `POST /v2/evolution/proposals/{proposal_id}/approve` | 主人本人批准启用提议的新本事 |
+| `POST /v2/evolution/proposals/{proposal_id}/reject` | 主人本人拒绝提议的新本事 |
+| `POST /v2/evolution/shares/preview` | 对选定对话消息生成脱敏后的分享预览 |
+| `POST /v2/evolution/shares/confirm` | 主人本人确认将脱敏预览分享为评测轨迹 |
+| `GET /v2/learning/insights` | 查看纠偏学到的偏好断言列表与不含内容的本机改进计数 |
+
+### 第三版错误码
+
+| 状态码 | `code` | 含义 | 来源 / 归属 |
+| --- | --- | --- | --- |
+| 403 | `not_org_admin` | 当前个人主人不是该组织玄圃的现任唯一管理员 | `server/kernel/scope.py`（W4-0 已落地） |
+| 403 | `compartment_closed` | 目标隔间不存在、已退出或当前操作不允许进入 | `server/kernel/scope.py`（W4-0 已落地） |
+| 401 | `federation_signature_invalid` | 互联信封或邀请的 Ed25519 签名验证失败 | `server/kernel/federation/ports.py`（W4-0 已落地） |
+| 401 | `federation_replay` | 互联信封时间戳超出重放窗口或 `nonce` 已收过 | `server/kernel/federation/ports.py`（W4-0 已落地） |
+| 403 | `invite_expired` | 组织邀请已过期或不由本组织签发 | `server/kernel/federation/ports.py`（W4-0 已落地） |
+| 403 | `binding_inactive` | 互联绑定不存在、已退出或发信人公钥不匹配 | `server/kernel/federation/ports.py`（W4-0 已落地） |
+| 400 | `plugin_signature_invalid` | 插件归档签名与内容或官方可信根不符 | `server/kernel/plugins/ports.py`（W4-0 已落地） |
+| 403 | `plugin_risk_not_accepted` | 安装市场之外的插件时未显式确认风险 | `server/kernel/plugins/ports.py`（W4-0 已落地） |
+| 401 / 403 / 400 | `replay_detected`、`invite_consumed`、`plugin_unsafe`、`signature_tampered`、`risk_acceptance_required` | 预留给 O1、M1、M2 细化互联重放、邀请已用尽及插件静态安全/风险确认的子错误码 | O1、M1、M2 预留 |

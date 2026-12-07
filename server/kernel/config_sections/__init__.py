@@ -6,6 +6,9 @@
 
 ``ServerConfig.v2`` 是 ``V2Config``（``v2.py``）：第二版的总开关（默认关）与七个配置段
 （``v2_<段>.py``，各段继承 ``v2_base.V2Segment``）。是否生效一律用 ``v2_active`` 判断。
+
+``ServerConfig.v3`` 是 ``V3Config``（``v3.py``）：第三版的总开关（默认关）与七个配置段
+（``v3_<段>.py``，各段继承 ``v3_base.V3Segment``）。是否生效一律用 ``v3_active`` 判断（W4-0 契约稿第 10.1 节）。
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ from server.kernel.config_sections.steward import StewardSection
 from server.kernel.config_sections.usage import UsageSection
 from server.kernel.config_sections.v2 import V2_SEGMENTS, V2Config, v2_active
 from server.kernel.config_sections.v2_base import V2Segment
+from server.kernel.config_sections.v3 import V3_SEGMENTS, V3Config, v3_active
+from server.kernel.config_sections.v3_base import V3Segment
 from server.kernel.config_sections.workshop import WorkshopSection
 
 LANES: tuple[str, ...] = ("core", "owner", "selfhost", "events", "agenda", "connections", "gate",
@@ -68,5 +73,5 @@ class V1Config(LaneSection):
         return section
 
 
-__all__ = ["LANES", "V2_SEGMENTS", "CoreSection", "LaneSection", "V1Config", "V2Config", "V2Segment",
-           "v2_active"]
+__all__ = ["LANES", "V2_SEGMENTS", "V3_SEGMENTS", "CoreSection", "LaneSection", "V1Config",
+           "V2Config", "V2Segment", "V3Config", "V3Segment", "v2_active", "v3_active"]

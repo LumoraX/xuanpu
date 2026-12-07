@@ -29,6 +29,9 @@ events:
   - governance.SilenceSettled
   - governance.SilenceSettingsChanged
   - governance.DecisionWithdrawn
+  - governance.CompartmentOpened
+  - governance.CompartmentExited
+  - governance.CrossCompartmentRequested
 subscribes:
   - memory.AssertionForgotten
   - workflow.TimerFired

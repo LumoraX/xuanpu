@@ -24,12 +24,14 @@ def build_service(*, storage: Callable[[], Storage], agenda: Callable[[], Agenda
                   memory: Callable[[], MemoryApi], profiles: Callable[[], OwnerProfiles],
                   scheduler: Callable[[], Scheduler],
                   catalog: Callable[[], Mapping[str, frozenset[str]]],
-                  clock: Callable[[], datetime], limits: GrantLimits) -> GrantsService:
+                  clock: Callable[[], datetime], limits: GrantLimits,
+                  allow_peer: bool = False) -> GrantsService:
     """造一个 ``GrantsService``（同时满足 ``GrantsApi`` 与 ``GrantLookup``）。"""
-    matcher = GrantMatcher(storage=storage, agenda=agenda, memory=memory, profiles=profiles)
+    matcher = GrantMatcher(storage=storage, agenda=agenda, memory=memory, profiles=profiles,
+                           allow_peer=allow_peer)
     return GrantsService(storage=storage, matcher=matcher,
                          timers=GrantTimers(scheduler, limits), catalog=catalog, clock=clock,
-                         limits=limits)
+                         limits=limits, allow_peer=allow_peer)
 
 
 def oc_catalog(names: frozenset[str]) -> Mapping[str, frozenset[str]]:

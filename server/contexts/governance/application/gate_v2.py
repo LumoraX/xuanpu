@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING, Any
 
 from server.contexts.governance.domain.models import Decision
 from server.kernel.gate.policy import is_tainted
+from server.kernel.gate.policy_v3 import format_compartment
+from server.kernel.gate.seal import is_cross_compartment
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -98,5 +100,16 @@ def grant_used_payload(decision: Decision) -> dict[str, Any]:
             "action": decision.action, "counterparty_ids": list(decision.counterparty_ids)}
 
 
-__all__ = ["counterparty_ids", "decided_payload", "decision_from", "grant_used_payload",
-           "requested_payload", "tainted_v2"]
+def cross_compartment_payload(decision: Decision, request: GateRequest) -> dict[str, Any]:
+    """``CrossCompartmentRequested`` 载荷（第三版 R14）：判定号、源隔间列表、目标隔间。"""
+    _, sources = is_cross_compartment(request)
+    dest = request.target_compartment or request.scope.compartment
+    return {
+        "decision_id": decision.id,
+        "from_compartments": [format_compartment(c) for c in sources],
+        "to_compartment": format_compartment(dest),
+    }
+
+
+__all__ = ["counterparty_ids", "cross_compartment_payload", "decided_payload", "decision_from",
+           "grant_used_payload", "requested_payload", "tainted_v2"]

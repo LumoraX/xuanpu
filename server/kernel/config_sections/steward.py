@@ -25,6 +25,10 @@ BUTLER_DENIED_COMMANDS = frozenset({
     "outbound.discard_draft", "outbound.cancel_invite", "inquiry.cancel",
     # N5：撤回一次矛盾裁决（反向命令，只许主人；与 memory.resolve_contradiction 同理）
     "memory.reopen_contradiction",
+    # 第三版（W4-0 契约稿第 10.2、12.2 节）：组织治理与退出隔间只许主人或组织唯一管理员亲手做
+    "organization.create", "organization.upsert_seat", "organization.handover_seat",
+    "organization.set_goal", "organization.retire_goal", "organization.upsert_rule",
+    "organization.subscribe_event", "compartments.exit",
 })
 """管家在对话里永远不能直接调的命令：核实、撤回、忘记记忆，魂、名字与对外名义，替主人拍板与改设置，
 删主人的数据（待办、日程、承诺、收到的邀请、文件）。
@@ -37,11 +41,16 @@ BUTLER_DENIED_COMMANDS = frozenset({
 
 名字与对外名义是主人的（设计稿第 5 节「名字随时可起」）：管家只能出提议卡，主人点了才改。
 """
-BUTLER_DENIED_PREFIXES = ("identity.", "owner.", "account.", "accounts.", "settings.",
-                          "models.", "connections.", "usage.", "grants.", "silence.")
+BUTLER_DENIED_PREFIXES = (
+    "identity.", "owner.", "account.", "accounts.", "settings.",
+    "models.", "connections.", "usage.", "grants.", "silence.",
+    # 第三版（W4-0 契约稿第 10.2 节）：互联、市场、插件管理与进化批准/分享只许主人亲手执行
+    "federation.", "market.", "plugins.", "evolution.",
+)
 """整族都不给管家的命令前缀：账号、身份、设置、模型密钥、连接、用量上限；第二版的长期授权与
 久不回设置只有主人能动（契约稿第 12.3 节；``grants.propose``、``silence.hold`` 只经扩展的
-``TurnHandle.run`` 派，不进命令目录）。"""
+``TurnHandle.run`` 派，不进命令目录）；第三版的互联、市场、插件与进化同样只许主人亲手做
+（W4-0 契约稿第 10.2 节）。"""
 
 
 class StewardSection(LaneSection):

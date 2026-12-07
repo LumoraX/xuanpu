@@ -74,7 +74,7 @@ def test_v2_requires_clock_and_known_table() -> None:
     with pytest.raises(ValueError):
         TableGate(FakeBudget(), table="v2")
     with pytest.raises(ValueError):
-        TableGate(FakeBudget(), table="v3")  # type: ignore[arg-type]
+        TableGate(FakeBudget(), table="v4")  # type: ignore[arg-type]
 
 
 async def test_v1_table_unchanged() -> None:

@@ -50,7 +50,7 @@ from server.kernel.owner.ratelimit import (
     SlidingWindowLimit,
 )
 from server.kernel.owner.scope_issuer import DirectoryScopeIssuer
-from server.kernel.scope import ScopeIssuer
+from server.kernel.scope import ManagedOrgSummary, OrgAdminVerifier, OwnerId, ScopeIssuer
 from server.kernel.storage.controlplane.store import ControlPlaneStore
 from server.kernel.storage.ports import Storage
 
@@ -104,6 +104,28 @@ def _defer[T](composer: Composer, port_type: type[T]) -> Deferred[T]:
     return Deferred(lazy.get)
 
 
+class _OptionalOrgAdmins:
+    """延迟取 ``OrgAdminVerifier`` 的包装：O2 没接上时谁都不是管理员、管理列表为空（失败即拒）。"""
+
+    def __init__(self, composer: Composer) -> None:
+        """记住组合根，每次调用现取端口。"""
+        self._composer = composer
+
+    def _port(self) -> OrgAdminVerifier | None:
+        """当前组合根里的核验端口；没接为 ``None``。"""
+        return cast("OrgAdminVerifier | None", self._composer.ports().get(OrgAdminVerifier))
+
+    async def verify_admin(self, person_owner_id: OwnerId, org_owner_id: OwnerId) -> bool:
+        """有端口则委派核验，没有一律返假。"""
+        port = self._port()
+        return False if port is None else await port.verify_admin(person_owner_id, org_owner_id)
+
+    async def list_managed(self, person_owner_id: OwnerId) -> tuple[ManagedOrgSummary, ...]:
+        """有端口则委派查询，没有返空元组。"""
+        port = self._port()
+        return () if port is None else await port.list_managed(person_owner_id)
+
+
 def compose(composer: Composer) -> None:
     """接上主人线。"""
     section = cast("OwnerSection", composer.config_section("owner"))
@@ -124,7 +146,8 @@ def compose(composer: Composer) -> None:
     undo = _defer(composer, UndoRegistry)
     composer.require(ModelGateway)
 
-    issuer = DirectoryScopeIssuer(directory)
+    issuer = DirectoryScopeIssuer(
+        directory, org_admins=_OptionalOrgAdmins(composer) if composer.v3_active() else None)
     profiles = DocumentOwnerProfiles(storage)
     settings = AccountsSettings(public_url=server.public_url or "", signup=section.signup,
                                 session_ttl=timedelta(days=section.session_ttl_days))

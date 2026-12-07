@@ -175,7 +175,9 @@ async def test_commands_accept_send_kinds_only_when_on(world: World) -> None:
 def _v2_composer(transport: httpx.AsyncBaseTransport | None, *, on: bool = True) -> Composer:
     """第二版（含对外段）显式开或关（不受测试开关改默认值的影响）：真闸门 + 本线 + 补齐的假端口。"""
     base = v2_config()
-    cfg = ServerConfig.model_validate({**base.model_dump(mode="json"), "v2": {"enabled": on}})
+    cfg = ServerConfig.model_validate({
+        **base.model_dump(mode="json"), "v2": {"enabled": on}, "v3": {"enabled": False},
+    })
     composer = Composer(cfg.v1, server=cfg, v2=cfg.v2)
     import_event_modules()
     gate.compose(composer)

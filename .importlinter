@@ -38,6 +38,8 @@ ignore_imports =
     server.contexts.** -> server.contexts.steward.commission.api
     server.contexts.** -> server.contexts.steward.commission.events
     server.contexts.** -> server.contexts.steward.inquiry.events
+    server.contexts.** -> server.contexts.governance.compartments_api
+    server.contexts.** -> server.contexts.steward.learning.events
 
 [importlinter:contract:kernel_no_contexts]
 name = kernel 不依赖 contexts

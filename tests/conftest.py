@@ -46,6 +46,9 @@ V1_ENV = "XUANPU_TEST_V1"
 # 把第二版开关的默认值改成「开」的环境变量：打开时跑全量，暴露第二版的接线问题
 V2_ENV = "XUANPU_TEST_V2"
 
+# 把第三版开关（连同第二版）的默认值改成「开」的环境变量：第三版建在第二版上，J1 合入前第二版默认仍关
+V3_ENV = "XUANPU_TEST_V3"
+
 # 本次测试所在的代码树根目录（git 工作树里就是工作树根，不是主仓库）
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -118,10 +121,30 @@ def v2_forced_on(raw: str) -> bool:
     raise pytest.UsageError(f"{V2_ENV} 只认 on 或 off，收到 {raw!r}")
 
 
-def check_switches(v1_raw: str, v2_raw: str) -> None:
-    """``XUANPU_TEST_V1=off`` 与 ``XUANPU_TEST_V2=on`` 同时给是用法错误：第二版建在第一版上。"""
+def v3_forced_on(raw: str) -> bool:
+    """解析 ``XUANPU_TEST_V3``：``on`` 把默认值改成开，空或 ``off`` 不动（默认本来就关）；别的取值是用法错误。"""
+    value = raw.strip().lower()
+    if value in ("", "off"):
+        return False
+    if value == "on":
+        return True
+    raise pytest.UsageError(f"{V3_ENV} 只认 on 或 off，收到 {raw!r}")
+
+
+def check_switches(v1_raw: str, v2_raw: str, v3_raw: str = "") -> None:
+    """检查三个测试开关的组合，不成立的组合是用法错误。
+
+    ``XUANPU_TEST_V1=off`` 与 ``XUANPU_TEST_V2=on`` 同时给：第二版建在第一版上。
+    ``XUANPU_TEST_V3=on`` 与 ``XUANPU_TEST_V1=off`` 或 ``XUANPU_TEST_V2=off`` 同时给：第三版建在第一、二版上。
+    """
     if v1_forced_off(v1_raw) and v2_forced_on(v2_raw):
         raise pytest.UsageError(f"{V1_ENV}=off 与 {V2_ENV}=on 不能同时给：第二版建在第一版上")
+    if not v3_forced_on(v3_raw):
+        return
+    if v1_forced_off(v1_raw):
+        raise pytest.UsageError(f"{V1_ENV}=off 与 {V3_ENV}=on 不能同时给：第三版建在第一、二版上")
+    if v2_raw.strip().lower() == "off":
+        raise pytest.UsageError(f"{V2_ENV}=off 与 {V3_ENV}=on 不能同时给：第三版建在第一、二版上")
 
 
 def force_v2_default_on() -> None:
@@ -140,6 +163,23 @@ def force_v2_default_on() -> None:
     ServerConfig.model_rebuild(force=True)
 
 
+def force_v3_default_on() -> None:
+    """把 ``V3Config.enabled`` 与 ``ServerConfig.v3`` 的默认值改成开着，同时调 ``force_v2_default_on``（整场测试生效）。
+
+    第三版只在第一、二版都开着时生效；第 3 波 J1 合入前 ``V2Config.enabled`` 默认仍关，所以一并改开。
+    只改默认值：显式写了 ``enabled`` 的用例照旧；配置校验只在 ``v3.enabled`` 被显式写成真时才要求
+    第一、二版开着。依赖「默认关着」的用例打 ``v3_off`` 标记，默认被改成开时跳过。
+    """
+    from server.kernel.config import ServerConfig
+    from server.kernel.config_sections import V3Config
+
+    force_v2_default_on()
+    V3Config.model_fields["enabled"].default = True
+    V3Config.model_rebuild(force=True)
+    ServerConfig.model_fields["v3"].default = V3Config()
+    ServerConfig.model_rebuild(force=True)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """启动时读一次 ``XUANPU_TEST_REQUIRE``；写错标记名立即报用法错误，不等跑完才发现。
 
@@ -150,11 +190,14 @@ def pytest_configure(config: pytest.Config) -> None:
     """
     config.stash[_REQUIRED_MARKERS] = required_markers(os.environ.get(REQUIRE_ENV, ""))
     v1_raw, v2_raw = os.environ.get(V1_ENV, ""), os.environ.get(V2_ENV, "")
-    check_switches(v1_raw, v2_raw)
+    v3_raw = os.environ.get(V3_ENV, "")
+    check_switches(v1_raw, v2_raw, v3_raw)
     if v1_forced_off(v1_raw):
         force_v1_default_off()
     if v2_forced_on(v2_raw):
         force_v2_default_on()
+    if v3_forced_on(v3_raw):
+        force_v3_default_on()
     os.environ["PYTHONPATH"] = child_pythonpath(os.environ.get("PYTHONPATH", ""), REPO_ROOT)
 
 
@@ -185,12 +228,19 @@ def _auto_mark_finance(item: pytest.Item) -> None:
         item.add_marker(pytest.mark.finance)
 
 
-def _switch_skip(item: pytest.Item, *, v1_off: bool, v2_on: bool) -> None:
-    """测试开关改了默认值时，跳过依赖原默认值的用例（``v1_on``、``v2_off`` 标记），写明原因。"""
+def _switch_skip(item: pytest.Item, *, v1_off: bool, v2_on: bool, v3_on: bool = False) -> None:
+    """测试开关改了默认值时，跳过依赖原默认值的用例（``v1_on``、``v2_off``、``v3_off`` 标记），写明原因。
+
+    ``XUANPU_TEST_V3=on`` 同时把第二版默认改成开，所以 ``v2_off`` 的用例在它下面也跳过。
+    """
     if v1_off and item.get_closest_marker("v1_on") is not None:
         item.add_marker(pytest.mark.skip(reason=f"[v1_on] {V1_ENV}=off：本用例依赖默认开着"))
     if v2_on and item.get_closest_marker("v2_off") is not None:
         item.add_marker(pytest.mark.skip(reason=f"[v2_off] {V2_ENV}=on：本用例依赖默认关着"))
+    elif v3_on and item.get_closest_marker("v2_off") is not None:
+        item.add_marker(pytest.mark.skip(reason=f"[v2_off] {V3_ENV}=on：本用例依赖第二版默认关着"))
+    if v3_on and item.get_closest_marker("v3_off") is not None:
+        item.add_marker(pytest.mark.skip(reason=f"[v3_off] {V3_ENV}=on：本用例依赖默认关着"))
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -198,8 +248,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     required = config.stash[_REQUIRED_MARKERS]
     v1_off = v1_forced_off(os.environ.get(V1_ENV, ""))
     v2_on = v2_forced_on(os.environ.get(V2_ENV, ""))
+    v3_on = v3_forced_on(os.environ.get(V3_ENV, ""))
     for item in items:
-        _switch_skip(item, v1_off=v1_off, v2_on=v2_on)
+        _switch_skip(item, v1_off=v1_off, v2_on=v2_on, v3_on=v3_on)
         _auto_mark_postgres(item)
         _auto_mark_finance(item)
         for marker in _PROBES:

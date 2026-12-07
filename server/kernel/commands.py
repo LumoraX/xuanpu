@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, get_args
 import anyio
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from server.kernel import commands_v2
+from server.kernel import commands_v2, commands_v3
 from server.kernel.commands_deferred import DeferralBusy
 from server.kernel.errors import InvalidRequestError, NotFoundError, PlatformError
 from server.kernel.forms import LOCALES, FormSpec, render_form, resolve_locale
@@ -60,7 +60,6 @@ from server.kernel.gate.ports import (
 from server.kernel.models.ports import UsagePurpose
 from server.kernel.scope import (
     EXTERNAL_LABEL,
-    OWNER_LABEL,
     Label,  # noqa: TC001 —— get_type_hints 运行时解析
     Scope,  # noqa: TC001 —— get_type_hints 运行时解析
 )
@@ -354,17 +353,18 @@ def _describe(exc: ValidationError) -> str:
 
 
 def _provenance(scope: Scope, labels: Sequence[Label] | None,
-                origin: Origin | None) -> tuple[Origin, tuple[Label, ...]]:
+                origin: Origin | None, *, v3: bool = False) -> tuple[Origin, tuple[Label, ...]]:
     """按第 6 节定来源与标签。
 
-    主人本人：来源恒为 ``OWNER_SAID``（传了别的视为调用方写错），标签缺省 ``(OWNER_LABEL,)``。
+    主人本人（第三版含组织管理员）：来源恒为 ``OWNER_SAID``（传了别的视为调用方写错），标签缺省为当前隔间的主人标签。
     别的执行者：来源必须如实传；没传标签或传了空的，都按含外部内容算（宁可多拒）。
     """
     actor = scope.actor
-    if actor.kind == "owner" and actor.id == scope.owner_id:
+    if commands_v3.is_owner_actor(scope, allow_org_admin=v3):
         if origin not in (None, Origin.OWNER_SAID):
             raise ValueError(f"主人本人调用时 origin 恒为 owner_said，不能是 {origin}")
-        return Origin.OWNER_SAID, (OWNER_LABEL,) if labels is None else tuple(labels)
+        default = (commands_v3.default_owner_label(scope, v3=v3),)
+        return Origin.OWNER_SAID, default if labels is None else tuple(labels)
     if origin is None:
         raise ValueError(f"执行者 {actor.kind}:{actor.id} 不是主人本人，origin 必须如实传")
     return origin, tuple(labels) if labels else (EXTERNAL_LABEL,)
@@ -409,15 +409,18 @@ class InMemoryCommandBus:
     def __init__(self, gate: Gate, *, summary_locale: str = "zh",
                  deferred: DeferredStore | None = None, owner_words: OwnerWords | None = None,
                  clock: WallClock | None = None, seal_key: SealKey | None = None,
-                 v2: bool = False, blobs: Callable[[], BlobStore] | None = None) -> None:
-        """注入闸门与摘要语言；第二版另注入暂存、「主人说的」核对、时钟与盖戳钥匙。
+                 v2: bool = False, v3: bool = False,
+                 blobs: Callable[[], BlobStore] | None = None) -> None:
+        """注入闸门与摘要语言；第二、三版另注入暂存、「主人说的」核对、时钟与盖戳钥匙。
 
         ``blobs`` 是上传所在的对象存储（取用时再解析）：同一幂等键还在等、这次请求又存了上传时，
         总线删掉这些新存的（不留孤儿）；没注入而遇到这种情形抛 ``RuntimeError``。
 
         Raises:
-            ValueError: ``v2=True`` 却缺暂存、时钟或钥匙。
+            ValueError: ``v3=True`` 却 ``v2=False``；或 ``v2=True`` 却缺暂存、时钟或钥匙。
         """
+        if v3 and not v2:
+            raise ValueError("第三版命令总线要求先开启第二版（v2=True）")
         if v2 and (deferred is None or clock is None or seal_key is None):
             raise ValueError("第二版命令总线要注入暂存 deferred、时钟 clock 与盖戳钥匙 seal_key")
         self._gate = gate
@@ -425,6 +428,7 @@ class InMemoryCommandBus:
         self._commands: dict[str, CommandSpec] = {}
         self._queries: dict[str, QuerySpec] = {}
         self._v2 = v2
+        self._v3 = v3
         self._deferred = deferred
         self._owner_words = owner_words
         self._clock = clock
@@ -465,7 +469,7 @@ class InMemoryCommandBus:
         if spec is None:
             raise CommandNotFound(f"命令 {name} 没登记")
         # 来源是调用方的事，先查：入参再坏，非主人没传 origin 也要报出来
-        resolved_origin, resolved_labels = _provenance(scope, labels, origin)
+        resolved_origin, resolved_labels = _provenance(scope, labels, origin, v3=self._v3)
         try:
             model = spec.input_model.model_validate(dict(payload))
         except ValidationError as exc:
@@ -525,12 +529,12 @@ class InMemoryCommandBus:
         is_oc = spec.effect in OC_EFFECTS
         new_origin, claimed = await commands_v2.demote(
             scope, origin, is_oc=is_oc, evidence_ref=evidence_ref, facts=facts,
-            owner_words=self._owner_words, now=self._now())
+            owner_words=self._owner_words, now=self._now(), allow_org_admin=self._v3)
         request = replace(self._request(spec, scope, model, new_origin, merged, idempotency_key),
                           facts=facts, evidence_ref=evidence_ref, on_silence=on_silence,
                           claimed_origin=claimed)
         deferral: DeferredCommand | None = None
-        if is_oc:
+        if commands_v3.needs_deferral(request, is_oc=is_oc, v3=self._v3):
             if idempotency_key is not None:
                 same = await self._same_key(spec, scope, idempotency_key, upload_keys)
                 if same is not None:
@@ -544,7 +548,7 @@ class InMemoryCommandBus:
                 # 同一件事的并发请求抢先占了位（查「在等的」时还没有它）：按它现在的状态交回
                 return await self._busy(scope, busy.existing, upload_keys)
             request = replace(request, deferral_ref=deferral.id)
-            if commands_v2.vouched(request):
+            if is_oc and commands_v2.vouched(request):
                 # 核过的「主人说的」：请求拼齐之后最后一步盖戳（开工前评审 R3）
                 request = replace(request, owner_seal=self._key().seal(request))
         decision = await self._gate.decide(request)
@@ -646,7 +650,7 @@ class InMemoryCommandBus:
         claimed = await store.claim(scope, deferral_id, decision_id=decision_id)
         if claimed is None:
             return CommandResult(ok=False, data={}, reason="already_handled")
-        if claimed.decision_id is None or claimed.actor.kind == "owner":
+        if claimed.decision_id is None or not commands_v3.resume_allowed(claimed, v3=self._v3):
             await store.finish(scope, deferral_id, state="failed", reason="bad_deferral")
             raise ValueError(f"暂存 {deferral_id} 没有判定号或原执行者是主人本人，不能门后执行")
         # 回到发起时的隔间与执行者（红线 2）：不能把组织隔间里发起的命令放到私人隔间跑

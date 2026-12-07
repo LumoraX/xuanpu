@@ -4,6 +4,9 @@
 ``DecisionMade`` 的可选键，以及长期授权、久不回、收回的 12 个新事件。已有事件的新键用
 ``model_serializer`` 控制落库：``GateDecided``、``DecisionRequested`` 只在有值时写，
 ``DecisionMade`` 只在发出方写明时写（第二版才写）——第一版的载荷因此逐字不变（开工前收口 C31）。
+
+第 4 波加法（W4-0 契约稿第 9.2 节）：隔间的 ``CompartmentOpened``、``CompartmentExited`` 与
+``CrossCompartmentRequested``。
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from typing import Any, Literal
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Field,
     SerializerFunctionWrapHandler,  # noqa: TC002 —— pydantic 运行时要解析注解
     model_serializer,
 )
@@ -304,3 +308,38 @@ class DecisionWithdrawn(BaseModel):
     decision_id: str
     reason: str
     deferral_ref: str | None
+
+
+# 第三版加法（W4-0 契约稿第 9.2 节）：隔间的开、退与跨隔间请求。隔间写作 ``private`` 或
+# ``realm:<realm_id>``（与请求头 ``X-Xuanpu-Compartment`` 同一写法）。
+
+
+@event_type("governance.CompartmentOpened")
+class CompartmentOpened(BaseModel):
+    """个人主人名下开了一个组织隔间（发出者 O3）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    realm_id: str
+    display_name: str = Field(max_length=200)
+
+
+@event_type("governance.CompartmentExited")
+class CompartmentExited(BaseModel):
+    """个人主人退出了一个组织隔间（发出者 O3）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    realm_id: str
+    display_name: str = Field(max_length=200)
+
+
+@event_type("governance.CrossCompartmentRequested")
+class CrossCompartmentRequested(BaseModel):
+    """一件事要把别的隔间的内容带过去，停在门前等主人当次确认（发出者 W4-0 的第三版闸门）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision_id: str
+    from_compartments: list[str]
+    to_compartment: str

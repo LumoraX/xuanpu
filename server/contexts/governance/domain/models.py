@@ -51,7 +51,7 @@ class Decision:
     waiting: Literal["none", "confirm", "unknown_outcome"] = "none"
     resolution: Literal["approved", "rejected", "silence_act", "silence_skip",
                         "withdrawn"] | None = None
-    basis: Literal["owner_said", "grant", "silence_rule"] | None = None
+    basis: Literal["owner_said", "grant", "silence_rule", "seat_accepted"] | None = None
     grant_id: str | None = None
     wait_until: datetime | None = None
     on_silence: Literal["do", "skip"] | None = None

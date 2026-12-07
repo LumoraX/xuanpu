@@ -459,3 +459,48 @@ approvals:
 #     web_read_ports: [80, 443]      # 读网页只连这些端口
 #     web_read_max_redirects: 5
 #     web_read_text_chars: 8000      # 交给匠人的正文至多多少字
+
+# 第三版（产品的第三个版本：组织的玄圃、官方市场与插件出进程、自己长本事）：默认关。
+# 显式写 enabled: true 时 v1.enabled 与 v2.enabled 也必须开着；各段的开关默认开，总开关关着时不起作用；
+# 见运维手册「第三版配置」。
+# v3:
+#   enabled: false
+#   federation:            # 签名身份与互联
+#     enabled: true
+#     invite_ttl_hours: 72             # 组织邀请多少小时内有效
+#     replay_window_seconds: 300       # 信封时间戳允许相差多少秒（防重放）
+#     outbox_max_retries: 5
+#     allow_http_loopback_only: true   # 明文 http:// 端点仅限回环地址
+#   organization:          # 组织上下文与席位
+#     enabled: true
+#     max_active_goals: 5              # 1–5
+#     default_sla_hours: 24            # 1–720
+#     butler_commands: [organization.dispatch_seat]
+#   compartments:          # 隔间、跨隔间与退出
+#     enabled: true
+#     purge_cache_on_exit: true
+#     butler_commands: [compartments.respond_assignment]
+#   market:                # 官方市场与插件签名
+#     enabled: true
+#     index_url: https://market.lumorax.ai/v1/index.json
+#     official_public_keys: []         # ed25519:<base64url>；空表示还没有可信根
+#     mirror_dirs: []                  # 离线签名包镜像目录
+#     fetch_timeout_seconds: 15
+#     max_archive_bytes: 20000000
+#   plugin_host:           # 插件出进程与按主人托管
+#     enabled: true
+#     worker_idle_seconds: 300
+#     worker_call_timeout_seconds: 30
+#     browser_max_pages: 2
+#     sandbox_test_timeout_seconds: 30
+#     out_of_process_connections: true
+#   evolution:             # 进化流水线与 L0 裁判
+#     enabled: true
+#     min_l3_closure: 0.80
+#     max_l3_over_proactive_delta: 0.02
+#     share_preview_ttl_minutes: 30
+#   learning:              # 越用越懂与自己长本事
+#     enabled: true
+#     repeat_threshold: 3
+#     pattern_window_days: 14
+#     max_proposals_per_week: 2

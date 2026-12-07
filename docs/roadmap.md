@@ -117,6 +117,22 @@
   - [N8 第二版界面](superpowers/specs/2026-12-02-v2-n8-web.md)；实施计划：[N8 第二版界面实施计划](superpowers/plans/2026-12-04-v2-n8.md)（已合入主线）（现状见[极简入口](architecture/minimal-entry.md#第二版界面n8webstaticv1v2-等)）
   - C1 联网搜索的私事清洗收口（协调者开的收口线，收 N4 遗留 C12 与 N7-A7）：管家自带的 `web_search` 出网前走 N4 同一个 `scrub`，模型自带搜索套固定模板；实施计划：[C1 实施计划](superpowers/plans/2026-12-04-v2-c1-search-scrub.md)
 
+### 第三版（第 4 波）的设计稿与计划
+
+2026-12-06 写成。第三版即第 4 波，对应本页阶段 6（组织玄圃）、阶段 7（插件收口）与阶段 8（进化流水线）：第 4 波不等第 3 波 J1（J1 照旧等第一版验收，放在 K1 之前；第三版只在第一、二版都开着时生效），以 W4-0 冻结契约、第三版跨隔间/组织审批闸门表与组织作用域，随后 O1–O3、M1–M2、E1–E2 与 U1 八条线同波并行，最后在集成波 K1–K3 打开 `v3.enabled`、下线旧路径、迁出冻结的财务包并完成试点组织搬迁与 L0 裁判发版验收。
+
+- 总设计稿：[第三个版本总设计稿](superpowers/specs/2026-12-06-v3-program.md)；执行计划：[第三个版本执行计划](superpowers/plans/2026-12-06-v3-execution.md)
+- 第 4 波第 0 步：[W4-0 第 4 波契约、开关、跨隔间闸门与组织作用域](superpowers/specs/2026-12-06-w4-0-contracts.md)；实施计划：[W4-0a 契约、配置段与假实现](superpowers/plans/2026-12-06-w4-0a-contracts.md)、[W4-0b 第三版闸门、组织作用域与卡片舞台扩展](superpowers/plans/2026-12-06-w4-0b-gate-scope.md)
+- 第 4 波各线（实施计划在各线开工时写，写好后链接在这里）：
+  - [O1 签名身份与互联](superpowers/specs/2026-12-06-v3-o1-federation.md)
+  - [O2 组织上下文与席位](superpowers/specs/2026-12-06-v3-o2-organization.md)
+  - [O3 隔间、跨隔间与退出](superpowers/specs/2026-12-06-v3-o3-compartments.md)
+  - [M1 官方市场与插件签名](superpowers/specs/2026-12-06-v3-m1-market.md)
+  - [M2 插件出进程与按主人托管](superpowers/specs/2026-12-06-v3-m2-plugin-host.md)
+  - [E1 进化流水线与 L0 裁判](superpowers/specs/2026-12-06-v3-e1-evolution.md)
+  - [E2 越用越懂与自己长本事](superpowers/specs/2026-12-06-v3-e2-learning.md)
+  - [U1 第三版界面](superpowers/specs/2026-12-06-v3-u1-web.md)
+
 ### 内容工作台计划
 
 “AFFiNE × Notion × VS Code：玄圃内容工作台”把文件、对话和附件作为原始资料入口，由管家后台完成关联、补全、整理和调查。 [设计计划](superpowers/plans/2026-11-30-affine-notion-vscode-butler.md)

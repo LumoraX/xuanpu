@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from server.kernel.scope import Actor, OwnerId, OwnerInactive
+from server.kernel.errors import InvalidRequestError
+from server.kernel.scope import Actor, Compartment, NotOrgAdminError, OwnerId, OwnerInactive, Scope
 from tests.fakes.scope import scope_for
 
 if TYPE_CHECKING:
@@ -78,3 +79,80 @@ class OwnerProfilesContract:
         b = await profiles.profile(scope_for("own_b"))
         assert (a.timezone, a.locale) == ("Europe/Berlin", "en")
         assert (b.timezone, b.locale) == ("America/New_York", "zh-CN")
+
+
+class ScopeIssuerV3Contract:
+    """``ScopeIssuer`` 的第三版契约（W4-0 契约稿第 3.2 节）：隔间签发与组织管理员签发。
+
+    第一版的 ``ScopeIssuerContract`` 不加用例；签发器的真实现与假实现另外继承本类。
+    """
+
+    async def make_v3_issuer(self, *, persons: Sequence[str], organizations: Sequence[str],
+                             inactive: Sequence[str],
+                             admins: Mapping[str, Sequence[str]]) -> ScopeIssuer:
+        """造签发器：``persons`` 是活跃的个人主人，``organizations`` 是活跃的组织主人，
+        ``inactive`` 是不活跃的个人主人，``admins`` 是个人主人 → 其管理的组织。"""
+        raise NotImplementedError
+
+    async def _issuer(self) -> ScopeIssuer:
+        """标准布置：个人 a、b，组织 o（a 管）、p（没人管），不活跃个人 x。"""
+        return await self.make_v3_issuer(persons=["own_a", "own_b"], organizations=["own_o", "own_p"],
+                                         inactive=["own_x"], admins={"own_a": ["own_o"]})
+
+    async def test_default_compartment_unchanged(self) -> None:
+        """不传隔间时 ``owner`` 与 ``system`` 与第一版逐字相同（私人隔间）。"""
+        issuer = await self._issuer()
+        assert await issuer.owner(OwnerId("own_a")) == Scope(
+            OwnerId("own_a"), Compartment.private(), Actor("owner", "own_a"))
+        assert await issuer.system(OwnerId("own_a"), actor_id="dispatcher") == Scope(
+            OwnerId("own_a"), Compartment.private(), Actor("system", "dispatcher"))
+
+    async def test_realm_compartment_for_person(self) -> None:
+        """个人主人传组织隔间：签发对应隔间的作用域，主人与执行者不变。"""
+        issuer = await self._issuer()
+        realm = Compartment("realm", "org_1")
+        s = await issuer.owner(OwnerId("own_a"), compartment=realm)
+        assert (s.owner_id, s.compartment, s.actor) == ("own_a", realm, Actor("owner", "own_a"))
+        sys_scope = await issuer.system(OwnerId("own_a"), actor_id="worker", compartment=realm)
+        assert (sys_scope.compartment, sys_scope.actor) == (realm, Actor("system", "worker"))
+
+    async def test_realm_compartment_refused_for_organization(self) -> None:
+        """组织玄圃只有私人隔间：传组织隔间是请求错误；私人隔间照常签发。"""
+        issuer = await self._issuer()
+        with pytest.raises(InvalidRequestError):
+            await issuer.owner(OwnerId("own_o"), compartment=Compartment("realm", "org_1"))
+        assert (await issuer.owner(OwnerId("own_o"))).compartment == Compartment.private()
+
+    async def test_realm_compartment_refused_for_inactive(self) -> None:
+        """不活跃的主人带隔间也签不出。"""
+        issuer = await self._issuer()
+        with pytest.raises(OwnerInactive):
+            await issuer.owner(OwnerId("own_x"), compartment=Compartment("realm", "org_1"))
+
+    async def test_org_admin_issues_admin_scope(self) -> None:
+        """管理员切到组织：组织的私人隔间，执行者是 ``Actor("owner", 管理员)``。"""
+        issuer = await self._issuer()
+        s = await issuer.org_admin(OwnerId("own_a"), OwnerId("own_o"))
+        assert s == Scope(OwnerId("own_o"), Compartment.private(), Actor("owner", "own_a"))
+
+    async def test_org_admin_refuses_non_admin(self) -> None:
+        """不是管理员（b 对 o、a 对没人管的 p）抛 ``not_org_admin``（403）。"""
+        issuer = await self._issuer()
+        for person, org in (("own_b", "own_o"), ("own_a", "own_p")):
+            with pytest.raises(NotOrgAdminError) as caught:
+                await issuer.org_admin(OwnerId(person), OwnerId(org))
+            assert (caught.value.code, caught.value.status) == ("not_org_admin", 403)
+
+    async def test_org_admin_refuses_person_target(self) -> None:
+        """目标是个人主人、或签发人是组织：都抛 ``not_org_admin``。"""
+        issuer = await self._issuer()
+        with pytest.raises(NotOrgAdminError):
+            await issuer.org_admin(OwnerId("own_a"), OwnerId("own_b"))
+        with pytest.raises(NotOrgAdminError):
+            await issuer.org_admin(OwnerId("own_o"), OwnerId("own_p"))
+
+    async def test_org_admin_refuses_inactive(self) -> None:
+        """签发人不活跃抛 ``OwnerInactive``。"""
+        issuer = await self._issuer()
+        with pytest.raises(OwnerInactive):
+            await issuer.org_admin(OwnerId("own_x"), OwnerId("own_o"))

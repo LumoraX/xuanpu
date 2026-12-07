@@ -141,7 +141,8 @@ def compose(composer: Composer) -> None:
     service = build_service(
         storage=storage, agenda=composer.require(AgendaApi).get,
         memory=composer.require(MemoryApi).get, profiles=profiles, scheduler=scheduler,
-        catalog=_catalog(composer), clock=now, limits=limits)
+        catalog=_catalog(composer), clock=now, limits=limits,
+        allow_peer=composer.v3_active())
     composer.provide(GrantsApi, service)
     composer.provide(GrantLookup, service)
     commands = GrantCommands(service=lambda: service, directory=_directory(composer),

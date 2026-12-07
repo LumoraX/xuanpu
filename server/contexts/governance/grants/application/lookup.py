@@ -23,6 +23,7 @@ from server.contexts.governance.grants.domain.conditions import (
     busy_overlap,
     contact_matches,
     in_working_hours,
+    peer_matches,
     relation_applies,
     relation_holds,
     week_start,
@@ -50,12 +51,14 @@ class GrantMatcher:
     """按本主人生效的授权判一次请求；对象规则与 ``covers`` 共用。"""
 
     def __init__(self, *, storage: Callable[[], Storage], agenda: Callable[[], AgendaApi],
-                 memory: Callable[[], MemoryApi], profiles: Callable[[], OwnerProfiles]) -> None:
+                 memory: Callable[[], MemoryApi], profiles: Callable[[], OwnerProfiles],
+                 allow_peer: bool = False) -> None:
         """注入存储、日程（``no_conflict``）、记忆（``relation``）与主人资料（时区）。"""
         self._storage = storage
         self._agenda = agenda
         self._memory = memory
         self._profiles = profiles
+        self._allow_peer = allow_peer
 
     async def tz(self, scope: Scope) -> tzinfo:
         """主人当前时区。"""
@@ -93,15 +96,20 @@ class GrantMatcher:
         return False
 
     async def party_ok(self, scope: Scope, grant: Grant, counterparty_id: str) -> bool:
-        """对方满足这条授权至少一条对象规则。"""
+        """对方满足这条授权至少一条对象规则；``peer`` 规则只在同隔间内生效。"""
+        same_compartment = grant.label.compartment == scope.compartment
         for rule in grant.scope.counterparty_rules:
+            if rule.kind == "peer" and not same_compartment:
+                continue
             if await self._rule_ok(scope, rule, counterparty_id):
                 return True
         return False
 
     async def _rule_ok(self, scope: Scope, rule: CounterpartyRule, counterparty_id: str) -> bool:
-        """``contact`` 全等；``relation`` 只对记忆实体查一跳可信关系。"""
+        """``contact`` 全等；第三版下 ``peer`` 全等；``relation`` 只对记忆实体查一跳可信关系。"""
         if contact_matches(rule, counterparty_id):
+            return True
+        if self._allow_peer and peer_matches(rule, counterparty_id):
             return True
         if not relation_applies(rule, counterparty_id):
             return False
