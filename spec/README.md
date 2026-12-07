@@ -38,6 +38,9 @@ archive = pack_package(Path("./support-desk"))     # bytes，可直接发给平�
 | `load_openapi(路径)` / `parse_openapi(文本)` | 解析 OpenAPI 3.x 文档，返回 `ApiDocument`（`operations` 是 operationId → `Operation`）；不支持的写法抛 `OpenApiError` |
 | `split_tool_name(工具名)` | 把 `mcp__crm__search` 或 `api__erp__createOrder` 拆成 `(前缀, 连接器名, 工具名)` |
 | `version_key(版本号)` | 语义化版本的排序键 |
+| `parse_plugin_manifest(文本)` / `read_plugin_manifest(归档字节)` | 解析统一插件清单 `plugin/1`（旧 `xuanpu/v1` 清单先按旧规范解析再无损转成 `PluginManifestV1`）；从归档读时不解包，交回清单与清单原文字节 |
+| `PluginManifestV1.from_package_manifest(清单)` / `.to_package_manifest()` | 旧业务包清单与统一清单互转，逐字段无损 |
+| `canonical_archive_digest(归档, 清单原文)` / `signing_bytes(签名)` / `key_id_for(公钥)` | 归档签名 `ArchiveSignature` 的规范摘要、被签字节与公钥指纹。本包不验签（不依赖 `cryptography`），Ed25519 验签在平台侧 |
 
 数据模型（`PackageManifest`、`PackageSpec`、`ConnectorSpec`、`PolicySpec`、`EvalCase` 等）在 `xuanpu_spec.manifest` 里，都是不可变的 pydantic 模型，多余的字段一律拒绝。
 
