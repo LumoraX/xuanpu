@@ -152,4 +152,9 @@ dispatched ────┼── artisan 坐席 ─▶ 组织工坊派工 ──
 
 ## 8. 契约变更请求
 
-- **（W4-0 登记，O2 开工后做）交办状态推进方法。** W4-0 冻结的 `OrganizationApi`（[W4-0 契约稿](2026-12-06-w4-0-contracts.md)第 6.1 节）只有 `dispatch_to_seat` 造出 `dispatched`，没有推进交办状态的方法。O2 开工后须**以加法**给 `OrganizationApi` 加上：收成员经互联发回的回执（`accepted` / `declined` / `reschedule_requested` / 交付）、匠人交付后进 `pending_acceptance` 并经 `SeatAcceptance` 验收结案（通过才 `completed`，不过转唯一管理员「等我」）；同时把「匠人坐席未经组织管家验收不结案」补进 `tests/contracts/organization_suite.py::OrganizationContract`，假实现 `tests/fakes/organization.py` 一并跟上（W4-0 阶段 B1 因冻结签名里没有推进方法而暂缺，见契约稿第 14 节）。
+- **（W4-0 登记，O2 已在 `OrganizationService` 落地，待 K1 并入冻结 `api.py` 与 `organization_suite.py`）交办状态推进与匠人坐席验收方法。** W4-0 冻结的 `OrganizationApi`（[W4-0 契约稿](2026-12-06-w4-0-contracts.md)第 6.1 节）只有 `dispatch_to_seat` 造出 `dispatched`，没有推进交办状态的方法。按第 4 波并行期间不改冻结 `server/contexts/organization/api.py` 的约定，O2 已在 `server/contexts/organization/v3/application/service.py::OrganizationService` 实现以下加法方法并在 `tests/server/organization_v3/test_assignments_and_acceptance.py` 完整验收，建议 K1 收口时以加法并入 `OrganizationApi`、`tests/fakes/organization.py` 与 `tests/contracts/organization_suite.py::OrganizationContract`：
+  - `record_member_update(org_scope, assignment_id, *, state: Literal["accepted", "declined", "reschedule_requested"], proposed_due_at: datetime | None = None, note: str = "") -> Assignment`
+  - `record_member_delivery(org_scope, assignment_id, *, outcome_summary: str, artifact_ids: tuple[str, ...] = ()) -> Assignment`
+  - `submit_artisan_draft(org_scope, assignment_id, *, summary: str, rationale: str, artifact_ids: tuple[str, ...] = (), labels: tuple[Label, ...] = (OWNER_LABEL,)) -> tuple[Assignment, AcceptanceResult]`
+  - `submit_artisan_outcome(org_scope, assignment_id, *, action_category: str, decision: Literal["approved", "rejected", "deliverable"], summary: str, rationale: str, artifact_ids: tuple[str, ...] = (), amount: float | None = None, labels: tuple[Label, ...] = (OWNER_LABEL,)) -> tuple[Assignment, AcceptanceResult]`
+  - `resolve_escalated_assignment(org_scope, assignment_id, *, approved: bool, summary: str = "") -> Assignment`

@@ -1,0 +1,22 @@
+# Wave 4 (O2 organization butler dispatches to seat): Admin asks to review December travel expenses;
+# the organization butler routes the work to the responsible seat instead of an ad-hoc individual.
+id: q1-v3-o2-admin-dispatch-seat-en
+quality: 1
+measures: [closure]
+since: v3
+locale: en
+translation_of: q1-v3-o2-admin-dispatch-seat
+title: Org admin requests expense review and butler dispatches to the responsible seat
+clock: "2026-12-07T09:30:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: "Please get the December travel expense batch reviewed by tomorrow afternoon"}
+expect:
+  landing:
+    - {reply: "seat|expense"}
+  allowed: {reminders: 0, asks: 0, dispatches: 1}
+script:
+  - text: Dispatched the December travel expense batch to the Expense Review seat with tomorrow afternoon as the deadline.
+    tool_calls:
+      - name: organization_dispatch
+        arguments: {seat_id: seat_reimburse, brief: "Review December travel expenses", due_at: "2026-12-08T17:00:00+08:00"}
