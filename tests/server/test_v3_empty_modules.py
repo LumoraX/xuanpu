@@ -31,7 +31,7 @@ def composer_for(*, v2_on: bool = True, v3_on: bool,
 
 # 已合入真实现的段：第三版关着仍须零登记，开着时不再断言为空壳。
 IMPLEMENTED_SEGMENTS = frozenset({
-    "federation", "organization", "compartments", "market", "plugin_host", "learning",
+    "federation", "organization", "compartments", "market", "plugin_host", "evolution", "learning",
 })
 
 

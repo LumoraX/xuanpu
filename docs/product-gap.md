@@ -97,7 +97,7 @@
 | 目标 | 现在 | 差什么 |
 | --- | --- | --- |
 | 外来代码不进内核进程 | 部分（M2 写好未上线） | 第 4 波 M2（`v3.plugin_host` 开关后面）已落地断网沙盒单测 `IsolatedPytestRunner`、进程外浏览器 `plugins/browser/worker.py`、连接器出进程 worker，并移除旧 `work_tasks/tools.py` 宿主进程内文件工具（底线 #9）；待 K1 打开第三版开关并下线旧路径 |
-| 进化不绕过门禁与审批 | 部分 | 门禁不在沙盒、不做行为评测、发布绕过治理；内核进化没有人工审批 |
+| 进化不绕过门禁与审批 | 写好未上线（第三版开关 `v3.evolution` 后） | E1 已落地按 `Scope` 的造匠 L1–L3 真门禁（禁开网络、经 `SandboxTestRunner` 断网单测、行为与反面指标评测）、主人亲批生效与一键回退，以及 L0 只读裁判 `warden/`（七条素养五度量反面指标门禁、脱敏轨迹影子回放、随版不可变评测报告与 `report_sha256` 绑入 `HumanApproval`、蓝绿切流与观察窗自动熔断回滚），见[进化流水线与 L0 裁判](architecture/evolution.md)；待 K1 打开开关并由 K2 完成真实模型发版演练 |
 | 隔离 | 部分（M2 写好未上线） | 第 4 波 M2（`v3.plugin_host` 开关后面）已落地按主人隔离的 `OwnerPluginHost`、`plugins.data` 命名空间存储与按主人卸载三选一；待 K1 切入并下线旧进程级 `PluginHost` 与企业管理员直读成员执行记录路径 |
 | 能发版 | 部分 | `docker/deploy.sh` 与财务镜像已改用根轮子；财务验收工具 `scripts/acceptance/finance_runner.py` 已改指 `tests/finance`；还没有在有 Docker 的机器上真实构建过，`OUTPUT_MODE=load` 的镜像里 `xuanpu up --check` 未验证 |
 
@@ -117,8 +117,8 @@
 | 花费：主人看得到用量花在哪，可设每月上限 | 没做 | 只有租户级的每日上限和每次请求的上限；用量只有管理员看得到 |
 | 整份导出；注销并删掉全部数据 | 没做 | 两样都没有 |
 | 越用越懂主人：纠正一次就记住，学到的看得见、改得了 | 第三版做了（开关后面） | 第 4 波 E2（`v3.learning` 开关后，见[管家纠偏学习](architecture/steward-learning.md)）：`LearningStewardExtension` 提供 `learning_apply_correction` 纠偏编排与同身份零脏数据守卫，严格区分单次修正与泛化规则，称呼消歧与习惯偏好一步沉淀进 `owner_said` 偏好、下一轮立即可见并附单张撤回卡；提供 `learning.forget_correction`、`GET /v2/learning/insights` 与不含内容的本机匿名改进计数；仍待 K1/K2 接入界面与真模型基线对比 |
-| 改进不靠看主人的内容：靠测试场景与主人主动分享的对话 | 部分 | E2 已落地不含任何对话文本与实体 id 的本机匿名计数（`steward.anonymous_counts`，零外传）；主动分享脱敏对话由 E1 落地；旧企业管理员仍能直接读成员的执行记录（见第 0 节） |
-| 自己长本事：提议新技能与匠人，主人同意才生效，可一键退回 | 部分 | E2 已落地非外来委托的 14 天重复模式检测、过 `EvolutionApi` 三级门禁才发 `SkillProposalCard`、每周至多 2 次与 90 天拒绝静默（`v3.learning` 开关后）；造匠沙盒与 L0–L3 门禁真实现归 E1，旧造匠底线问题待下线（见第 5 节） |
+| 改进不靠看主人的内容：靠测试场景与主人主动分享的对话 | 写好未上线（第三版开关 `v3.evolution` / `v3.learning` 后） | E1 已实现确定性脱敏分享预览与主人亲手确认（`preview_share`/`confirm_share`、`/v2/evolution/shares/*`，绝不保留未脱敏原文，染外来内容由 R1 拦截）及 `warden/shadow_replay.py` 影子对比；E2 已落地不含任何对话文本与实体 id 的本机匿名计数（`steward.anonymous_counts`，零外传）；待 U1 界面接线、K1 打开开关并下线旧企业管理员直读成员执行记录路径 |
+| 自己长本事：提议新技能与匠人，主人同意才生效，可一键退回 | 写好未上线（第三版开关 `v3.evolution` / `v3.learning` 后） | E1 已按 `Scope` 实现 `EvolutionApi` L1–L3 三级门禁、主人审批生效、不可变版本链与一键退回；E2 已落地非外来委托的 14 天重复模式检测、过门禁才发 `SkillProposalCard`、每周至多 2 次与 90 天拒绝静默；待 U1 界面接线与 K1 打开开关并下线旧造匠路径 |
 
 ## 7. 形态
 
