@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuanpu.dev/spec/federation/v1/approval.schema.json",
+  "title": "xuanpu federation approval v1",
+  "description": "互联组织审批载荷（approval.request / approval.decision）。",
+  "type": "object",
+  "additionalProperties": false,
+  "anyOf": [
+    {"required": ["approval_id"]},
+    {"required": ["decision_id"]}
+  ],
+  "properties": {
+    "approval_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "decision_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "seat_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "seat_name": {"type": "string", "minLength": 1, "maxLength": 120},
+    "action": {"type": "string", "minLength": 1, "maxLength": 128},
+    "category": {"type": "string", "minLength": 1, "maxLength": 64},
+    "summary": {"type": "string", "maxLength": 500},
+    "approved": {"type": "boolean"},
+    "reason": {"type": "string", "maxLength": 200},
+    "decided_at": {"type": "string", "format": "date-time"},
+    "expires_at": {"type": ["string", "null"], "format": "date-time"}
+  }
+}

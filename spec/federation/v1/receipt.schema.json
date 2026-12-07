@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuanpu.dev/spec/federation/v1/receipt.schema.json",
+  "title": "xuanpu federation receipt v1",
+  "description": "互联传输回执载荷（receipt.ack）。",
+  "type": "object",
+  "additionalProperties": false,
+  "anyOf": [
+    {"required": ["ref"]},
+    {"required": ["envelope_id"]}
+  ],
+  "properties": {
+    "ref": {"type": "string", "minLength": 1, "maxLength": 128},
+    "envelope_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "status": {"enum": ["accepted", "processed", "rejected"]},
+    "at": {"type": "string", "format": "date-time"},
+    "detail": {"type": "string", "maxLength": 200}
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuanpu.dev/spec/federation/v1/invite.schema.json",
+  "title": "xuanpu federation invite v1",
+  "description": "组织签发的入伙邀请 OrgInvite，以及握手、退出与清缓存载荷定义。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "invite_id",
+    "org_peer",
+    "role",
+    "issued_at",
+    "expires_at",
+    "org_signature"
+  ],
+  "properties": {
+    "invite_id": {
+      "type": "string",
+      "pattern": "^inv_[0-9A-Za-z_-]+$",
+      "maxLength": 128
+    },
+    "org_peer": {"$ref": "#/$defs/peer_node"},
+    "role": {"const": "member"},
+    "issued_at": {"type": "string", "format": "date-time"},
+    "expires_at": {"type": "string", "format": "date-time"},
+    "org_signature": {"type": "string", "minLength": 1, "maxLength": 256}
+  },
+  "$defs": {
+    "peer_node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owner_id", "kind", "display_name", "public_key", "endpoint"],
+      "properties": {
+        "owner_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "kind": {"enum": ["person", "organization"]},
+        "display_name": {"type": "string", "minLength": 1, "maxLength": 200},
+        "public_key": {"type": "string", "pattern": "^ed25519:[A-Za-z0-9_-]{43}$"},
+        "endpoint": {"type": "string", "minLength": 1, "maxLength": 512}
+      }
+    },
+    "membership_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "binding_id",
+        "org_owner_id",
+        "member_owner_id",
+        "role",
+        "org_peer",
+        "member_peer",
+        "state",
+        "compartment_id",
+        "joined_at",
+        "exited_at"
+      ],
+      "properties": {
+        "binding_id": {"type": "string", "pattern": "^bnd_[0-9A-Za-z_-]+$", "maxLength": 128},
+        "org_owner_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "member_owner_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "role": {"enum": ["admin", "member"]},
+        "org_peer": {"$ref": "#/$defs/peer_node"},
+        "member_peer": {"$ref": "#/$defs/peer_node"},
+        "state": {"enum": ["active", "exited"]},
+        "compartment_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "joined_at": {"type": "string", "format": "date-time"},
+        "exited_at": {"type": ["string", "null"], "format": "date-time"}
+      }
+    },
+    "invite_accept_payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["invite", "binding"],
+      "properties": {
+        "invite": {"$ref": "#"},
+        "binding": {"$ref": "#/$defs/membership_binding"}
+      }
+    },
+    "member_leave_payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {"type": "string", "maxLength": 200}
+      }
+    },
+    "cache_purge_request_payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "realm_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "reason": {"type": "string", "maxLength": 200}
+      }
+    }
+  }
+}

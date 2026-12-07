@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xuanpu.dev/spec/federation/v1/directory.schema.json",
+  "title": "xuanpu federation directory sync v1",
+  "description": "互联目录同步载荷（directory.sync）：管理员绑定同步、席位目录、成员可见目标或组织资料。",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "binding"],
+      "properties": {
+        "kind": {"const": "admin_binding"},
+        "binding": {"$ref": "#/$defs/membership_binding"}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "goals"],
+      "properties": {
+        "kind": {"const": "goals_sync"},
+        "org_owner_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "goals": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {"$ref": "#/$defs/goal_summary"}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "seats"],
+      "properties": {
+        "kind": {"const": "seats_sync"},
+        "org_owner_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "seats": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {"$ref": "#/$defs/seat_summary"}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "display_name"],
+      "properties": {
+        "kind": {"const": "org_profile"},
+        "org_owner_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "display_name": {"type": "string", "minLength": 1, "maxLength": 200},
+        "locale": {"type": "string", "minLength": 1, "maxLength": 32},
+        "timezone": {"type": "string", "minLength": 1, "maxLength": 64}
+      }
+    }
+  ],
+  "$defs": {
+    "peer_node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owner_id", "kind", "display_name", "public_key", "endpoint"],
+      "properties": {
+        "owner_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "kind": {"enum": ["person", "organization"]},
+        "display_name": {"type": "string", "minLength": 1, "maxLength": 200},
+        "public_key": {"type": "string", "pattern": "^ed25519:[A-Za-z0-9_-]{43}$"},
+        "endpoint": {"type": "string", "minLength": 1, "maxLength": 512}
+      }
+    },
+    "membership_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "binding_id",
+        "org_owner_id",
+        "member_owner_id",
+        "role",
+        "org_peer",
+        "member_peer",
+        "state",
+        "compartment_id",
+        "joined_at",
+        "exited_at"
+      ],
+      "properties": {
+        "binding_id": {"type": "string", "pattern": "^bnd_[0-9A-Za-z_-]+$", "maxLength": 128},
+        "org_owner_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "member_owner_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "role": {"enum": ["admin", "member"]},
+        "org_peer": {"$ref": "#/$defs/peer_node"},
+        "member_peer": {"$ref": "#/$defs/peer_node"},
+        "state": {"enum": ["active", "exited"]},
+        "compartment_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "joined_at": {"type": "string", "format": "date-time"},
+        "exited_at": {"type": ["string", "null"], "format": "date-time"}
+      }
+    },
+    "goal_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["goal_id", "title", "deadline", "responsible_seat_id", "priority", "state"],
+      "properties": {
+        "goal_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "title": {"type": "string", "minLength": 1, "maxLength": 120},
+        "why": {"type": "string", "maxLength": 300},
+        "deadline": {"type": "string", "format": "date"},
+        "responsible_seat_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "criteria": {"type": ["string", "null"], "maxLength": 500},
+        "priority": {"type": "integer", "minimum": 1, "maximum": 5},
+        "state": {"enum": ["active", "retired"]}
+      }
+    },
+    "seat_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seat_id", "name", "responsibility", "holder_kind"],
+      "properties": {
+        "seat_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "name": {"type": "string", "minLength": 1, "maxLength": 120},
+        "responsibility": {"type": "string", "maxLength": 200},
+        "sla_hours": {"type": "integer", "minimum": 1, "maximum": 720},
+        "holder_kind": {"enum": ["member", "artisan", "assisted"]},
+        "is_approver": {"type": "boolean"}
+      }
+    }
+  }
+}
