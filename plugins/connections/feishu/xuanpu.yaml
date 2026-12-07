@@ -1,0 +1,40 @@
+id: xuanpu.connection.feishu
+version: 1.0.0
+kind: connection
+isolation: process
+displayName:
+  zh-CN: 飞书
+  en: Feishu
+description: 进程外飞书连接器插件：只按当次调用传入短期访问令牌，访问日历、待办、通讯录、邮件、文档、消息与对外发送。
+contributes:
+  tools:
+    - feishu.calendar
+    - feishu.todo
+    - feishu.contact
+    - feishu.mail
+    - feishu.doc
+    - feishu.message
+    - feishu.self_message
+    - feishu.mail_send
+    - feishu.message_send
+    - feishu.calendar_invite
+  observations:
+    - feishu.mail
+    - feishu.doc
+    - feishu.message
+activation:
+  - on_tool:feishu.calendar
+  - on_tool:feishu.message
+permissions:
+  network:
+    - open.feishu.cn
+    - accounts.feishu.cn
+  memory.write:
+    - observation
+  effects:
+    - outward
+labels:
+  trust: external
+compat:
+  kernel: ">=1.0 <2"
+  spec: plugin/1

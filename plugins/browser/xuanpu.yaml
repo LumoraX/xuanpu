@@ -1,0 +1,25 @@
+id: xuanpu.browser
+version: 1.0.0
+kind: connection
+isolation: process
+displayName:
+  zh-CN: 受控无头浏览器
+  en: Sandboxed Browser
+description: 在独立进程外沙盒中按需加载 Playwright 做只读网页渲染抽取，拦截内网、回环与云元数据 SSRF。
+contributes:
+  tools:
+    - browser.read
+  observations:
+    - web.page
+activation:
+  - on_tool:browser.read
+permissions:
+  network: []
+  memory.write:
+    - observation
+  effects: []
+labels:
+  trust: external
+compat:
+  kernel: ">=1.0 <2"
+  spec: plugin/1

@@ -1,0 +1,25 @@
+id: xuanpu.connection.web
+version: 1.0.0
+kind: connection
+isolation: process
+displayName:
+  zh-CN: 读网页
+  en: Web Reader
+description: 进程外静态网页读取插件：支持公网 http/https 80 与 443 端口，连接级复核 DNS IP 拦截内网与云元数据地址。
+contributes:
+  tools:
+    - web.read
+  observations:
+    - web.page
+activation:
+  - on_tool:web.read
+permissions:
+  network: []
+  memory.write:
+    - observation
+  effects: []
+labels:
+  trust: external
+compat:
+  kernel: ">=1.0 <2"
+  spec: plugin/1
