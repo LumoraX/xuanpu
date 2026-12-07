@@ -80,12 +80,12 @@ class _TestConversation:
         return MessagePage(items=tuple(chunk), next_before=nxt)
 
 
-def _cfg(*, v3: bool, evolution: bool = True) -> ServerConfig:
+def _cfg(*, v3: bool, evolution: bool = True, data_dir: Path | None = None) -> ServerConfig:
     """构造显式开关配置。"""
     v2_sections = {name: {"enabled": True} for name in V2_SEGMENTS}
     v3_sections = {name: {"enabled": (evolution if name == "evolution" else True)} for name in V3_SEGMENTS}
     return ServerConfig.model_validate({
-        "data_dir": "/var/lib/xuanpu",
+        "data_dir": str(data_dir) if data_dir is not None else "/var/lib/xuanpu",
         "root_key_hash": "a" * 64,
         "master_keys": {"k1": KEY},
         "primary_master_key": "k1",
@@ -95,7 +95,9 @@ def _cfg(*, v3: bool, evolution: bool = True) -> ServerConfig:
     })
 
 
-def _make_app(*, v3: bool, evolution: bool = True) -> tuple[FastAPI, Any, _TestConversation]:
+def _make_app(
+    *, v3: bool, evolution: bool = True, data_dir: Path | None = None,
+) -> tuple[FastAPI, Any, _TestConversation]:
     """装配带 ``/v2`` 路由与标准错误信封处理的测试应用（含真实 ``GovernedGate`` 与 ``EvolutionService``）。"""
     from server.contexts.steward.api import ConversationApi
     from server.kernel.events.ports import EventReader
@@ -107,7 +109,7 @@ def _make_app(*, v3: bool, evolution: bool = True) -> tuple[FastAPI, Any, _TestC
     storage = MemoryStorage(clock=lambda: T0)
     conv = _TestConversation()
     composer = compose_all(
-        _cfg(v3=v3, evolution=evolution),
+        _cfg(v3=v3, evolution=evolution, data_dir=data_dir),
         modules=[*lane_modules(), FILLER],
         overrides={
             Storage: storage,
@@ -142,9 +144,9 @@ async def test_evolution_http_routes_404_when_disabled() -> None:
                                       headers=headers)).status_code == 404
 
 
-async def test_evolution_http_end_to_end_proposals_rollback_and_share() -> None:
+async def test_evolution_http_end_to_end_proposals_rollback_and_share(tmp_path: Path) -> None:
     """端到端走通 HTTP 提议列表/批准/拒绝、命令一键回退、脱敏预览与确认分享及表单查询。"""
-    app, composer, conv = _make_app(v3=True, evolution=True)
+    app, composer, conv = _make_app(v3=True, evolution=True, data_dir=tmp_path)
     evo: EvolutionApi = composer.port(EvolutionApi)
     owner_scope = scope_for("own_alice")
     butler_scope = scope_for("own_alice", Actor("butler", "butler"))

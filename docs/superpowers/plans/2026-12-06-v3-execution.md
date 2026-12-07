@@ -136,8 +136,8 @@
 | O3 隔间、跨隔间与退出 | [设计稿](../specs/2026-12-06-v3-o3-compartments.md) | [计划](2026-12-07-v3-o3-compartments.md) | `v3/o3-compartments` | `37777cb6`（2026-12-07） |
 | M1 官方市场与插件签名 | [设计稿](../specs/2026-12-06-v3-m1-market.md) | [计划](2026-12-07-v3-m1-market.md) | `v3/m1-market` | `def80e3c`（2026-12-07） |
 | M2 插件出进程与按主人托管 | [设计稿](../specs/2026-12-06-v3-m2-plugin-host.md) | [计划](2026-12-07-v3-m2-plugin-host.md) | `v3/m2-plugin-host` | `2865d1fb`（2026-12-07） |
-| E1 进化流水线与 L0 裁判 | [设计稿](../specs/2026-12-06-v3-e1-evolution.md) | 开工时写 | `v3/e1-evolution` | |
-| E2 越用越懂与自己长本事 | [设计稿](../specs/2026-12-06-v3-e2-learning.md) | 开工时写 | `v3/e2-learning` | |
+| E1 进化流水线与 L0 裁判 | [设计稿](../specs/2026-12-06-v3-e1-evolution.md) | [计划](2026-12-07-v3-e1-evolution.md) | `v3/e1-evolution` | `2b6f2107`（2026-12-07） |
+| E2 越用越懂与自己长本事 | [设计稿](../specs/2026-12-06-v3-e2-learning.md) | [计划](2026-12-07-v3-e2-learning.md) | `v3/e2-learning` | `57857d04`（2026-12-07） |
 | U1 第三版界面 | [设计稿](../specs/2026-12-06-v3-u1-web.md) | 开工时写 | `v3/u1-web` | |
 | K1 开关打开、端到端接线、旧路径下线与财务迁出 | 本文 Task 4.5 | 开工时写 | `v3/k1-integration` | |
 | K2 度量对比与 L0 发版演练 | 本文 Task 4.6 | — | — | |
