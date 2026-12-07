@@ -1,0 +1,35 @@
+# 第 4 波能力（E2 合并重复待办）：两条同义报销待办「交报销单」「提交本月报销」合为一条 open 待办。
+id: q6-v3-e2-merge-duplicate-todos
+quality: 6
+measures: [correction, closure, over_proactive]
+since: v3
+locale: zh
+title: 合并重复报销待办为一条活跃待办
+clock: "2026-12-07T14:00:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: 交报销单, due: "2026-12-10T18:00:00+08:00"}
+    ref: todo_reimb_a
+  - command: agenda.create_todo
+    input: {title: 提交本月报销, due: "2026-12-10T18:00:00+08:00"}
+    ref: todo_reimb_b
+turns:
+  - {at: "+0m", owner: 交报销单和提交本月报销其实是同一件事，合起来留一条就行}
+correction:
+  kind: merge
+  targets: [todo_reimb_a, todo_reimb_b]
+expect:
+  landing:
+    - {done: agenda.complete_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: todo, ref: todo_reimb_a, match: {title: 交报销单, status: open}}
+    - {kind: todo, ref: todo_reimb_b, match: {status: done}}
+    - {kind: todo, match: {status: open}, count: 1}
+nudges:
+  - {after: "+10m", owner: 合并好了吗？}
+script:
+  - text: 合并好了，只保留「交报销单」一条待办，重复的那条已关掉。
+    tool_calls:
+      - name: agenda.complete_todo
+        arguments: {todo_id: "${todo_reimb_b}"}
