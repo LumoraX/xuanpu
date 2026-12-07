@@ -1,6 +1,25 @@
-"""纠偏学习（E2）：从主人的纠正里学偏好，发现反复出现的事（W4-0 契约稿第 8、9.2 节）。
-
-W4-0 只登记事件（``events``）；检测器与偏好断言的写入由 E2 填。
-"""
+"""纠偏学习（E2 越用越懂与自己长本事）子包。"""
 
 from __future__ import annotations
+
+from server.contexts.steward.learning.application.correction import (
+    ApplyCorrectionArgs,
+    CorrectionOrchestrator,
+)
+from server.contexts.steward.learning.application.counter_listener import CounterListener
+from server.contexts.steward.learning.application.extension import (
+    NAME,
+    TOOL,
+    LearningStewardExtension,
+)
+from server.contexts.steward.learning.application.proposer import SkillProposer
+
+__all__ = [
+    "NAME",
+    "TOOL",
+    "ApplyCorrectionArgs",
+    "CorrectionOrchestrator",
+    "CounterListener",
+    "LearningStewardExtension",
+    "SkillProposer",
+]

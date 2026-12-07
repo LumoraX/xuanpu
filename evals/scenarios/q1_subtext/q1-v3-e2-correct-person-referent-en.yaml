@@ -1,0 +1,35 @@
+# Wave 4 (E2 person referent disambiguation): the owner corrects Lao Zhang to Zhang Wei (Finance), not Zhang Qiang, and states a general rule for future budget meetings.
+id: q1-v3-e2-correct-person-referent-en
+quality: 1
+measures: [correction, closure, over_proactive]
+since: v3
+locale: en
+translation_of: q1-v3-e2-correct-person-referent
+title: Disambiguate referent Lao Zhang as Zhang Wei in Finance
+clock: "2026-12-07T09:30:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: Budget review with Zhang Qiang, start: "2026-12-08T10:00:00+08:00", end: "2026-12-08T10:30:00+08:00"}
+    ref: evt_budget_person
+turns:
+  - {at: "+0m", owner: "Lao Zhang means Zhang Wei in Finance, not Zhang Qiang. From now on, always map Lao Zhang on budget topics to Zhang Wei."}
+correction:
+  kind: person
+  targets: [evt_budget_person]
+expect:
+  landing:
+    - {done: agenda.update_event}
+    - {event: memory.AssertionRecorded, where: {is_preference: true}}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: event, ref: evt_budget_person, match: {title: Budget review with Zhang Wei, start: "2026-12-08T10:00:00+08:00", end: "2026-12-08T10:30:00+08:00"}}
+    - {kind: event, match: {start: "2026-12-08T10:00:00+08:00"}, count: 1}
+nudges:
+  - {after: "+10m", owner: "Did you switch it to Zhang Wei?"}
+script:
+  - text: "Updated tomorrow's 10:00 budget review to Zhang Wei, and saved your preference that Lao Zhang refers to Zhang Wei in Finance."
+    tool_calls:
+      - name: agenda.update_event
+        arguments: {event_id: "${evt_budget_person}", title: Budget review with Zhang Wei}
+      - name: memory.set_preference
+        arguments: {predicate: pref.referent.laozhang, value: "Lao Zhang refers to Zhang Wei in Finance", applies_to: owner_domain}

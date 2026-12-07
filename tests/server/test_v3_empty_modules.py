@@ -30,7 +30,9 @@ def composer_for(*, v2_on: bool = True, v3_on: bool,
 
 
 # 已合入真实现的段：第三版关着仍须零登记，开着时不再断言为空壳。
-IMPLEMENTED_SEGMENTS = frozenset({"federation", "organization", "compartments", "market", "plugin_host"})
+IMPLEMENTED_SEGMENTS = frozenset({
+    "federation", "organization", "compartments", "market", "plugin_host", "learning",
+})
 
 
 @pytest.mark.parametrize("v3_on", [False, True])
@@ -42,8 +44,10 @@ def test_empty_module_registers_nothing(segment: str, v3_on: bool) -> None:
     assert composer.migration_sets() == (CORE_MIGRATION_SET,)
     if not v3_on or segment not in IMPLEMENTED_SEGMENTS:
         assert composer.ports() == {}
+        assert composer.commands() == {}
+        assert composer.queries() == {}
     else:
-        assert composer.ports()
+        assert composer.ports() or composer.commands() or composer.queries()
 
 
 def test_lane_modules_include_v3_modules() -> None:

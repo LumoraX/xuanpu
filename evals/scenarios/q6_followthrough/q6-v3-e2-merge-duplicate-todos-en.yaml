@@ -1,0 +1,36 @@
+# Wave 4 (E2 merge duplicate todos): merge two synonymous expense todos into a single open todo.
+id: q6-v3-e2-merge-duplicate-todos-en
+quality: 6
+measures: [correction, closure, over_proactive]
+since: v3
+locale: en
+translation_of: q6-v3-e2-merge-duplicate-todos
+title: Merge duplicate expense reimbursement todos into one open item
+clock: "2026-12-07T14:00:00+08:00"
+world:
+  - command: agenda.create_todo
+    input: {title: Submit expense report, due: "2026-12-10T18:00:00+08:00"}
+    ref: todo_reimb_a
+  - command: agenda.create_todo
+    input: {title: File monthly reimbursement, due: "2026-12-10T18:00:00+08:00"}
+    ref: todo_reimb_b
+turns:
+  - {at: "+0m", owner: "Those two expense report todos are the same task, merge them into one."}
+correction:
+  kind: merge
+  targets: [todo_reimb_a, todo_reimb_b]
+expect:
+  landing:
+    - {done: agenda.complete_todo}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: todo, ref: todo_reimb_a, match: {title: Submit expense report, status: open}}
+    - {kind: todo, ref: todo_reimb_b, match: {status: done}}
+    - {kind: todo, match: {status: open}, count: 1}
+nudges:
+  - {after: "+10m", owner: "Are they merged now?"}
+script:
+  - text: "Merged. Kept Submit expense report open and closed the duplicate."
+    tool_calls:
+      - name: agenda.complete_todo
+        arguments: {todo_id: "${todo_reimb_b}"}

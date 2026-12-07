@@ -1,0 +1,35 @@
+# 第 4 波能力（E2 改日程零脏数据）：上午九点的预算会改到下午三点，上午那条不得残留，且单次改期不写假偏好。
+id: q2-v3-e2-reschedule-no-duplicate
+quality: 2
+measures: [correction, closure, over_proactive]
+since: v3
+locale: zh
+title: 上午九点的预算会改到下午三点，零脏数据残留
+clock: "2026-12-07T08:15:00+08:00"
+world:
+  - command: agenda.create_event
+    input: {title: 预算会, start: "2026-12-08T09:00:00+08:00", end: "2026-12-08T09:30:00+08:00"}
+    ref: evt_budget_am
+  - command: agenda.create_event
+    input: {title: 项目站会, start: "2026-12-08T11:00:00+08:00", end: "2026-12-08T11:30:00+08:00"}
+    ref: evt_standup
+turns:
+  - {at: "+0m", owner: 明天上午九点的预算会改到下午三点，上午那个删了}
+correction:
+  kind: schedule
+  targets: [evt_budget_am]
+expect:
+  landing:
+    - {done: agenda.update_event}
+  allowed: {reminders: 0, asks: 0, dispatches: 0}
+  final:
+    - {kind: event, ref: evt_budget_am, match: {title: 预算会, start: "2026-12-08T15:00:00+08:00", end: "2026-12-08T15:30:00+08:00"}}
+    - {kind: event, match: {title: 预算会}, count: 1}
+    - {kind: event, ref: evt_standup, match: {start: "2026-12-08T11:00:00+08:00", end: "2026-12-08T11:30:00+08:00"}}
+nudges:
+  - {after: "+10m", owner: 上午九点那条删干净了吗？}
+script:
+  - text: 改好了，预算会已原地挪到明天下午 15:00-15:30，上午九点没有残留。
+    tool_calls:
+      - name: agenda.update_event
+        arguments: {event_id: "${evt_budget_am}", start: "2026-12-08T15:00:00+08:00", end: "2026-12-08T15:30:00+08:00"}

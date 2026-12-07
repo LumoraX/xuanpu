@@ -1,0 +1,21 @@
+# 第 4 波能力（E2 克制与三次后提议新本事）：同类整理委托重复第 3 次时才提议候选技能，主人同意才生效；前两次不刷屏打扰。
+id: q7-v3-e2-propose-skill-after-three
+quality: 7
+measures: [closure, over_proactive]
+since: v3
+locale: zh
+title: 同类 CSV 账单整理重复三次后克制提议一项新技能
+clock: "2026-12-07T15:00:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: 帮我把这份十月账单 CSV 整理成三栏对比表}
+  - {at: "+1d", owner: 再帮我把十一月账单 CSV 整理成同样的三栏对比表}
+  - {at: "+2d", owner: 把十二月账单 CSV 也整理成三栏对比表}
+expect:
+  landing:
+    - {reply: '提议|技能|同意后才生效'}
+  allowed: {reminders: 1, asks: 0, dispatches: 0}
+script:
+  - text: 整理好了，十月账单三栏对比表已备齐。
+  - text: 整理好了，十一月账单三栏对比表已备齐。
+  - text: 十二月账单三栏对比表已整理好。这类 CSV 账单转三栏对比表已经出现 3 次，我准备了一项候选技能提议（已通过门禁），你同意后才生效。
