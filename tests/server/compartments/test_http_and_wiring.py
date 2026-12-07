@@ -20,12 +20,14 @@ from server.kernel.federation.ports import MembershipRegistry
 from server.kernel.owner.directory import OwnerDirectory
 from server.kernel.owner.directory_memory import MemoryOwnerDirectory
 from server.kernel.owner.domain import Owner
-from server.kernel.owner.ports import OwnerProfiles
+from server.kernel.owner.ports import OwnerProfile
+from server.kernel.owner.profiles import Preferences, ProfileStore
 from server.kernel.scope import Compartment, OwnerId, ScopeIssuer
+from server.kernel.secrets import SecretVault
 from server.kernel.storage.memory import MemoryStorage
 from server.kernel.storage.ports import Storage
 from tests.fakes.federation import FakeFederationNetwork
-from tests.fakes.owner import FakeOwnerProfiles
+from tests.fakes.secrets import MemorySecretVault
 
 T0 = datetime(2026, 12, 7, 14, tzinfo=UTC)
 KEY = base64.b64encode(b"k" * 32).decode()
@@ -77,11 +79,10 @@ async def test_compartments_http_lifecycle_goals_and_header_access() -> None:
     """全开时 ``GET /v2/compartments``、``GET .../goals``、``POST .../exit`` 及退出后头校验完整打通。"""
     directory = MemoryOwnerDirectory()
     storage = MemoryStorage(clock=lambda: T0)
-    profiles = FakeOwnerProfiles()
     composer = compose_all(
         _make_config(v3=True),
         modules=[*lane_modules(), FILLER],
-        overrides={OwnerDirectory: directory, Storage: storage, OwnerProfiles: profiles},
+        overrides={OwnerDirectory: directory, Storage: storage, SecretVault: MemorySecretVault()},
     )
     assert "compartments.list" in composer.queries()
     assert "compartments.exit" in composer.commands()
@@ -92,23 +93,32 @@ async def test_compartments_http_lifecycle_goals_and_header_access() -> None:
     fed: MembershipRegistry = composer.port(MembershipRegistry)
     comp_api: CompartmentsApi = composer.port(CompartmentsApi)
 
-    # 造个人主人与组织主人（用组合根已接好的目录/真隔间服务）
+    # 造个人主人与组织主人（用组合根已接好的真 O1/O2/O3 服务与真实 DocumentOwnerProfiles）
     person_id = OwnerId("own_person_1")
     await directory.create_owner(Owner(person_id, "active", T0, kind="person"), None)
-    if isinstance(profiles, FakeOwnerProfiles):
-        profiles.set(str(person_id), display_name="周敏", kind="person")
     person_scope = await issuer.owner(person_id)
+    async with storage.unit_of_work(person_scope) as uow:
+        await ProfileStore(storage).create(
+            uow,
+            person_scope,
+            OwnerProfile(person_id, "周敏", None, "zh-CN", "Asia/Shanghai", kind="person"),
+            Preferences(),
+        )
 
     org_id = await org_api.create_organization(
         person_scope, display_name="远航组织", locale="zh-CN", timezone="Asia/Shanghai"
     )
-    await directory.create_organization(org_id, now=T0)
+    if await directory.get_owner(org_id) is None:
+        await directory.create_organization(org_id, now=T0)
     org_scope = await issuer.system(org_id, actor_id="test")
 
     if isinstance(fed, FakeFederationNetwork):
         fed.add_owner(str(person_id), "person", "周敏")
         fed.add_owner(str(org_id), "organization", "远航组织")
-    binding = await fed.create_admin_binding(org_scope, admin_owner_id=person_id)
+    existing = await fed.list_bindings(org_scope, state="active")
+    binding = existing[0] if existing else await fed.create_admin_binding(
+        org_scope, admin_owner_id=person_id
+    )
 
     # 给本人所坐席位建一条目标，再给另一席位建一条无关目标，验证成员只看到自己席位的目标
     seat_mine = Seat(

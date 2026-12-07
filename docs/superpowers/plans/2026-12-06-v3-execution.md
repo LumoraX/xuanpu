@@ -133,7 +133,7 @@
 | W4-0 契约、开关、跨隔间闸门与组织作用域 | [契约稿](../specs/2026-12-06-w4-0-contracts.md) | [W4-0a](2026-12-06-w4-0a-contracts.md)、[W4-0b](2026-12-06-w4-0b-gate-scope.md) | `v3/w4-0` | `64ab41b3`（2026-12-07） |
 | O1 签名身份与互联 | [设计稿](../specs/2026-12-06-v3-o1-federation.md) | [计划](2026-12-07-v3-o1-federation.md) | `v3/o1-federation` | `50810bf3`（2026-12-07） |
 | O2 组织上下文与席位 | [设计稿](../specs/2026-12-06-v3-o2-organization.md) | [计划](2026-12-07-v3-o2-organization.md) | `v3/o2-organization` | `4c553ea5`（2026-12-07） |
-| O3 隔间、跨隔间与退出 | [设计稿](../specs/2026-12-06-v3-o3-compartments.md) | 开工时写 | `v3/o3-compartments` | |
+| O3 隔间、跨隔间与退出 | [设计稿](../specs/2026-12-06-v3-o3-compartments.md) | [计划](2026-12-07-v3-o3-compartments.md) | `v3/o3-compartments` | `37777cb6`（2026-12-07） |
 | M1 官方市场与插件签名 | [设计稿](../specs/2026-12-06-v3-m1-market.md) | 开工时写 | `v3/m1-market` | |
 | M2 插件出进程与按主人托管 | [设计稿](../specs/2026-12-06-v3-m2-plugin-host.md) | 开工时写 | `v3/m2-plugin-host` | |
 | E1 进化流水线与 L0 裁判 | [设计稿](../specs/2026-12-06-v3-e1-evolution.md) | 开工时写 | `v3/e1-evolution` | |
