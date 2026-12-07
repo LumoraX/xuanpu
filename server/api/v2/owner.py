@@ -27,6 +27,8 @@ from server.kernel.models.ports import ModelGateway
 from server.kernel.owner.accounts import OwnerAccounts
 from server.kernel.owner.identity.cookies import check_cookie_request, cookie_values
 from server.kernel.owner.oauth import OwnerOAuth
+from server.kernel.owner.ports import OwnerProfiles
+from server.kernel.scope import OrgAdminVerifier, OwnerId
 
 if TYPE_CHECKING:
     from server.composition import Composer
@@ -274,12 +276,12 @@ def _oauth_routes(api: APIRouter, composer: Composer) -> None:
 
 
 async def _me(composer: Composer, scope: Scope) -> dict[str, Any]:
-    """``GET /v2/me`` 的内容：资料、偏好、登录方式、模型有没有配。"""
+    """``GET /v2/me`` 的内容：资料、偏好、登录方式、模型有没有配；第三版开着时加组织与管理员字段。"""
     bus = cast("CommandBus", composer.port(CommandBus))
     profile = await bus.query(scope, "owner.profile", {})
     methods = await bus.query(scope, "owner.login_methods", {})
     provider = await cast("ModelGateway", composer.port(ModelGateway)).provider(scope)
-    return {
+    body: dict[str, Any] = {
         "owner_id": scope.owner_id, "email": profile["email"],
         "display_name": profile["display_name"], "locale": profile["locale"],
         "timezone": profile["timezone"], "model_configured": provider.configured,
@@ -287,6 +289,21 @@ async def _me(composer: Composer, scope: Scope) -> dict[str, Any]:
                           for m in methods],
         "preferences": {"skin": profile["skin"], "tianyan": profile["tianyan"]},
     }
+    if composer.v3_active():
+        owner_profile = await cast("OwnerProfiles", composer.port(OwnerProfiles)).profile(scope)
+        actor_owner_id = scope.actor.id
+        verifier = cast("OrgAdminVerifier | None", composer.ports().get(OrgAdminVerifier))
+        managed = [] if verifier is None else [
+            {"org_owner_id": str(item.org_owner_id), "display_name": item.display_name,
+             "binding_id": item.binding_id}
+            for item in await verifier.list_managed(OwnerId(actor_owner_id))
+        ]
+        body |= {
+            "kind": owner_profile.kind,
+            "actor_owner_id": actor_owner_id,
+            "managed_organizations": managed,
+        }
+    return body
 
 
 def _me_routes(api: APIRouter, composer: Composer) -> None:

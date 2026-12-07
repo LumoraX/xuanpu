@@ -101,8 +101,11 @@ async def test_signup_verify_login_me(world: Any) -> None:
         me = await http.get("/v2/me")
         assert me.status_code == 200
         body = me.json()
-        assert set(body) == {"owner_id", "email", "display_name", "locale", "timezone",
-                             "model_configured", "login_methods", "preferences"}
+        expected_keys = {"owner_id", "email", "display_name", "locale", "timezone",
+                         "model_configured", "login_methods", "preferences"}
+        if s.composer.v3_active():
+            expected_keys |= {"kind", "actor_owner_id", "managed_organizations"}
+        assert set(body) == expected_keys
         assert body["email"] == "me@example.com" and body["display_name"] == "甲"
         assert body["preferences"] == {"skin": "courtyard", "tianyan": False}
         assert body["model_configured"] is False

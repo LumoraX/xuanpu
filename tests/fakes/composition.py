@@ -21,6 +21,7 @@ from server.contexts.vault.api import VaultApi
 from server.contexts.workshop.api import WorkshopApi
 from server.kernel.clock import WallClock
 from server.kernel.commands import CommandBus, InMemoryCommandBus
+from server.kernel.commands_deferred import DocumentDeferredStore
 from server.kernel.connectors.outbound import OutboundDirectory
 from server.kernel.connectors.sources import SourceDirectory
 from server.kernel.connectors.web import WebReader
@@ -33,6 +34,7 @@ from server.kernel.events.ports import (
     PresenceTracker,
 )
 from server.kernel.gate.ports import Gate, GrantLookup, OwnerWords, SilencePlanner, UndoRegistry
+from server.kernel.gate.seal import SealKey
 from server.kernel.models.ports import Embedder, ModelGateway, UsageBudget, UsageMeter
 from server.kernel.notify.ports import Notifier, TransactionalMail
 from server.kernel.owner.ports import OwnerBootstrap, OwnerProfiles
@@ -76,14 +78,16 @@ OC_COMMANDS = frozenset({"outbound.send_mail", "outbound.send_message", "outboun
 
 def _v2_ports(storage: MemoryStorage, budget: FakeBudget, profiles: FakeOwnerProfiles,
               agenda: FakeAgenda, memory: FakeMemory,
-              now: Callable[[], datetime], *, v3: bool = False) -> dict[type[Any], object]:
+              now: Callable[[], datetime], *, v3: bool = False,
+              seal_key: SealKey | None = None) -> dict[type[Any], object]:
     """第二、三版的治理与对外假端口与第二/三版表的闸门（``Gate`` 覆盖第一版的那把，命令总线与撤回接它）。"""
     grants = FakeGrantsApi(storage, agenda, memory, clock=now, profiles=profiles,
                            oc_actions=OC_COMMANDS, allow_peer=v3)
     silence = FakeSilence()
     # 闸门记授权用到的事务与授权共用同一份存储：mark_used 才读得到授权
     gate = TableGate(budget, grants=grants, silence=silence, table="v3" if v3 else "v2",
-                     clock=now, storage=storage, profiles=profiles if v3 else None)
+                     clock=now, storage=storage, profiles=profiles if v3 else None,
+                     seal_key=seal_key)
     return {
         Gate: gate,
         OutboundDirectory: FakeOutboundDirectory(),
@@ -114,11 +118,19 @@ def fake_ports(*, v2: bool = False, v3: bool = False) -> dict[type[Any], object]
     profiles = FakeOwnerProfiles()
     agenda = FakeAgenda(storage, profiles=profiles, clock=now)
     memory = FakeMemory(storage, clock=now)
-    extra = _v2_ports(storage, budget, profiles, agenda, memory, now, v3=v3) if v2 else {}
+    seal_key = SealKey() if v3 else None
+    extra = _v2_ports(storage, budget, profiles, agenda, memory, now, v3=v3,
+                      seal_key=seal_key) if v2 else {}
     if v3:
         extra |= v3_ports(profiles, now)
     gate = cast("Gate", extra[Gate]) if v2 else TableGate(budget)
-    bus = InMemoryCommandBus(gate)
+    if v3 and v2:
+        deferred = DocumentDeferredStore(lambda: storage, clock=now)
+        bus = InMemoryCommandBus(
+            gate, deferred=deferred, owner_words=cast("OwnerWords", extra[OwnerWords]),
+            clock=now, seal_key=seal_key, v2=True, v3=True, blobs=lambda: storage.blobs)
+    else:
+        bus = InMemoryCommandBus(gate)
     events = InMemoryEventBus(storage, issuer=issuer)
     return {
         # 组合模块的钟用墙上时间：真定时、真分发要按真时间走；要钉住时间的用例经 overrides 换
