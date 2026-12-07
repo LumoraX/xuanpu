@@ -1,0 +1,32 @@
+{
+  "name": "xuanpu-editor",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "玄圃空间工作台所见即所得块级 Markdown 编辑器（基于 TipTap / ProseMirror，打包至 web/static/vendor/editor/）",
+  "scripts": {
+    "build": "esbuild src/index.js --bundle --format=esm --minify --target=es2020 --outfile=../static/vendor/editor/xuanpu-editor.min.js"
+  },
+  "dependencies": {
+    "@tiptap/core": "^2.11.5",
+    "@tiptap/extension-code-block-lowlight": "^2.11.5",
+    "@tiptap/extension-highlight": "^2.11.5",
+    "@tiptap/extension-image": "^2.11.5",
+    "@tiptap/extension-link": "^2.11.5",
+    "@tiptap/extension-placeholder": "^2.11.5",
+    "@tiptap/extension-table": "^2.11.5",
+    "@tiptap/extension-table-cell": "^2.11.5",
+    "@tiptap/extension-table-header": "^2.11.5",
+    "@tiptap/extension-table-row": "^2.11.5",
+    "@tiptap/extension-task-item": "^2.11.5",
+    "@tiptap/extension-task-list": "^2.11.5",
+    "@tiptap/extension-typography": "^2.11.5",
+    "@tiptap/pm": "^2.11.5",
+    "@tiptap/starter-kit": "^2.11.5",
+    "lowlight": "^3.1.0",
+    "tiptap-markdown": "^0.8.10"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

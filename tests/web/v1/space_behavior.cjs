@@ -25,7 +25,19 @@ const HOME_ROUTES = {
 function makeState() {
   return {
     files: [
-      { id: "file-1", name: "壁仞｜理想 项目沟通会.md", version: 2, content_type: "text/markdown", size: 120, matter_id: "mat-1" },
+      {
+        id: "file-1",
+        name: "壁仞｜理想 项目沟通会.md",
+        version: 2,
+        content_type: "text/markdown",
+        size: 120,
+        matter_id: "mat-1",
+        created_at: "2026-12-01T06:45:00Z",
+        updated_at: "2026-12-05T08:30:00Z",
+        created_by: "owner",
+        updated_by: "butler",
+        label: { trust: "owner", sensitivity: "normal" },
+      },
     ],
     fileContents: {
       "file-1:2": "# 沟通纪要 v2\n\n参会：@赵明 确认接口排期。\n\n- 联调时间下周二",
@@ -33,8 +45,8 @@ function makeState() {
     },
     fileVersions: {
       "file-1": [
-        { version: 1, name: "壁仞｜理想 项目沟通会.md", content_type: "text/markdown", size: 60 },
-        { version: 2, name: "壁仞｜理想 项目沟通会.md", content_type: "text/markdown", size: 120 },
+        { version: 1, name: "壁仞｜理想 项目沟通会.md", content_type: "text/markdown", size: 60, created_at: "2026-12-01T06:45:00Z", by: "owner" },
+        { version: 2, name: "壁仞｜理想 项目沟通会.md", content_type: "text/markdown", size: 120, created_at: "2026-12-05T08:30:00Z", by: "butler" },
       ],
     },
     matters: [
@@ -473,6 +485,161 @@ test("project folder tree groups files by folder and file viewer can move folder
   folderIn.closest("form").dispatchEvent(new ctx.env.window.Event("submit", { bubbles: true, cancelable: true }));
   await ctx.env.flush();
   assert.ok(ctx.commands.some(c => c.name === "vault.move_file" && c.body.folder === "第一阶段"));
+  ctx.env.assertNoUnmatched();
+});
+
+test("files tab renders rich markdown, keeps versions inside properties, and displays file metadata", async () => {
+  const st = makeState();
+  st.fileContents["file-1:2"] = [
+    "---",
+    "meeting_room: 3F-A",
+    "tags: [芯片, 纪要]",
+    "---",
+    "周五 14点45分.md",
+    "",
+    "---",
+    "",
+    "## 录音原文",
+    "",
+    "**说话人3 | 00:00:00**",
+    "",
+    "含 *斜体*、~~删除线~~、==高亮==、`inline_code`、[文档](https://example.com/doc) 与 [危险](javascript:alert(1))。",
+    "",
+    "> [!TIP] 重点",
+    "> 与 @赵明。同步进度",
+    "",
+    "- [x] 已完成事项",
+    "- [ ] 待确认事项",
+    "",
+    "| 项目 | 状态 |",
+    "| --- | ---: |",
+    "| 联调 | **推进中** |",
+    "",
+    "```python",
+    "print('hello')",
+    "```",
+  ].join("\n");
+
+  const ctx = await boot({ state: st });
+  assert.ok(ctx.env.scripts.some(s => s.includes("/space-markdown.js?v=")), "space-markdown.js should be loaded");
+
+  // 1. 富 Markdown 正确渲染，不再原文显示 ** 与 ---
+  const prose = ctx.$(".xv1-sp-prose");
+  assert.ok(prose, "prose container should exist");
+  const proseText = h.allText(prose);
+  assert.ok(!proseText.includes("**说话人3"), "raw bold markers must not leak into rendered prose");
+  assert.ok(!proseText.includes("meeting_room"), "frontmatter must be stripped from prose");
+  const strongs = [...prose.querySelectorAll("strong")].map(n => n.textContent);
+  assert.ok(strongs.includes("说话人3 | 00:00:00"), "speaker heading with pipe must render as <strong>");
+  assert.ok(strongs.includes("推进中"), "bold inside table cell must render as <strong>");
+  assert.ok(prose.querySelector("hr.xv1-sp-md-hr"), "--- must render as <hr>");
+  assert.ok(prose.querySelector("em"), "*italic* must render as <em>");
+  assert.ok(prose.querySelector("del"), "~~strike~~ must render as <del>");
+  assert.ok(prose.querySelector("mark.xv1-sp-md-mark"), "==highlight== must render as <mark>");
+  assert.ok(prose.querySelector("code.xv1-sp-md-inline-code"), "inline code must render as <code>");
+  const links = [...prose.querySelectorAll("a.xv1-sp-md-link")];
+  assert.equal(links.length, 1, "only safe https link should render as <a>, javascript: must be blocked");
+  assert.equal(links[0].getAttribute("href"), "https://example.com/doc");
+  assert.ok(prose.querySelector(".xv1-sp-md-callout--tip"), "callout must render");
+  const mentionBtn = prose.querySelector("button.xv1-sp-mention");
+  assert.ok(mentionBtn && mentionBtn.textContent === "@赵明", "@mention must not swallow trailing CJK punctuation");
+  assert.equal(prose.querySelectorAll("li.xv1-sp-md-task").length, 2, "task list items must render");
+  assert.equal(prose.querySelectorAll("table.xv1-sp-md-table tbody tr").length, 1, "GFM table must render");
+  assert.ok(prose.querySelector("pre.xv1-sp-md-pre code"), "fenced code block must render");
+
+  // 1b. 标题下方单行紧凑元信息条与右侧目录大纲切换
+  const metaStrip = ctx.$('[data-role="file-meta-strip"]');
+  assert.ok(metaStrip && metaStrip.textContent.includes("2026"), "compact meta strip should show date info");
+  ctx.$('[data-role="inspector-tab-outline"]').click();
+  await ctx.env.flush();
+  const outline = ctx.$('[data-role="file-outline"]');
+  assert.ok(outline && outline.textContent.includes("录音原文"), "inspector outline tab should list document headings");
+  ctx.$('[data-role="inspector-tab-props"]').click();
+  await ctx.env.flush();
+
+  // 2. 版本号不出现在左侧列表和顶部主工具栏，而是收纳在属性面板中
+  const listMeta = ctx.$(".xv1-sp-list-meta");
+  assert.ok(listMeta && !listMeta.textContent.includes("v2"), "sidebar file meta should not show raw version tag");
+  const toolbar = ctx.$(".xv1-sp-toolbar");
+  assert.ok(toolbar && !toolbar.querySelector('[data-role="file-version-select"]'), "top toolbar must not contain version selector");
+
+  const props = ctx.$('[data-role="file-properties"]');
+  assert.ok(props, "properties panel should be rendered");
+  assert.ok(props.querySelector('[data-role="file-version-select"]'), "version selector must live inside properties");
+  assert.ok(props.querySelector('[data-prop="created_at"]').textContent.includes("2026"), "created_at must be displayed");
+  assert.ok(props.querySelector('[data-prop="updated_at"]').textContent.includes("2026"), "updated_at must be displayed");
+  assert.ok(props.querySelector('[data-prop="source"]').textContent.includes("主人"), "source/actor must be displayed");
+  const fmInput = props.querySelector('[data-prop="fm-meeting_room"]');
+  assert.ok(fmInput && fmInput.value === "3F-A", "frontmatter properties must appear as editable inputs in properties panel");
+
+  // 2b. 原位增改自定义属性 + 未保存离开确认守卫
+  props.querySelector('[data-role="add-custom-prop"]').click();
+  await ctx.env.flush();
+  const keyIn = props.querySelector('[data-role="custom-prop-key"]');
+  const valIn = props.querySelector('[data-role="custom-prop-val"]');
+  assert.ok(keyIn && valIn, "add custom property inline form should open");
+  keyIn.value = "status";
+  valIn.value = "已闭环";
+  keyIn.closest("form").dispatchEvent(new ctx.env.window.Event("submit", { bubbles: true, cancelable: true }));
+  await ctx.env.flush();
+  assert.equal(props.querySelector('[data-prop="fm-status"]').value, "已闭环", "new custom property should appear immediately");
+  assert.ok(!ctx.$('[data-role="save-doc"]').hidden, "save button should appear when dirty");
+
+  // 有未保存更改时点切换页签，触发非阻塞未保存守卫，点「留在当前」保持停留在文件页
+  ctx.$('[data-space-tab="matters"]').click();
+  await ctx.env.flush();
+  const guard = ctx.$('[data-role="unsaved-guard"]');
+  assert.ok(guard, "unsaved guard banner should block navigation while dirty");
+  ctx.$('[data-role="unsaved-stay"]').click();
+  await ctx.env.flush();
+  assert.ok(!ctx.$('[data-role="unsaved-guard"]'), "staying should dismiss guard");
+  assert.equal(ctx.$('[data-space-tab="files"]').getAttribute("aria-current"), "page");
+
+  // 再次尝试切换并选择「放弃更改」，正常放行后再切回文件页继续检查
+  ctx.$('[data-space-tab="matters"]').click();
+  await ctx.env.flush();
+  ctx.$('[data-role="unsaved-discard"]').click();
+  await ctx.env.flush();
+  assert.equal(ctx.$('[data-space-tab="matters"]').getAttribute("aria-current"), "page");
+  ctx.$('[data-space-tab="files"]').click();
+  await ctx.env.flush();
+
+  // 展开版本记录并切换到历史版本，出现历史版本横幅
+  const props2 = ctx.$('[data-role="file-properties"]');
+  props2.querySelector('[data-role="toggle-version-history"]').click();
+  await ctx.env.flush();
+  const verList = ctx.$('[data-role="file-version-list"]');
+  assert.ok(verList && verList.querySelectorAll("li").length === 2, "version history list should show all versions");
+  const verSel = ctx.$('[data-role="file-version-select"]');
+  verSel.value = "1";
+  verSel.dispatchEvent(new ctx.env.window.Event("change", { bubbles: true }));
+  await ctx.env.flush();
+  assert.ok(ctx.$('[data-role="file-history-banner"]'), "historical version banner should appear when viewing v1");
+  ctx.$('[data-role="back-to-latest"]').click();
+  await ctx.env.flush();
+  assert.ok(!ctx.$('[data-role="file-history-banner"]'), "banner should disappear when returning to latest");
+
+  // 收起/展开属性面板
+  ctx.$('[data-role="toggle-file-properties"]').click();
+  await ctx.env.flush();
+  assert.ok(!ctx.$('[data-role="file-properties"]'), "properties panel should collapse");
+  ctx.$('[data-role="toggle-file-properties"]').click();
+  await ctx.env.flush();
+  assert.ok(ctx.$('[data-role="file-properties"]'), "properties panel should reopen");
+
+  // 3. 升级版分栏编辑器：实时预览与格式工具栏
+  ctx.$('[data-role="toggle-edit"]').click();
+  await ctx.env.flush();
+  const editor = ctx.$('[data-role="file-editor"]');
+  const preview = ctx.$('[data-role="file-editor-preview"]');
+  assert.ok(editor && preview, "split editor should show textarea and live preview pane");
+  editor.value = "**实时预览**";
+  editor.dispatchEvent(new ctx.env.window.Event("input", { bubbles: true }));
+  await ctx.env.flush();
+  assert.equal(preview.querySelector("strong").textContent, "实时预览");
+  ctx.$('[data-role="editor-mode-preview"]').click();
+  await ctx.env.flush();
+  assert.equal(ctx.$('[data-role="file-editor-preview"] strong').textContent, "实时预览", "draft should survive switching editor modes");
   ctx.env.assertNoUnmatched();
 });
 

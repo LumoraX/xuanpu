@@ -48,3 +48,16 @@ def test_space_routes_serve_v1_shell(path: str) -> None:
     assert resp.status_code == 200
     assert 'id="xv1-page"' in resp.text
     assert resp.headers.get("x-frame-options") == "DENY"
+
+
+def test_wysiwyg_editor_vendor_bundle_served() -> None:
+    """所见即所得块级编辑器静态产物存在、经 /assets 正常提供且带防嵌入头。"""
+    bundle = static_dir() / "vendor" / "editor" / "xuanpu-editor.min.js"
+    assert bundle.is_file() and bundle.stat().st_size > 10_000
+    app = FastAPI()
+    register_console_routes(app, static_dir(), v1_shell=True)
+    client = TestClient(app)
+    resp = client.get("/assets/vendor/editor/xuanpu-editor.min.js")
+    assert resp.status_code == 200
+    assert "mountEditor" in resp.text
+    assert resp.headers.get("x-frame-options") == "DENY"

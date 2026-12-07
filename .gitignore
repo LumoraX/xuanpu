@@ -43,3 +43,6 @@ threads/
 # 并行开发的 git 工作树
 .worktrees/
 .import_linter_cache/
+
+# 前端编辑器构建依赖（产物打包至 web/static/vendor/editor/）
+node_modules/

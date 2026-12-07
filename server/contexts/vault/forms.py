@@ -283,19 +283,35 @@ def query_specs(*, vault: Provider[VaultService]) -> list[QuerySpec]:
     """资料库的两条查询：文件列表与版本列表。"""
 
     async def files(scope: Scope, params: BaseModel) -> dict[str, object]:
-        """列文件（不含已删的），各取最新版。"""
+        """列文件（不含已删的），各取最新版与基础属性（创建/更新时间、来源、标签）。"""
         assert isinstance(params, FilesParams)
         rows = await vault().list_all(scope, matter_id=params.matter_id)
-        return {"files": [{"id": i.ref.id, "name": i.ref.name, "version": i.ref.version,
-                           "content_type": i.ref.content_type, "size": i.ref.size,
-                           "matter_id": i.matter_id, "folder": i.folder} for i in rows]}
+        return {"files": [{
+            "id": i.ref.id,
+            "name": i.ref.name,
+            "version": i.ref.version,
+            "content_type": i.ref.content_type,
+            "size": i.ref.size,
+            "matter_id": i.matter_id,
+            "folder": i.folder,
+            "created_at": i.created_at.isoformat() if i.created_at is not None else None,
+            "updated_at": i.updated_at.isoformat() if i.updated_at is not None else None,
+            "created_by": i.created_by,
+            "updated_by": i.updated_by,
+            "label": {"trust": i.label.trust, "sensitivity": i.label.sensitivity},
+        } for i in rows]}
 
     async def versions(scope: Scope, params: BaseModel) -> dict[str, object]:
-        """一个文件的全部版本，旧到新。"""
+        """一个文件的全部版本，旧到新（含每版时间与操作者）。"""
         assert isinstance(params, VersionsParams)
-        return {"versions": [{"version": r.version, "name": r.name,
-                              "content_type": r.content_type, "size": r.size}
-                             for r in await vault().versions(scope, params.file_id)]}
+        return {"versions": [{
+            "version": r.version,
+            "name": r.name,
+            "content_type": r.content_type,
+            "size": r.size,
+            "created_at": r.created_at.isoformat() if r.created_at is not None else None,
+            "by": r.by,
+        } for r in await vault().versions(scope, params.file_id)]}
 
     return [QuerySpec("vault.files", FilesParams, files),
             QuerySpec("vault.versions", VersionsParams, versions)]

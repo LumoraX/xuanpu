@@ -58,9 +58,10 @@ def _by(scope: Scope) -> By:
 
 
 def _ref(f: FileDoc, n: int | None = None) -> FileRef:
-    """文件某一版的 ``FileRef``（名字与类型取该版的）。"""
+    """文件某一版的 ``FileRef``（名字、类型、时间与操作者取该版的）。"""
     v = f.version(n)
-    return FileRef(f.id, v.name, v.n, v.content_type, v.size, folder=f.folder)
+    return FileRef(f.id, v.name, v.n, v.content_type, v.size, folder=f.folder,
+                   created_at=v.at, by=v.by)
 
 
 class VaultService:
@@ -122,8 +123,13 @@ class VaultService:
 
     @staticmethod
     def _info(f: FileDoc, doc: Document) -> VaultFileInfo:
-        """由文件与它的文档拼概况。"""
-        return VaultFileInfo(_ref(f), f.matter_id, doc.label, f.deleted_at, folder=f.folder)
+        """由文件与它的文档拼概况（含相对文件夹、首个版本的创建时间与当前版本的更新时间）。"""
+        first = f.versions[0]
+        current = f.version()
+        return VaultFileInfo(
+            _ref(f), f.matter_id, doc.label, f.deleted_at, folder=f.folder,
+            created_at=first.at, updated_at=current.at,
+            created_by=first.by, updated_by=current.by)
 
     async def artifact(self, scope: Scope, artifact_id: str) -> ArtifactInfo:
         """取一份成果；没有抛 ``NotFoundError``。"""
