@@ -1632,6 +1632,7 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | `POST /v2/plugins/{plugin_id}/rollback` | 将指定插件一键退回上一版本 |
 | `DELETE /v2/plugins/{plugin_id}` | 卸载指定插件（查询参数 `?data_action=keep\|export\|delete`） |
 | `GET /v2/plugins/ui` | 返回本主人已启用且含前端槽位/皮肤的描述符（`sandbox_iframe` 挂载） |
+| `GET /v2/plugins/ui/{plugin_id}/assets/{asset_path:path}` | 按主人授权托管沙盒皮肤/前端插件静态资源，强制 `Content-Security-Policy`（不含 `allow-same-origin`）与 `nosniff` |
 
 ### 进化与纠偏学习（E1、E2，`v3.evolution`、`v3.learning`）
 
@@ -1657,3 +1658,4 @@ limit 越界或 cursor 损坏返回 400/422，不当作从头开始。
 | 400 | `plugin_signature_invalid` | 插件归档签名与内容或官方可信根不符 | `server/kernel/plugins/ports.py`（W4-0 已落地） |
 | 403 | `plugin_risk_not_accepted` | 安装市场之外的插件时未显式确认风险 | `server/kernel/plugins/ports.py`（W4-0 已落地） |
 | 401 / 403 / 400 | `replay_detected`、`invite_consumed`、`plugin_unsafe`、`signature_tampered`、`risk_acceptance_required` | 预留给 O1、M1、M2 细化互联重放、邀请已用尽及插件静态安全/风险确认的子错误码 | O1、M1、M2 预留 |
+| 503 / 502 | `browser_runtime_missing`、`plugin_worker_error`、`connector_worker_unavailable` | 进程外浏览器缺少 Playwright 运行环境、沙盒 worker 超时/崩溃或进程外连接器不可用 | `server/kernel/plugins/workers/`（M2 已落地） |

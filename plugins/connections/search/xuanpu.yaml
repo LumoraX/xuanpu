@@ -1,0 +1,26 @@
+id: xuanpu.connection.search
+version: 1.0.0
+kind: connection
+isolation: process
+displayName:
+  zh-CN: 联网搜索
+  en: Web Search
+description: 进程外联网搜索插件：通过 Brave Search API 执行只读搜索，API 密钥按单次调用传入，不驻留子进程。
+contributes:
+  tools:
+    - search.key
+  observations:
+    - search.result
+activation:
+  - on_tool:search.key
+permissions:
+  network:
+    - api.search.brave.com
+  memory.write:
+    - observation
+  effects: []
+labels:
+  trust: external
+compat:
+  kernel: ">=1.0 <2"
+  spec: plugin/1

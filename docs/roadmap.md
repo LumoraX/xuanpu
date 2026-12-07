@@ -128,7 +128,7 @@
   - [O2 组织上下文与席位](superpowers/specs/2026-12-06-v3-o2-organization.md)（[计划](superpowers/plans/2026-12-07-v3-o2-organization.md)）
   - [O3 隔间、跨隔间与退出](superpowers/specs/2026-12-06-v3-o3-compartments.md)（[计划](superpowers/plans/2026-12-07-v3-o3-compartments.md)）
   - [M1 官方市场与插件签名](superpowers/specs/2026-12-06-v3-m1-market.md)（[计划](superpowers/plans/2026-12-07-v3-m1-market.md)）
-  - [M2 插件出进程与按主人托管](superpowers/specs/2026-12-06-v3-m2-plugin-host.md)
+  - [M2 插件出进程与按主人托管](superpowers/specs/2026-12-06-v3-m2-plugin-host.md)（[计划](superpowers/plans/2026-12-07-v3-m2-plugin-host.md)）
   - [E1 进化流水线与 L0 裁判](superpowers/specs/2026-12-06-v3-e1-evolution.md)
   - [E2 越用越懂与自己长本事](superpowers/specs/2026-12-06-v3-e2-learning.md)
   - [U1 第三版界面](superpowers/specs/2026-12-06-v3-u1-web.md)

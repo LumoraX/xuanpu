@@ -11,8 +11,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
+import os
+import signal
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
@@ -47,6 +50,39 @@ DEFAULT_BASE_ENV: Mapping[str, str] = {
 
 async def _noop() -> None:
     """什么都不用收尾。"""
+
+
+def kill_process_group(process: taifeng.CommandProcess) -> None:
+    """强杀子进程及其整个进程组，防止孙进程脱离后继续驻留。"""
+    process.kill()
+    pid = getattr(process, "pid", None)
+    if isinstance(pid, int) and pid > 0 and hasattr(os, "killpg"):
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+            os.killpg(pid, signal.SIGKILL)
+
+
+async def run_with_timeout(
+    executor: taifeng.CommandExecutor,
+    spec: taifeng.CommandSpec,
+    *,
+    timeout_seconds: float,
+) -> tuple[int, bytes, bytes, bool]:
+    """在执行器内运行命令并在超时时强杀整个进程组，返回 ``(退出码, stdout, stderr, 是否超时)``。"""
+    process = await executor.start(spec)
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout_seconds)
+        code = await process.wait()
+        return code, stdout, stderr, False
+    except TimeoutError:
+        kill_process_group(process)
+        with contextlib.suppress(TimeoutError, OSError):
+            await asyncio.wait_for(process.wait(), timeout=KILL_WAIT_SECONDS)
+        return -signal.SIGKILL, b"", b"", True
+    except BaseException:
+        kill_process_group(process)
+        with contextlib.suppress(TimeoutError, OSError):
+            await asyncio.wait_for(process.wait(), timeout=KILL_WAIT_SECONDS)
+        raise
 
 
 @dataclass
@@ -108,6 +144,7 @@ class SandboxProvider(Protocol):
         *,
         input_root: Path | None = None,
         extra_readable_roots: tuple[Path, ...] = (),
+        unreadable_roots: tuple[Path, ...] = (),
     ) -> SandboxHandle:
         """为业务包的脚本与命令准备沙盒。
 
@@ -173,7 +210,7 @@ class ProcessTrackingExecutor:
         self._processes.append(process)
         if self._closed:
             try:
-                process.kill()
+                kill_process_group(process)
             except Exception as exc:
                 self._capture_errors.append(exc)
 
@@ -201,11 +238,11 @@ class ProcessTrackingExecutor:
             except asyncio.CancelledError:
                 # 底层创建进程不能因上层取消而失去所有者。
                 process = await asyncio.shield(starting)
-                process.kill()
+                kill_process_group(process)
                 await asyncio.wait_for(process.wait(), KILL_WAIT_SECONDS)
                 raise
             if self._closed:
-                process.kill()
+                kill_process_group(process)
                 await asyncio.wait_for(process.wait(), KILL_WAIT_SECONDS)
                 raise OSError("沙盒关闭期间启动的进程已终止")
             return process
@@ -221,7 +258,7 @@ class ProcessTrackingExecutor:
             errors: list[BaseException] = list(self._capture_errors)
             for process in self._processes:
                 try:
-                    process.kill()
+                    kill_process_group(process)
                 except Exception as exc:
                     errors.append(exc)
             waiting: list[Awaitable[object]] = [*self._starting, *self._workers]
@@ -249,7 +286,7 @@ class ProcessTrackingExecutor:
         errors: list[Exception] = []
         for process in self._processes:
             try:
-                process.kill()
+                kill_process_group(process)
             except Exception as exc:
                 errors.append(exc)
         waits = [asyncio.wait_for(process.wait(), KILL_WAIT_SECONDS) for process in self._processes]
@@ -277,18 +314,47 @@ class LocalSandboxProvider:
         *,
         input_root: Path | None = None,
         extra_readable_roots: tuple[Path, ...] = (),
+        unreadable_roots: tuple[Path, ...] = (),
     ) -> SandboxHandle:
-        """用受限读策略建脚本沙盒：平台数据目录里其他租户的文件对沙盒不可见。"""
+        """用受限读策略建脚本沙盒：平台数据目录里其他租户的文件对沙盒不可见。
+
+        传入 ``input_root`` 时将其作为只读根放行并在工作区下建立只读 ``inputs`` 入口；
+        ``input_root`` 必须位于 ``workspace`` 之外，防止可写策略覆盖只读保护。
+        """
+        readable = (package.root, *extra_readable_roots)
         if input_root is not None:
-            raise RuntimeUnavailableError("本机后端未提供办公输入只读挂载，请使用Docker")
+            resolved_ws = workspace.resolve()
+            resolved_in = input_root.resolve()
+            if resolved_in == resolved_ws or resolved_in.is_relative_to(resolved_ws):
+                raise RuntimeUnavailableError("本机沙盒的只读输入目录必须位于工作区之外")
+            await asyncio.to_thread(workspace.mkdir, parents=True, exist_ok=True)
+            await asyncio.to_thread(_link_readonly_inputs, workspace / "inputs", resolved_in)
+            readable = (*readable, resolved_in)
         return await self._open(
             workspace,
-            readable_roots=(package.root, *extra_readable_roots),
+            readable_roots=readable,
+            unreadable_roots=unreadable_roots,
             network=package.manifest.spec.policy.sandbox.network,
         )
 
+    async def open_directory(
+        self,
+        workspace: Path,
+        *,
+        readable_roots: tuple[Path, ...] = (),
+        unreadable_roots: tuple[Path, ...] = (),
+        network: bool = False,
+    ) -> SandboxHandle:
+        """按目录直接开一个本机沙盒（供进程外插件 worker 与断网单测使用）。"""
+        return await self._open(
+            workspace,
+            readable_roots=readable_roots,
+            unreadable_roots=unreadable_roots,
+            network=network,
+        )
+
     async def close_workspace(self, workspace: Path) -> None:
-        """本机办公只读输入尚未启用，因此不会创建可跨进程遗留的办公资源。"""
+        """本机沙盒不会创建可跨进程遗留的容器资源。"""
 
     async def open_connectors(
         self,
@@ -296,6 +362,7 @@ class LocalSandboxProvider:
         workspace: Path,
         *,
         extra_readable_roots: tuple[Path, ...] = (),
+        unreadable_roots: tuple[Path, ...] = (),
     ) -> SandboxHandle:
         """用受限读策略建连接器沙盒：可读业务包目录与配置放开的目录，可出网。
 
@@ -304,17 +371,26 @@ class LocalSandboxProvider:
         return await self._open(
             workspace,
             readable_roots=(package.root, *extra_readable_roots, *self._connector_roots),
+            unreadable_roots=unreadable_roots,
             network=True,
         )
 
     @staticmethod
     async def _open(
-        workspace: Path, *, readable_roots: tuple[Path, ...], network: bool
+        workspace: Path,
+        *,
+        readable_roots: tuple[Path, ...],
+        unreadable_roots: tuple[Path, ...] = (),
+        network: bool,
     ) -> SandboxHandle:
-        """按给定的可读目录与出网开关建一个只写 ``workspace`` 的沙盒。"""
+        """按给定的可读目录、禁止目录与出网开关建一个只写 ``workspace`` 的沙盒。"""
         await asyncio.to_thread(workspace.mkdir, parents=True, exist_ok=True)
-        policy = SandboxPolicy.workspace_only(
-            workspace, readable_roots=readable_roots, network=network
+        policy = SandboxPolicy(
+            read_scope="restricted",
+            readable_roots=tuple(root.resolve() for root in readable_roots),
+            writable_roots=(workspace.resolve(),),
+            unreadable_roots=tuple(root.resolve() for root in unreadable_roots),
+            network=network,
         )
         try:
             executor = await asyncio.to_thread(create_local_executor, policy)
@@ -329,6 +405,20 @@ class LocalSandboxProvider:
             closer=tracking.close,
             filesystem=taifeng.LocalWorkspaceFS(workspace),
         )
+
+
+def _link_readonly_inputs(link_path: Path, target_dir: Path) -> None:
+    """在工作区里把 ``inputs`` 指向外部只读输入目录（若已指向同一目录则幂等）。"""
+    if link_path.is_symlink():
+        if link_path.resolve() == target_dir:
+            return
+        link_path.unlink()
+    elif link_path.exists():
+        if link_path.is_dir() and not any(link_path.iterdir()):
+            link_path.rmdir()
+        else:
+            raise RuntimeUnavailableError(f"工作区已有非空 inputs 目录，不能挂载只读输入：{link_path}")
+    link_path.symlink_to(target_dir, target_is_directory=True)
 
 
 def _container_name(workspace: Path) -> str:
@@ -380,6 +470,7 @@ class DockerSandboxProvider:
         *,
         input_root: Path | None = None,
         extra_readable_roots: tuple[Path, ...] = (),
+        unreadable_roots: tuple[Path, ...] = (),
     ) -> SandboxHandle:
         """拉起脚本容器：业务包目录与装配技能目录按相同路径只读挂载，工作区可写挂载。"""
         return await self._launch(
@@ -390,6 +481,7 @@ class DockerSandboxProvider:
             role="scripts",
             input_root=input_root,
             extra_readable_roots=extra_readable_roots,
+            unreadable_roots=unreadable_roots,
         )
 
     async def close_workspace(self, workspace: Path) -> None:
@@ -404,6 +496,7 @@ class DockerSandboxProvider:
         workspace: Path,
         *,
         extra_readable_roots: tuple[Path, ...] = (),
+        unreadable_roots: tuple[Path, ...] = (),
     ) -> SandboxHandle:
         """拉起连接器容器：挂载方式与脚本容器相同，镜像用连接器镜像，允许出网。"""
         return await self._launch(
@@ -413,6 +506,7 @@ class DockerSandboxProvider:
             network=True,
             role="connectors",
             extra_readable_roots=extra_readable_roots,
+            unreadable_roots=unreadable_roots,
         )
 
     async def _launch(
@@ -425,19 +519,29 @@ class DockerSandboxProvider:
         role: str,
         input_root: Path | None = None,
         extra_readable_roots: tuple[Path, ...] = (),
+        unreadable_roots: tuple[Path, ...] = (),
     ) -> SandboxHandle:
         """拉起一个容器：业务包目录按相同路径只读挂载，``workspace`` 可写挂载。
 
         容器带上租户、业务包名与版本、用途（``scripts`` / ``connectors``）几个标签，便于
         事后按运行时查找与清理。
         """
+        blocked = tuple(root.resolve() for root in unreadable_roots)
+        resolved_ws = workspace.resolve()
+        for root in blocked:
+            if resolved_ws == root or resolved_ws.is_relative_to(root):
+                raise RuntimeUnavailableError(f"工作区 {workspace} 落在禁止读取目录 {root} 之内")
+        filtered_extra = tuple(
+            root for root in extra_readable_roots
+            if not any(root.resolve() == b or root.resolve().is_relative_to(b) for b in blocked)
+        )
         await asyncio.to_thread(workspace.mkdir, parents=True, exist_ok=True)
         if input_root is not None:
             for directory in ("inputs", "outputs", "scratch"):
                 await asyncio.to_thread((workspace / directory).mkdir, exist_ok=True)
         mounts = [
             Mount(package.root, str(package.root)),
-            *(Mount(root, str(root), read_only=True) for root in extra_readable_roots),
+            *(Mount(root, str(root), read_only=True) for root in filtered_extra),
         ]
         if input_root is not None:
             mounts.append(Mount(input_root, "/workspace/inputs", read_only=True))
@@ -510,4 +614,6 @@ __all__ = [
     "ProcessTrackingExecutor",
     "SandboxHandle",
     "SandboxProvider",
+    "kill_process_group",
+    "run_with_timeout",
 ]

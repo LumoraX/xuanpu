@@ -59,7 +59,7 @@
 
 | 目标 | 现在 | 差什么 |
 | --- | --- | --- |
-| 互联网与搜索 | 部分 | 业务包可声明模型原生联网搜索；调研匠人（N7）在断网沙盒里只经内核代理的 `web_search`、`web_read` 联网，每次过闸，读网页的 `GatedWebReader` 拒内网与云元数据地址（第二版开关后面）；浏览器插件跑在内核进程里，违背「外来代码不进内核」；第一版的连接（Google、飞书、搜索）也作为一方代码在内核进程里跑（`plugins/connections/`，只经端口、不碰保管库），第 4 波 M2 挪出进程（[连接设计稿风险 7](superpowers/specs/2026-11-30-v1-l05-connections.md#7-风险与开放问题)） |
+| 互联网与搜索 | 部分 | 业务包可声明模型原生联网搜索；调研匠人（N7）在断网沙盒里只经内核代理的 `web_search`、`web_read` 联网，每次过闸，读网页的 `GatedWebReader` 拒内网与云元数据地址（第二版开关后面）；第 4 波 M2（`v3.plugin_host` 开关后面）已补齐进程外浏览器沙盒 `plugins/browser/worker.py` 与第一版连接进程外 worker 及适配器（见[插件出进程与托管](architecture/plugins.md)），待 K1 打开第三版默认开关并下线旧进程内路径 |
 | 基础搜索预装、默认打开，主人可以关或换 | 没做 | 搜索要由业务包声明、管理员发布；主人没有开关，也换不了供应商 |
 | 官方市场：审核、签名，主人自己装 | 第三版做了（开关后面） | 第 4 波 [M1](architecture/market.md)（在 `v3.market` 开关后，写好未上线）：实现 `MarketCatalogService`、静态安全硬门禁（防符号链接/穿越/Zip-Confusion/Zip-Bomb/进程内隔离/`LD_*` 注入/前端越权）、Ed25519 双轨验签与篡改不降级、非市场包 15 分钟 `risk_token` 主人二次确认、匿名 HTTPS 索引与离线签名镜像、吊销停用通知、`/v2/market/*` 与 `xuanpu plugin-sign` CLI；云端 `market.lumorax.ai` 站点与投稿后台独立建设，旧本机目录市场待 K1 下线 |
 | 工具（MCP、接口） | 部分 | 机制齐全（本机、远端 MCP，声明式接口），但只能写在业务包里由管理员发布；主人不能自己接一个工具 |
@@ -96,9 +96,9 @@
 
 | 目标 | 现在 | 差什么 |
 | --- | --- | --- |
-| 外来代码不进内核进程 | **违背** | 造匠时任何用户都能让主机运行草稿里的代码；浏览器插件在内核进程内 |
+| 外来代码不进内核进程 | 部分（M2 写好未上线） | 第 4 波 M2（`v3.plugin_host` 开关后面）已落地断网沙盒单测 `IsolatedPytestRunner`、进程外浏览器 `plugins/browser/worker.py`、连接器出进程 worker，并移除旧 `work_tasks/tools.py` 宿主进程内文件工具（底线 #9）；待 K1 打开第三版开关并下线旧路径 |
 | 进化不绕过门禁与审批 | 部分 | 门禁不在沙盒、不做行为评测、发布绕过治理；内核进化没有人工审批 |
-| 隔离 | **违背** | 插件卸载对所有企业生效；管理员可读成员执行记录 |
+| 隔离 | 部分（M2 写好未上线） | 第 4 波 M2（`v3.plugin_host` 开关后面）已落地按主人隔离的 `OwnerPluginHost`、`plugins.data` 命名空间存储与按主人卸载三选一；待 K1 切入并下线旧进程级 `PluginHost` 与企业管理员直读成员执行记录路径 |
 | 能发版 | 部分 | `docker/deploy.sh` 与财务镜像已改用根轮子；财务验收工具 `scripts/acceptance/finance_runner.py` 已改指 `tests/finance`；还没有在有 Docker 的机器上真实构建过，`OUTPUT_MODE=load` 的镜像里 `xuanpu up --check` 未验证 |
 
 ## 6. 托付与信任
