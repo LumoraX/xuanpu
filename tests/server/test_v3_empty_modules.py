@@ -29,14 +29,21 @@ def composer_for(*, v2_on: bool = True, v3_on: bool,
     return Composer(V1Config(enabled=True), v2=v2, v3=v3)
 
 
+# 已合入真实现的段：第三版关着仍须零登记，开着时不再断言为空壳。
+IMPLEMENTED_SEGMENTS = frozenset({"federation"})
+
+
 @pytest.mark.parametrize("v3_on", [False, True])
 @pytest.mark.parametrize("segment", list(SEGMENT_MODULES))
 def test_empty_module_registers_nothing(segment: str, v3_on: bool) -> None:
-    """空壳无论第三版开没开都什么都不登记：没有端口，迁移集合只有 ``core``。"""
+    """关着一律什么都不登记；还没填实的空壳开着也什么都不登记。"""
     composer = composer_for(v3_on=v3_on)
     importlib.import_module(SEGMENT_MODULES[segment]).compose(composer)
     assert composer.migration_sets() == (CORE_MIGRATION_SET,)
-    assert composer.ports() == {}
+    if not v3_on or segment not in IMPLEMENTED_SEGMENTS:
+        assert composer.ports() == {}
+    else:
+        assert composer.ports()
 
 
 def test_lane_modules_include_v3_modules() -> None:
