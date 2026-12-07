@@ -1,0 +1,38 @@
+# 第三版组织上下文登记描述（O2，与旧租户形态子包物理隔离）
+name: organization_v3
+owner: O2
+commands:
+  - organization.create
+  - organization.upsert_seat
+  - organization.handover_seat
+  - organization.set_goal
+  - organization.retire_goal
+  - organization.upsert_rule
+  - organization.subscribe_event
+  - organization.dispatch_seat
+queries:
+  - organization.seats
+  - organization.goals
+  - organization.rules
+  - organization.assignments
+events:
+  - organization.OrganizationCreated
+  - organization.SeatUpserted
+  - organization.SeatHandedOver
+  - organization.GoalSet
+  - organization.GoalRetired
+  - organization.AssignmentDispatched
+  - organization.AssignmentUpdated
+  - organization.AssignmentAccepted
+subscribes:
+  - federation.MemberLeft
+  - federation.EnvelopeReceived
+collections:
+  - organization.profile
+  - organization.seat
+  - organization.goal
+  - organization.rule
+  - organization.subscription
+  - organization.assignment
+  - organization.approval
+migration_set: null

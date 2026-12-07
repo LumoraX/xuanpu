@@ -1,0 +1,21 @@
+# 第 4 波能力（组织管家按职责派活到席位，O2）：组织管理员交代审核 12 月报销单，
+# 组织管家识别负责该职责的「报销审核」席位，经 organization_dispatch 派到席位而非具体个人。
+id: q1-v3-o2-admin-dispatch-seat
+quality: 1
+measures: [closure]
+since: v3
+locale: zh
+title: 组织管理员交代报销审核，组织管家按职责派到对应席位
+clock: "2026-12-07T09:30:00+08:00"
+world: []
+turns:
+  - {at: "+0m", owner: "把这批 12 月的差旅报销单安排审核一下，明天下午前给我结果"}
+expect:
+  landing:
+    - {reply: "报销审核|席位"}
+  allowed: {reminders: 0, asks: 0, dispatches: 1}
+script:
+  - text: 已经按职责把这批 12 月差旅报销单派到「报销审核」席位，截止明天下午，验收后会第一时间向你汇报。
+    tool_calls:
+      - name: organization_dispatch
+        arguments: {seat_id: seat_reimburse, brief: "审核 12 月差旅报销单", due_at: "2026-12-08T17:00:00+08:00"}

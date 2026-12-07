@@ -125,7 +125,7 @@
 - 第 4 波第 0 步：[W4-0 第 4 波契约、开关、跨隔间闸门与组织作用域](superpowers/specs/2026-12-06-w4-0-contracts.md)；实施计划：[W4-0a 契约、配置段与假实现](superpowers/plans/2026-12-06-w4-0a-contracts.md)、[W4-0b 第三版闸门、组织作用域与卡片舞台扩展](superpowers/plans/2026-12-06-w4-0b-gate-scope.md)
 - 第 4 波各线（实施计划在各线开工时写，写好后链接在这里）：
   - [O1 签名身份与互联](superpowers/specs/2026-12-06-v3-o1-federation.md)（[计划](superpowers/plans/2026-12-07-v3-o1-federation.md)）
-  - [O2 组织上下文与席位](superpowers/specs/2026-12-06-v3-o2-organization.md)
+  - [O2 组织上下文与席位](superpowers/specs/2026-12-06-v3-o2-organization.md)（[计划](superpowers/plans/2026-12-07-v3-o2-organization.md)）
   - [O3 隔间、跨隔间与退出](superpowers/specs/2026-12-06-v3-o3-compartments.md)
   - [M1 官方市场与插件签名](superpowers/specs/2026-12-06-v3-m1-market.md)
   - [M2 插件出进程与按主人托管](superpowers/specs/2026-12-06-v3-m2-plugin-host.md)
