@@ -509,7 +509,7 @@ class Composer(_Resolver):
 
 
     def _make_bus(self) -> InMemoryCommandBus:
-        """造命令总线：第二版开着时带暂存、「主人说的」核对、时钟与组合根的盖戳钥匙。"""
+        """造命令总线：第二、三版开着时带暂存、「主人说的」核对、时钟与组合根的盖戳钥匙。"""
         gate = cast("Gate", self._ports[Gate])
         if not self.v2_active():
             return InMemoryCommandBus(gate)
@@ -517,7 +517,7 @@ class Composer(_Resolver):
             gate, deferred=cast("DeferredStore", self._ports[DeferredStore]),
             owner_words=cast("OwnerWords | None", self._ports.get(OwnerWords)),
             clock=cast("WallClock", self._ports[WallClock]), seal_key=self.seal_key(), v2=True,
-            blobs=lambda: cast("Storage", self._ports[Storage]).blobs)
+            v3=self.v3_active(), blobs=lambda: cast("Storage", self._ports[Storage]).blobs)
 
 
 def lane_modules() -> list[str]:

@@ -33,23 +33,28 @@ def merge_labels(labels: Sequence[Label], carried: Sequence[Label]) -> tuple[Lab
     return tuple(dict.fromkeys((*labels, *carried)))
 
 
-def _is_self_owner(scope: Scope) -> bool:
+def _is_self_owner(scope: Scope, *, allow_org_admin: bool = False) -> bool:
     """执行者是不是主人本人（与闸门 ``owner_actor`` 同一个判断）。"""
     actor = scope.actor
-    return actor.kind == "owner" and actor.id == scope.owner_id
+    if actor.kind != "owner":
+        return False
+    if allow_org_admin:
+        return bool(actor.id)
+    return actor.id == scope.owner_id
 
 
 async def demote(scope: Scope, origin: Origin, *, is_oc: bool, evidence_ref: str | None,
                  facts: GateFacts | None, owner_words: OwnerWords | None,
-                 now: datetime) -> tuple[Origin, Origin | None]:
+                 now: datetime, allow_org_admin: bool = False) -> tuple[Origin, Origin | None]:
     """第 3.4 节第 2 条的降级：交回（交给闸门的来源，被降级前声称的来源或 ``None``）。
 
-    不是 OC、来源不是 ``OWNER_SAID``、执行者是主人本人：原样交回，不降级。否则下面任一成立就降成
-    ``BUTLER_DRAFTED``：执行者不是管家；没带 ``evidence_ref``；拿不出 ``GateFacts``（命令没声明
-    ``facts`` 钩子，开工前收口 C30）；没有 ``OwnerWords`` 端口；``vouch`` 交回假。``vouch`` 抛的
-    异常照常往外抛（判定失败，不当成核过，也不当成核不上）。
+    不是 OC、来源不是 ``OWNER_SAID``、执行者是主人本人（第三版含组织管理员）：原样交回，不降级。
+    否则下面任一成立就降成 ``BUTLER_DRAFTED``：执行者不是管家；没带 ``evidence_ref``；拿不出
+    ``GateFacts``（命令没声明 ``facts`` 钩子，开工前收口 C30）；没有 ``OwnerWords`` 端口；
+    ``vouch`` 交回假。``vouch`` 抛的异常照常往外抛（判定失败，不当成核过，也不当成核不上）。
     """
-    if not is_oc or origin != Origin.OWNER_SAID or _is_self_owner(scope):
+    if not is_oc or origin != Origin.OWNER_SAID or _is_self_owner(
+            scope, allow_org_admin=allow_org_admin):
         return origin, None
     if (scope.actor.kind != "butler" or not evidence_ref or facts is None
             or owner_words is None):

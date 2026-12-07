@@ -60,12 +60,12 @@ def _forgotten() -> Iterator[None]:
 
 
 def _config(*, v2: bool, **segments: Any) -> ServerConfig:
-    """第一版开、第二版按参数的配置；``segments`` 是各段的覆盖。"""
+    """第一版开、第二版按参数、第三版显式关的配置（本文件专测第二版接线）；``segments`` 是各段的覆盖。"""
     return ServerConfig.model_validate({
         "data_dir": "/var/lib/xuanpu", "root_key_hash": "a" * 64,
         "master_keys": {"k1": "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="},
         "primary_master_key": "k1", "v1": {"enabled": True},
-        "v2": {"enabled": v2, **segments}})
+        "v2": {"enabled": v2, **segments}, "v3": {"enabled": False}})
 
 
 def _deferred_bindings(composer: Composer) -> set[tuple[str, str]]:
