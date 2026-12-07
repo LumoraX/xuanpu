@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from server.composition._clock import clock_of
 from server.contexts.governance import events as _events  # noqa: F401 —— 导入即登记事件类型
@@ -111,7 +111,7 @@ def _optional_port[T](composer: Composer, port_type: type[T], *, segment: str,
 
 
 def _make_gate(composer: Composer, now: Callable[[], datetime]) -> GovernedGate:
-    """真闸门：第二版开着时用第二版表与组合根的钥匙，授权、久不回按段开关注入。"""
+    """真闸门：第三版开着时用第三版表并注入资料，仅第二版开着时用第二版表，关着时用第一版表。"""
     storage = composer.require(Storage).get
     budget = composer.require(UsageBudget).get
     if not composer.v2_active():
@@ -119,8 +119,11 @@ def _make_gate(composer: Composer, now: Callable[[], datetime]) -> GovernedGate:
     grants = _optional_port(composer, GrantLookup, segment="grants", rule="R11")
     silence = _optional_port(composer, SilencePlanner, segment="silence",
                              rule="久不回的 wait_until")
+    table: Literal["v2", "v3"] = "v3" if composer.v3_active() else "v2"
+    profiles = composer.require(OwnerProfiles).get if table == "v3" else None
     return GovernedGate(storage=storage, budget=budget, clock=now, grants=grants,
-                        silence=silence, table="v2", seal_key=composer.seal_key())
+                        silence=silence, table=table, seal_key=composer.seal_key(),
+                        profiles=profiles)
 
 
 def _compose_deferred(composer: Composer, now: Callable[[], datetime]) -> None:

@@ -237,7 +237,8 @@ def _owner_said(request: GateRequest, *, vouched: bool, allow_org_admin: bool = 
             and not _tainted_v2(request) and bool(request.evidence_ref))
 
 
-def needs_grant(request: GateRequest, *, pending_unknown: bool) -> bool:
+def needs_grant(request: GateRequest, *, pending_unknown: bool,
+                allow_org_admin: bool = False) -> bool:
     """判定会不会走到 R11 并需要问长期授权。
 
     不 pending、R1–R4 不命中、OC、R10 不命中、没染外来、``origin != EXTERNAL_DERIVED``。
@@ -246,20 +247,21 @@ def needs_grant(request: GateRequest, *, pending_unknown: bool) -> bool:
     """
     if pending_unknown or _shared_head(request) is not None or not is_oc(request):
         return False
-    if _owner_said(request, vouched=True):
+    if _owner_said(request, vouched=True, allow_org_admin=allow_org_admin):
         return False
     return not _tainted_v2(request) and request.origin != Origin.EXTERNAL_DERIVED
 
 
 def needs_silence(request: GateRequest, *, pending_unknown: bool,
-                  grant: GrantMatch | None) -> bool:
+                  grant: GrantMatch | None, allow_org_admin: bool = False) -> bool:
     """「能等」：判 R12 时给不给 ``wait_until``，闸门要不要问久不回规划（唯一写法，开工前评审 R12）。
 
     五个条件全成立：① 会落到 R12（同 ``needs_grant`` 的前提，且 ``grant is None``）；② 没染外来；
     ③ ``origin != EXTERNAL_DERIVED``；④ ``facts`` 非空且 ``facts.answers is None``；
     ⑤ ``on_silence`` 非空。②③ 已含在 ``needs_grant`` 里。
     """
-    if grant is not None or not needs_grant(request, pending_unknown=pending_unknown):
+    if grant is not None or not needs_grant(request, pending_unknown=pending_unknown,
+                                            allow_org_admin=allow_org_admin):
         return False
     facts = request.facts
     return facts is not None and facts.answers is None and request.on_silence is not None
@@ -276,7 +278,8 @@ def _oc_verdict(request: GateRequest, ctx: PolicyContext) -> Verdict:
     # R12：判定当下永远是 confirm；「能等」的条件在这里再挡一次（开工前收口 C29）
     wait_until = None
     if ctx.silence is not None and needs_silence(
-            request, pending_unknown=ctx.pending_unknown, grant=ctx.grant):
+            request, pending_unknown=ctx.pending_unknown, grant=ctx.grant,
+            allow_org_admin=ctx.table == "v3"):
         wait_until = ctx.silence.wait_until
     return Verdict("R12", "confirm", R12_TAINTED_REASON if tainted else R12_REASON,
                    wait_until=wait_until)

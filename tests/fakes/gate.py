@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     )
     from server.kernel.gate.seal import SealKey
     from server.kernel.models.ports import UsageBudget
+    from server.kernel.owner.ports import OwnerProfiles
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Storage
     from tests.fakes.scheduler import FakeClock
@@ -120,16 +121,18 @@ class TableGate:
     """按规范第 7.1 节判定表判定的闸门；第一版没有 ``confirm``，``table="v2"`` 开第二版表。"""
 
     def __init__(self, budget: UsageBudget, *, grants: GrantLookup | None = None,
-                 silence: SilencePlanner | None = None, table: Literal["v1", "v2"] = "v1",
+                 silence: SilencePlanner | None = None, table: Literal["v1", "v2", "v3"] = "v1",
                  clock: Callable[[], datetime] | None = None,
-                 seal_key: SealKey | None = None, storage: Storage | None = None) -> None:
-        """注入用量预算（R7 问它）；第二版另注入授权、久不回、时钟与验戳钥匙。
+                 seal_key: SealKey | None = None, storage: Storage | None = None,
+                 profiles: OwnerProfiles | None = None) -> None:
+        """注入用量预算（R7 问它）；第二版另注入授权、久不回、时钟与验戳钥匙；第三版可注入主人资料。
 
-        ``storage`` 是第二版 R11 记授权用到时开事务的存储：组合时给授权所在的同一份
+        ``storage`` 是第二、三版 R11 记授权用到时开事务的存储：组合时给授权所在的同一份
         （``FakeGrantsApi.mark_used`` 读写事务里的 ``uow.documents``）；不给时用内部一份新的。
 
         Raises:
-            ValueError: 第一版表却给了授权、久不回、钥匙或存储；第二版表没给时钟；不认识的表。
+            ValueError: 第一版表却给了授权、久不回、钥匙、存储或资料；第二版表给了资料；
+                第二、三版表没给时钟；不认识的表。
         """
         self._budget = budget
         self._ids = count(1)
@@ -140,17 +143,25 @@ class TableGate:
         """收到的请求（原样，含戳），按先后。"""
         self.grant_used: list[tuple[str, str]] = []
         """（主人，判定号）：R11 放行时与记授权用到同一事务记下。"""
+        self.cross_compartment_requested: list[tuple[str, dict[str, Any]]] = []
+        """（主人，载荷）：第三版 R14 跨隔间 confirm 时记下（对应 ``CrossCompartmentRequested``）。"""
         self._v2: V2Table | None = None
+        self._table: Literal["v1", "v2", "v3"] = table
         self._clock = clock
         if table == "v1":
             if grants is not None or silence is not None or seal_key is not None \
-                    or storage is not None:
-                raise ValueError("第一版判定表不收长期授权、久不回规划、验戳钥匙与存储")
-        elif table == "v2":
+                    or storage is not None or profiles is not None:
+                raise ValueError("第一版判定表不收长期授权、久不回规划、验戳钥匙、存储与主人资料")
+        elif table in ("v2", "v3"):
+            if table == "v2" and profiles is not None:
+                raise ValueError("第二版判定表不收主人资料")
             if clock is None:
-                raise ValueError("第二版判定表要注入时钟")
-            self._v2 = V2Table(budget, grants=grants, silence=silence, clock=clock,
-                               seal_key=seal_key, grant_used=self.grant_used, storage=storage)
+                raise ValueError("第二、三版判定表要注入时钟")
+            self._v2 = V2Table(
+                budget, grants=grants, silence=silence, clock=clock,
+                seal_key=seal_key, grant_used=self.grant_used, storage=storage,
+                table=table, profiles=profiles,
+                cross_compartment=self.cross_compartment_requested)
         else:
             raise ValueError(f"不认识的判定表：{table!r}")
 
@@ -227,7 +238,8 @@ class TableGate:
         契约稿第 3.3 节），结果不明那一轮的批准保留原依据。第一版表的行为不变（旧测试依赖它）。
         """
         record = self._mine(scope, decision_id)
-        if self._v2 is not None and _v2_resolve_is_noop(scope, record, decision_id, approved):
+        if self._v2 is not None and _v2_resolve_is_noop(
+                scope, record, decision_id, approved, allow_org_admin=self._table == "v3"):
             return
         if self._v2 is not None and approved and record.waiting == "confirm":
             record.basis = "owner_said"
@@ -256,14 +268,17 @@ def _butler_only(scope: Scope, message: str) -> None:
 
 
 def _v2_resolve_is_noop(scope: Scope, record: DecisionRecord, decision_id: str,
-                        approved: bool) -> bool:
-    """第二版 ``resolve`` 的检查，与真闸门同序；交回真表示同样的结论已记过。
+                        approved: bool, *, allow_org_admin: bool = False) -> bool:
+    """第二、三版 ``resolve`` 的检查，与真闸门同序；交回真表示同样的结论已记过。
 
     Raises:
-        PermissionDeniedError: 拍板的不是主人本人。
+        PermissionDeniedError: 拍板的不是主人本人（第三版含经签发的组织管理员）。
         ConflictError: 已有别的结论，或这件事没有在等主人定。
     """
-    if not (scope.actor.kind == "owner" and scope.actor.id == scope.owner_id):
+    is_owner = scope.actor.kind == "owner" and (
+        bool(scope.actor.id) if allow_org_admin else scope.actor.id == scope.owner_id
+    )
+    if not is_owner:
         raise PermissionDeniedError("只有主人本人能拍板")
     resolution = "approved" if approved else "rejected"
     if record.resolution is not None:

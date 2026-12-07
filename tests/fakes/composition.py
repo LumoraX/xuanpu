@@ -76,14 +76,14 @@ OC_COMMANDS = frozenset({"outbound.send_mail", "outbound.send_message", "outboun
 
 def _v2_ports(storage: MemoryStorage, budget: FakeBudget, profiles: FakeOwnerProfiles,
               agenda: FakeAgenda, memory: FakeMemory,
-              now: Callable[[], datetime]) -> dict[type[Any], object]:
-    """第二版的八个新端口与第二版表的闸门（``Gate`` 覆盖第一版的那把，命令总线与撤回接它）。"""
+              now: Callable[[], datetime], *, v3: bool = False) -> dict[type[Any], object]:
+    """第二、三版的治理与对外假端口与第二/三版表的闸门（``Gate`` 覆盖第一版的那把，命令总线与撤回接它）。"""
     grants = FakeGrantsApi(storage, agenda, memory, clock=now, profiles=profiles,
-                           oc_actions=OC_COMMANDS)
+                           oc_actions=OC_COMMANDS, allow_peer=v3)
     silence = FakeSilence()
     # 闸门记授权用到的事务与授权共用同一份存储：mark_used 才读得到授权
-    gate = TableGate(budget, grants=grants, silence=silence, table="v2", clock=now,
-                     storage=storage)
+    gate = TableGate(budget, grants=grants, silence=silence, table="v3" if v3 else "v2",
+                     clock=now, storage=storage, profiles=profiles if v3 else None)
     return {
         Gate: gate,
         OutboundDirectory: FakeOutboundDirectory(),
@@ -114,7 +114,7 @@ def fake_ports(*, v2: bool = False, v3: bool = False) -> dict[type[Any], object]
     profiles = FakeOwnerProfiles()
     agenda = FakeAgenda(storage, profiles=profiles, clock=now)
     memory = FakeMemory(storage, clock=now)
-    extra = _v2_ports(storage, budget, profiles, agenda, memory, now) if v2 else {}
+    extra = _v2_ports(storage, budget, profiles, agenda, memory, now, v3=v3) if v2 else {}
     if v3:
         extra |= v3_ports(profiles, now)
     gate = cast("Gate", extra[Gate]) if v2 else TableGate(budget)

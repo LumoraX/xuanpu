@@ -27,14 +27,16 @@ from server.kernel.gate.policy import (
     needs_grant,
     needs_silence,
 )
+from server.kernel.gate.policy_v3 import will_hit_r14
 from server.kernel.gate.ports import (
     DecisionNotFound,
     DecisionNotWaiting,
+    EffectClass,
     GateDecision,
     Origin,
     SilenceNotDue,
 )
-from server.kernel.gate.seal import screen_owner_said
+from server.kernel.gate.seal import screen_owner_said, screen_seat_seal
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -51,6 +53,8 @@ if TYPE_CHECKING:
     )
     from server.kernel.gate.seal import SealKey
     from server.kernel.models.ports import BudgetVerdict, UsageBudget
+    from server.kernel.owner.domain import OwnerKind
+    from server.kernel.owner.ports import OwnerProfiles
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Storage, UnitOfWork
 
@@ -66,19 +70,25 @@ class GovernedGate:
                  clock: Clock, policy: Policy = judge,
                  grants: Provider[GrantLookup | None] | None = None,
                  silence: Provider[SilencePlanner | None] | None = None,
-                 table: Literal["v1", "v2"] = "v1", seal_key: SealKey | None = None) -> None:
+                 table: Literal["v1", "v2", "v3"] = "v1", seal_key: SealKey | None = None,
+                 profiles: Provider[OwnerProfiles | None] | None = None) -> None:
         """注入存储、用量预算、时钟；``policy`` 只在测试里换（第一版判定表不产生 confirm）。
 
         第二版（``table="v2"``）另可注入长期授权、久不回规划与验戳钥匙；不注入的对应规则永远不命中。
-        授权、久不回的取法在判定时才调，交回 ``None``（段开着但还没有实现）与不注入一样。
+        第三版（``table="v3"``）另可注入 ``profiles``（读 ``OwnerProfile.kind`` 供 R15 区分个人与组织）。
+        授权、久不回与资料的取法在判定时才调，交回 ``None``（段开着但还没有实现）与不注入一样。
 
         Raises:
-            ValueError: 第一版表却给了授权、久不回或钥匙；不认识的表。
+            ValueError: 第一版表却给了授权、久不回、钥匙或资料；第二版表给了资料；不认识的表。
         """
         if table == "v1":
-            if grants is not None or silence is not None or seal_key is not None:
-                raise ValueError("第一版判定表不收长期授权、久不回规划与验戳钥匙")
-        elif table != "v2":
+            if grants is not None or silence is not None or seal_key is not None \
+                    or profiles is not None:
+                raise ValueError("第一版判定表不收长期授权、久不回规划、验戳钥匙与主人资料")
+        elif table == "v2":
+            if profiles is not None:
+                raise ValueError("第二版判定表不收主人资料")
+        elif table != "v3":
             raise ValueError(f"不认识的判定表：{table!r}")
         self._storage = storage
         self._budget = budget
@@ -86,13 +96,14 @@ class GovernedGate:
         self._policy = policy
         self._grants = grants
         self._silence = silence
-        self._table = table
+        self._table: Literal["v1", "v2", "v3"] = table
         self._seal_key = seal_key
+        self._profiles = profiles
         self._docs = GovernanceDocuments()
 
     async def decide(self, request: GateRequest) -> GateDecision:
         """判定一次动作；一个事务里写判定、GateDecided 事件与一行留痕。"""
-        if self._table == "v2":
+        if self._table in ("v2", "v3"):
             return await self._decide_v2(request)
         check_summary(request.summary)
         storage, scope = self._storage(), request.scope
@@ -126,9 +137,16 @@ class GovernedGate:
         return GateDecision(verdict.verdict, verdict.reason, decision.id)
 
     async def _decide_v2(self, request: GateRequest) -> GateDecision:
-        """第二版判定（契约稿第 3.3 节第 0–7 步）；授权、久不回端口的异常照常外抛，不落判定。"""
-        # 第 0 步：验戳；之后一律用交回的请求。戳验完即清掉，不进任何端口、文档、事件与留痕
-        screened, vouched = screen_owner_said(request, self._seal_key)
+        """第二、三版判定（契约稿第 3.3 节 / W4-0 第 4.2 节）；授权、久不回端口的异常照常外抛，不落判定。"""
+        is_v3 = self._table == "v3"
+        # 第 0 步：验戳；之后一律用交回的请求。两枚戳验完即清掉，不进任何端口、文档、事件与留痕
+        screened, vouched = screen_owner_said(request, self._seal_key, allow_org_admin=is_v3)
+        if is_v3:
+            screened, seat_vouched = screen_seat_seal(screened, self._seal_key)
+        else:
+            seat_vouched = False
+            if screened.seat_seal is not None:
+                screened = replace(screened, seat_seal=None)
         screened = replace(screened, owner_seal=None)
         check_summary(screened.summary)
         storage, scope = self._storage(), screened.scope
@@ -136,7 +154,7 @@ class GovernedGate:
         pending = key is not None and await self._docs.has_unknown(
             storage.documents, scope, key)
         now = self._clock()
-        ctx, grant = await self._context(screened, pending, vouched, now)
+        ctx, grant = await self._context(screened, pending, vouched, seat_vouched, now)
         verdict = self._policy(screened, ctx)
         decision_id = f"dec_{ULID()}"
         async with storage.unit_of_work(scope) as uow:
@@ -149,23 +167,41 @@ class GovernedGate:
         return GateDecision(verdict.verdict, verdict.reason, decision.id, verdict.basis,
                             verdict.grant_id, verdict.wait_until)
 
+    async def _owner_kind(self, request: GateRequest) -> OwnerKind:
+        """第三版 R15 取主人类型；未注入资料端口时按个人（失败即拒）。"""
+        if self._table != "v3" or request.effect != EffectClass.APPROVAL:
+            return "person"
+        profiles = self._profiles() if self._profiles is not None else None
+        if profiles is None:
+            return "person"
+        return (await profiles.profile(request.scope)).kind
+
     async def _context(self, request: GateRequest, pending: bool, vouched: bool,
-                       now: datetime) -> tuple[PolicyContext, GrantMatch | None]:
-        """按需问预算、长期授权、久不回规划，拼第二版的 ``PolicyContext``；交回它与授权命中。"""
+                       seat_vouched: bool, now: datetime) -> tuple[PolicyContext, GrantMatch | None]:
+        """按需问预算、长期授权、久不回规划与主人类型，拼 ``PolicyContext``；交回它与授权命中。"""
+        is_v3 = self._table == "v3"
+        owner_kind = await self._owner_kind(request)
+        # 第三版下命中 R14 跨隔间时直接停在 R14，不再问预算、长期授权与久不回
+        if is_v3 and not pending and will_hit_r14(request):
+            ctx = PolicyContext(pending, None, table="v3", vouched=vouched,
+                                owner_kind=owner_kind, seat_vouched=seat_vouched)
+            return ctx, None
         admission: BudgetVerdict | None = None
         if needs_budget(request, pending_unknown=pending):
             assert request.purpose is not None  # needs_budget 已保证有用途
             admission = await self._budget().admit(request.scope, request.purpose)
         grant: GrantMatch | None = None
         lookup = self._grants() if self._grants is not None else None
-        if lookup is not None and needs_grant(request, pending_unknown=pending):
+        if lookup is not None and needs_grant(request, pending_unknown=pending,
+                                              allow_org_admin=is_v3):
             grant = await lookup.match(request, now=now)
         plan: SilencePlan | None = None
         planner = self._silence() if self._silence is not None else None
-        if planner is not None and needs_silence(request, pending_unknown=pending, grant=grant):
+        if planner is not None and needs_silence(request, pending_unknown=pending, grant=grant,
+                                                 allow_org_admin=is_v3):
             plan = await planner.plan(request, now=now)
-        ctx = PolicyContext(pending, admission, grant=grant, silence=plan, table="v2",
-                            vouched=vouched)
+        ctx = PolicyContext(pending, admission, grant=grant, silence=plan, table=self._table,
+                            vouched=vouched, owner_kind=owner_kind, seat_vouched=seat_vouched)
         return ctx, grant
 
     async def _mark_used(self, uow: UnitOfWork, request: GateRequest, grant: GrantMatch,
@@ -192,6 +228,10 @@ class GovernedGate:
         if decision.verdict == "confirm":
             uow.events.append("governance.DecisionRequested",
                               gate_v2.requested_payload(decision), label=label)
+            if self._table == "v3" and decision.rule == "R14":
+                uow.events.append("governance.CrossCompartmentRequested",
+                                  gate_v2.cross_compartment_payload(decision, request),
+                                  label=label)
         if decision.basis == "grant":
             uow.events.append("governance.GrantUsed", gate_v2.grant_used_payload(decision),
                               label=label)
@@ -243,8 +283,8 @@ class GovernedGate:
             await self._append_row(uow, scope, "outcome", updated)
 
     async def resolve(self, scope: Scope, decision_id: str, *, approved: bool) -> None:
-        """主人对停在门前的事拍板：只记结论，不执行、不重试；只有主人本人能拍板。"""
-        if not _is_owner(scope):
+        """主人对停在门前的事拍板：只记结论，不执行、不重试；只有主人本人（第三版含组织管理员）能拍板。"""
+        if not _is_owner(scope, allow_org_admin=self._table == "v3"):
             raise PermissionDeniedError("只有主人本人能拍板")
         storage = self._storage()
         decision, version = await self._load(scope, decision_id)
@@ -257,8 +297,8 @@ class GovernedGate:
             raise ConflictError(f"判定 {decision_id} 没有在等主人定")
         updated = replace(decision, resolution=resolution, resolved_at=self._clock())
         payload: dict[str, object] = {"decision_id": decision_id, "resolution": resolution}
-        if self._table == "v2":
-            # 第二版：主人确认过的话用主人的名义发；载荷带暂存号与动作，门后执行据此领取或作废
+        if self._table in ("v2", "v3"):
+            # 第二、三版：主人确认过的话用主人的名义发；载荷带暂存号与动作，门后执行据此领取或作废
             # 结果不明那一轮的批准只是「看过了」，保留原依据（久不回办的仍是 silence_rule）
             if approved and decision.waiting == "confirm":
                 updated = replace(updated, basis="owner_said")
@@ -345,10 +385,14 @@ class GovernedGate:
             target=d.target, origin=str(d.origin.value), decision_id=d.id, basis=d.basis))
 
 
-def _is_owner(scope: Scope) -> bool:
-    """执行者是不是主人本人。"""
+def _is_owner(scope: Scope, *, allow_org_admin: bool = False) -> bool:
+    """执行者是不是主人本人；第三版还认经签发的组织管理员作用域。"""
     actor = scope.actor
-    return actor.kind == "owner" and actor.id == scope.owner_id
+    if actor.kind != "owner":
+        return False
+    if allow_org_admin:
+        return bool(actor.id)
+    return actor.id == scope.owner_id
 
 
 def _check_settle(decision: Decision, act: bool, now: datetime) -> bool:
@@ -379,5 +423,6 @@ def _silence_blocked(decision: Decision, now: datetime) -> str | None:
         (decision.origin == Origin.EXTERNAL_DERIVED, "由外来内容引出"),
         (decision.answers is not None, "是在回应别人的来函"),
         (decision.effect not in OC_EFFECTS, "不是对外发声或承诺"),
+        (decision.rule == "R14", "跨隔间内容必须当次确认"),
     )
     return next((why for hit, why in checks if hit), None)

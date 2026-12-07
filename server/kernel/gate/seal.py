@@ -31,7 +31,7 @@ from datetime import UTC, datetime
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from server.kernel.gate.ports import GateRequest, Origin, OwnerSaidSeal
+from server.kernel.gate.ports import EffectClass, GateRequest, Origin, OwnerSaidSeal
 
 if TYPE_CHECKING:
     from server.kernel.scope import Compartment
@@ -160,6 +160,10 @@ class SealKey:
         """``HMAC-SHA256(钥匙, seal_digest(request))``。"""
         return hmac.new(self._key, seal_digest(request), hashlib.sha256).digest()
 
+    def _seat_mac(self, request: GateRequest) -> bytes:
+        """席位验收章的 MAC：加独立域前缀 ``b"seat\\x00"``，与 ``owner_seal`` 隔离，不能互相冒充。"""
+        return hmac.new(self._key, b"seat\x00" + seal_digest(request), hashlib.sha256).digest()
+
     def seal(self, request: GateRequest) -> OwnerSaidSeal:
         """给这份请求盖戳；请求之后任何字段（除戳外）改了，戳就验不过。"""
         return OwnerSaidSeal(mac=self._mac(request))
@@ -170,6 +174,17 @@ class SealKey:
         if seal is None or not isinstance(seal.mac, bytes):
             return False
         return hmac.compare_digest(seal.mac, self._mac(request))
+
+    def seal_seat(self, request: GateRequest) -> OwnerSaidSeal:
+        """给组织审批席位验收后的请求盖章（第三版 R15）。"""
+        return OwnerSaidSeal(mac=self._seat_mac(request))
+
+    def verify_seat(self, request: GateRequest) -> bool:
+        """``seat_seal`` 非空、是字节，且与这把钥匙对这份请求算出的席位章常数时间比较相等。"""
+        seal = request.seat_seal
+        if seal is None or not isinstance(seal.mac, bytes):
+            return False
+        return hmac.compare_digest(seal.mac, self._seat_mac(request))
 
 
 def _verifies(key: SealKey, request: GateRequest) -> bool:
@@ -185,14 +200,24 @@ def _verifies(key: SealKey, request: GateRequest) -> bool:
         return False
 
 
-def screen_owner_said(request: GateRequest, key: SealKey | None) -> tuple[GateRequest, bool]:
+def _verifies_seat(key: SealKey, request: GateRequest) -> bool:
+    """验席位验收章；请求编码不出摘要时按验不过算。"""
+    try:
+        return key.verify_seat(request)
+    except (ValueError, TypeError):
+        return False
+
+
+def screen_owner_said(request: GateRequest, key: SealKey | None, *,
+                      allow_org_admin: bool = False) -> tuple[GateRequest, bool]:
     """闸门判定前验「主人说的」：交回之后要用的请求，以及它算不算核过（``PolicyContext.vouched``）。
 
     ``origin == OWNER_SAID`` 且执行者不是主人本人时：只有「执行者是管家、``key`` 非空、
     ``key.verify(request)``」才原样交回并交回真；否则改成 ``BUTLER_DRAFTED``、``claimed_origin``
     记 ``OWNER_SAID``（已有则不动）、``owner_seal`` 清空，交回假。其余请求原样交回、交回假。
+    ``allow_org_admin=True``（第三版）时，经 ``ScopeIssuer.org_admin`` 签发的组织管理员也算主人本人。
     """
-    if request.origin != Origin.OWNER_SAID or owner_actor(request):
+    if request.origin != Origin.OWNER_SAID or owner_actor(request, allow_org_admin=allow_org_admin):
         return request, False
     if request.scope.actor.kind == "butler" and key is not None and _verifies(key, request):
         return request, True
@@ -202,4 +227,21 @@ def screen_owner_said(request: GateRequest, key: SealKey | None) -> tuple[GateRe
     return demoted, False
 
 
-__all__ = ["SealKey", "is_cross_compartment", "owner_actor", "screen_owner_said", "seal_digest"]
+def screen_seat_seal(request: GateRequest, key: SealKey | None) -> tuple[GateRequest, bool]:
+    """第三版闸门判定前验席位验收章：交回清掉 ``seat_seal`` 的请求与是否验过（``PolicyContext.seat_vouched``）。
+
+    只有 ``APPROVAL`` 效应、执行者是管家、``key`` 非空且 ``key.verify_seat(request)`` 为真时交回真；
+    无论过不过都清掉 ``seat_seal``，避免戳流进端口、文档、事件或留痕。
+    """
+    vouched = (
+        request.effect == EffectClass.APPROVAL
+        and request.scope.actor.kind == "butler"
+        and key is not None
+        and _verifies_seat(key, request)
+    )
+    cleaned = request if request.seat_seal is None else dataclasses.replace(request, seat_seal=None)
+    return cleaned, vouched
+
+
+__all__ = ["SealKey", "is_cross_compartment", "owner_actor", "screen_owner_said",
+           "screen_seat_seal", "seal_digest"]

@@ -83,7 +83,8 @@ class GrantsService:
 
     def __init__(self, *, storage: Callable[[], Storage], matcher: GrantMatcher,
                  timers: GrantTimers, catalog: Callable[[], Mapping[str, frozenset[str]]],
-                 clock: Callable[[], datetime], limits: GrantLimits) -> None:
+                 clock: Callable[[], datetime], limits: GrantLimits,
+                 allow_peer: bool = False) -> None:
         """注入存储、查找器、定时、OC 命令目录（现取）、时钟与上限。"""
         self._storage = storage
         self._matcher = matcher
@@ -91,6 +92,7 @@ class GrantsService:
         self._catalog = catalog
         self._clock = clock
         self._limits = limits
+        self._allow_peer = allow_peer
 
     @property
     def limits(self) -> GrantLimits:
@@ -161,7 +163,8 @@ class GrantsService:
         now = self._clock()
         tz = await self._matcher.tz(scope)
         grant_scope = with_schedule_cap(draft.scope)
-        check_scope(grant_scope, catalog=self._catalog(), now=now, tz=tz, limits=self._limits)
+        check_scope(grant_scope, catalog=self._catalog(), now=now, tz=tz, limits=self._limits,
+                    allow_peer=self._allow_peer)
         live = [r for r in await self.records(scope) if r.grant.state in ("proposed", "active")]
         if len(live) >= self._limits.max_grants:
             raise GrantInvalid(f"too_many：生效与待确认的授权至多 {self._limits.max_grants} 条")

@@ -216,7 +216,7 @@ class FakeGrantsApi:
 
     def __init__(self, storage: Storage, agenda: AgendaApi, memory: MemoryApi, *,
                  clock: Callable[[], datetime], profiles: OwnerProfiles,
-                 oc_actions: frozenset[str]) -> None:
+                 oc_actions: frozenset[str], allow_peer: bool = False) -> None:
         """注入存储、日程（``no_conflict``）、记忆（``relation``）、时钟、主人资料与 OC 命令名。"""
         self._storage = storage
         self._agenda = agenda
@@ -224,6 +224,7 @@ class FakeGrantsApi:
         self._clock = clock
         self._profiles = profiles
         self._oc = oc_actions
+        self._allow_peer = allow_peer
 
     # ---- 读写 ----
 
@@ -278,6 +279,8 @@ class FakeGrantsApi:
         """要比时间、要知道 OC 命令的规则（构造时判不了的）。"""
         if not grant_scope.actions or not set(grant_scope.actions) <= self._oc:
             raise GrantInvalid("授权只能覆盖对外与承诺的命令")
+        if not self._allow_peer and any(r.kind == "peer" for r in grant_scope.counterparty_rules):
+            raise GrantInvalid("未开启第三版，不支持对另一个玄圃的授权（peer）")
         _check_until(grant_scope.until, now)
         for cond in grant_scope.conditions:
             _check_condition(cond)
@@ -349,16 +352,21 @@ class FakeGrantsApi:
     # ---- 对象规则与条件（match 与 covers 共用） ----
 
     async def _counterparty_ok(self, scope: Scope, grant: Grant, counterparty_id: str) -> bool:
-        """对方满足至少一条对象规则。"""
+        """对方满足至少一条对象规则；``peer`` 规则只在同隔间内生效。"""
+        same_compartment = grant.label.compartment == scope.compartment
         for rule in grant.scope.counterparty_rules:
+            if rule.kind == "peer" and not same_compartment:
+                continue
             if await self._rule_ok(scope, rule, counterparty_id):
                 return True
         return False
 
     async def _rule_ok(self, scope: Scope, rule: CounterpartyRule, counterparty_id: str) -> bool:
-        """``contact`` 比 id；``relation`` 只对 ``ent_`` 开头的对方，查它与主人之间这条关系的出处。"""
+        """``contact`` 比 id；第三版下 ``peer`` 比 id；``relation`` 只对 ``ent_`` 开头的对方，查它与主人之间这条关系的出处。"""
         if rule.kind == "contact":
             return rule.ref == counterparty_id
+        if rule.kind == "peer":
+            return self._allow_peer and rule.ref == counterparty_id
         if rule.kind != "relation" or not counterparty_id.startswith("ent_"):
             return False
         relations = await self._memory.related(scope, entity_id=counterparty_id, hops=1)

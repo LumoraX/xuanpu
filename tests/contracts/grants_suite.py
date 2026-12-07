@@ -188,9 +188,11 @@ class GrantsContract:
         assert (await self.api.propose(BUTLER, draft_for(summary="字" * 120))).summary
 
     async def test_peer_rule_invalid(self) -> None:
-        """``peer`` 规则构造即拒；没有对象规则构造即拒。"""
+        """第二版下 ``peer`` 规则提出即拒；没有对象规则构造即拒。"""
         with pytest.raises(GrantInvalid):
-            CounterpartyRule("peer", "xp:other", "另一个玄圃")
+            await self.api.propose(
+                BUTLER, draft_for(rules=(CounterpartyRule("peer", "xp:other", "另一个玄圃"),))
+            )
         with pytest.raises(GrantInvalid):
             draft_for(rules=())
 

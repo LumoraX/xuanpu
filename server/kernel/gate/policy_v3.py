@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from server.kernel.gate.ports import GateRequest
+    from server.kernel.scope import Compartment
 
 # 第三版的理由（契约稿第 4.2 节表；表里没写的三句见契约稿第 14 节变更记录）
 R13_V3_REASON = "付款功能还没有开放，这件事不能办"
@@ -59,6 +60,18 @@ REASON_EN_V3: Mapping[str, str] = MappingProxyType({
     R15_SEAT_REASON: "Accepted by the responsible seat",
 })
 """第三版新句子的英文（第二版的在 ``policy.REASON_EN``，那张表逐字不变）。"""
+
+
+def format_compartment(compartment: Compartment) -> str:
+    """把隔间写成契约约定的字串：``private`` 或 ``realm:<realm_id>``。"""
+    if compartment.kind == "private":
+        return "private"
+    return f"realm:{compartment.realm_id}"
+
+
+def will_hit_r14(request: GateRequest) -> bool:
+    """第三版下这份请求是否会在 R14 停住（真时不必再问预算、长期授权与久不回）。"""
+    return _cross_compartment(request) is not None
 
 
 def _cross_compartment(request: GateRequest) -> Verdict | None:
@@ -115,5 +128,6 @@ def judge_v3(request: GateRequest, ctx: PolicyContext) -> Verdict:
 
 __all__ = [
     "REASON_EN_V3", "R13_V3_REASON", "R14_DENY_REASON", "R14_REASON", "R15_ADMIN_REASON",
-    "R15_PERSON_REASON", "R15_REASON", "R15_SEAT_REASON", "is_cross_compartment", "judge_v3",
+    "R15_PERSON_REASON", "R15_REASON", "R15_SEAT_REASON", "format_compartment",
+    "is_cross_compartment", "judge_v3", "will_hit_r14",
 ]

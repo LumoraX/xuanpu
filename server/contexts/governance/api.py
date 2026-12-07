@@ -117,20 +117,16 @@ class CounterpartyRule:
     """授权的一条对象规则（「对谁」）。
 
     Attributes:
-        kind: ``contact`` 认通讯录里的一个人；``relation`` 认与主人有某种关系的人；``peer`` 留给第 4 波
-            （另一个玄圃），第 3 波构造即拒。
-        ref: ``contact`` 时是 ``Counterparty.contact_id``；``relation`` 时是记忆谓词，如 ``rel.colleague``。
+        kind: ``contact`` 认通讯录里的一个人；``relation`` 认与主人有某种关系的人；``peer`` 认同隔间内
+            的另一个玄圃（第三版生效时由 ``check_scope`` 放行，第三版关着时拒收）。
+        ref: ``contact`` 时是 ``Counterparty.contact_id``；``relation`` 时是记忆谓词，如 ``rel.colleague``；
+            ``peer`` 时是互联对等方 id（``peer_…``）。
         label: 给主人看的说法：「老周」「团队成员」。
     """
 
     kind: Literal["contact", "relation", "peer"]
     ref: str
     label: str
-
-    def __post_init__(self) -> None:
-        """第 3 波不认 ``peer`` 规则。"""
-        if self.kind == "peer":
-            raise GrantInvalid("第 3 波不支持对另一个玄圃的授权（peer）")
 
 
 @dataclass(frozen=True)
