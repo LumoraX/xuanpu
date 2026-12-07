@@ -26,7 +26,7 @@ AssertionState = Literal["active", "corrected", "retracted"]
 class SubjectRef:
     """断言说的是谁或什么。"""
 
-    kind: Literal["self", "person", "organization", "matter"]
+    kind: Literal["self", "person", "organization", "matter", "document"]
     name: str
 
 
@@ -95,13 +95,16 @@ class Assertion:
 
 @dataclass(frozen=True)
 class Entity:
-    """记忆里的一个实体（人、组织、事项……）。"""
+    """记忆里的一个实体（人、组织、事项、文档……）。"""
 
     id: str
     kind: str
     name: str
     aliases: tuple[str, ...]
     label: Label
+    state: str = "active"
+    matter_ref: str | None = None
+    file_ref: str | None = None
 
 
 @dataclass(frozen=True)
@@ -194,7 +197,7 @@ class MemoryApi(Protocol):
         ...
 
     async def entities(self, scope: Scope, *, kind: str | None = None, q: str | None = None,
-                       limit: int = 20) -> list[Entity]:
+                       limit: int = 20, include_inactive: bool = False) -> list[Entity]:
         """按种类与名字找实体。"""
         ...
 

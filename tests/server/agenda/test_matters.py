@@ -102,3 +102,23 @@ async def test_matter_lifecycle_and_undo(h: Harness) -> None:
     changes = [e.payload["change"] for e in await h.storage.read(
         A, types=["agenda.MatterChanged"])]
     assert changes[0] == "created" and "archived" in changes
+
+
+async def test_matter_delete_and_restore_undo(h: Harness) -> None:
+    """删除事项后从存储移除并发 deleted 事件；30 天内撤回可按快照完整恢复。"""
+    h.install()
+    made = await _do(h, "agenda.create_matter", {"title": "壁仞项目", "description": "第一阶段"})
+    mid = made.data["id"]
+    deleted = await _do(h, "agenda.delete_matter", {"matter_id": mid})
+    assert deleted.ok and deleted.data["deleted"] is True and deleted.undo is not None
+    assert await AgendaStore(h.storage).get(A, "matter", mid) is None
+
+    restored = await h.undo.undo(A, deleted.undo.undo_id)
+    assert restored.ok
+    doc = await AgendaStore(h.storage).get(A, "matter", mid)
+    assert doc is not None
+    assert (doc.body["title"], doc.body["description"], doc.body["status"]) == (
+        "壁仞项目", "第一阶段", "active")
+    changes = [e.payload["change"] for e in await h.storage.read(
+        A, types=["agenda.MatterChanged"])]
+    assert "deleted" in changes and "restored" in changes

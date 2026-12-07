@@ -2,7 +2,7 @@
 
 > 活文档：写的是 `server/contexts/memory/` 新账本现在怎么工作。设计见 [L7 设计稿](../superpowers/specs/2026-11-30-v1-l07-memory.md)、[实施计划](../superpowers/plans/2026-11-30-v1-l07-memory.md)，依据 [ADR 0037](../decisions/0037-memory-ledger.md)。旧的人物库与工作记忆（`people/`、`knowledge/`）原样服务 `/v1`，见[人物与关系](personal-people.md)、[本人知识与工作记忆](knowledge-governance.md)。
 
-账本只在第一版开着（`v1.enabled`）时由组合模块 `server/composition/memory.py` 接上：交出 `MemoryApi` 的真实现 `MemoryService`，登记 16 条命令、6 条查询、`Exportable`（`memory`）与一个事件处理器，声明迁移集合 `memory`（第一版只用通用文档存储，集合留空）。
+账本只在第一版开着（`v1.enabled`）时由组合模块 `server/composition/memory.py` 接上：交出 `MemoryApi` 的真实现 `MemoryService`，登记 19 条命令、6 条查询、`Exportable`（`memory`）与一个事件处理器，声明迁移集合 `memory`（第一版只用通用文档存储，集合留空）。
 
 ## 代码放哪
 
@@ -25,7 +25,10 @@
 
 ## 账本由什么组成
 
-**实体**：`kind` 是 `self`（主人自己，固定 id `ent_self`，第一次用到时建，名「我」）、`person`、`organization`、`matter`（`matter_ref` 指向 L4 的事项）。带名字、别名、`external_refs`（对方通讯录里的那一条，如 `google.contact:people/c123`）、`merged_into`、标签。id 是 `ent_` 加 ULID。
+**实体**：`kind` 是 `self`（主人自己，固定 id `ent_self`，第一次用到时建，名「我」）、`person`、`organization`、`matter`（`matter_ref` 指向 L4 的事项）、`document`（项目下的文档/交付物，可同时带 `matter_ref` 与指向 L9 资料库文件的 `file_ref`）。带生命周期状态 `state`（`active` / `inactive`，旧数据缺省读为 `active`）、名字、别名、`external_refs`（对方通讯录里的那一条，如 `google.contact:people/c123`）、`merged_into`、标签。id 是 `ent_` 加 ULID。
+
+- **严格分类（禁止 `person` 兜底）**：`memory.record` 当 `subject` 不是已有实体且未传 `subject_kind` 时直接报错，不再悄悄按 `person` 新建。
+- **改类与软停用/恢复**：`memory.reclassify_entity`（可改种类、名称并同步 `matter_ref`/`file_ref`）、`memory.deactivate_entity`、`memory.reactivate_entity` 均走 `OWNER_DOMAIN` 且支持撤回（反向调用 `memory.restore_entity`）；停用后的实体及其断言从默认列表与默认检索隐藏，传 `include_inactive=true` 可查看与恢复。
 
 **断言**：每条有当前状态文档与全部修订。修订（`rev_` 加 ULID）只新建不改，带主语、谓词、值（文字，最长 2,000 字；`rel.*` 的值是实体 id）、出处、来源种类与引用、置信度、何时为真（`valid_from`、`valid_to`）、何时记下、适用范围（只有偏好填）、标签。断言（`asr_` 加 ULID）记当前修订、状态（`active` 或 `retracted`）、是否偏好、所属导入批、挂着的撤回句柄。**改正不换断言 id**，只换修订。
 

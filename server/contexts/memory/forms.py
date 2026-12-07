@@ -42,10 +42,10 @@ if TYPE_CHECKING:
 
 __all__ = [
     "AssertionTarget", "ConfirmInput", "CorrectInput", "CreateEntityInput", "EntityTarget",
-    "ForgetImportInput", "ImportContactsInput", "ImportNotesInput", "MergeInput", "RecordInput",
-    "RestoreEntityInput", "RestoreRevisionInput", "SetPreferenceInput", "UpdateEntityInput",
-    "assertion_json", "command_specs", "entity_json", "import_json", "query_specs",
-    "revision_json",
+    "ForgetImportInput", "ImportContactsInput", "ImportNotesInput", "MergeInput",
+    "ReclassifyEntityInput", "RecordInput", "RestoreEntityInput", "RestoreRevisionInput",
+    "SetPreferenceInput", "UpdateEntityInput", "assertion_json", "command_specs", "entity_json",
+    "import_json", "query_specs", "revision_json",
 ]
 
 SECTION = "people"
@@ -73,17 +73,19 @@ def _ref(zh: str, en: str, ref: str) -> dict[str, Any]:
 
 
 class CreateEntityInput(BaseModel):
-    """建一个人、组织或事项（id 由处理函数生成）。"""
+    """建一个人、组织、事项或文档（id 由处理函数生成）。"""
 
     model_config = _FORBID
 
-    kind: Literal["person", "organization", "matter"] = Field(
+    kind: Literal["person", "organization", "matter", "document"] = Field(
         json_schema_extra=_text("种类", "Kind"))
     name: str = Field(json_schema_extra=_text("名字", "Name"))
     aliases: str = Field("", json_schema_extra=_text("别名（逗号分隔）",
                                                      "Aliases (comma-separated)"))
     matter_ref: str | None = Field(None, json_schema_extra=_text("日程里的事项",
                                                                  "Matter in agenda"))
+    file_ref: str | None = Field(None, json_schema_extra=_text("资料库里的文件",
+                                                               "File in vault"))
 
 
 class UpdateEntityInput(BaseModel):
@@ -95,6 +97,19 @@ class UpdateEntityInput(BaseModel):
     name: str | None = Field(None, json_schema_extra=_text("新名字", "New name"))
     aliases: str | None = Field(None, json_schema_extra=_text("别名（逗号分隔，整组替换）",
                                                               "Aliases (comma-separated)"))
+
+
+class ReclassifyEntityInput(BaseModel):
+    """调整实体种类，可选同步改名及关联的事项/文件引用。"""
+
+    model_config = _FORBID
+
+    entity_id: str = Field(json_schema_extra=_ref("实体", "Entity", ENTITY_REF))
+    kind: Literal["person", "organization", "matter", "document"] = Field(
+        json_schema_extra=_text("新种类", "New kind"))
+    name: str | None = Field(None, json_schema_extra=_text("新名字", "New name"))
+    matter_ref: str | None = Field(None, json_schema_extra=_text("关联事项", "Linked matter"))
+    file_ref: str | None = Field(None, json_schema_extra=_text("关联文件", "Linked file"))
 
 
 class MergeInput(BaseModel):
@@ -117,15 +132,16 @@ class EntityTarget(BaseModel):
 class RecordInput(BaseModel):
     """记一条断言（断言 id 由处理函数生成）。
 
-    ``subject`` 是实体 id（``ent_`` 开头）或 ``self``；其余当名字：给了 ``subject_kind`` 按那一种找，
-    没给时按名字在全部种类里找唯一的一个，找不到就新建一个人。``predicate`` 可以随手写（「公司」
-    「role」），处理函数用 ``normalize_predicate`` 归到谓词表，归不上的记成 ``note.<原文>``。
+    ``subject`` 是实体 id（``ent_`` 开头）或 ``self``；其余当名字：给了 ``subject_kind`` 按那一种找或新建，
+    没给时只匹配已有唯一实体，找不到必须显式给出 ``subject_kind``（不再以 ``person`` 兜底）。
+    ``predicate`` 可以随手写（「公司」「role」），处理函数用 ``normalize_predicate`` 归到谓词表，
+    归不上的记成 ``note.<原文>``。
     """
 
     model_config = _FORBID
 
     subject: str = Field(json_schema_extra=_text("关于谁（实体或名字）", "About whom"))
-    subject_kind: Literal["self", "person", "organization", "matter"] | None = Field(
+    subject_kind: Literal["self", "person", "organization", "matter", "document"] | None = Field(
         None, json_schema_extra=_text("按名字找时的种类", "Kind when given a name"))
     predicate: str = Field(json_schema_extra=_text("哪一种事（谓词）", "Predicate"))
     value: str = Field(max_length=MAX_VALUE, json_schema_extra=_text("内容", "Value"))
@@ -210,7 +226,7 @@ class RestoreRevisionInput(BaseModel):
 
 
 class RestoreEntityInput(BaseModel):
-    """撤回用：把实体的名字与别名还原。"""
+    """撤回用：把实体的名字、别名、种类、引用与状态还原。"""
 
     model_config = _FORBID
 
@@ -218,6 +234,13 @@ class RestoreEntityInput(BaseModel):
     name: str = Field(json_schema_extra=_text("名字", "Name"))
     aliases: str = Field("", json_schema_extra=_text("别名（逗号分隔）",
                                                      "Aliases (comma-separated)"))
+    kind: Literal["person", "organization", "matter", "document"] | None = Field(
+        None, json_schema_extra=_text("种类", "Kind"))
+    matter_ref: str | None = Field(None, json_schema_extra=_text("关联事项", "Linked matter"))
+    file_ref: str | None = Field(None, json_schema_extra=_text("关联文件", "Linked file"))
+    state: Literal["active", "inactive"] | None = Field(
+        None, json_schema_extra=_text("状态", "State"))
+    restore_refs: bool = Field(False, json_schema_extra=_text("一并还原引用", "Restore refs"))
 
 
 class ForgetImportInput(BaseModel):
@@ -243,9 +266,10 @@ class FindParams(BaseModel):
 class EntitiesParams(BaseModel):
     """``memory.entities`` 的参数。"""
 
-    kind: Literal["self", "person", "organization", "matter"] | None = None
+    kind: Literal["self", "person", "organization", "matter", "document"] | None = None
     q: str | None = None
     limit: int = Field(20, ge=1, le=200)
+    include_inactive: bool = False
 
 
 class EntityParams(BaseModel):
@@ -312,8 +336,11 @@ def revision_json(r: Revision) -> dict[str, Any]:
 
 def entity_json(e: Entity) -> dict[str, Any]:
     """一个实体转成字典。"""
-    return {"id": e.id, "kind": e.kind, "name": e.name, "aliases": list(e.aliases),
-            "label": _label_json(e.label)}
+    return {
+        "id": e.id, "kind": e.kind, "name": e.name, "aliases": list(e.aliases),
+        "state": e.state, "matter_ref": e.matter_ref, "file_ref": e.file_ref,
+        "label": _label_json(e.label),
+    }
 
 
 def import_json(r: ImportResult) -> dict[str, Any]:
@@ -347,6 +374,12 @@ def command_specs(commands: MemoryCommands) -> list[CommandSpec]:
               list_query="memory.entities"),
         _spec("memory.update_entity", UpdateEntityInput, c.update_entity,
               ("改名字或别名", "Rename"), "modify", list_query="memory.entities"),
+        _spec("memory.reclassify_entity", ReclassifyEntityInput, c.reclassify_entity,
+              ("调整实体种类", "Reclassify entity"), "modify", list_query="memory.entities"),
+        _spec("memory.deactivate_entity", EntityTarget, c.deactivate_entity,
+              ("停用实体", "Deactivate entity"), "modify", list_query="memory.entities"),
+        _spec("memory.reactivate_entity", EntityTarget, c.reactivate_entity,
+              ("恢复实体", "Reactivate entity"), "modify", list_query="memory.entities"),
         _spec("memory.merge_entities", MergeInput, c.merge_entities,
               ("合并重复的", "Merge duplicates"), "modify", list_query="memory.entities"),
         _spec("memory.unmerge_entities", EntityTarget, c.unmerge_entities,
@@ -398,7 +431,9 @@ def query_specs(service: Provider[MemoryService]) -> list[QuerySpec]:
     async def entities(scope: Scope, params: BaseModel) -> dict[str, Any]:
         """按种类与名字找实体。"""
         assert isinstance(params, EntitiesParams)
-        rows = await service().entities(scope, kind=params.kind, q=params.q, limit=params.limit)
+        rows = await service().entities(
+            scope, kind=params.kind, q=params.q, limit=params.limit,
+            include_inactive=params.include_inactive)
         return {"entities": [entity_json(e) for e in rows]}
 
     async def entity(scope: Scope, params: BaseModel) -> dict[str, Any]:

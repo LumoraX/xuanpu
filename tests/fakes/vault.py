@@ -7,7 +7,7 @@ from itertools import count
 from typing import TYPE_CHECKING
 
 from server.contexts.vault.api import FileContent, FileRef
-from server.contexts.vault.domain.files import strictest
+from server.contexts.vault.domain.files import normalize_folder, strictest
 from server.kernel.errors import NotFoundError
 from server.kernel.storage.memory import MemoryStorage
 from tests.fakes.docbox import DocBox
@@ -43,13 +43,16 @@ class FakeVault:
 
     async def store(self, scope: Scope, name: str, data: bytes, content_type: str, *,
                     label: Label, matter_id: str | None = None,
-                    file_id: str | None = None) -> FileRef:
-        """给了 ``file_id`` 就加新版本（事项沿用旧的，除非重给），否则新建。"""
+                    file_id: str | None = None, folder: str | None = None) -> FileRef:
+        """给了 ``file_id`` 就加新版本（事项与文件夹沿用旧的，除非重给），否则新建。"""
         chain = () if file_id is None else await self._chain(scope, file_id)
         fid = file_id or f"file_{next(self._ids)}"
         if chain and matter_id is None:
             matter_id = chain[-1].matter_id
-        ref = FileRef(fid, name, len(chain) + 1, content_type, len(data))
+        next_folder = (
+            chain[-1].ref.folder if chain else ""
+        ) if folder is None else normalize_folder(folder)
+        ref = FileRef(fid, name, len(chain) + 1, content_type, len(data), folder=next_folder)
         await self._files.put(scope, fid, (*chain, _Version(ref, data, matter_id, label)),
                               label=label)
         return ref

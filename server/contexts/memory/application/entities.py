@@ -15,14 +15,16 @@ from typing import TYPE_CHECKING
 from ulid import ULID
 
 from server.contexts.memory.adapters.documents import MemoryDocuments
-from server.contexts.memory.adapters.index import NS_ENTITY, MemoryIndex, entity_text
+from server.contexts.memory.adapters.index import NS_ASSERTION, NS_ENTITY, MemoryIndex, entity_text
 from server.contexts.memory.domain.errors import AmbiguousSubject
 from server.contexts.memory.domain.model import (
     ENTITY_KINDS,
+    ENTITY_STATES,
     MAX_VALUE,
     SELF_ID,
     EntityKind,
     EntityRecord,
+    EntityState,
 )
 from server.contexts.memory.domain.names import bigram_score, normalize
 from server.contexts.memory.events import EntityCreated
@@ -46,6 +48,8 @@ MAX_MERGE_HOPS = 10
 """顺着 ``merged_into`` 最多走几跳；超了说明合并链坏了（成环或太长）。"""
 _SEARCH_FLOOR = 50
 """找实体时检索至少取多少条命中，再按二元组打分重排。"""
+_UNSET: object = object()
+"""区分「未传参数（保持原样）」与「显式传 None（清空）」。"""
 
 
 def new_entity_id() -> str:
@@ -73,14 +77,17 @@ def _clean_aliases(aliases: Iterable[str]) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _check_new(kind: str, matter_ref: str | None, entity_id: str | None) -> None:
-    """新建实体的种类与 id：主人自己只能经 ``self_entity_in`` 建；只有事项能带 ``matter_ref``。"""
+def _check_new(kind: str, matter_ref: str | None, entity_id: str | None, *,
+               file_ref: str | None = None) -> None:
+    """新建或改类实体的约束：主人自己不能另建；仅事项/文档可带 ``matter_ref``；仅文档可带 ``file_ref``。"""
     if kind not in ENTITY_KINDS:
         raise InvalidRequestError("不认识的实体种类")
     if kind == "self" or entity_id == SELF_ID:
         raise InvalidRequestError("主人自己那个实体由记忆按需建，不能另建")
-    if matter_ref is not None and kind != "matter":
-        raise InvalidRequestError("只有事项能指向日程里的事项")
+    if matter_ref is not None and kind not in ("matter", "document"):
+        raise InvalidRequestError("只有事项或文档能指向日程里的事项")
+    if file_ref is not None and kind != "document":
+        raise InvalidRequestError("只有文档能指向资料库里的文件")
     if entity_id is not None and not entity_id.strip():
         raise InvalidRequestError("实体 id 不能为空")
 
@@ -110,33 +117,36 @@ class Entities:
 
     async def create(self, scope: Scope, *, kind: EntityKind, name: str,
                      aliases: Iterable[str] = (), external_refs: Iterable[str] = (),
-                     matter_ref: str | None = None, label: Label,
-                     entity_id: str | None = None, undo_id: str | None = None) -> EntityRecord:
+                     matter_ref: str | None = None, file_ref: str | None = None,
+                     label: Label, entity_id: str | None = None,
+                     undo_id: str | None = None) -> EntityRecord:
         """在自己的事务里建一个实体；见 ``create_in``。"""
         async with self._storage().unit_of_work(scope) as uow:
             return await self.create_in(
                 uow, scope, kind=kind, name=name, aliases=aliases, external_refs=external_refs,
-                matter_ref=matter_ref, label=label, entity_id=entity_id, undo_id=undo_id)
+                matter_ref=matter_ref, file_ref=file_ref, label=label, entity_id=entity_id,
+                undo_id=undo_id)
 
     async def create_in(self, uow: UnitOfWork, scope: Scope, *, kind: EntityKind, name: str,
                         aliases: Iterable[str] = (), external_refs: Iterable[str] = (),
-                        matter_ref: str | None = None, label: Label,
-                        entity_id: str | None = None,
+                        matter_ref: str | None = None, file_ref: str | None = None,
+                        label: Label, entity_id: str | None = None,
                         undo_id: str | None = None) -> EntityRecord:
         """在调用方的事务里建一个实体：文档、检索、配额加一、``EntityCreated`` 事件。
 
         Raises:
-            InvalidRequestError: 种类不认识或是 ``self``、名字或别名为空、非事项带 ``matter_ref``。
+            InvalidRequestError: 种类不认识或是 ``self``、名字或别名为空、引用字段与种类不配。
             MemoryLimitReached: 实体数到了上限。
             VersionConflict: 指定的 id 已存在。
         """
-        _check_new(kind, matter_ref, entity_id)
+        _check_new(kind, matter_ref, entity_id, file_ref=file_ref)
         e = EntityRecord(
             id=entity_id if entity_id is not None else new_entity_id(), kind=kind,
             name=_clean_name(name), aliases=_clean_aliases(aliases),
             external_refs=tuple(external_refs), matter_ref=matter_ref, merged_into=None,
             label=label, created_at=self._clock(),
-            undo_ids=() if undo_id is None else (undo_id,))
+            undo_ids=() if undo_id is None else (undo_id,),
+            state="active", file_ref=file_ref)
         await self._insert(uow, scope, e)
         return e
 
@@ -173,13 +183,116 @@ class Entities:
                 aliases=old.aliases if aliases is None else _clean_aliases(aliases),
                 undo_ids=old.undo_ids if undo_id is None else (*old.undo_ids, undo_id))
             await self._docs.put_entity(uow, scope, new, expected_version=version)
-            await self._index().put_entity(scope, new)
-            if new.name != old.name:
-                await self.reindex_assertions_in(uow, scope, new)
-            if self.projection is not None and (new.name, new.aliases) != (old.name, old.aliases):
+            if new.state == "active":
+                await self._index().put_entity(scope, new)
+                if new.name != old.name:
+                    await self.reindex_assertions_in(uow, scope, new)
+                if self.projection is not None and (new.name, new.aliases) != (old.name, old.aliases):
+                    await self.projection.entity_named(uow, scope, new)
+                    await self.projection.entities_moved(uow, scope, [new.id])
+            return new
+
+    async def reclassify(self, scope: Scope, entity_id: str, *, kind: EntityKind,
+                         name: str | None = None, matter_ref: str | None | object = _UNSET,
+                         file_ref: str | None | object = _UNSET,
+                         undo_id: str | None = None) -> EntityRecord:
+        """调整实体种类、可选改名并同步事项/文件引用（不改 id，保留原有断言）。"""
+        async with self._storage().unit_of_work(scope) as uow:
+            old, version = await self._load_mutable(uow, scope, entity_id)
+            if old.kind == "self" or old.id == SELF_ID or kind == "self":
+                raise InvalidRequestError("不能修改主人自己这个实体的种类")
+            next_matter = (
+                old.matter_ref if kind in ("matter", "document") else None
+            ) if matter_ref is _UNSET else matter_ref
+            next_file = (
+                old.file_ref if kind == "document" else None
+            ) if file_ref is _UNSET else file_ref
+            assert next_matter is None or isinstance(next_matter, str)
+            assert next_file is None or isinstance(next_file, str)
+            _check_new(kind, next_matter, None, file_ref=next_file)
+            new = replace(
+                old, kind=kind, name=old.name if name is None else _clean_name(name),
+                matter_ref=next_matter, file_ref=next_file,
+                undo_ids=old.undo_ids if undo_id is None else (*old.undo_ids, undo_id),
+            )
+            await self._docs.put_entity(uow, scope, new, expected_version=version)
+            await self._sync_after_change(uow, scope, old, new)
+            return new
+
+    async def set_state(self, scope: Scope, entity_id: str, state: EntityState, *,
+                        undo_id: str | None = None) -> EntityRecord:
+        """切换实体的生命周期状态（``active`` / ``inactive``）；停用后移出默认检索。"""
+        if state not in ENTITY_STATES:
+            raise InvalidRequestError("不认识的实体状态")
+        async with self._storage().unit_of_work(scope) as uow:
+            old, version = await self._load_mutable(uow, scope, entity_id)
+            if old.kind == "self" or old.id == SELF_ID:
+                raise InvalidRequestError("不能停用主人自己这个实体")
+            new = replace(
+                old, state=state,
+                undo_ids=old.undo_ids if undo_id is None else (*old.undo_ids, undo_id),
+            )
+            await self._docs.put_entity(uow, scope, new, expected_version=version)
+            await self._sync_after_change(uow, scope, old, new)
+            return new
+
+    async def restore(self, scope: Scope, entity_id: str, *, name: str,
+                      aliases: Iterable[str], kind: EntityKind | None = None,
+                      matter_ref: str | None | object = _UNSET,
+                      file_ref: str | None | object = _UNSET,
+                      state: EntityState | None = None) -> EntityRecord:
+        """撤回专用：把实体的名字、别名、种类、引用与状态一并还原。"""
+        async with self._storage().unit_of_work(scope) as uow:
+            old, version = await self._load_mutable(uow, scope, entity_id)
+            next_kind = old.kind if kind is None else kind
+            next_matter = old.matter_ref if matter_ref is _UNSET else matter_ref
+            next_file = old.file_ref if file_ref is _UNSET else file_ref
+            next_state = old.state if state is None else state
+            assert next_matter is None or isinstance(next_matter, str)
+            assert next_file is None or isinstance(next_file, str)
+            if next_kind != "self":
+                _check_new(next_kind, next_matter, None, file_ref=next_file)
+            new = replace(
+                old, kind=next_kind, name=_clean_name(name), aliases=_clean_aliases(aliases),
+                matter_ref=next_matter, file_ref=next_file, state=next_state,
+            )
+            await self._docs.put_entity(uow, scope, new, expected_version=version)
+            await self._sync_after_change(uow, scope, old, new)
+            return new
+
+    async def _load_mutable(self, uow: UnitOfWork, scope: Scope,
+                            entity_id: str) -> tuple[EntityRecord, int]:
+        """读一个尚未合并的实体及版本。"""
+        found = await self._docs.entity(uow.documents, scope, entity_id)
+        if found is None:
+            raise NotFoundError("实体不存在")
+        old, version = found
+        if old.merged_into is not None:
+            raise ConflictError("实体已并进别的实体，请改保留的那个")
+        return old, version
+
+    async def _sync_after_change(self, uow: UnitOfWork, scope: Scope, old: EntityRecord,
+                                 new: EntityRecord) -> None:
+        """按新旧状态与名称同步实体索引、断言索引与关系名册。"""
+        index = self._index()
+        if new.state == "inactive":
+            await index.remove(scope, NS_ENTITY, new.id)
+            for a, _ in await self._docs.all_assertions(
+                    uow.documents, scope, where={"subject_id": new.id, "state": "active"}):
+                await index.remove(scope, NS_ASSERTION, a.id)
+            if self.projection is not None:
+                self.projection.books.invalidate(scope)
+            return
+        await index.put_entity(scope, new)
+        if old.state == "inactive" or new.name != old.name:
+            await self.reindex_assertions_in(uow, scope, new)
+        if self.projection is not None:
+            self.projection.books.invalidate(scope)
+            if old.state == "inactive" or (new.name, new.aliases, new.kind) != (
+                old.name, old.aliases, old.kind
+            ):
                 await self.projection.entity_named(uow, scope, new)
                 await self.projection.entities_moved(uow, scope, [new.id])
-            return new
 
     async def reindex_assertions_in(self, uow: UnitOfWork, scope: Scope,
                                     e: EntityRecord) -> None:
@@ -223,22 +336,28 @@ class Entities:
         return e
 
     async def exact(self, store: DocumentStore, scope: Scope, name: str, *,
-                    kind: str | None = None) -> list[EntityRecord]:
+                    kind: str | None = None,
+                    include_inactive: bool = False) -> list[EntityRecord]:
         """规范化后名字或别名与 ``name`` 相同、没被合并的实体，按建立时间正序。"""
         key = normalize(name)
         where: dict[str, object] = {"merged_into": None}
         if kind is not None:
             where["kind"] = kind
         rows = await self._docs.all_entities(store, scope, where=where, order_by="created_at")
-        return [e for e, _ in rows if key in names_of(e)]
+        return [
+            e for e, _ in rows
+            if (include_inactive or e.state == "active") and key in names_of(e)
+        ]
 
-    async def by_name(self, scope: Scope, name: str) -> list[EntityRecord]:
+    async def by_name(self, scope: Scope, name: str, *,
+                      include_inactive: bool = False) -> list[EntityRecord]:
         """事务外按名字或别名精确找（全部种类、没被合并的），按建立时间正序。"""
-        return await self.exact(self._storage().documents, scope, name)
+        return await self.exact(self._storage().documents, scope, name,
+                                include_inactive=include_inactive)
 
     async def find(self, scope: Scope, *, kind: str | None = None, q: str | None = None,
-                   limit: int = 20) -> list[EntityRecord]:
-        """按种类与名字找实体，不含已合并的。
+                   limit: int = 20, include_inactive: bool = False) -> list[EntityRecord]:
+        """按种类与名字找实体，不含已合并的；默认只返回 ``active`` 实体。
 
         ``q``：规范化名字与别名精确匹配的在前；再是检索 ``memory.entity`` 的命中，按中文二元组
         打分降序。没有 ``q`` 时按建立时间正序。
@@ -253,13 +372,13 @@ class Entities:
             where: dict[str, object] = {"merged_into": None}
             if kind is not None:
                 where["kind"] = kind
-            page = await self._docs.entities(store, scope, where=where, order_by="created_at",
-                                             limit=limit)
-            return [e for e, _ in page.items]
+            rows = await self._docs.all_entities(store, scope, where=where, order_by="created_at")
+            items = [e for e, _ in rows if include_inactive or e.state == "active"]
+            return items[:limit]
         key = normalize(q)
         if not key:
             raise InvalidRequestError("检索词不能为空")
-        exact = await self.exact(store, scope, q, kind=kind)
+        exact = await self.exact(store, scope, q, kind=kind, include_inactive=include_inactive)
         seen = {e.id for e in exact}
         others: list[EntityRecord] = []
         for hit in await self._index().search(scope, NS_ENTITY, key,
@@ -269,9 +388,18 @@ class Entities:
             if found is None or hit.id in seen:
                 continue
             e = found[0]
-            if e.merged_into is None and (kind is None or e.kind == kind):
+            if e.merged_into is None and (include_inactive or e.state == "active") \
+                    and (kind is None or e.kind == kind):
                 seen.add(e.id)
                 others.append(e)
+        if include_inactive:
+            where = {"merged_into": None}
+            if kind is not None:
+                where["kind"] = kind
+            for e, _ in await self._docs.all_entities(store, scope, where=where):
+                if e.state == "inactive" and e.id not in seen and key in normalize(entity_text(e)):
+                    seen.add(e.id)
+                    others.append(e)
         others.sort(key=lambda e: (-bigram_score(key, entity_text(e)), e.id))
         return [*exact, *others][:limit]
 

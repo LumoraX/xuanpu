@@ -684,6 +684,19 @@ async function toolPickupAndLiveBoard(dir) {
   scene.setTheme("siheyuan");
   const boardAfter = find(svg, n => n.getAttribute("class") === "board-live")[0];
   assert.ok(boardAfter && boardAfter.textContent.includes("把壁仞方案发给何"), "切换四合院后看板仍显示真实待办");
+  // 逾期待办排在最前并带「逾期·」标记，且未来待办也计入角标
+  scene.setWorld({
+    todos: [
+      { id: "t3", title: "下周例会准备", due: "2099-01-01T10:00:00+00:00", overdue: false, done: false },
+      { id: "t4", title: "壁仞交付", due: "2020-01-01T10:00:00+00:00", overdue: true, done: false },
+    ],
+    reminders: [],
+    events: [],
+  });
+  const boardOverdue = find(svg, n => n.getAttribute("class") === "board-live")[0];
+  const lines = find(boardOverdue, n => n.getAttribute("class") === "board-line").map(n => n.textContent);
+  assert.ok(lines[0] && lines[0].startsWith("逾期·壁仞交付"), "逾期待办应排在看板首行并标逾期");
+  assert.ok(boardOverdue.textContent.includes("2"), "包含未来与逾期的全部未完成待办总数");
   scene.destroy();
 
   // 4. 0 匠人时准确提示未启用匠人；能力市场开着（探测为真）时管理员看到能力市场入口，

@@ -28,7 +28,12 @@ from typing import TYPE_CHECKING, Any
 from server.contexts.memory.api import AssertionDraft, SubjectRef
 from server.contexts.steward.adapters.documents import PendingEvent
 from server.contexts.steward.application.acting import BUTLER
-from server.contexts.steward.domain.intent import SELF_SUBJECTS, fact_anchored
+from server.contexts.steward.domain.intent import (
+    SELF_SUBJECTS,
+    EntityKindArg,
+    fact_anchored,
+    said_in,
+)
 from server.contexts.steward.domain.labels import UNVERIFIED_LABEL
 from server.contexts.steward.events import ItemFiled
 from server.contexts.steward.proactive.rules import stable_id
@@ -60,20 +65,45 @@ _SUBJECT_LOOKUP = 20
 """按名字找已有实体时最多看几个。"""
 
 
-async def subject_of(memory: MemoryApi, scope: Scope, name: str) -> str | SubjectRef:
-    """领会里的主语（主人原话里的称呼）换成记忆认的主语。
+async def subject_of(memory: MemoryApi, scope: Scope, name: str,
+                     kind: EntityKindArg) -> str | SubjectRef:
+    """领会里的主语（名字 + 明确种类）换成记忆认的主语，绝不以 ``person`` 兜底。
 
-    记忆的字符串主语只认实体 id（``self`` 是主人自己），所以：指主人自己的写法（「主人」「我」……）
-    交 ``"self"``；名字（或别名）恰好对上一个已有实体就交它的 id；否则按名字引用一个人
-    （``SubjectRef("person", name)``，记忆没有就新建）。
+    指主人自己的写法交 ``"self"``；同种类下名字（或别名）恰好对上一个已有实体就交它的 id；
+    否则按调用方明确指定的 ``kind`` 构造 ``SubjectRef(kind, name)``。
     """
-    if name.strip().casefold() in SELF_SUBJECTS:
+    cleaned = name.strip()
+    if kind == "self" or cleaned.casefold() in SELF_SUBJECTS:
         return "self"
-    hits = [e for e in await memory.entities(scope, q=name, limit=_SUBJECT_LOOKUP)
-            if e.name == name or name in e.aliases]
+    hits = [
+        e for e in await memory.entities(scope, kind=kind, q=cleaned, limit=_SUBJECT_LOOKUP)
+        if e.name == cleaned or cleaned in e.aliases
+    ]
     if len(hits) == 1:
         return hits[0].id
-    return SubjectRef("person", name)
+    return SubjectRef(kind, cleaned)
+
+
+def _doc_filename(name: str) -> str:
+    """文档名归一成资料库文件名（缺扩展名时补 ``.md``）。"""
+    cleaned = name.strip()
+    return cleaned if cleaned.lower().endswith((".md", ".txt")) else f"{cleaned}.md"
+
+
+def _render_doc_markdown(name: str, *, matter_name: str | None, folder: str,
+                         attributes: dict[str, str], predicate: str, value: str) -> str:
+    """动态建档时生成的 Markdown 正文（标题、项目与文件夹、属性、首条记录）。"""
+    lines = [f"# {name.strip()}", ""]
+    if matter_name and matter_name.strip():
+        lines.append(f"- 所属项目：{matter_name.strip()}")
+    if folder.strip():
+        lines.append(f"- 所属文件夹：{folder.strip()}")
+    for attr_key, attr_val in attributes.items():
+        k, v = attr_key.strip(), attr_val.strip()
+        if k and v:
+            lines.append(f"- {k}：{v}")
+    lines.extend(["", "## 记录", "", f"- {predicate}：{value}", ""])
+    return "\n".join(lines)
 
 
 class MatterUnavailable(ConflictError):  # noqa: N818 —— 与平台错误同一族的命名
@@ -180,10 +210,12 @@ class Filing:
         return ids
 
     async def file_facts(self, scope: Scope, message: Message, facts: Sequence[FactDraft], *,
-                         tainted: bool, progress: TurnProgress) -> list[str]:
+                         tainted: bool, progress: TurnProgress,
+                         matter_id: str | None = None) -> list[str]:
         """记下领会出的事实，交回其中记成 ``owner_said`` 的断言 id（出处核对只认这些）。
 
-        出处与标签见模块文档；``tainted`` 为真表示本轮碰过外来内容。已记过的沿用。
+        当 ``fact.subject_kind == "document"`` 时，自动定位或新建所属项目、在资料库动态建立
+        对应 Markdown 文档并创建/关联 ``document`` 实体，再把主事实与 ``attributes`` 逐条记到该文档实体上。
 
         Raises:
             ValueError: 消息不是主人的（只有主人的话能记成 ``owner_said``）。
@@ -192,22 +224,273 @@ class Filing:
             raise ValueError("只有主人的话能记成 owner_said")
         owner_ids: list[str] = []
         for fact in facts:
-            key = stable_id("", fact.subject, fact.predicate, fact.value)
+            key = stable_id("", fact.subject_kind, fact.subject, fact.predicate, fact.value)
             provenance, label = _fact_provenance(fact, message.text, tainted=tainted)
             done = progress.get("fact", key)
             if done is None:
-                memory = self._memory()
-                recorded = await memory.record(scope, AssertionDraft(
-                    subject=await subject_of(memory, scope, fact.subject),
-                    predicate=fact.predicate, value=fact.value,
+                subject = await self._resolve_fact_subject(
+                    scope, message, fact, matter_id=matter_id, label=label,
+                    tainted=tainted, progress=progress)
+                recorded = await self._memory().record(scope, AssertionDraft(
+                    subject=subject, predicate=fact.predicate, value=fact.value,
                     provenance=provenance, source_kind="conversation",
                     source_ref=message.id, label=label))
                 done = recorded.id
                 await progress.put("fact", done, key)
-                await self._filed(scope, message.id, "assertion", done, None)
+                await self._filed(scope, message.id, "assertion", done, matter_id)
+                await self._file_attributes(
+                    scope, message, subject, fact, tainted=tainted, progress=progress)
             if provenance == "owner_said":
                 owner_ids.append(done)
         return owner_ids
+
+    async def _resolve_fact_subject(self, scope: Scope, message: Message, fact: FactDraft, *,
+                                    matter_id: str | None, label: Label, tainted: bool,
+                                    progress: TurnProgress) -> str | SubjectRef:
+        """解析事实的主语；文档类自动建档/绑定项目与资料库文件，其余按严格种类匹配或引用。"""
+        memory = self._memory()
+        if fact.subject_kind != "document":
+            return await subject_of(memory, scope, fact.subject, fact.subject_kind)
+        doc_matter_id = await self._resolve_doc_matter(
+            scope, fact.matter_name, fallback=matter_id, text=message.text,
+            tainted=tainted, progress=progress)
+        file_id = await self._ensure_doc_file(
+            scope, message, fact, doc_matter_id=doc_matter_id, label=label, progress=progress)
+        return await self._ensure_doc_entity(
+            scope, message, fact.subject, doc_matter_id=doc_matter_id,
+            file_id=file_id, tainted=tainted)
+
+    async def _resolve_doc_matter(self, scope: Scope, matter_name: str | None, *,
+                                  fallback: str | None, text: str, tainted: bool,
+                                  progress: TurnProgress) -> str | None:
+        """为文档寻找或新建所属项目事项。"""
+        title = matter_name.strip() if matter_name and matter_name.strip() else None
+        if title is None:
+            return fallback
+        listed = await self._bus().query(scope, "agenda.list_matters", {"status": "active"})
+        items: list[dict[str, Any]] = list(listed.get("items", []))
+        found = _same_title(items, title) or pick_matter(items, hint=title, text=title)
+        if found is not None:
+            return found
+        res = await self._actions.run(
+            scope, "agenda.create_matter", {"title": title},
+            labels=_labels(tainted=tainted), owner_text=text,
+            idempotency_key=progress.idempotency_key("doc_matter", stable_id("", title)))
+        mid = res.data.get("id") if res.ok else None
+        if isinstance(mid, str) and mid:
+            await self._filed(scope, progress.message_id, "matter", mid, mid)
+            return mid
+        return fallback
+
+    async def _ensure_doc_file(self, scope: Scope, message: Message, fact: FactDraft, *,
+                               doc_matter_id: str | None, label: Label,
+                               progress: TurnProgress) -> str:
+        """确保资料库里存在该项目文档文件；不存在则动态创建 Markdown 文件（支持相对文件夹）。"""
+        cleaned = fact.subject.strip()
+        clean_folder = fact.folder.strip().strip("/")
+        filename = _doc_filename(cleaned)
+        key = stable_id("", doc_matter_id or "", clean_folder.casefold(), filename.casefold())
+        done = progress.get("doc_file", key)
+        if done is not None:
+            return done
+        existing = await self._vault().list(scope, matter_id=doc_matter_id)
+        for ref in existing:
+            if ref.folder.casefold() == clean_folder.casefold() \
+                    and ref.name.casefold() in (cleaned.casefold(), filename.casefold()):
+                await progress.put("doc_file", ref.id, key)
+                return ref.id
+        body = _render_doc_markdown(
+            cleaned, matter_name=fact.matter_name, folder=clean_folder,
+            attributes=fact.attributes, predicate=fact.predicate, value=fact.value)
+        ref = await self._vault().store(
+            scope, filename, body.encode("utf-8"), "text/markdown",
+            label=label, matter_id=doc_matter_id, folder=clean_folder)
+        await progress.put("doc_file", ref.id, key)
+        await self._filed(scope, message.id, "file", ref.id, doc_matter_id)
+        return ref.id
+
+    async def _ensure_doc_entity(self, scope: Scope, message: Message, name: str, *,
+                                 doc_matter_id: str | None, file_id: str,
+                                 tainted: bool) -> str | SubjectRef:
+        """确保记忆里存在 ``document`` 实体并绑定 ``matter_ref`` 与 ``file_ref``。"""
+        cleaned = name.strip()
+        memory = self._memory()
+        hits = [
+            e for e in await memory.entities(scope, kind="document", q=cleaned,
+                                             limit=_SUBJECT_LOOKUP)
+            if e.name == cleaned or cleaned in e.aliases
+        ]
+        commands = {f.command for f in self._bus().forms("zh")}
+        if len(hits) == 1:
+            ent = hits[0]
+            if (ent.matter_ref != doc_matter_id or ent.file_ref != file_id) \
+                    and "memory.reclassify_entity" in commands:
+                await self._actions.run(
+                    scope, "memory.reclassify_entity", {
+                        "entity_id": ent.id, "kind": "document",
+                        "matter_ref": doc_matter_id, "file_ref": file_id,
+                    }, labels=_labels(tainted=tainted), owner_text=message.text)
+            return ent.id
+        if "memory.create_entity" in commands:
+            res = await self._actions.run(
+                scope, "memory.create_entity", {
+                    "kind": "document", "name": cleaned,
+                    "matter_ref": doc_matter_id, "file_ref": file_id,
+                }, labels=_labels(tainted=tainted), owner_text=message.text)
+            eid = res.data.get("id") if res.ok else None
+            if isinstance(eid, str) and eid:
+                return eid
+        return SubjectRef("document", cleaned)
+
+    async def _file_attributes(self, scope: Scope, message: Message, subject: str | SubjectRef,
+                               fact: FactDraft, *, tainted: bool,
+                               progress: TurnProgress) -> None:
+        """把文档等实体的结构化属性（如阶段=第一阶段）逐条落入记忆断言。"""
+        if not fact.attributes:
+            return
+        memory = self._memory()
+        for raw_key, raw_val in fact.attributes.items():
+            pred, val = raw_key.strip(), raw_val.strip()
+            if not pred or not val:
+                continue
+            attr_key = stable_id("attr", fact.subject, pred, val)
+            if progress.get("fact", attr_key) is not None:
+                continue
+            if tainted:
+                prov: Provenance = "pending"
+                attr_label: Label = EXTERNAL_LABEL
+            elif said_in(val, message.text) and fact_anchored(fact, message.text):
+                prov, attr_label = "owner_said", OWNER_LABEL
+            else:
+                prov, attr_label = "inferred", UNVERIFIED_LABEL
+            recorded = await memory.record(scope, AssertionDraft(
+                subject=subject, predicate=pred, value=val, provenance=prov,
+                source_kind="conversation", source_ref=message.id, label=attr_label))
+            await progress.put("fact", recorded.id, attr_key)
+
+    async def matter_title(self, scope: Scope, matter_id: str | None) -> str | None:
+        """按事项 id 取当前标题（找不到交回 None）。"""
+        if not matter_id:
+            return None
+        listed = await self._bus().query(scope, "agenda.list_matters", {"status": "active"})
+        for item in listed.get("items", []):
+            if item.get("id") == matter_id and item.get("title"):
+                return str(item["title"])
+        return None
+
+    async def file_organizations(
+        self,
+        scope: Scope,
+        message: Message,
+        organizations: Sequence[str],
+        *,
+        matter_id: str | None,
+        tainted: bool,
+        progress: TurnProgress,
+    ) -> tuple[list[str], list[str]]:
+        """为领会出的组织自动建档（或复用），并在存在关联项目时建立项目归属记录。"""
+        names = [n for n in dict.fromkeys(o.strip() for o in organizations)
+                 if n and n.casefold() not in SELF_SUBJECTS]
+        if not names:
+            return [], []
+        commands = {f.command for f in self._bus().forms("zh")}
+        title = await self.matter_title(scope, matter_id) if matter_id else None
+        recorded_names: list[str] = []
+        owner_ids: list[str] = []
+        for name in names:
+            org_ref = await self._ensure_org_entity(
+                scope, message, name, commands=commands, tainted=tainted, progress=progress)
+            recorded_names.append(name)
+            if matter_id and title:
+                aid = await self._link_org_matter(
+                    scope, message, org_ref=org_ref, org_name=name, matter_id=matter_id,
+                    matter_title=title, commands=commands, tainted=tainted, progress=progress)
+                if aid is not None:
+                    owner_ids.append(aid)
+        return recorded_names, owner_ids
+
+    async def _ensure_org_entity(
+        self,
+        scope: Scope,
+        message: Message,
+        name: str,
+        *,
+        commands: set[str],
+        tainted: bool,
+        progress: TurnProgress,
+    ) -> str | SubjectRef:
+        """确保记忆里存在对应的 ``organization`` 实体，返回实体 id 或 ``SubjectRef``。"""
+        key = stable_id("org", name.casefold())
+        done = progress.get("org", key)
+        if done is not None:
+            return done
+        memory = self._memory()
+        hits = [
+            e for e in await memory.entities(scope, kind="organization", q=name,
+                                             limit=_SUBJECT_LOOKUP)
+            if e.name == name or name in e.aliases
+        ]
+        if len(hits) == 1:
+            await progress.put("org", hits[0].id, key)
+            return hits[0].id
+        if "memory.create_entity" in commands:
+            res = await self._actions.run(
+                scope, "memory.create_entity", {"kind": "organization", "name": name},
+                labels=_labels(tainted=tainted), owner_text=message.text,
+                idempotency_key=progress.idempotency_key("org", key))
+            eid = res.data.get("id") if res.ok else None
+            if isinstance(eid, str) and eid:
+                await progress.put("org", eid, key)
+                return eid
+        return SubjectRef("organization", name)
+
+    async def _link_org_matter(
+        self,
+        scope: Scope,
+        message: Message,
+        *,
+        org_ref: str | SubjectRef,
+        org_name: str,
+        matter_id: str,
+        matter_title: str,
+        commands: set[str],
+        tainted: bool,
+        progress: TurnProgress,
+    ) -> str | None:
+        """把组织与当前项目关联起来（记「相关项目」断言；存在事项实体时同步建关系边）。"""
+        key = stable_id("org_matter", org_name.casefold(), matter_id)
+        if progress.get("org_link", key) is not None:
+            return None
+        memory = self._memory()
+        if isinstance(org_ref, str):
+            existing = await memory.find(scope, subject=org_ref, limit=_SUBJECT_LOOKUP)
+            if any(a.state == "active" and a.predicate in ("相关项目", "note.相关项目")
+                   and a.value == matter_title for a in existing):
+                await progress.put("org_link", "existing", key)
+                return None
+        if tainted:
+            prov: Provenance = "pending"
+            label: Label = EXTERNAL_LABEL
+        elif said_in(org_name, message.text):
+            prov, label = "owner_said", OWNER_LABEL
+        else:
+            prov, label = "inferred", UNVERIFIED_LABEL
+        recorded = await memory.record(scope, AssertionDraft(
+            subject=org_ref, predicate="相关项目", value=matter_title, provenance=prov,
+            source_kind="conversation", source_ref=message.id, label=label))
+        await progress.put("org_link", recorded.id, key)
+        await self._filed(scope, message.id, "assertion", recorded.id, matter_id)
+        if isinstance(org_ref, str) and "memory.link" in commands and not tainted:
+            matters = await memory.entities(scope, kind="matter", limit=_SUBJECT_LOOKUP)
+            matched = [e for e in matters if e.matter_ref == matter_id]
+            if matched:
+                await self._actions.run(
+                    scope, "memory.link", {
+                        "subject_id": org_ref, "predicate": "rel.项目",
+                        "object_id": matched[0].id,
+                    }, labels=_labels(tainted=False), owner_text=message.text,
+                    idempotency_key=progress.idempotency_key("org_rel", key))
+        return recorded.id if prov == "owner_said" else None
 
     async def file_commitments(self, scope: Scope, message: Message,
                                items: Sequence[CommitmentDraft],

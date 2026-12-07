@@ -102,6 +102,10 @@ class OpenInput(BaseModel):
         None, json_schema_extra=_text("为什么查", "Why"))
     inline: str | None = Field(None, max_length=64, json_schema_extra=_text(
         "当轮就查（管家内部用，主人不用填）", "Internal: check in this turn"))
+    subject_kind: Literal["organization", "person", "matter", ""] = Field(
+        "", json_schema_extra=_text("对象类型（内部用）", "Internal: subject kind"))
+    background: str | None = Field(None, max_length=64, json_schema_extra=_text(
+        "后台自动查（管家内部用，主人不用填）", "Internal: background check"))
 
     @field_validator("terms", mode="before")
     @classmethod

@@ -19,7 +19,7 @@ BUTLER_DENIED_COMMANDS = frozenset({
     "steward.set_outward_name",
     "governance.resolve_decision", "governance.undo", "notify.update_settings",
     "agenda.delete_todo", "agenda.delete_event", "agenda.delete_commitment",
-    "agenda.discard_invitation", "vault.delete_file",
+    "agenda.delete_matter", "agenda.discard_invitation", "vault.delete_file",
     # 第二版（W3-0 契约稿第 12.3 节）：主人对管家工作的裁决与关系、矛盾的人工处理
     "memory.unlink", "memory.resolve_contradiction", "notify.remove_push_subscription",
     "outbound.discard_draft", "outbound.cancel_invite", "inquiry.cancel",
@@ -66,9 +66,15 @@ class StewardSection(LaneSection):
     history_page_max: int = Field(default=200, ge=1, le=1000)
     """历史消息一页最多返回几条。"""
     butler_commands: tuple[str, ...] = (
-        "agenda.create_todo", "agenda.update_todo", "agenda.complete_todo",
-        "agenda.create_event", "agenda.update_event", "agenda.set_reminder",
-        "agenda.create_matter", "agenda.record_commitment",
+        "agenda.create_todo", "agenda.update_todo", "agenda.complete_todo", "agenda.reopen_todo",
+        "agenda.create_event", "agenda.update_event",
+        "agenda.set_reminder", "agenda.update_reminder", "agenda.cancel_reminder",
+        "agenda.create_matter", "agenda.update_matter", "agenda.archive_matter",
+        "agenda.record_commitment", "agenda.update_commitment", "agenda.close_commitment",
+        "steward.snooze_followup", "steward.cancel_followup", "steward.dismiss_concern",
+        "vault.create_document",
+        "memory.create_entity", "memory.correct", "memory.reclassify_entity",
+        "memory.deactivate_entity", "memory.reactivate_entity",
     )
     """管家在对话里可以直接调用的命令名单；黑名单里的命令在加载时就拒（见 ``_no_denied``）。
 

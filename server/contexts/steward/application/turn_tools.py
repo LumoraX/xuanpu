@@ -31,8 +31,10 @@ from server.contexts.steward.application.planner import (
     FOLLOW_UP_LATER,
     PROPOSE_PROFILE,
     PROPOSE_SOUL,
+    READ_AGENDA,
     READ_EXTERNAL,
     READ_MAIL,
+    REORGANIZE_MEMORY,
     REPLY,
     SEARCH_CONVERSATION,
     UNDERSTAND,
@@ -42,6 +44,7 @@ from server.contexts.steward.application.planner import (
     ProposeProfileArgs,
     ProposeSoulArgs,
     ReadExternalArgs,
+    ReorganizeMemoryArgs,
     SearchConversationArgs,
     tool_spec,
 )
@@ -65,11 +68,13 @@ if TYPE_CHECKING:
 
     from server.contexts.steward.adapters.documents import StewardDocuments
     from server.contexts.steward.application.acting import ButlerActions, ToolCatalog
+    from server.contexts.steward.application.agenda_reading import AgendaReading
     from server.contexts.steward.application.external import ExternalParser
     from server.contexts.steward.application.filing import Filing
     from server.contexts.steward.application.mail import MailReading
     from server.contexts.steward.application.planner import ToolCall
     from server.contexts.steward.application.progress import TurnProgress
+    from server.contexts.steward.application.reorganize import ReorganizeService
     from server.contexts.steward.application.turn_checks import TurnChecks
     from server.contexts.steward.commission.api import CommissionApi
     from server.contexts.steward.domain.attention import Candidate
@@ -133,6 +138,15 @@ class TurnState:
         """本轮是否碰过外来内容：读过外来内容，或开轮之后又有外来的东西进了账本。"""
         return self.read_external or self.ledger.count() > self.ledger_baseline
 
+    def add_passive_external(self, obs: Observation) -> str:
+        """把外部条目的元数据登记为句柄，不因「仅列清单未读正文」提前染毒。
+
+        一旦调 ``read_external`` 读了正文或用 ``$ext`` 引用了外部值，仍按 CaMeL 与 Gate R1 染毒拦截。
+        """
+        handle = self.ledger.add(obs)
+        self.ledger_baseline += 1
+        return handle
+
     def label(self, trust: Trust) -> Label:
         """本隔间里这个可信度的标签（不在私人隔间时也落在本隔间，免得被隔间核对拒）。"""
         return Label(self.scope.compartment, trust)
@@ -195,10 +209,13 @@ class TurnTools:
                  commission: Callable[[], CommissionApi],
                  workshop: Callable[[], WorkshopApi], checks: TurnChecks,
                  mail: MailReading | None = None,
+                 agenda_reading: AgendaReading | None = None,
+                 reorganize: ReorganizeService | None = None,
                  extensions: Callable[[], StewardExtensions] | None = None,
                  research: bool = False) -> None:
         """注入文档读写、归位、派命令的入口、命令目录、解析器、委托、工坊与随动作的检查；
-        ``mail`` 给读主人邮箱的 ``read_mail``（没有就不给这个工具）；``extensions`` 给管家扩展
+        ``mail`` 给读主人邮箱的 ``read_mail``（没有就不给这个工具）；``agenda_reading`` 给读主人
+        事务与跟进的 ``read_agenda``（没有就不给）；``extensions`` 给管家扩展
         （没有时工具、领会结果与第一版逐字相同）；``research`` 是 ``research`` 段是否生效。"""
         self._docs = docs
         self._filing = filing
@@ -209,6 +226,8 @@ class TurnTools:
         self._workshop = workshop
         self._checks = checks
         self._mail = mail
+        self._agenda_reading = agenda_reading
+        self._reorganize = reorganize
         self._extensions = extensions
         self._research = research
 
@@ -241,8 +260,12 @@ class TurnTools:
                 names.append(CONSULT_ARTISANS)
         if self._mail is not None and self._mail.available():
             names.append(READ_MAIL)
+        if self._agenda_reading is not None:
+            names.append(READ_AGENDA)
         if not state.tainted:
             names.extend((PROPOSE_SOUL, PROPOSE_PROFILE))
+            if self._reorganize is not None:
+                names.append(REORGANIZE_MEMORY)
         if needs:
             names.append(WEB_SEARCH)
         return names
@@ -292,6 +315,7 @@ class TurnTools:
         message = state.message
         facts = intent.facts if intent else []
         commitments = intent.commitments if intent else []
+        organizations = intent.organizations if intent else []
         hint = intent.matter_hint if intent else None
         lines: list[str] = []
         if message.attachments or facts or commitments or hint:
@@ -300,9 +324,19 @@ class TurnTools:
                                                     state.progress)
         if facts:
             state.fact_ids = await self._filing.file_facts(
-                state.scope, message, facts, tainted=state.tainted, progress=state.progress)
+                state.scope, message, facts, tainted=state.tainted, progress=state.progress,
+                matter_id=state.matter_id)
             for fid in state.fact_ids:
                 await state.progress.put("owner_fact", fid, fid)
+        org_names: list[str] = []
+        if organizations:
+            org_names, org_fact_ids = await self._filing.file_organizations(
+                state.scope, message, organizations, matter_id=state.matter_id,
+                tainted=state.tainted, progress=state.progress)
+            for fid in org_fact_ids:
+                if fid not in state.fact_ids:
+                    state.fact_ids.append(fid)
+                    await state.progress.put("owner_fact", fid, fid)
         recorded = await self._filing.file_commitments(state.scope, message, commitments,
                                                        state.matter_id, state.progress,
                                                        tainted=state.tainted)
@@ -311,6 +345,8 @@ class TurnTools:
         if facts:
             lines.append(f"记下了 {len(facts)} 条事实，"
                          f"其中 {len(state.fact_ids)} 条是主人原话里的。")
+        if org_names:
+            lines.append(f"已登记组织：{', '.join(org_names)}。")
         if commitments:
             lines.append(f"约定记下了 {len(recorded)}/{len(commitments)} 条。")
             if len(recorded) < len(commitments):
@@ -351,6 +387,10 @@ class TurnTools:
         }
         if self._mail is not None:
             handlers[READ_MAIL] = self._mail.read
+        if self._agenda_reading is not None:
+            handlers[READ_AGENDA] = self._read_agenda
+        if self._reorganize is not None:
+            handlers[REORGANIZE_MEMORY] = self._reorganize_memory
         if self._research:
             handlers[CONSULT_ARTISANS] = self._consult
         handler = handlers.get(call.name, self._command)
@@ -385,6 +425,33 @@ class TurnTools:
             return f"{command} 没办成（{exc.code}）。"
         await self._checks.after_command(state, command, payload, labels, result)
         return result_text(command, result)
+
+    async def _read_agenda(self, state: TurnState, call: ToolCall) -> str:
+        """读主人的待办、日程、提醒、事项、承诺、跟进或关注（只读，遵守 CaMeL）。"""
+        assert self._agenda_reading is not None
+        tz = await self._checks.timezone(state.scope)
+        return await self._agenda_reading.read(state, call, timezone=tz)
+
+    async def _reorganize_memory(self, state: TurnState, call: ToolCall) -> str:
+        """按主人要求生成记忆与项目文档整理方案，或在未染毒时执行可撤回整理。"""
+        assert self._reorganize is not None
+        args = _parse(ReorganizeMemoryArgs, call)
+        if isinstance(args, str):
+            return args
+        if state.tainted:
+            return "这一轮读过外来内容，不能执行信息重新整理。"
+        plan = await self._reorganize.plan(state.scope, instruction=args.instruction)
+        if not plan.actions:
+            return f"整理分析完成：{plan.summary}（无需调整任何条目）。"
+        if not args.apply:
+            lines = [f"整理预览：{plan.summary}，共 {len(plan.actions)} 项建议："]
+            for idx, a in enumerate(plan.actions, 1):
+                lines.append(f"{idx}. [{a.kind}] {a.reason or '调整实体分类/归属'}")
+            return "\n".join(lines)
+        outcome = await self._reorganize.apply(state.butler_scope, plan.actions)
+        ok_n = len(outcome["applied"])
+        fail_n = len(outcome["failed"])
+        return f"已执行信息重新整理：完成 {ok_n} 项，跳过/失败 {fail_n} 项（均支持撤回）。"
 
     async def _read_external(self, state: TurnState, call: ToolCall) -> str:
         """交给解析器读一样外来的东西；之后本轮不再给改魂提议。"""

@@ -58,7 +58,7 @@ def test_memory_module_composes_and_provides_real_service() -> None:
     forms = [f for f in bus.forms("zh") if f.command.startswith("memory.")]
     assert {f.command for f in forms} == {n for n in composer.commands()
                                           if n.startswith("memory.")}
-    assert len(forms) == 16 and all(f.section == "people" for f in forms)
+    assert len(forms) == 19 and all(f.section == "people" for f in forms)
     assert "memory" in composer.migration_sets()
     assert [type(e) for e in composer.exportables()] == [MemoryExportable, VectorExportable]
     assert ("memory.AssertionForgotten", "memory.discard_undo") in _bindings(composer)

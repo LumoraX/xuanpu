@@ -25,14 +25,15 @@ EXTERNAL: dict[str, Any] = {"origin": Origin.EXTERNAL_DERIVED, "labels": [EXTERN
 
 async def _owner_fact(env: Env, subject: str = "张三", value: str = "经理") -> dict[str, Any]:
     """主人亲手记一条职务。"""
-    return (await env.ok("memory.record", {"subject": subject, "predicate": "title",
-                                           "value": value})).data
+    return (await env.ok("memory.record", {"subject": subject, "subject_kind": "person",
+                                           "predicate": "title", "value": value})).data
 
 
 async def test_owner_statement_upgrades_external_clue() -> None:
     """外面来的待核实「总监」在先，主人再说「总监」：升成主人说的、主人标签；撤回后回到线索。"""
     env = Env()
-    clue = await env.ok("memory.record", {"subject": "张三", "predicate": "title",
+    clue = await env.ok("memory.record", {"subject": "张三", "subject_kind": "person",
+                                          "predicate": "title",
                                           "value": "总监", "provenance": "pending"},
                         BUTLER, **EXTERNAL)
     said = await env.ok("memory.record", {"subject": clue.data["subject"],
@@ -87,7 +88,8 @@ async def test_butler_guess_cannot_touch_owner_entities() -> None:
 async def test_forged_owner_origin_cannot_confirm() -> None:
     """管家自报来源「主人说的」却带推演标签：不能把自己的猜测证实。"""
     env = Env()
-    guess = await env.ok("memory.record", {"subject": "张三", "predicate": "title",
+    guess = await env.ok("memory.record", {"subject": "张三", "subject_kind": "person",
+                                           "predicate": "title",
                                            "value": "总监", "provenance": "inferred"},
                          BUTLER, **GUESS)
     with pytest.raises(ProvenanceViolation):

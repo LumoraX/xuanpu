@@ -17,8 +17,8 @@ from server.contexts.agenda.application.commanding import (
     text,
     with_undo,
 )
-from server.contexts.agenda.application.restore import Restored, put_back, restored_emit
-from server.contexts.agenda.application.store import AgendaStore, Emit, Put, commit
+from server.contexts.agenda.application.restore import Restored, Snapshot, put_back, restored_emit
+from server.contexts.agenda.application.store import AgendaStore, Delete, Emit, Put, commit
 from server.contexts.agenda.application.views import record_json
 from server.contexts.agenda.domain.errors import AgendaRuleError
 from server.contexts.agenda.domain.records import (
@@ -34,12 +34,11 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from server.contexts.agenda.application.ports import AgendaPorts, PortsFn
-    from server.contexts.agenda.application.restore import Snapshot
     from server.kernel.commands import CommandContext, CommandResult, CommandSpec
     from server.kernel.scope import Label, Scope
 
 Status = Literal["active", "completed", "archived"]
-ChangeKind = Literal["created", "updated", "archived", "restored"]
+ChangeKind = Literal["created", "updated", "archived", "restored", "deleted"]
 
 
 class CreateMatter(Input):
@@ -117,6 +116,25 @@ class MatterCommands:
         return await self._change(scope, as_input(MatterRef, model).matter_id,
                                   {"status": "archived"})
 
+    async def delete(self, scope: Scope, model: BaseModel,
+                     ctx: CommandContext) -> CommandResult:
+        """删除事项（真删，30 天内可经撤回快照恢复）。"""
+        matter_id = as_input(MatterRef, model).matter_id
+        ports = self._ports()
+        doc = await AgendaStore(ports.storage).get(scope, "matter", matter_id)
+        if doc is None:
+            raise NotFoundError(f"事项 {matter_id} 不存在")
+        record = MatterRecord.from_body(doc.id, doc.body)
+        await commit(ports.storage, scope,
+                     deletes=[Delete("matter", record.id, doc.version)],
+                     emits=[_emit(record, "deleted", doc.label)])
+        snapshot = Snapshot("local", dict(doc.body), doc.label.trust)
+        return await with_undo(
+            ports, scope, data={"id": record.id, "deleted": True},
+            inverse="agenda.restore_item",
+            payload={"kind": "matter", "item_id": record.id, "snapshot": snapshot.to_text()},
+            summary=f"删除事项「{summary_of(record.title)}」")
+
     async def _change(self, scope: Scope, matter_id: str,
                       changes: dict[str, Any]) -> CommandResult:
         """改一件事项并发 ``MatterChanged``；交回撤回到旧值的句柄。"""
@@ -142,12 +160,12 @@ async def restore_matter(ports: AgendaPorts, scope: Scope, item_id: str, snapsho
     record = MatterRecord.from_body(item_id, snapshot.body)
     await put_back(ports, scope, "matter", item_id, record.to_body(), label,
                    [restored_emit("matter", item_id, label), _emit(record, "restored", label)])
-    return Restored(item_id, record_json(record), "agenda.archive_matter",
+    return Restored(item_id, record_json(record), "agenda.delete_matter",
                     {"matter_id": item_id})
 
 
 def specs(ports: PortsFn) -> list[CommandSpec]:
-    """事项的三条命令。"""
+    """事项的四条命令。"""
     c = MatterCommands(ports)
     common: dict[str, Any] = {"section": "matters", "list_query": "agenda.list_matters"}
     return [
@@ -157,6 +175,8 @@ def specs(ports: PortsFn) -> list[CommandSpec]:
                   title=("修改事项", "Edit matter"), change="modify", **common),
         make_spec("agenda.archive_matter", MatterRef, c.archive,
                   title=("归档事项", "Archive matter"), change="modify", **common),
+        make_spec("agenda.delete_matter", MatterRef, c.delete,
+                  title=("删除事项", "Delete matter"), change="delete", **common),
     ]
 
 

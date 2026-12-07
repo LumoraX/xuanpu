@@ -93,7 +93,9 @@ class Finder:
         else:
             rows = [a for a, _ in await self._docs.all_assertions(
                 store, scope, where={"state": {"$in": states}})]
-        names = await self._names(store, scope, rows)
+        names, active_subjects = await self._subject_meta(store, scope, rows)
+        if subject is None and not include_inactive:
+            rows = [a for a in rows if a.current.subject_id in active_subjects]
         rows.sort(key=lambda a: rank_key(a, text, names[a.current.subject_id]))
         return await self._expand(store, scope, rows, limit, include_inactive=include_inactive)
 
@@ -135,10 +137,12 @@ class Finder:
                 rows.append(found[0])
         return rows
 
-    async def _names(self, store: DocumentStore, scope: Scope,
-                     rows: Sequence[AssertionRecord]) -> dict[str, str]:
-        """各断言主语的名字（排序打分用）；主语实体不见了是记账坏了，抛 ``RuntimeError``。"""
+    async def _subject_meta(self, store: DocumentStore, scope: Scope,
+                            rows: Sequence[AssertionRecord]
+                            ) -> tuple[dict[str, str], set[str]]:
+        """各断言主语的名字与仍在用（active）的主语集合；主语实体不见了是记账坏了，抛 ``RuntimeError``。"""
         names: dict[str, str] = {}
+        active: set[str] = set()
         for a in rows:
             sid = a.current.subject_id
             if sid in names:
@@ -147,7 +151,9 @@ class Finder:
             if ent is None:
                 raise RuntimeError("断言的主语实体不见了：记账坏了")
             names[sid] = ent.name
-        return names
+            if ent.state == "active":
+                active.add(sid)
+        return names, active
 
     async def _expand(self, store: DocumentStore, scope: Scope, rows: Sequence[AssertionRecord],
                       limit: int, *, include_inactive: bool) -> list[Assertion]:

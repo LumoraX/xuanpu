@@ -42,7 +42,7 @@ from server.contexts.memory.application._owner_gate import (
     require_owner,
     require_owner_words,
 )
-from server.contexts.memory.application.entities import new_entity_id
+from server.contexts.memory.application.entities import _UNSET, new_entity_id
 from server.contexts.memory.application.imports import new_batch_id
 from server.contexts.memory.application.ledger import OWNER_STATED
 from server.contexts.memory.domain.errors import AmbiguousSubject
@@ -58,6 +58,7 @@ from server.contexts.memory.forms import (
     ImportContactsInput,
     ImportNotesInput,
     MergeInput,
+    ReclassifyEntityInput,
     RecordInput,
     RestoreEntityInput,
     RestoreRevisionInput,
@@ -80,7 +81,12 @@ if TYPE_CHECKING:
     from server.contexts.memory.application import Provider
     from server.contexts.memory.application._assertions import RecordPlan
     from server.contexts.memory.application.service import MemoryService
-    from server.contexts.memory.domain.model import AssertionRecord, EntityKind, EntityRecord
+    from server.contexts.memory.domain.model import (
+        AssertionRecord,
+        EntityKind,
+        EntityRecord,
+        EntityState,
+    )
     from server.kernel.commands import CommandContext
     from server.kernel.gate.ports import UndoRegistry
     from server.kernel.scope import Scope
@@ -187,8 +193,8 @@ class MemoryCommands:
             """在自己的事务里建实体并挂上句柄。"""
             e = await self._service().entities_svc.create(
                 scope, kind=payload.kind, name=payload.name, aliases=aliases,
-                matter_ref=payload.matter_ref, label=label, entity_id=entity_id,
-                undo_id=undo_id)
+                matter_ref=payload.matter_ref, file_ref=payload.file_ref, label=label,
+                entity_id=entity_id, undo_id=undo_id)
             return _entity_data(e)
 
         return await self._with_undo(scope, command="memory.forget_entity",
@@ -218,13 +224,86 @@ class MemoryCommands:
         return await self._with_undo(scope, command="memory.restore_entity", inverse=inverse,
                                      summary="改了一个人或事的名字", apply=apply)
 
+    async def reclassify_entity(self, scope: Scope, payload: BaseModel,
+                                ctx: CommandContext) -> CommandResult:
+        """调整实体种类及可选名字/引用；撤回还原原状。"""
+        assert isinstance(payload, ReclassifyEntityInput)
+        await self._guard_entities(scope, ctx, payload.entity_id)
+        svc = self._service()
+        old = await svc.entities_svc.get(scope, payload.entity_id, follow=False)
+        if old is None:
+            raise NotFoundError("实体不存在")
+        fields = payload.model_fields_set
+        matter_ref: str | None | object = (
+            payload.matter_ref if "matter_ref" in fields else _UNSET
+        )
+        file_ref: str | None | object = (
+            payload.file_ref if "file_ref" in fields else _UNSET
+        )
+
+        async def apply(undo_id: str) -> dict[str, Any]:
+            """改类并挂上句柄。"""
+            e = await svc.entities_svc.reclassify(
+                scope, payload.entity_id, kind=payload.kind, name=payload.name,
+                matter_ref=matter_ref, file_ref=file_ref, undo_id=undo_id)
+            return _entity_data(e)
+
+        inverse: dict[str, Any] = {
+            "entity_id": old.id, "name": old.name, "aliases": join_aliases(old.aliases),
+            "kind": None if old.kind == "self" else old.kind,
+            "matter_ref": old.matter_ref, "file_ref": old.file_ref,
+            "state": old.state, "restore_refs": True,
+        }
+        return await self._with_undo(scope, command="memory.restore_entity", inverse=inverse,
+                                     summary="调整了一个实体的种类", apply=apply)
+
+    async def deactivate_entity(self, scope: Scope, payload: BaseModel,
+                                ctx: CommandContext) -> CommandResult:
+        """停用实体（软失效，可撤回/恢复）。"""
+        assert isinstance(payload, EntityTarget)
+        return await self._change_entity_state(scope, payload.entity_id, "inactive",
+                                               summary="停用了一个实体", ctx=ctx)
+
+    async def reactivate_entity(self, scope: Scope, payload: BaseModel,
+                                ctx: CommandContext) -> CommandResult:
+        """恢复已停用的实体。"""
+        assert isinstance(payload, EntityTarget)
+        return await self._change_entity_state(scope, payload.entity_id, "active",
+                                               summary="恢复了一个实体", ctx=ctx)
+
+    async def _change_entity_state(self, scope: Scope, entity_id: str,
+                                   state: EntityState, *, summary: str,
+                                   ctx: CommandContext) -> CommandResult:
+        """切换实体生命周期状态并登记还原撤回。"""
+        await self._guard_entities(scope, ctx, entity_id)
+        svc = self._service()
+        old = await svc.entities_svc.get(scope, entity_id, follow=False)
+        if old is None:
+            raise NotFoundError("实体不存在")
+
+        async def apply(undo_id: str) -> dict[str, Any]:
+            """写回状态并挂上撤回句柄。"""
+            e = await svc.entities_svc.set_state(scope, entity_id, state, undo_id=undo_id)
+            return _entity_data(e)
+
+        inverse = {
+            "entity_id": old.id, "name": old.name, "aliases": join_aliases(old.aliases),
+            "state": old.state,
+        }
+        return await self._with_undo(scope, command="memory.restore_entity", inverse=inverse,
+                                     summary=summary, apply=apply)
+
     async def restore_entity(self, scope: Scope, payload: BaseModel,
                              ctx: CommandContext) -> CommandResult:
-        """撤回用：还原名字与别名（不可再撤）。"""
+        """撤回用：还原名字、别名、种类、引用与状态（不可再撤）。"""
         assert isinstance(payload, RestoreEntityInput)
         require_owner(scope, ctx)
-        e = await self._service().entities_svc.update(
-            scope, payload.entity_id, name=payload.name, aliases=split_aliases(payload.aliases))
+        e = await self._service().entities_svc.restore(
+            scope, payload.entity_id, name=payload.name, aliases=split_aliases(payload.aliases),
+            kind=payload.kind,
+            matter_ref=payload.matter_ref if payload.restore_refs else _UNSET,
+            file_ref=payload.file_ref if payload.restore_refs else _UNSET,
+            state=payload.state)
         return CommandResult(ok=True, data=_entity_data(e))
 
     async def merge_entities(self, scope: Scope, payload: BaseModel,
@@ -281,10 +360,11 @@ class MemoryCommands:
 
     async def _subject(self, scope: Scope, subject: str,
                        kind: EntityKind | None) -> str | SubjectRef:
-        """入参里的主语：实体 id 原样；给了种类按名字引用；没给种类时按名字找唯一的，找不到新建一个人。
+        """入参里的主语：实体 id 原样；给了种类按名字引用；没给种类只认已有唯一实体，禁止按 person 兜底。
 
         Raises:
             AmbiguousSubject: 同名的不止一个。
+            InvalidRequestError: 实体不存在且未指定 ``subject_kind``。
         """
         name = subject.strip()
         if kind is not None:
@@ -296,7 +376,11 @@ class MemoryCommands:
         matches = await self._service().entities_svc.by_name(scope, name)
         if len(matches) > 1:
             raise AmbiguousSubject("同名的实体不止一个，请给实体 id")
-        return matches[0].id if matches else SubjectRef("person", name)
+        if matches:
+            return matches[0].id
+        raise InvalidRequestError(
+            "实体不存在；新建实体必须明确指定 subject_kind（person/organization/matter/document）"
+        )
 
     async def _record_planned(self, scope: Scope, draft: AssertionDraft, *, external: bool,
                               summary: str) -> CommandResult:

@@ -24,6 +24,7 @@ from server.contexts.agenda.domain.records import (
 )
 from server.contexts.agenda.domain.timing import local_day
 from server.kernel.commands import QuerySpec
+from server.kernel.export import label_row
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -146,7 +147,7 @@ class AgendaQueries:
             docs = await AgendaStore(self._ports().storage).all(scope, kind, where=where,
                                                                 order_by=order_by)
             items = [{**record_json(record_type.from_body(d.id, d.body)),
-                      "trust": d.label.trust} for d in docs]
+                      "trust": d.label.trust, "label": label_row(d.label)} for d in docs]
             return {"items": items, "unavailable_sources": []}
 
         return handle

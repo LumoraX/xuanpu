@@ -130,7 +130,7 @@ class NameBooks:
         exact: dict[str, list[tuple[str, str]]] = defaultdict(list)
         for e, _ in await self._docs.all_entities(store, scope, where={"merged_into": None},
                                                   order_by="created_at"):
-            if e.id == SELF_ID or e.label.compartment != scope.compartment:
+            if e.id == SELF_ID or e.state != "active" or e.label.compartment != scope.compartment:
                 continue
             names.extend((n, e.id) for n in (e.name, *e.aliases))
             for key in names_of(e):

@@ -81,7 +81,8 @@ def to_body(inq: Inquiry) -> dict[str, Any]:
         "agreeing_sources": inq.agreeing_sources, "scrubbed": dict(inq.scrubbed),
         "watch": _watch_body(inq.watch), "source_message_id": inq.source_message_id,
         "source_text": inq.source_text, "source_people": list(inq.source_people),
-        "resolved_at": iso(inq.resolved_at),
+        "resolved_at": iso(inq.resolved_at), "subject_kind": inq.subject_kind,
+        "background": inq.background,
     }
 
 
@@ -120,7 +121,9 @@ def from_doc(doc: Document) -> Versioned:
         scrubbed=tuple(sorted((str(k), int(v)) for k, v in b["scrubbed"].items())),
         watch=_watch(b["watch"]), source_message_id=b["source_message_id"],
         source_text=b["source_text"], source_people=tuple(b["source_people"]),
-        resolved_at=when(b["resolved_at"]))
+        resolved_at=when(b["resolved_at"]),
+        subject_kind=b.get("subject_kind", ""),
+        background=bool(b.get("background", False)))
     return Versioned(inq, doc.version)
 
 

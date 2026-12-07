@@ -100,6 +100,14 @@ async function boot(opts = {}) {
         st.fileContents["file-2:1"] = "# 新方案";
         return { ok: true, data: { file_id: "file-2", version: 1 } };
       }
+      if (name === "vault.move_file") {
+        const f = st.files.find(x => x.id === req.body.file_id);
+        if (f) {
+          if (req.body.matter_id !== undefined) f.matter_id = req.body.matter_id;
+          if (req.body.folder !== undefined) f.folder = req.body.folder;
+        }
+        return { ok: true, data: { file_id: req.body.file_id, folder: req.body.folder || "" } };
+      }
       if (name === "agenda.create_matter") {
         const m = { id: "mat-2", title: req.body.title, description: req.body.description || "" };
         st.matters.push(m);
@@ -120,6 +128,39 @@ async function boot(opts = {}) {
         if (t) t.status = "open";
         return { ok: true, data: {} };
       }
+      if (name === "agenda.archive_matter") {
+        const m = st.matters.find(x => x.id === req.body.matter_id);
+        if (m) m.status = "archived";
+        return { ok: true, data: {} };
+      }
+      if (name === "agenda.update_matter") {
+        const m = st.matters.find(x => x.id === req.body.matter_id);
+        if (m && req.body.status) m.status = req.body.status;
+        return { ok: true, data: {} };
+      }
+      if (name === "agenda.delete_matter") {
+        st.matters = st.matters.filter(x => x.id !== req.body.matter_id);
+        return { ok: true, data: { id: req.body.matter_id, deleted: true } };
+      }
+      if (name === "memory.reclassify_entity") {
+        const e = st.entities.find(x => x.id === req.body.entity_id);
+        if (e) e.kind = req.body.kind;
+        return { ok: true, data: {} };
+      }
+      if (name === "memory.deactivate_entity") {
+        const e = st.entities.find(x => x.id === req.body.entity_id);
+        if (e) e.state = "inactive";
+        return { ok: true, data: {} };
+      }
+      if (name === "memory.reactivate_entity") {
+        const e = st.entities.find(x => x.id === req.body.entity_id);
+        if (e) e.state = "active";
+        return { ok: true, data: {} };
+      }
+      if (name === "memory.forget_entity") {
+        st.entities = st.entities.filter(x => x.id !== req.body.entity_id);
+        return { ok: true, data: {} };
+      }
       if (name === "memory.record") {
         st.assertions.push({
           id: "a-" + (st.assertions.length + 1),
@@ -133,6 +174,28 @@ async function boot(opts = {}) {
         return { ok: true, data: {} };
       }
       return { ok: true, data: {} };
+    },
+    "POST /v2/memory/reorganize/plan": req => {
+      commands.push({ name: "reorganize.plan", body: req.body });
+      return {
+        summary: "发现 1 份误标为人名的项目文档",
+        actions: [{
+          kind: "promote_to_document",
+          entity_id: "ent-p1",
+          current_name: "壁仞项目第一阶段《03-需求规格》",
+          current_kind: "person",
+          document_name: "03-需求规格",
+          matter_title: "壁仞项目",
+          attributes: { 阶段: "第一阶段" },
+          reason: "项目交付文档",
+        }],
+      };
+    },
+    "POST /v2/memory/reorganize/apply": req => {
+      commands.push({ name: "reorganize.apply", body: req.body });
+      const e = st.entities.find(x => x.id === "ent-p1");
+      if (e) { e.kind = "document"; e.name = "03-需求规格"; }
+      return { applied: [{ index: 0, kind: "promote_to_document" }], failed: [], undo_ids: ["u1"] };
     },
   };
   const env = h.createEnv({ url: opts.url || "/space", routes });
@@ -276,6 +339,140 @@ test("graph tab lazy-loads space-graph.js, renders SVG nodes/edges, filters type
   ctx.$('[data-role="graph-open-detail"]').click();
   await ctx.env.flush();
   assert.equal(ctx.$('[data-space-tab="people"]').getAttribute("aria-current"), "page");
+  ctx.env.assertNoUnmatched();
+});
+
+test("matters tab supports status filter, archive/reactivate, and two-click delete", async () => {
+  const ctx = await boot({ url: "/space/matters" });
+  // 归档项目 -> 从进行中移出 -> 切到已归档能看到 -> 恢复 -> 两步删除
+  ctx.$('[data-role="toggle-matter-archive"]').click();
+  await ctx.env.flush();
+  assert.ok(ctx.commands.some(c => c.name === "agenda.archive_matter" && c.body.matter_id === "mat-1"));
+  assert.equal(ctx.$$('[data-matter-id]').length, 0, "archived matter hidden in active filter");
+
+  ctx.$('[data-matter-filter="archived"]').click();
+  await ctx.env.flush();
+  assert.equal(ctx.$$('[data-matter-id]').length, 1);
+
+  ctx.$('[data-role="toggle-matter-archive"]').click();
+  await ctx.env.flush();
+  assert.ok(ctx.commands.some(c => c.name === "agenda.update_matter" && c.body.status === "active"));
+
+  ctx.$('[data-matter-filter="active"]').click();
+  await ctx.env.flush();
+  ctx.$('[data-role="delete-matter"]').click();
+  await ctx.env.flush();
+  ctx.$('[data-role="confirm-delete-matter"]').click();
+  await ctx.env.flush();
+  assert.ok(ctx.commands.some(c => c.name === "agenda.delete_matter" && c.body.matter_id === "mat-1"));
+  assert.equal(ctx.$$('[data-matter-id]').length, 0);
+  ctx.env.assertNoUnmatched();
+});
+
+test("people tab renders accurate kinds, supports reclassify/deactivate/delete and reorganize prompt flow", async () => {
+  const st = makeState();
+  st.entities.push({ id: "ent-doc1", kind: "document", name: "03-需求规格", aliases: [], state: "active", matter_ref: "mat-1", file_ref: "file-1" });
+  const ctx = await boot({ url: "/space/people", state: st });
+
+  // 文档实体正确显示「文档」而非「人物」
+  const docRow = ctx.$('[data-entity-id="ent-doc1"]');
+  assert.ok(docRow && h.allText(docRow).includes("文档"), "document entity must render as 文档");
+  assert.ok(!h.allText(docRow).includes("人物"), "document entity must never render as 人物");
+
+  // 调整实体分类
+  const sel = ctx.$('[data-role="reclassify-entity"]');
+  assert.ok(sel);
+  sel.value = "organization";
+  sel.dispatchEvent(new ctx.env.window.Event("change", { bubbles: true }));
+  await ctx.env.flush();
+  assert.ok(ctx.commands.some(c => c.name === "memory.reclassify_entity" && c.body.kind === "organization"));
+
+  // 停用 -> 隐藏 -> 勾选显示已停用 -> 恢复 -> 两步删除
+  ctx.$('[data-role="toggle-entity-state"]').click();
+  await ctx.env.flush();
+  assert.ok(ctx.commands.some(c => c.name === "memory.deactivate_entity" && c.body.entity_id === "ent-p1"));
+  assert.equal(ctx.$('[data-entity-id="ent-p1"]'), null, "deactivated entity hidden by default");
+
+  const showInact = ctx.$('[data-role="toggle-inactive"]');
+  showInact.checked = true;
+  showInact.dispatchEvent(new ctx.env.window.Event("change", { bubbles: true }));
+  await ctx.env.flush();
+  const inactRow = ctx.$('[data-entity-id="ent-p1"]');
+  assert.ok(inactRow && h.allText(inactRow).includes("已停用"));
+  inactRow.click();
+  await ctx.env.flush();
+
+  ctx.$('[data-role="toggle-entity-state"]').click();
+  await ctx.env.flush();
+  assert.ok(ctx.commands.some(c => c.name === "memory.reactivate_entity" && c.body.entity_id === "ent-p1"));
+
+  // 左侧列表滚动后选择其他条目，不应跳回顶部
+  const asideBefore = ctx.$(".xv1-sp-aside");
+  asideBefore.scrollTop = 240;
+  ctx.$('[data-entity-id="ent-doc1"]').click();
+  await ctx.env.flush();
+  assert.equal(ctx.$(".xv1-sp-aside").scrollTop, 240, "selecting an item should preserve aside scrollTop");
+  ctx.$('[data-entity-id="ent-p1"]').click();
+  await ctx.env.flush();
+  assert.equal(ctx.$(".xv1-sp-aside").scrollTop, 240, "switching back should still preserve aside scrollTop");
+
+  // 重新整理按钮位于当前条目详情内（不在左侧顶部），默认针对当前条目传 entity_id
+  assert.equal(ctx.$('.xv1-sp-aside [data-role="open-reorganize"]'), null, "reorganize button should not be at sidebar top");
+  const entryReorgBtn = ctx.$('.xv1-sp-main [data-role="open-reorganize"]');
+  assert.ok(entryReorgBtn, "reorganize button should live inside entity detail");
+  entryReorgBtn.click();
+  await ctx.env.flush();
+  const textarea = ctx.$('[data-role="reorg-instruction"]');
+  textarea.value = "把壁仞项目文档整理到项目下";
+  textarea.dispatchEvent(new ctx.env.window.Event("input", { bubbles: true }));
+  ctx.$('[data-role="reorg-plan-btn"]').click();
+  await ctx.env.flush();
+  assert.ok(ctx.commands.some(
+    c => c.name === "reorganize.plan"
+      && c.body.instruction === "把壁仞项目文档整理到项目下"
+      && c.body.entity_id === "ent-p1",
+  ));
+  assert.ok(h.allText(ctx.$('[data-role="reorganize-panel"]')).includes("03-需求规格"));
+
+  ctx.$('[data-role="reorg-apply-btn"]').click();
+  await ctx.env.flush();
+  assert.ok(ctx.commands.some(c => c.name === "reorganize.apply" && c.body.actions.length === 1));
+
+  // 两步永久删除实体
+  ctx.$('[data-entity-id="ent-o1"]').click();
+  await ctx.env.flush();
+  ctx.$('[data-role="delete-entity"]').click();
+  await ctx.env.flush();
+  ctx.$('[data-role="confirm-delete-entity"]').click();
+  await ctx.env.flush();
+  assert.ok(ctx.commands.some(c => c.name === "memory.forget_entity" && c.body.entity_id === "ent-o1"));
+  assert.equal(ctx.$('[data-entity-id="ent-o1"]'), null);
+  ctx.env.assertNoUnmatched();
+});
+
+test("project folder tree groups files by folder and file viewer can move folder", async () => {
+  const st = makeState();
+  st.files.push({
+    id: "file-phase1", name: "03-需求规格.md", version: 1,
+    content_type: "text/markdown", size: 80, matter_id: "mat-1", folder: "第一阶段",
+  });
+  st.fileVersions["file-phase1"] = [{ version: 1, name: "03-需求规格.md", content_type: "text/markdown", size: 80 }];
+  st.fileContents["file-phase1:1"] = "# 03-需求规格";
+  const ctx = await boot({ url: "/space/matters", state: st });
+
+  const tree = ctx.$('[data-role="matter-folder-tree"]');
+  assert.ok(tree, "matter tab should render folder tree when files have folder");
+  assert.ok(tree.querySelector('[data-folder="第一阶段"]'), "folder group 第一阶段 should appear");
+
+  // 切到文件页签移动 file-1 到「第一阶段」文件夹
+  ctx.$('[data-space-tab="files"]').click();
+  await ctx.env.flush();
+  const folderIn = ctx.$('[data-role="file-folder-input"]');
+  assert.ok(folderIn);
+  folderIn.value = "第一阶段";
+  folderIn.closest("form").dispatchEvent(new ctx.env.window.Event("submit", { bubbles: true, cancelable: true }));
+  await ctx.env.flush();
+  assert.ok(ctx.commands.some(c => c.name === "vault.move_file" && c.body.folder === "第一阶段"));
   ctx.env.assertNoUnmatched();
 });
 

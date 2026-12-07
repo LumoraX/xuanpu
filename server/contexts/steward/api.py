@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
+
+from server.contexts.steward.domain.reorganize import ReorganizeAction, ReorganizePlan
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -58,3 +60,23 @@ class ConversationApi(Protocol):
         """翻以前的对话：``before`` 这条之前最近的 ``limit`` 条（正序）；不认识的 ``before`` 抛
         ``NotFoundError``。"""
         ...
+
+
+class ReorganizeApi(Protocol):
+    """信息重新整理的公开入口：基于模型理解生成预览方案，并按确认动作逐条可撤回执行。"""
+
+    async def plan_view(self, scope: Scope, *, instruction: str = "",
+                        entity_id: str | None = None) -> dict[str, Any]:
+        """生成带实体当前快照信息的整理预览（可限定单个 ``entity_id``，供 UI 与对话共同使用）。"""
+        ...
+
+    async def apply(self, scope: Scope,
+                    actions: Sequence[ReorganizeAction]) -> dict[str, Any]:
+        """按确认后的动作列表逐条经命令总线执行，返回成功/失败列表与撤回句柄。"""
+        ...
+
+
+__all__ = [
+    "ConversationApi", "ConversationReply", "ReorganizeAction", "ReorganizeApi",
+    "ReorganizePlan", "UploadedFile",
+]

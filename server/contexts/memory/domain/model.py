@@ -16,7 +16,9 @@ from server.kernel.gate.ports import EffectClass
 if TYPE_CHECKING:
     from server.kernel.scope import Label
 
-EntityKind = Literal["self", "person", "organization", "matter"]
+EntityKind = Literal["self", "person", "organization", "matter", "document"]
+EntityState = Literal["active", "inactive"]
+"""实体的生命周期状态：有效或已停用。"""
 SourceKind = Literal["owner_message", "conversation", "form", "observation", "inference", "import"]
 """来源种类；``conversation`` 与 ``owner_message`` 同义，原样存下（冻结契约用前者）。"""
 DocState = Literal["active", "retracted"]
@@ -33,6 +35,7 @@ PROVENANCE_RANK: dict[str, int] = {"owner_said": 0, "verified": 1, "pending": 2,
 """出处的排序号：主人说的、已证实、待核实、推演。"""
 
 ENTITY_KINDS: tuple[str, ...] = get_args(EntityKind)
+ENTITY_STATES: tuple[str, ...] = get_args(EntityState)
 SOURCE_KINDS: tuple[str, ...] = get_args(SourceKind)
 DOC_STATES: tuple[str, ...] = get_args(DocState)
 
@@ -57,6 +60,8 @@ class EntityRecord:
     undo_ids: tuple[str, ...] = ()
     merge_moves: tuple[str, ...] = ()
     merged_aliases: tuple[str, ...] = ()
+    state: EntityState = "active"
+    file_ref: str | None = None
 
 
 @dataclass(frozen=True)
@@ -132,6 +137,7 @@ def entity_body(e: EntityRecord) -> dict[str, Any]:
     return {
         "kind": e.kind, "name": e.name, "aliases": list(e.aliases),
         "external_refs": list(e.external_refs), "matter_ref": e.matter_ref,
+        "file_ref": e.file_ref, "state": e.state,
         "merged_into": e.merged_into, "created_at": stamp(e.created_at),
         "undo_ids": list(e.undo_ids), "merge_moves": list(e.merge_moves),
         "merged_aliases": list(e.merged_aliases),
@@ -139,7 +145,8 @@ def entity_body(e: EntityRecord) -> dict[str, Any]:
 
 
 def entity_from(id: str, body: dict[str, Any], label: Label) -> EntityRecord:  # noqa: A002
-    """从文档读回实体。"""
+    """从文档读回实体；旧数据缺 ``state`` / ``file_ref`` 时按有效、无文件引用读回。"""
+    raw_state = body.get("state", "active")
     return EntityRecord(
         id=id, kind=cast("EntityKind", _pick(body["kind"], ENTITY_KINDS, "实体种类")),
         name=body["name"], aliases=tuple(body["aliases"]),
@@ -147,6 +154,8 @@ def entity_from(id: str, body: dict[str, Any], label: Label) -> EntityRecord:  #
         merged_into=body["merged_into"], label=label, created_at=unstamp(body["created_at"]),
         undo_ids=tuple(body["undo_ids"]), merge_moves=tuple(body["merge_moves"]),
         merged_aliases=tuple(body["merged_aliases"]),
+        state=cast("EntityState", _pick(raw_state, ENTITY_STATES, "实体状态")),
+        file_ref=body.get("file_ref"),
     )
 
 
@@ -224,4 +233,7 @@ def to_api(a: AssertionRecord) -> Assertion:
 
 def to_api_entity(e: EntityRecord) -> Entity:
     """实体转成对外值。"""
-    return Entity(id=e.id, kind=e.kind, name=e.name, aliases=e.aliases, label=e.label)
+    return Entity(
+        id=e.id, kind=e.kind, name=e.name, aliases=e.aliases, label=e.label,
+        state=e.state, matter_ref=e.matter_ref, file_ref=e.file_ref,
+    )

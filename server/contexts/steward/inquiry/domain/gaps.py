@@ -30,12 +30,34 @@ PUBLIC_WORDS = ("机票", "航班", "高铁", "价格", "股价", "汇率", "天
                 "上市", "CEO", "董事长", "官网")
 PERSON_FACETS = ("任职", "在哪家", "做什么的", "做金融", "职位", "头衔", "工作")
 """人加公开的一面（「工作」是第 5.2 节对照例「老周好像换工作了」要求的加词）。"""
+PERSON_ROLE_CUES = (
+    "总", "博士", "教授", "院长", "校长", "创始人", "合伙人", "架构师",
+    "总监", "经理", "主管", "主任", "副总裁", "总裁", "CEO", "CTO", "CFO", "COO", "VP",
+)
+"""人物的公开职业/职务线索词（与组织名同句出现时构成可公开查证语境）。"""
+_GENERIC_ORG_WORDS = frozenset({
+    "金融科技", "信息科技", "人工智能", "生物科技", "网络科技", "数字科技",
+    "科技公司", "上市公司", "互联网公司", "创业公司", "外企公司",
+})
+"""常见行业修饰短语，单靠正则截取时不误当成具体公司名。"""
+_MODIFIER_TAILS = ("项目", "智能体", "方案", "系统", "平台", "行业", "领域", "业务", "产品")
+"""行业词后紧跟这些词时（如「金融科技智能体项目」），不是独立组织名。"""
 ANCHOR_WORDS = ("今天", "明天", "后天", "今晚", "这周", "本周", "下周", "月底", "月初",
                 *(f"{p}{d}" for p in ("周", "星期") for d in "一二三四五六日天"))
 _DAY_OF_MONTH = re.compile(r"[0-9一二三四五六七八九十]{1,3}[号日]")
 _ORG_NAME = re.compile(r"([一-鿿A-Za-z0-9]{0,2})(" + "|".join(ORG_SUFFIXES) + ")")
 
 Verdict = Literal["none", "no_outside", "owner_asked", "gap"]
+SubjectKind = Literal["organization", "person", "matter", ""]
+
+
+@dataclass(frozen=True)
+class ProfileGap:
+    """记忆中尚无基础档案、值得管家后台补全的实体缺口。"""
+
+    subject: str
+    kind: Literal["organization", "person"]
+    context: str = ""
 
 
 @dataclass(frozen=True)
@@ -45,11 +67,12 @@ class GapFacts:
     Attributes:
         owner_text: 主人原话。
         people: 领会出的人名，加记忆里出现在原话中的人。
-        organizations: 记忆里 ``kind=organization`` 且出现在原话里的名字。
+        organizations: 领会出的组织名，加记忆里 ``kind=organization`` 且出现在原话里的名字。
         tainted: 本轮是否已碰过外来内容。
         search_connected: 搜索接了没有。
         verified_known: 记忆里这个对象已有已证实的断言。
         agenda_mentions: 近 14 天的日程标题里出现了这个对象。
+        profile_gaps: 记忆里尚无基础档案的组织或带公开职业语境的人物（由 ``GapJudge`` 填入）。
     """
 
     owner_text: str
@@ -59,6 +82,7 @@ class GapFacts:
     search_connected: bool = True
     verified_known: bool = False
     agenda_mentions: bool = False
+    profile_gaps: tuple[ProfileGap, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -84,11 +108,15 @@ class GapVerdict:
     subject: str = ""
     watch: bool = False
     announce: bool = False
+    background: bool = False
+    subject_kind: SubjectKind = ""
+    context: str = ""
+    extra_gaps: tuple[ProfileGap, ...] = ()
 
     @property
     def outside(self) -> bool:
-        """这一句该不该到外面查（给不给本线的工具）。"""
-        return self.kind in ("owner_asked", "gap") and self.urgency == "now"
+        """这一句该不该在当轮给规划工具到外面查（后台自动补全不占当轮同步工具）。"""
+        return self.kind in ("owner_asked", "gap") and self.urgency == "now" and not self.background
 
 
 def _has(text: str, words: tuple[str, ...]) -> bool:
@@ -99,6 +127,55 @@ def _has(text: str, words: tuple[str, ...]) -> bool:
 def org_names(owner_text: str) -> list[str]:
     """原话里像组织名的片段（后缀前至多两个字，如「云帆科技」「鼎晟资本」）。"""
     return [m.group(1) + m.group(2) for m in _ORG_NAME.finditer(owner_text)]
+
+
+def is_org_name(name: str) -> bool:
+    """名字是否带常见中英文组织后缀。"""
+    cleaned = name.strip()
+    return bool(cleaned) and (cleaned.endswith(ORG_SUFFIXES) or bool(_ORG_LATIN.search(cleaned)))
+
+
+def clean_org_candidates(
+    owner_text: str,
+    organizations: tuple[str, ...] = (),
+    *,
+    private: bool = False,
+) -> tuple[str, ...]:
+    """用于主动档案补全的组织候选：优先领会/记忆里的组织名；缺失时再从原话按后缀安全兜底。"""
+    explicit = [o.strip() for o in organizations if o.strip()]
+    if explicit:
+        return tuple(dict.fromkeys(explicit))
+    found: list[str] = []
+    for match in _ORG_NAME.finditer(owner_text):
+        name = match.group(1) + match.group(2)
+        if len(name) < 3 or name in ORG_SUFFIXES or name in _GENERIC_ORG_WORDS:
+            continue
+        if private and name.endswith(HEALTH_PLACES):
+            continue
+        tail = owner_text[match.end():]
+        if tail.startswith(_MODIFIER_TAILS):
+            continue
+        found.append(name)
+    return tuple(dict.fromkeys(found))
+
+
+def has_public_person_context(owner_text: str, *, organizations: tuple[str, ...] = ()) -> bool:
+    """判断本句对人物是否具备公开职业语境（同句有组织名，或出现职业/职务线索词）。"""
+    if organizations:
+        return True
+    folded = fold(owner_text)
+    return _has(folded, PERSON_FACETS) or _has(folded, PERSON_ROLE_CUES)
+
+
+def _subject_kind_of(subject: str, facts: GapFacts) -> SubjectKind:
+    """按输入事实判断主语种类。"""
+    if not subject:
+        return ""
+    if subject in facts.organizations or is_org_name(subject):
+        return "organization"
+    if subject in facts.people:
+        return "person"
+    return ""
 
 
 def subject_of(facts: GapFacts) -> str:
@@ -143,26 +220,41 @@ def signals(facts: GapFacts) -> Signals:
 
 
 def judge_gap(facts: GapFacts) -> GapVerdict:
-    """按第 5.2 节八条自上而下取第一条。"""
+    """按第 5.2 节八条 + 第 9 条实体档案补全缺口自上而下取第一条。"""
     s = signals(facts)
     subject = subject_of(facts)
+    kind = _subject_kind_of(subject, facts)
     if facts.tainted:
         return GapVerdict("none", None, 1, subject)
     if not (s.ask or s.doubt):
+        if facts.profile_gaps and not s.private:
+            primary = facts.profile_gaps[0]
+            rest = facts.profile_gaps[1:2]
+            if not facts.search_connected:
+                return GapVerdict(
+                    "no_outside", "lead", 9, primary.subject, announce=False,
+                    subject_kind=primary.kind, context=primary.context, extra_gaps=rest,
+                )
+            return GapVerdict(
+                "gap", "now", 9, primary.subject, background=True,
+                subject_kind=primary.kind, context=primary.context, extra_gaps=rest,
+            )
         return GapVerdict("none", None, 2, subject)
     if not s.public and not (s.private and s.wants_private):
         return GapVerdict("none", None, 3, subject)
     if not facts.search_connected:
-        return GapVerdict("no_outside", "lead", 4, subject, announce=s.ask or s.anchor)
+        return GapVerdict("no_outside", "lead", 4, subject, announce=s.ask or s.anchor,
+                          subject_kind=kind)
     if s.ask:
-        return GapVerdict("owner_asked", "now", 5, subject, watch=s.watch)
+        return GapVerdict("owner_asked", "now", 5, subject, watch=s.watch, subject_kind=kind)
     if facts.verified_known:
         return GapVerdict("none", None, 6, subject)
     if s.anchor:
-        return GapVerdict("gap", "now", 7, subject)
-    return GapVerdict("gap", "lead", 8, subject)
+        return GapVerdict("gap", "now", 7, subject, subject_kind=kind)
+    return GapVerdict("gap", "lead", 8, subject, subject_kind=kind)
 
 
 __all__ = ["ANCHOR_WORDS", "ASK_WORDS", "DOUBT_WORDS", "ORG_SUFFIXES", "PERSON_FACETS",
-           "PUBLIC_WORDS", "GapFacts", "GapVerdict", "Signals", "Verdict", "judge_gap",
-           "org_names", "signals", "subject_of"]
+           "PERSON_ROLE_CUES", "PUBLIC_WORDS", "GapFacts", "GapVerdict", "ProfileGap", "Signals",
+           "SubjectKind", "Verdict", "clean_org_candidates", "has_public_person_context",
+           "is_org_name", "judge_gap", "org_names", "signals", "subject_of"]

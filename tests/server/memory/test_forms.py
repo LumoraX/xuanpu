@@ -17,6 +17,9 @@ from ._env import A, Env
 EXPECTED: dict[str, tuple[str, bool]] = {
     "memory.create_entity": ("create", True),
     "memory.update_entity": ("modify", True),
+    "memory.reclassify_entity": ("modify", True),
+    "memory.deactivate_entity": ("modify", True),
+    "memory.reactivate_entity": ("modify", True),
     "memory.merge_entities": ("modify", True),
     "memory.unmerge_entities": ("modify", False),
     "memory.record": ("create", True),

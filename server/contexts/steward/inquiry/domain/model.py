@@ -27,6 +27,7 @@ ShelvedReason = Literal["not_urgent", "budget", "no_outside", "search_unavailabl
                         "nothing_changed"]
 WatchRule = Literal["changed", "below", "above"]
 Purpose = Literal["owner_task", "verification"]
+SubjectKind = Literal["organization", "person", "matter", ""]
 
 LIVE: frozenset[str] = frozenset({"open", "running"})
 """还没结束的状态（``shelved`` 的线索也能取消，见 ``cancel``）。"""
@@ -145,6 +146,8 @@ class Inquiry:
     source_text: str = ""
     source_people: tuple[str, ...] = ()
     resolved_at: datetime | None = None
+    subject_kind: SubjectKind = ""
+    background: bool = False
 
 
 def _require(inq: Inquiry, allowed: frozenset[str] | set[str], action: str) -> None:
@@ -207,6 +210,6 @@ def cancel(inq: Inquiry, now: datetime) -> Inquiry:
 
 
 __all__ = ["FINAL", "LIVE", "MAX_KEY", "MAX_TEXT", "MAX_TITLE", "Depth", "Finding", "Inquiry",
-           "InvalidTransition", "Kind", "Purpose", "ShelvedReason", "Source", "State", "Trigger",
-           "Urgency", "WatchRule", "WatchState", "cancel", "fail", "finish_watch",
-           "new_inquiry_id", "pause", "resolve", "revive", "shelve", "start"]
+           "InvalidTransition", "Kind", "Purpose", "ShelvedReason", "Source", "State",
+           "SubjectKind", "Trigger", "Urgency", "WatchRule", "WatchState", "cancel", "fail",
+           "finish_watch", "new_inquiry_id", "pause", "resolve", "revive", "shelve", "start"]
