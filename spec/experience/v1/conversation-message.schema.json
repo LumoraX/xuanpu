@@ -168,6 +168,66 @@
             "conclusion": {"type": ["string", "null"]},
             "disagreements": {"type": "array", "items": {"type": "string"}}
           }
+        },
+        {
+          "description": "可选（v1 加法，第三版）：要把别的隔间的内容带过去，等主人当次确认。隔间写作 private 或 realm:<realm_id>。",
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "decision_id", "summary", "from_compartments", "to_compartment", "state"],
+          "properties": {
+            "kind": {"const": "cross_compartment"},
+            "decision_id": {"type": "string", "minLength": 1},
+            "summary": {"type": "string"},
+            "from_compartments": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1},
+            "to_compartment": {"type": "string", "minLength": 1},
+            "state": {"enum": ["waiting", "approved", "rejected"]}
+          }
+        },
+        {
+          "description": "可选（v1 加法，第三版）：组织那边来的一件事——邀请、交办或审批。",
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "item_kind", "ref_id", "org_name", "seat_name", "summary", "due_at", "state"],
+          "properties": {
+            "kind": {"const": "org_item"},
+            "item_kind": {"enum": ["invite", "assignment", "approval"]},
+            "ref_id": {"type": "string", "minLength": 1},
+            "org_name": {"type": "string"},
+            "seat_name": {"type": ["string", "null"]},
+            "summary": {"type": "string"},
+            "due_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+            "state": {"type": "string", "minLength": 1}
+          }
+        },
+        {
+          "description": "可选（v1 加法，第三版）：装官方市场之外的插件前的风险提醒，等主人确认。",
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "install_token", "plugin_id", "display_name", "version", "warnings", "network_hosts", "state"],
+          "properties": {
+            "kind": {"const": "market_risk"},
+            "install_token": {"type": "string", "minLength": 1},
+            "plugin_id": {"type": "string", "minLength": 1},
+            "display_name": {"type": "string"},
+            "version": {"type": "string", "minLength": 1},
+            "warnings": {"type": "array", "items": {"type": "string", "maxLength": 200}},
+            "network_hosts": {"type": "array", "items": {"type": "string"}},
+            "state": {"enum": ["pending", "installed", "cancelled"]}
+          }
+        },
+        {
+          "description": "可选（v1 加法，第三版）：管家提议一项新本事（技能或匠人），门禁全过才会有，主人同意才生效。",
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "proposal_id", "plugin_id", "capability_kind", "title", "why_repeated", "tests_passed", "eval_closure", "previous_version", "state"],
+          "properties": {
+            "kind": {"const": "skill_proposal"},
+            "proposal_id": {"type": "string", "minLength": 1},
+            "plugin_id": {"type": "string", "minLength": 1},
+            "capability_kind": {"enum": ["skill", "artisan"]},
+            "title": {"type": "string"},
+            "why_repeated": {"type": "string", "maxLength": 200},
+            "tests_passed": {"type": "integer", "minimum": 0},
+            "eval_closure": {"type": "number", "minimum": 0, "maximum": 1},
+            "previous_version": {"type": ["string", "null"]},
+            "state": {"enum": ["pending_owner", "approved", "rejected", "rolled_back"]}
+          }
         }
       ]
     }

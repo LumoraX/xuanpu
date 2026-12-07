@@ -138,3 +138,30 @@ def test_inquiry_source_pair_strict() -> None:
     assert not v.is_valid(m)
     _inquiry_card(m)["sources"] = [["标题", "https://example.com", "多余"]]
     assert not v.is_valid(m)
+
+
+V3_CARD_KINDS = ("cross_compartment", "org_item", "market_risk", "skill_proposal")
+
+
+def test_v3_cards_sample_covers_every_new_kind() -> None:
+    """第三版样例消息含四种新卡、过校验，且排在前面的样例之后。"""
+    m = s.CONVERSATION_MESSAGE_VALID[-1]
+    assert m["id"] == "m-7"
+    assert {c["kind"] for c in m["cards"]} == set(V3_CARD_KINDS)
+    _validator("conversation-message").validate(m)
+
+
+@pytest.mark.parametrize("kind", V3_CARD_KINDS)
+def test_v3_cards_require_every_field_and_no_extra(kind: str) -> None:
+    """第三版四张卡：任一字段缺了不收，多一个字段也不收。"""
+    v = _validator("conversation-message")
+    card = next(c for c in s.CONVERSATION_MESSAGE_VALID[-1]["cards"] if c["kind"] == kind)
+    for key in card:
+        if key == "kind":
+            continue
+        m = copy.deepcopy(s.CONVERSATION_MESSAGE_VALID[0])
+        m["cards"] = [{k: val for k, val in card.items() if k != key}]
+        assert not v.is_valid(m), key
+    m = copy.deepcopy(s.CONVERSATION_MESSAGE_VALID[0])
+    m["cards"] = [{**card, "extra": 1}]
+    assert not v.is_valid(m)
