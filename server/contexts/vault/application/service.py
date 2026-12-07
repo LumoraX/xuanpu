@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import hashlib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import anyio
 from ulid import ULID
@@ -16,6 +16,7 @@ from server.contexts.vault.adapters.documents import ArtifactDoc, VaultDocuments
 from server.contexts.vault.api import ArtifactInfo, FileContent, FileRef, VaultFileInfo
 from server.contexts.vault.domain.files import By, FileDoc, VersionEntry, strictest
 from server.kernel.errors import ConflictError, InvalidRequestError, NotFoundError
+from server.kernel.scope import OWNER_LABEL, Compartment, CompartmentClosedError
 from server.kernel.storage.ports import BlobRef, VersionConflict
 
 if TYPE_CHECKING:
@@ -31,6 +32,10 @@ _Infos = list[VaultFileInfo]  # 类里有个 list 方法，类内的注解不能
 _DOCS = VaultDocuments()
 _BY: dict[str, By] = {"owner": "owner", "butler": "butler", "artisan": "artisan",
                       "system": "system"}
+_COMPARTMENTS = "governance.compartment"
+_NOTE_MARKS = "governance.compartment_note_mark"
+OriginKind = Literal["personal_note", "org_cache"]
+"""组织隔间里文件的归属分类：本人笔记（保留并导出）或组织工作缓存（退出清理、不随个人导出）。"""
 
 
 class _ArtifactExists(Exception):  # noqa: N818 —— 内部信号，不是错误
@@ -65,6 +70,54 @@ class VaultService:
         self._storage = storage
         self._clock = clock
 
+    # ---- 隔间与归类辅助 ----
+
+    async def _is_exited(self, scope: Scope, compartment: Compartment) -> bool:
+        """组织隔间是否已退出；私人隔间恒为假（不额外查库）。"""
+        if compartment.kind != "realm" or compartment.realm_id is None:
+            return False
+        doc = await self._storage.documents.get(scope, _COMPARTMENTS, compartment.realm_id)
+        return doc is not None and doc.body.get("state") == "exited"
+
+    async def _ensure_writable(self, scope: Scope) -> None:
+        """已退出的组织隔间拒绝一切写入与修改。"""
+        if await self._is_exited(scope, scope.compartment):
+            raise CompartmentClosedError("该组织隔间已退出，不能再写入或修改")
+
+    async def origin_kind(self, scope: Scope, file_id: str) -> OriginKind | None:
+        """查询一份组织隔间文件的归属分类；私人隔间文件返回 ``None``。"""
+        f, doc = await self._load(scope, file_id)
+        return await self._file_origin_kind(scope, f, doc)
+
+    async def _file_origin_kind(self, scope: Scope, f: FileDoc,
+                                doc: Document) -> OriginKind | None:
+        """组织隔间文件的归属：优先读显式标记，未标时按来源与执行者判默认。"""
+        if doc.label.compartment.kind != "realm":
+            return None
+        mark = await self._storage.documents.get(scope, _NOTE_MARKS, f"vault:{f.id}")
+        if mark is not None:
+            raw = mark.body.get("origin_kind")
+            if raw == "personal_note":
+                return "personal_note"
+            if raw == "org_cache":
+                return "org_cache"
+        if doc.label.trust != "owner" or any(
+                v.artifact_id is not None or v.by != "owner" for v in f.versions):
+            return "org_cache"
+        return "personal_note"
+
+    async def _can_read_doc(self, scope: Scope, f: FileDoc, doc: Document) -> bool:
+        """同隔间可读；已退出组织隔间里 ``org_cache`` 一律不可读，管家/系统不可读，仅主人本人可读个人笔记。"""
+        if doc.label.compartment != scope.compartment:
+            return False
+        if doc.label.compartment.kind != "realm":
+            return True
+        if not await self._is_exited(scope, doc.label.compartment):
+            return True
+        if scope.actor.kind != "owner":
+            return False
+        return (await self._file_origin_kind(scope, f, doc)) == "personal_note"
+
     # ---- 读 ----
 
     async def _load(self, scope: Scope, file_id: str) -> tuple[FileDoc, Document]:
@@ -75,9 +128,9 @@ class VaultService:
         return found
 
     async def _load_live(self, scope: Scope, file_id: str) -> FileDoc:
-        """读文件；已删的当作不存在。"""
-        f, _ = await self._load(scope, file_id)
-        if f.deleted_at is not None:
+        """读文件；已删或按隔间不可读的当作不存在。"""
+        f, doc = await self._load(scope, file_id)
+        if f.deleted_at is not None or not await self._can_read_doc(scope, f, doc):
             raise NotFoundError(f"没有文件 {file_id}")
         return f
 
@@ -85,7 +138,7 @@ class VaultService:
                   version: int | None = None) -> FileContent:
         """取文件内容；不给版本就取最新。标签是文件文档上存着的（各版本合并后最严的）。"""
         f, doc = await self._load(scope, file_id)
-        if f.deleted_at is not None:
+        if f.deleted_at is not None or not await self._can_read_doc(scope, f, doc):
             raise NotFoundError(f"没有文件 {file_id}")
         entry = f.version(version)
         data = await self._storage.blobs.get(
@@ -98,20 +151,33 @@ class VaultService:
         return [_ref(f, v.n) for v in f.versions]
 
     async def list(self, scope: Scope, matter_id: str | None = None) -> list[FileRef]:
-        """列文件（各取最新版，不含已删的）。"""
+        """列文件（各取最新版，不含已删的，按隔间与退出状态过滤）。"""
         found = await _DOCS.files(self._storage.documents, scope, matter_id=matter_id)
-        return [_ref(f) for f, _ in found]
+        return [_ref(f) for f, d in found if await self._can_read_doc(scope, f, d)]
 
     async def list_all(self, scope: Scope, *, matter_id: str | None = None,
                        include_deleted: bool = False) -> _Infos:
-        """列文件概况（含标签）；可含已删的。"""
+        """列文件概况（含标签）；个人导出（私人隔间 ``include_deleted=True``）跳过全部 ``org_cache``
+        而保留私人文件与各组织隔间里的个人笔记；账号注销（``owner.erasure``）返回全部以便删净。"""
         found = await _DOCS.files(self._storage.documents, scope, matter_id=matter_id,
                                   include_deleted=include_deleted)
-        return [self._info(f, d) for f, d in found]
+        if include_deleted and matter_id is None and scope.compartment.kind == "private":
+            if scope.actor.kind == "system" and scope.actor.id == "owner.erasure":
+                return [self._info(f, d) for f, d in found]
+            out: _Infos = []
+            for f, d in found:
+                if d.label.compartment.kind == "realm" and (
+                        await self._file_origin_kind(scope, f, d)) == "org_cache":
+                    continue
+                out.append(self._info(f, d))
+            return out
+        return [self._info(f, d) for f, d in found if await self._can_read_doc(scope, f, d)]
 
     async def info(self, scope: Scope, file_id: str) -> VaultFileInfo:
-        """取一个文件的概况；已删的也给。"""
+        """取一个文件的概况；已删的也给，按隔间不可读抛 ``NotFoundError``。"""
         f, doc = await self._load(scope, file_id)
+        if not await self._can_read_doc(scope, f, doc):
+            raise NotFoundError(f"没有文件 {file_id}")
         return self._info(f, doc)
 
     @staticmethod
@@ -143,10 +209,16 @@ class VaultService:
 
     async def store(self, scope: Scope, name: str, data: bytes, content_type: str, *,
                     label: Label, matter_id: str | None = None,
-                    file_id: str | None = None) -> FileRef:
-        """存一个文件；给了 ``file_id`` 就为它加一个新版本，否则新建。"""
+                    file_id: str | None = None,
+                    origin_kind: OriginKind | None = None) -> FileRef:
+        """存一个文件；给了 ``file_id`` 就为它加一个新版本，否则新建。
+
+        组织隔间里可显式指定 ``origin_kind``（``personal_note`` 或 ``org_cache``）；私人隔间不受影响。
+        """
+        await self._ensure_writable(scope)
         f = await self._add_version(scope, name, data, content_type, label=label,
-                                    matter_id=matter_id, file_id=file_id)
+                                    matter_id=matter_id, file_id=file_id,
+                                    origin_kind=origin_kind)
         return _ref(f)
 
     async def store_artifact(self, scope: Scope, name: str, data: bytes, content_type: str, *,
@@ -154,6 +226,7 @@ class VaultService:
                              commission_id: str | None,
                              matter_id: str | None = None) -> ArtifactInfo:
         """存一份成果；同一 ``(job_id, name)`` 已存过就原样交回，不加版本。"""
+        await self._ensure_writable(scope)
         old = await _DOCS.artifact_of_job(self._storage.documents, scope, job_id, name)
         if old is not None:
             return await self._artifact_info(scope, old)
@@ -162,7 +235,7 @@ class VaultService:
         try:
             await self._add_version(scope, name, data, content_type, label=label,
                                     matter_id=matter_id, file_id=None, job_id=job_id,
-                                    artifact=artifact)
+                                    artifact=artifact, origin_kind="org_cache")
         except _ArtifactExists:
             winner = await _DOCS.artifact(self._storage.documents, scope, artifact.id)
             if winner is None:
@@ -172,6 +245,7 @@ class VaultService:
 
     async def restore_version(self, scope: Scope, file_id: str, version: int) -> FileRef:
         """把旧版本的内容复制成一个新版本追加到末尾。"""
+        await self._ensure_writable(scope)
         f, doc = await self._load(scope, file_id)
         f.ensure_live()
         content = await self.get(scope, file_id, version=version)
@@ -183,13 +257,15 @@ class VaultService:
     async def _add_version(self, scope: Scope, name: str, data: bytes, content_type: str, *,
                            label: Label, matter_id: str | None, file_id: str | None,
                            job_id: str | None = None,
-                           artifact: ArtifactDoc | None = None) -> FileDoc:
+                           artifact: ArtifactDoc | None = None,
+                           origin_kind: OriginKind | None = None) -> FileDoc:
         """加版本：并发改了同一文件就重读重试，至多 ``_RETRIES`` 次。"""
         for attempt in range(_RETRIES):
             try:
                 return await self._attempt(scope, name, data, content_type, label=label,
                                            matter_id=matter_id, file_id=file_id,
-                                           job_id=job_id, artifact=artifact)
+                                           job_id=job_id, artifact=artifact,
+                                           origin_kind=origin_kind)
             except VersionConflict:
                 if artifact is not None and await _DOCS.artifact(
                         self._storage.documents, scope, artifact.id) is not None:
@@ -200,7 +276,8 @@ class VaultService:
 
     async def _attempt(self, scope: Scope, name: str, data: bytes, content_type: str, *,
                        label: Label, matter_id: str | None, file_id: str | None,
-                       job_id: str | None, artifact: ArtifactDoc | None) -> FileDoc:
+                       job_id: str | None, artifact: ArtifactDoc | None,
+                       origin_kind: OriginKind | None = None) -> FileDoc:
         """一次尝试：读链、写 blob、开事务写文档与事件；事务失败就删 blob。"""
         old: tuple[FileDoc, Document] | None = None
         if artifact is not None:
@@ -227,6 +304,23 @@ class VaultService:
                                      expected_version=None if old is None else old[1].version)
                 if artifact is not None:
                     await _DOCS.put_artifact(uow, scope, artifact, label=merged)
+                if merged.compartment.kind == "realm" and merged.compartment.realm_id is not None:
+                    resolved_origin: OriginKind = (
+                        origin_kind
+                        if origin_kind is not None
+                        else ("org_cache" if (artifact is not None or merged.trust != "owner"
+                                              or by != "owner") else "personal_note")
+                    )
+                    existing_mark = await uow.documents.get(scope, _NOTE_MARKS, f"vault:{fid}")
+                    await uow.documents.put(
+                        scope, _NOTE_MARKS, f"vault:{fid}",
+                        {"kind": "vault_file", "target_id": fid,
+                         "realm_id": merged.compartment.realm_id,
+                         "origin_kind": resolved_origin,
+                         "created_at": self._clock().isoformat()},
+                        label=OWNER_LABEL,
+                        expected_version=None if existing_mark is None else existing_mark.version,
+                    )
                 uow.events.append("vault.FileVersioned", events.FileVersioned(
                     file_id=fid, version=n, matter_id=doc.matter_id, by=by,
                     job_id=job_id).model_dump(mode="json"), label=merged,
@@ -251,8 +345,11 @@ class VaultService:
     async def _change(self, scope: Scope, file_id: str, change: Change,
                       apply: Callable[[FileDoc], FileDoc]) -> FileDoc:
         """读改写一个文件的文档并发 ``FileChanged``；并发冲突重读重试。"""
+        await self._ensure_writable(scope)
         for attempt in range(_RETRIES):
             f, doc = await self._load(scope, file_id)
+            if doc.label.compartment != scope.compartment:
+                raise NotFoundError(f"没有文件 {file_id}")
             new = apply(f)
             try:
                 async with self._storage.unit_of_work(scope) as uow:

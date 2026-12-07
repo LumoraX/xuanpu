@@ -27,7 +27,7 @@ from server.contexts.memory.domain.model import (
     stamp,
     unstamp,
 )
-from server.kernel.scope import Label
+from server.kernel.scope import Compartment, Label
 from server.kernel.storage.ports import Page
 
 if TYPE_CHECKING:
@@ -50,6 +50,9 @@ NOTES = "memory.note"
 QUOTA = "memory.quota"
 QUOTA_ID = "totals"
 """每位主人一条配额文档的 id。"""
+_COMPARTMENTS = "governance.compartment"
+_NOTE_MARKS = "governance.compartment_note_mark"
+_TX_STORES = frozenset({"_UnitOfWorkDocuments", "_TxDocuments"})
 
 ImportKind = Literal["contacts", "notes"]
 IMPORT_KINDS: tuple[str, ...] = get_args(ImportKind)
@@ -172,13 +175,62 @@ class MemoryDocuments:
                 return out
             after = page.next_after
 
+    async def _is_exited(self, store: DocumentStore, scope: Scope,
+                         compartment: Compartment) -> bool:
+        """组织隔间是否已退出；私人隔间恒为假（不额外查库）。"""
+        if compartment.kind != "realm" or compartment.realm_id is None:
+            return False
+        doc = await store.get(scope, _COMPARTMENTS, compartment.realm_id)
+        return doc is not None and doc.body.get("state") == "exited"
+
+    async def _is_marked_org_cache(self, store: DocumentStore, scope: Scope,
+                                   mark_id: str) -> bool:
+        """文档是否显式标记为组织缓存。"""
+        doc = await store.get(scope, _NOTE_MARKS, mark_id)
+        return doc is not None and doc.body.get("origin_kind") == "org_cache"
+
+    async def _is_marked_personal(self, store: DocumentStore, scope: Scope,
+                                  mark_id: str) -> bool:
+        """文档是否显式标记为本人笔记。"""
+        doc = await store.get(scope, _NOTE_MARKS, mark_id)
+        return doc is not None and doc.body.get("origin_kind") == "personal_note"
+
+    async def _query_compartment(self, store: DocumentStore, scope: Scope, collection: str, *,
+                                 where: Mapping[str, Any] | None, order_by: str | None,
+                                 limit: int, after: str | None) -> Page[Document]:
+        """按 ``scope.compartment`` 翻页过滤；全部命中同隔间时与第一、二版翻页逐字相同。"""
+        if await self._is_exited(store, scope, scope.compartment):
+            return Page([], None)
+        first = await store.query(scope, collection, where=where, order_by=order_by,
+                                  limit=limit, after=after)
+        kept = [d for d in first.items if d.label.compartment == scope.compartment]
+        if len(kept) == len(first.items):
+            return first
+        cursor = first.next_after
+        while len(kept) < limit and cursor is not None:
+            more = await store.query(scope, collection, where=where, order_by=order_by,
+                                     limit=limit, after=cursor)
+            for doc in more.items:
+                if doc.label.compartment == scope.compartment:
+                    kept.append(doc)
+                    if len(kept) == limit:
+                        return Page(kept, doc.id)
+            cursor = more.next_after
+        return Page(kept[:limit], cursor)
+
     # ---- 实体 ----
 
     async def entity(self, store: DocumentStore, scope: Scope,
                      entity_id: str) -> Versioned[EntityRecord] | None:
-        """读一个实体与版本；没有（或是别的主人的）返回 None。"""
+        """读一个实体与版本；没有、已退出隔间或别家组织隔间的返回 None。"""
+        if await self._is_exited(store, scope, scope.compartment):
+            return None
         doc = await store.get(scope, ENTITIES, entity_id)
-        return None if doc is None else (entity_from(doc.id, doc.body, doc.label), doc.version)
+        if doc is None:
+            return None
+        if doc.label.compartment != scope.compartment and doc.label.compartment.kind == "realm":
+            return None
+        return (entity_from(doc.id, doc.body, doc.label), doc.version)
 
     async def put_entity(self, uow: UnitOfWork, scope: Scope, e: EntityRecord, *,
                          expected_version: int | None) -> int:
@@ -196,27 +248,54 @@ class MemoryDocuments:
                        where: Mapping[str, Any] | None = None, order_by: str | None = None,
                        limit: int = 100,
                        after: str | None = None) -> Page[Versioned[EntityRecord]]:
-        """按条件查一页实体。"""
-        page = await store.query(scope, ENTITIES, where=where, order_by=order_by,
-                                 limit=limit, after=after)
+        """按条件查一页本隔间实体。"""
+        page = await self._query_compartment(store, scope, ENTITIES, where=where,
+                                             order_by=order_by, limit=limit, after=after)
         return Page([(entity_from(d.id, d.body, d.label), d.version) for d in page.items],
                     page.next_after)
 
     async def all_entities(self, store: DocumentStore, scope: Scope, *,
                            where: Mapping[str, Any] | None = None,
                            order_by: str | None = None) -> list[Versioned[EntityRecord]]:
-        """按条件查出全部实体（翻完所有页）。"""
+        """按条件查出全部实体；导出（``where=None, order_by="created_at"``）跳过组织缓存，
+        其余按本隔间且未退出过滤。"""
+        if where is None and order_by == "created_at" and scope.compartment.kind == "private":
+            docs = await self._all(store, scope, ENTITIES, where=None, order_by=order_by)
+            out: list[Versioned[EntityRecord]] = []
+            for d in docs:
+                if d.label.compartment.kind == "realm" and await self._is_marked_org_cache(
+                        store, scope, f"memory_entity:{d.id}"):
+                    continue
+                out.append((entity_from(d.id, d.body, d.label), d.version))
+            return out
+        if await self._is_exited(store, scope, scope.compartment):
+            return []
         docs = await self._all(store, scope, ENTITIES, where=where, order_by=order_by)
-        return [(entity_from(d.id, d.body, d.label), d.version) for d in docs]
+        return [(entity_from(d.id, d.body, d.label), d.version) for d in docs
+                if d.label.compartment == scope.compartment]
 
     # ---- 断言 ----
 
     async def assertion(self, store: DocumentStore, scope: Scope,
                         assertion_id: str) -> Versioned[AssertionRecord] | None:
-        """读一条断言与版本；没有返回 None。"""
+        """读一条本隔间且未退出的断言与版本；没有返回 None。
+
+        主人本人在私人隔间事务内忘掉跨隔间共享实体时，允许按 id 定位其名下指向该实体的断言以便级联删除。
+        """
+        if await self._is_exited(store, scope, scope.compartment):
+            return None
         doc = await store.get(scope, ASSERTIONS, assertion_id)
-        return None if doc is None else (assertion_from(doc.id, doc.body, doc.label),
-                                         doc.version)
+        if doc is None:
+            return None
+        if doc.label.compartment != scope.compartment:
+            allow_owner_tx = (
+                type(store).__name__ in _TX_STORES
+                and scope.compartment.kind == "private"
+                and scope.actor.kind == "owner"
+            )
+            if not allow_owner_tx:
+                return None
+        return (assertion_from(doc.id, doc.body, doc.label), doc.version)
 
     async def put_assertion(self, uow: UnitOfWork, scope: Scope, a: AssertionRecord, *,
                             expected_version: int | None) -> int:
@@ -235,18 +314,43 @@ class MemoryDocuments:
                          where: Mapping[str, Any] | None = None, order_by: str | None = None,
                          limit: int = 100,
                          after: str | None = None) -> Page[Versioned[AssertionRecord]]:
-        """按条件查一页断言（``where`` 用断言 body 的顶层字段）。"""
-        page = await store.query(scope, ASSERTIONS, where=where, order_by=order_by,
-                                 limit=limit, after=after)
+        """按条件查一页本隔间断言（``where`` 用断言 body 的顶层字段）。"""
+        page = await self._query_compartment(store, scope, ASSERTIONS, where=where,
+                                             order_by=order_by, limit=limit, after=after)
         return Page([(assertion_from(d.id, d.body, d.label), d.version) for d in page.items],
                     page.next_after)
 
     async def all_assertions(self, store: DocumentStore, scope: Scope, *,
                              where: Mapping[str, Any] | None = None,
                              order_by: str | None = None) -> list[Versioned[AssertionRecord]]:
-        """按条件查出全部断言（翻完所有页）。"""
+        """按条件查出全部断言；实体彻底忘掉（``where=None, order_by=None``）扫全隔间，导出
+        （``where=None, order_by="created_at"``）跳过组织缓存且组织隔间只导出本人亲口记的断言，
+        其余按本隔间且未退出硬过滤。"""
+        if where is None and order_by is None:
+            docs = await self._all(store, scope, ASSERTIONS, where=None, order_by=None)
+            return [(assertion_from(d.id, d.body, d.label), d.version) for d in docs]
+        if where is None and order_by == "created_at" and scope.compartment.kind == "private":
+            docs = await self._all(store, scope, ASSERTIONS, where=None, order_by=order_by)
+            return await self._exportable_assertions(store, scope, docs)
+        if await self._is_exited(store, scope, scope.compartment):
+            return []
         docs = await self._all(store, scope, ASSERTIONS, where=where, order_by=order_by)
-        return [(assertion_from(d.id, d.body, d.label), d.version) for d in docs]
+        return [(assertion_from(d.id, d.body, d.label), d.version) for d in docs
+                if d.label.compartment == scope.compartment]
+
+    async def _exportable_assertions(self, store: DocumentStore, scope: Scope,
+                                     docs: list[Document]) -> list[Versioned[AssertionRecord]]:
+        """个人导出用的断言筛选：私人隔间全导，组织隔间只导本人亲口记且非 ``org_cache`` 的断言。"""
+        out: list[Versioned[AssertionRecord]] = []
+        for doc in docs:
+            rec = assertion_from(doc.id, doc.body, doc.label)
+            if doc.label.compartment.kind == "realm":
+                if await self._is_marked_org_cache(store, scope, f"memory_assertion:{doc.id}"):
+                    continue
+                if doc.label.trust != "owner" or rec.current.provenance != "owner_said":
+                    continue
+            out.append((rec, doc.version))
+        return out
 
     # ---- 修订（只新建，不改写） ----
 
@@ -301,9 +405,13 @@ class MemoryDocuments:
 
     async def note(self, store: DocumentStore, scope: Scope,
                    note_id: str) -> Versioned[Note] | None:
-        """读一块笔记与版本；没有返回 None。"""
+        """读一块本隔间且未退出的笔记与版本；没有返回 None。"""
+        if await self._is_exited(store, scope, scope.compartment):
+            return None
         doc = await store.get(scope, NOTES, note_id)
-        return None if doc is None else (Note.from_body(doc.id, doc.body), doc.version)
+        if doc is None or doc.label.compartment != scope.compartment:
+            return None
+        return (Note.from_body(doc.id, doc.body), doc.version)
 
     async def put_note(self, uow: UnitOfWork, scope: Scope, n: Note, *, label: Label) -> None:
         """新建一块笔记（标签由调用方给）；同 id 已存在抛 ``VersionConflict``。"""
@@ -323,9 +431,24 @@ class MemoryDocuments:
         return [ImportBatch.from_body(d.id, d.body) for d in docs]
 
     async def all_notes(self, store: DocumentStore, scope: Scope) -> list[Note]:
-        """本主人的全部笔记块，按建立时间正序（导出用）。"""
+        """本主人的全部笔记块，按建立时间正序；私人导出跳过 ``org_cache``，组织隔间按同隔间且未退出过滤。"""
+        if scope.compartment.kind == "realm":
+            if await self._is_exited(store, scope, scope.compartment):
+                return []
+            docs = await self._all(store, scope, NOTES, where=None, order_by="created_at")
+            return [Note.from_body(d.id, d.body) for d in docs
+                    if d.label.compartment == scope.compartment]
         docs = await self._all(store, scope, NOTES, where=None, order_by="created_at")
-        return [Note.from_body(d.id, d.body) for d in docs]
+        out: list[Note] = []
+        for d in docs:
+            if d.label.compartment.kind == "realm":
+                if await self._is_marked_org_cache(store, scope, f"memory_note:{d.id}"):
+                    continue
+                if d.label.trust != "owner" and not await self._is_marked_personal(
+                        store, scope, f"memory_note:{d.id}"):
+                    continue
+            out.append(Note.from_body(d.id, d.body))
+        return out
 
     async def quota(self, store: DocumentStore, scope: Scope) -> Quota:
         """读本主人的实体数与断言数；还没有配额文档时都是 0、版本 None。"""

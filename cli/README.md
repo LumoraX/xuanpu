@@ -16,6 +16,7 @@
 | `xuanpu migrate --config <文件>` | 平台管理员 | 迁移控制面的表结构 |
 | `xuanpu serve --config <文件>` | 平台管理员 | 启动平台服务 |
 | `xuanpu up` | 自托管的主人 | 单人自托管：检查本机、首次初始化、迁移并起服务 |
+| `xuanpu migrate-orgs --config <文件>` | 平台管理员 | 将试点旧租户幂等迁成组织玄圃并输出对账报告 |
 
 退出码：`0` 成功；`1` 失败（校验不通过、评测有用例未通过、配置不合法、表结构迁移失败等）；`2` 用法错误。
 
@@ -131,6 +132,22 @@ xuanpu up [--data-dir 路径] [--host 127.0.0.1] [--port 8420] [--public-url URL
 | `--check` | 只做第 1 步，不写任何文件；都过了打印「检查通过」，以 `0` 退出 |
 | `--service` | 先确保初始化，再装成开机自启，不前台跑；可以重复跑（改地址、升级之后重装），这时不查端口（服务自己正占着）。macOS：先 `launchctl bootout` 卸下已加载的（没加载不算错），写 `~/Library/LaunchAgents/ai.xuanpu.up.plist`，再 `launchctl bootstrap`（代理还没拆完报 5 或 37 时隔 0.5 秒重试，最多 5 次；日志在 `<数据目录>/logs/`，设置链接在 `xuanpu.out.log` 里）。Linux：写 `~/.config/systemd/user/xuanpu.service`，`systemctl --user daemon-reload`、`enable`、`restart`；检查没过或配置不对（退出码 `3`）时不重启，看 `journalctl --user -u xuanpu`（设置链接也在这里），崩溃照常重启。launchd 排除不了某个退出码，检查没过时也会再拉起，但两次之间至少隔 60 秒（`ThrottleInterval`） |
 | `--reset-password 邮箱` | 本机找回口令：不起 HTTP，打出一条重置链接；数据目录要已初始化 |
+
+### `migrate-orgs`
+
+```bash
+xuanpu migrate-orgs --config xuanpu.yaml [--tenant <租户ID>] [--admin-user <员工ID>] [--dry-run] [--report <路径>]
+```
+
+将旧控制面非影子租户（排除个人主人的影子租户）幂等迁成组织玄圃：为租户建组织主人、按已回填的个人玄圃建签名互联绑定与组织隔间、把部门/岗位/审批策略映射为席位、把共享事项与在途交接迁为组织交办，并输出计数与摘要对账报告（`diff_count == 0` 才标记完成，重复运行 100% 幂等）。
+
+| 选项 | 说明 |
+| --- | --- |
+| `--config` | 服务端配置文件路径，必填 |
+| `--tenant` | 只迁移指定的旧租户标识；省略则迁移全部旧租户 |
+| `--admin-user` | 显式指定唯一组织管理员的旧员工标识；存在多位活跃管理员时必传 |
+| `--dry-run` | 试运行：只输出对账预览与多位管理员候选清单，不写入任何数据 |
+| `--report` | 将 JSON 对账报告写入指定路径；省略则打印到标准输出 |
 
 在命令行沙盒里（不让监听端口）跑 `--check` 的实际输出：
 
