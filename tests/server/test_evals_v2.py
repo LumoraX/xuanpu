@@ -115,10 +115,13 @@ def test_schema_regenerated() -> None:
 
 
 def test_existing_scenarios_still_load() -> None:
-    """仓库里的场景全部照常载入；用了第二版新字段的只有各线登记在 ``LANE_V2_SCENARIOS`` 里的。"""
+    """仓库里的场景全部照常载入；非第三版场景里用了第二版新字段的只有各线登记在 ``LANE_V2_SCENARIOS`` 里的。"""
     loaded = load_scenarios()
     assert loaded
-    assert [s.id for s in loaded if v2_features(s) and s.id not in LANE_V2_SCENARIOS] == []
+    assert [
+        s.id for s in loaded
+        if s.since != "v3" and v2_features(s) and s.id not in LANE_V2_SCENARIOS
+    ] == []
 
 
 LANE_V2_SCENARIOS = frozenset({

@@ -24,7 +24,10 @@ async def test_commands_and_file_tools_share_workspace(world):
     handle = runtime.sandbox
     policy = build_policy('relaxed', workspace_root=handle.workspace_inside)
     tools = {tool.name: tool for tool in office_tools(handle, policy)}
-    assert set(tools) == {'shell_exec'}
+    if handle.backend == 'local':
+        assert set(tools) == {'shell_exec'}
+    else:
+        assert set(tools) == {'file_read', 'file_write', 'shell_exec'}
     result = await tools['shell_exec'].handler({'command': 'mkdir -p outputs; printf result > outputs/result.txt'}, context())
     assert not result.is_error
     read_back = await tools['shell_exec'].handler({'command': 'cat outputs/result.txt'}, context())
