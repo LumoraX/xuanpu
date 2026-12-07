@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
+from server.kernel.owner.domain import OwnerKind  # noqa: TC001 —— get_type_hints 运行时解析
 from server.kernel.scope import OwnerId  # noqa: TC001 —— get_type_hints 运行时解析
 
 if TYPE_CHECKING:
@@ -25,6 +26,7 @@ class OwnerProfile:
         email: 邮箱；可以没有。
         locale: 语言，如 ``zh-CN``、``en``。
         timezone: IANA 时区名，如 ``Asia/Shanghai``。
+        kind: 主人类型，个人或组织；默认个人（第一版的构造方式不变）。
     """
 
     owner_id: OwnerId
@@ -32,6 +34,7 @@ class OwnerProfile:
     email: str | None
     locale: str
     timezone: str
+    kind: OwnerKind = "person"
 
 
 class OwnerProfiles(Protocol):

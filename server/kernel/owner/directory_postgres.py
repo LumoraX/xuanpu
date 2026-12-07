@@ -23,6 +23,7 @@ from server.kernel.owner.domain import (
     OAuthAttempt,
     OneTimeToken,
     Owner,
+    parse_owner_kind,
 )
 from server.kernel.scope import OwnerId
 
@@ -62,7 +63,8 @@ def _need(value: datetime | None) -> datetime:
 
 def _row_to_owner(r: asyncpg.Record) -> Owner:
     """``owners`` 一行转 ``Owner``。"""
-    return Owner(OwnerId(r["owner_id"]), r["status"], _utc(r["created_at"]), _utc(r["erased_at"]))
+    return Owner(OwnerId(r["owner_id"]), r["status"], _utc(r["created_at"]), _utc(r["erased_at"]),
+                 parse_owner_kind(r["kind"]))
 
 
 def _row_to_login(r: asyncpg.Record) -> LoginMethod:
@@ -146,9 +148,15 @@ class PostgresOwnerDirectory:
     async def get_owner(self, owner_id: OwnerId) -> Owner | None:
         """按 id 取主人。"""
         r = await self._pool.fetchrow(
-            f"SELECT owner_id, status, created_at, erased_at FROM {self._t['owners']} "  # noqa: S608
+            f"SELECT owner_id, status, created_at, erased_at, kind FROM {self._t['owners']} "  # noqa: S608
             "WHERE owner_id = $1", owner_id)
         return None if r is None else _row_to_owner(r)
+
+    async def create_organization(self, owner_id: OwnerId, *, now: datetime) -> Owner:
+        """建一位组织主人（无登录方式）；id 已存在抛 ``ConflictError``。"""
+        org = Owner(owner_id, "active", now, kind="organization")
+        await self.create_owner(org, None)
+        return org
 
     async def set_status(self, owner_id: OwnerId, status: OwnerStatus) -> None:
         """改主人状态；不存在抛 ``NotFoundError``。"""
@@ -278,14 +286,14 @@ class PostgresOwnerDirectory:
         """联查会话与主人；过期的不返回。"""
         r = await self._pool.fetchrow(
             "SELECT s.token_hash, s.owner_id, s.client, s.created_at, s.expires_at, "  # noqa: S608
-            "s.last_seen_at, o.status, o.created_at AS o_created_at, o.erased_at "
+            "s.last_seen_at, o.status, o.created_at AS o_created_at, o.erased_at, o.kind "
             f"FROM {self._t['owner_sessions']} s JOIN {self._t['owners']} o "
             "ON o.owner_id = s.owner_id WHERE s.token_hash = $1 AND s.expires_at > $2",
             token_hash, now)
         if r is None:
             return None
         owner = Owner(OwnerId(r["owner_id"]), r["status"], _utc(r["o_created_at"]),
-                      _utc(r["erased_at"]))
+                      _utc(r["erased_at"]), parse_owner_kind(r["kind"]))
         return _row_to_session(r), owner
 
     async def touch_session(self, token_hash: str, at: datetime) -> bool:

@@ -14,6 +14,8 @@ if TYPE_CHECKING:
     from server.kernel.scope import OwnerId
 
 OwnerStatus = Literal["active", "erasing", "erased"]
+OwnerKind = Literal["person", "organization"]
+"""主人的类型：个人，或组织玄圃（契约稿 W4-0 第 3.1 节；同表同隔离，机制零分叉）。"""
 LoginKind = Literal["password", "google", "feishu"]
 TokenPurpose = Literal["verify_email", "reset_password", "setup", "invite"]
 ClientKind = Literal["web", "desktop"]
@@ -30,13 +32,13 @@ _MAX_EMAIL = 254
 
 @dataclass(frozen=True)
 class Owner:
-    """一位主人。``created_at`` 在注销墓碑上为空。"""
+    """一位主人。``created_at`` 在注销墓碑上为空；``kind`` 是个人或组织（组织无口令凭据与登录会话）。"""
 
     owner_id: OwnerId
     status: OwnerStatus
     created_at: datetime | None
     erased_at: datetime | None = None
-    kind: Literal["person"] = "person"
+    kind: OwnerKind = "person"
 
 
 @dataclass(frozen=True)
@@ -93,6 +95,15 @@ class OAuthAttempt:
     setup_token_hash: str | None = None
 
 
+def parse_owner_kind(raw: object) -> OwnerKind:
+    """库里读出的主人类型转 ``OwnerKind``；不认得的取值是坏数据，抛 ``ValueError``（不悄悄当个人）。"""
+    if raw == "person":
+        return "person"
+    if raw == "organization":
+        return "organization"
+    raise ValueError(f"不认得的主人类型：{raw!r}")
+
+
 def normalize_email(raw: str) -> str:
     """去两端空白、转小写；不像邮箱的抛 ``InvalidRequestError``。"""
     email = raw.strip().lower()
@@ -105,5 +116,5 @@ def normalize_email(raw: str) -> str:
 __all__ = [
     "INVITE_TTL", "OAUTH_TTL", "RESET_TTL", "SETUP_TTL", "TOUCH_INTERVAL", "VERIFY_TTL",
     "AuthSession", "ClientKind", "LoginKind", "LoginMethod", "OAuthAttempt", "OneTimeToken",
-    "Owner", "OwnerStatus", "TokenPurpose", "normalize_email",
+    "Owner", "OwnerKind", "OwnerStatus", "TokenPurpose", "normalize_email", "parse_owner_kind",
 ]

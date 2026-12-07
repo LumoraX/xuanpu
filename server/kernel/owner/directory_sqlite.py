@@ -28,6 +28,7 @@ from server.kernel.owner.domain import (
     Owner,
     OwnerStatus,
     TokenPurpose,
+    parse_owner_kind,
 )
 from server.kernel.scope import OwnerId
 from server.kernel.storage.migrations.runner import apply_sqlite
@@ -70,8 +71,9 @@ def _need(value: str | None) -> datetime:
 
 def _row_to_owner(r: Iterable[Any]) -> Owner:
     """``xp_owners`` 一行转 ``Owner``。"""
-    owner_id, status, created_at, erased_at = r
-    return Owner(OwnerId(owner_id), status, _dt(created_at), _dt(erased_at))
+    owner_id, status, created_at, erased_at, kind = r
+    return Owner(OwnerId(owner_id), status, _dt(created_at), _dt(erased_at),
+                 parse_owner_kind(kind))
 
 
 def _row_to_login(r: tuple[Any, ...]) -> LoginMethod:
@@ -191,9 +193,15 @@ class SqliteOwnerDirectory:
     async def get_owner(self, owner_id: OwnerId) -> Owner | None:
         """按 id 取主人。"""
         r = await self._one(
-            "SELECT owner_id, status, created_at, erased_at FROM xp_owners WHERE owner_id = ?",
+            "SELECT owner_id, status, created_at, erased_at, kind FROM xp_owners WHERE owner_id = ?",
             (owner_id,))
         return None if r is None else _row_to_owner(r)
+
+    async def create_organization(self, owner_id: OwnerId, *, now: datetime) -> Owner:
+        """建一位组织主人（无登录方式）；id 已存在抛 ``ConflictError``。"""
+        org = Owner(owner_id, "active", now, kind="organization")
+        await self.create_owner(org, None)
+        return org
 
     async def set_status(self, owner_id: OwnerId, status: OwnerStatus) -> None:
         """改主人状态；不存在抛 ``NotFoundError``。"""
@@ -326,7 +334,7 @@ class SqliteOwnerDirectory:
         """联查会话与主人；过期的不返回。"""
         r = await self._one(
             "SELECT s.token_hash, s.owner_id, s.client, s.created_at, s.expires_at, "
-            "s.last_seen_at, o.owner_id, o.status, o.created_at, o.erased_at "
+            "s.last_seen_at, o.owner_id, o.status, o.created_at, o.erased_at, o.kind "
             "FROM xp_owner_sessions s JOIN xp_owners o ON o.owner_id = s.owner_id "
             "WHERE s.token_hash = ? AND s.expires_at > ?", (token_hash, _ts(now)))
         if r is None:

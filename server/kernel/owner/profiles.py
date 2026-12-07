@@ -13,12 +13,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from server.kernel.errors import InvalidRequestError, NotFoundError
 from server.kernel.owner.deferred import Deferred, resolve
+from server.kernel.owner.domain import parse_owner_kind
 from server.kernel.owner.ports import OwnerProfile
 from server.kernel.scope import OWNER_LABEL
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from server.kernel.owner.domain import OwnerKind
     from server.kernel.scope import Scope
     from server.kernel.storage.ports import Document, Storage, UnitOfWork
 
@@ -66,19 +68,33 @@ def validate_skin(s: str) -> str:
 
 
 def _body(profile: OwnerProfile, prefs: Preferences) -> dict[str, Any]:
-    """资料与偏好合成文档正文（主人 id 在作用域里，不入正文）。"""
-    return {
+    """资料与偏好合成文档正文（主人 id 在作用域里，不入正文）。
+
+    个人资料的正文不写 ``kind`` 键，与第一版逐字相同；只有组织资料写 ``kind: organization``。
+    """
+    body: dict[str, Any] = {
         "display_name": profile.display_name, "email": profile.email,
         "locale": profile.locale, "timezone": profile.timezone,
         "prefs": {"skin": prefs.skin, "tianyan": prefs.tianyan},
     }
+    if profile.kind != "person":
+        body["kind"] = profile.kind
+    return body
+
+
+def _kind(body: Mapping[str, Any]) -> OwnerKind:
+    """正文里的主人类型：没有 ``kind`` 键就是个人（第一版只写个人资料）；不认得的取值抛 ``ValueError``。"""
+    if "kind" not in body:
+        return "person"
+    return parse_owner_kind(body["kind"])
 
 
 def _parse(scope: Scope, doc: Document) -> tuple[OwnerProfile, Preferences]:
     """文档还原成资料与偏好；缺字段就是坏数据，直接抛 ``KeyError``。"""
     b = doc.body
     profile = OwnerProfile(owner_id=scope.owner_id, display_name=b["display_name"],
-                           email=b["email"], locale=b["locale"], timezone=b["timezone"])
+                           email=b["email"], locale=b["locale"], timezone=b["timezone"],
+                           kind=_kind(b))
     p = b["prefs"]
     return profile, Preferences(skin=p["skin"], tianyan=p["tianyan"])
 

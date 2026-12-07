@@ -69,6 +69,12 @@ class MemoryOwnerDirectory:
         async with self._lock:
             return self._owners.get(owner_id)
 
+    async def create_organization(self, owner_id: OwnerId, *, now: datetime) -> Owner:
+        """建一位组织主人（无登录方式）；id 已存在抛 ``ConflictError``。"""
+        org = Owner(owner_id, "active", now, kind="organization")
+        await self.create_owner(org, None)
+        return org
+
     async def set_status(self, owner_id: OwnerId, status: OwnerStatus) -> None:
         """改主人状态；主人不存在抛 ``NotFoundError``。"""
         async with self._lock:
@@ -108,7 +114,8 @@ class MemoryOwnerDirectory:
         async with self._lock:
             self._require_owner(owner_id)
             self._drop_rows(owner_id, keep_legacy=True)
-            self._owners[owner_id] = Owner(owner_id, "erased", None, erased_at)
+            kind = self._owners[owner_id].kind
+            self._owners[owner_id] = Owner(owner_id, "erased", None, erased_at, kind)
 
     async def find_login(self, kind: LoginKind, subject: str) -> LoginMethod | None:
         """按种类与标识找登录方式。"""
