@@ -1,4 +1,4 @@
-"""闸门与撤回的端口（规范第 7.1 节；第 3 波加法见 W3-0 契约稿第 3.1 节）。
+"""闸门与撤回的端口（规范第 7.1 节；第 3 波加法见 W3-0 契约稿第 3.1 节，第 4 波加法见 W4-0 契约稿第 4.1 节）。
 
 副作用必经闸门：命令总线把每次 ``dispatch`` 拼成一条 ``GateRequest`` 交给 ``Gate.decide``，
 放行才动手，做完用 ``Gate.record`` 留痕。主人自己地盘里的改动登记进 ``UndoRegistry``，
@@ -19,7 +19,11 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from server.kernel.errors import ConflictError, NotFoundError
 from server.kernel.models.ports import UsagePurpose  # noqa: TC001 —— get_type_hints 运行时解析
-from server.kernel.scope import Label, Scope  # noqa: TC001 —— get_type_hints 运行时解析
+from server.kernel.scope import (  # noqa: TC001 —— get_type_hints 运行时解析
+    Compartment,
+    Label,
+    Scope,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -31,8 +35,8 @@ if TYPE_CHECKING:
 Change = Literal["create", "modify", "delete", "none"]
 """这次动作对已有东西做什么。"""
 
-Protected = Literal["soul", "grant", "setting"]
-"""受保护的对象：魂、授权、设置。"""
+Protected = Literal["soul", "grant", "setting", "plugin", "federation", "org_policy"]
+"""受保护的对象：魂、授权、设置；第三版加插件、互联（加入、退出组织）与组织制度（席位、目标、制度）。"""
 
 
 class EffectClass(StrEnum):
@@ -67,8 +71,9 @@ class Origin(StrEnum):
     """只由外面读来的内容引出。"""
 
 
-Basis = Literal["owner_said", "grant", "silence_rule"]
-"""判定的依据：主人亲口说的（或主人拍板批准的）、长期授权、久不回的规则（ADR 0035 第 2 条）。"""
+Basis = Literal["owner_said", "grant", "silence_rule", "seat_accepted"]
+"""判定的依据：主人亲口说的（或主人拍板批准的）、长期授权、久不回的规则（ADR 0035 第 2 条）；
+第三版加组织审批席位经组织管家验收（``seat_accepted``）。"""
 
 SilenceIntent = Literal["do", "skip"]
 """管家先说好的「到时还没回我打算怎么办」：做，或不做。"""
@@ -150,6 +155,11 @@ class GateRequest:
         deferral_ref: 门后执行的暂存号，由命令总线填。
         claimed_origin: 被命令总线或闸门降级前声称的来源，留痕用。
         owner_seal: 命令总线核过「主人说的」后盖的戳；只有命令总线能填，闸门验不过就降级。
+        target_compartment: 第三版：动作落到哪个隔间；``None`` 即作用域的隔间。
+        cross_compartment_confirmed: 第三版：主人（或组织管理员）已当次确认这次跨隔间；只有执行者
+            是主人本人时判定表才认它。
+        seat_seal: 第三版：组织审批席位由匠人坐、经组织管家代码验收后盖的章；闸门验过才算数，
+            与 ``owner_seal`` 一样不进摘要、不落库。
     """
 
     scope: Scope
@@ -169,6 +179,9 @@ class GateRequest:
     deferral_ref: str | None = None
     claimed_origin: Origin | None = None
     owner_seal: OwnerSaidSeal | None = None
+    target_compartment: Compartment | None = None
+    cross_compartment_confirmed: bool = False
+    seat_seal: OwnerSaidSeal | None = None
 
 
 @dataclass(frozen=True)

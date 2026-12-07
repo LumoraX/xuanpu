@@ -100,6 +100,8 @@ class TestFakeMemory(MemoryContract, MemoryV2Contract):  # tests/contracts/test_
 
 **主人类型。** `Owner.kind` 与 `OwnerProfile.kind` 是 `"person" | "organization"`（默认个人）；`OwnerDirectory.create_organization` 建组织主人，三份目录实现都读出 `xp_owners.kind` 列（见[账号体系](accounts.md)）。组织主人与个人主人同表同隔离，`own_` + ULID。
 
+**第三版判定表。** `server/kernel/gate/policy_v3.py::judge_v3`，`PolicyContext(table="v3")` 时由 `judge` 转去：R0 → R1 → R2 → **R14** → R3 → R4 → R10 → R11 → R12 → **R15** → R13 → R8 → R7 → R9，仍是零 IO 纯函数。R14 跨隔间：`seal.is_cross_compartment(request)` 收集输入标签与 `facts.carried_labels` 里隔间不等于目标隔间（`target_compartment`，缺省为作用域的隔间）的源隔间，非空即跨；不是「主人本人（或经签发的组织管理员）且 `cross_compartment_confirmed`」就停下——有暂存号（命令总线派发）等主人当次确认、不给 `wait_until`，没暂存（直调）就拒；它排在 R3、R10、R11、R12 之前，长期授权与写本地都绕不过去。R15 组织审批（`APPROVAL`）：个人主人下拒；组织主人下管理员亲手批且没染外来放行（依据 `owner_said`），席位验收章验过（`PolicyContext.seat_vouched`）且没染外来放行（依据 `seat_accepted`），其余等负责席位或管理员拍板、不给 `wait_until`。R13 在第三版只拒 `MONEY`。第三版的理由句子与英文对照 `REASON_EN_V3` 都在 `policy_v3.py`。R1 保护的对象加了 `plugin`、`federation`、`org_policy`（`Protected`），哪怕 `change="create"`。`seal.owner_actor(..., allow_org_admin=True)` 认经签发的组织管理员（`actor.kind == "owner"` 且 id 非空）；R10 在第三版表里用它。`GateRequest` 末尾加 `target_compartment`、`cross_compartment_confirmed`、`seat_seal`（戳与章都不进 `seal_digest`）；`PolicyContext` 加 `owner_kind`、`seat_vouched`，第一、二版表收到它们就报调用方的错。`table="v1"`、`"v2"` 的判定逐字不变；真闸门与命令总线还没切到第三版表（W4-0b 后续任务接）。
+
 ## 闸门与撤回（L6）
 
 设计见[L6 设计稿](../superpowers/specs/2026-11-30-v1-l06-gate-undo.md)。代码分两处：`server/kernel/gate/policy.py` 是纯函数判定表；`server/contexts/governance/` 是治理上下文（`domain/`、`application/`、`adapters/documents.py`、`forms.py`、`events.py`、`context.yaml`），组合模块 `server/composition/gate.py` 把它接到组合根。

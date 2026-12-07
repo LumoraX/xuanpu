@@ -13,6 +13,10 @@ R10 让 ``owner_said`` 直接放行对外，所以闸门不信请求里的 ``ori
 
 本模块只依赖标准库与 ``server.kernel.gate.ports``；``owner_actor`` 定义在这里，由
 ``server.kernel.gate.policy`` 转出（判定表 R10 与验戳用同一个判断）。
+
+第三版（W4-0 契约稿第 4.1 节）：``owner_actor(..., allow_org_admin=True)`` 还认经 ``ScopeIssuer`` 签发的
+组织管理员作用域；``is_cross_compartment`` 算这次动作是否把别的隔间的数据带过去（判定表 R14 用）。
+摘要不编码 ``owner_seal`` 与 ``seat_seal`` 两枚戳：戳盖在摘要上，不能覆盖自己。
 """
 
 from __future__ import annotations
@@ -25,20 +29,52 @@ import secrets
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from server.kernel.gate.ports import GateRequest, Origin, OwnerSaidSeal
+
+if TYPE_CHECKING:
+    from server.kernel.scope import Compartment
 
 _KEY_BYTES = 32
 """钥匙长度：32 字节随机数。"""
 
-_SEAL_FIELD = "owner_seal"
-"""摘要里唯一不编码的字段：戳本身。"""
+_SEAL_FIELDS = frozenset({"owner_seal", "seat_seal"})
+"""摘要里不编码的字段：两枚戳本身（「主人说的」戳与第三版的席位验收章）。"""
 
 
-def owner_actor(request: GateRequest) -> bool:
-    """执行者是不是主人本人：``actor.kind == "owner"`` 且 ``actor.id == scope.owner_id``。"""
+def owner_actor(request: GateRequest, *, allow_org_admin: bool = False) -> bool:
+    """执行者是不是主人本人。
+
+    ``allow_org_admin=False``（第一、二版）：``actor.kind == "owner"`` 且 ``actor.id == scope.owner_id``。
+    ``allow_org_admin=True``（第三版）：``actor.kind == "owner"`` 且 ``actor.id`` 非空——``Scope.as_actor``
+    造不出 ``owner`` 执行者，拿到它的唯一途径是 ``ScopeIssuer.owner`` 或 ``ScopeIssuer.org_admin``，
+    所以组织作用域里 id 是管理员个人 ``owner_id`` 的也算。
+    """
     actor = request.scope.actor
-    return actor.kind == "owner" and actor.id == request.scope.owner_id
+    if actor.kind != "owner":
+        return False
+    if allow_org_admin:
+        return bool(actor.id)
+    return actor.id == request.scope.owner_id
+
+
+def is_cross_compartment(request: GateRequest) -> tuple[bool, tuple[Compartment, ...]]:
+    """这次动作是否跨隔间，以及数据来自哪些别的隔间。
+
+    目标隔间 ``dest = request.target_compartment or request.scope.compartment``；收集
+    ``input_labels`` 与 ``facts.carried_labels`` 里 ``label.compartment != dest`` 的隔间（去重、保序），
+    非空即算跨隔间。
+    """
+    dest = request.target_compartment or request.scope.compartment
+    labels = request.input_labels
+    if request.facts is not None:
+        labels = labels + request.facts.carried_labels
+    sources: list[Compartment] = []
+    for label in labels:
+        if label.compartment != dest and label.compartment not in sources:
+            sources.append(label.compartment)
+    return bool(sources), tuple(sources)
 
 
 def _stamp(value: datetime) -> str:
@@ -92,7 +128,7 @@ def _canon(value: object) -> object:
 
 
 def seal_digest(request: GateRequest) -> bytes:
-    """请求除 ``owner_seal`` 外全部字段的规范 JSON 编码（UTF-8 字节）。
+    """请求除 ``owner_seal``、``seat_seal`` 外全部字段的规范 JSON 编码（UTF-8 字节）。
 
     ``json.dumps(sort_keys=True, ensure_ascii=False, separators=(",", ":"))``；嵌套的作用域、
     ``facts``、标签一并展开。字段是按 ``GateRequest`` 的定义逐个取的，以后加的字段自动进摘要。
@@ -102,7 +138,7 @@ def seal_digest(request: GateRequest) -> bytes:
         TypeError: 请求里有不认识的类型。
     """
     body = {f.name: _canon(getattr(request, f.name))
-            for f in dataclasses.fields(request) if f.name != _SEAL_FIELD}
+            for f in dataclasses.fields(request) if f.name not in _SEAL_FIELDS}
     text = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return text.encode("utf-8")
 
@@ -166,4 +202,4 @@ def screen_owner_said(request: GateRequest, key: SealKey | None) -> tuple[GateRe
     return demoted, False
 
 
-__all__ = ["SealKey", "owner_actor", "screen_owner_said", "seal_digest"]
+__all__ = ["SealKey", "is_cross_compartment", "owner_actor", "screen_owner_said", "seal_digest"]
