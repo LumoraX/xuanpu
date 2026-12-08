@@ -124,7 +124,8 @@ async def test_external_value_is_scrubbed_after_resolve() -> None:
     await turn(r, "X公司", [
         model_reply(understand(needs_outside="owner_asked")),
         model_reply(tool_call(READ_EXTERNAL, handle="ext:1", question="联系人是谁")),
-        reply(json.dumps({"facts": [{"subject": "X公司", "predicate": "联系人",
+        reply(json.dumps({"facts": [{"subject": "X公司", "subject_kind": "organization",
+                                     "predicate": "联系人",
                                      "value": "XCorp 王五 13812345678"}]}, ensure_ascii=False)),
         model_reply(tool_call(WEB_SEARCH, query={"$ext": "ext:1.facts.0.value"})),
         answer("搜了。"),

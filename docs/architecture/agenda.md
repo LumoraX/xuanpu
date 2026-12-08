@@ -51,9 +51,9 @@
 | 待办 | `agenda.create_todo`、`update_todo`、`complete_todo`、`reopen_todo`、`delete_todo`、`retry_sync` | 删 / 旧值 / 重开 / 完成 / `restore_item` / 删 |
 | 日程 | `agenda.create_event`、`update_event`、`delete_event`、`draft_invitation`、`discard_invitation` | 删 / 旧值 / `restore_item` / 丢弃 / `restore_item` |
 | 提醒 | `agenda.set_reminder`、`update_reminder`、`cancel_reminder` | 取消 / 旧值 / `restore_item` |
-| 事项 | `agenda.create_matter`、`update_matter`、`archive_matter`、`record_commitment`、`update_commitment`、`close_commitment`、`delete_commitment`、`restore_item` | 归档 / 旧值 / 回到原状态 / 删 / 旧值 / `restore_item` / `restore_item` / 对应的删 |
+| 事项 | `agenda.create_matter`、`update_matter`、`archive_matter`、`delete_matter`、`record_commitment`、`update_commitment`、`close_commitment`、`delete_commitment`、`restore_item` | 归档 / 旧值 / 回到原状态 / `restore_item` / 删 / 旧值 / `restore_item` / `restore_item` / 对应的删 |
 
-查询（各栏的 `list_query`）：`agenda.list_todos`、`list_events`、`list_reminders`、`list_matters`、`list_commitments`、`list_invitations`、`today`、`conflicts`、`sync_status`。
+查询（各栏的 `list_query`）：`agenda.list_todos`、`list_events`、`list_reminders`、`list_matters`、`list_commitments`、`list_invitations`、`today`、`conflicts`、`sync_status`（各列表项均返回 `trust` 与完整 `label`）。
 
 `AgendaApi` 交回的 `Todo`、`CalendarEvent`、`CommitmentDue` 带 `label`：本地条目是文档上存着的标签，外部条目是来源条目的标签（合并视图 `EventView`、`TodoView` 带着它，命令与查询结果的 JSON 里是 `label: {compartment, trust, sensitivity}`）；管家据此给撞车、晨报里的标题定标签。
 

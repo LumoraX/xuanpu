@@ -20,6 +20,13 @@
   const MEASURE_MS = 5000;
   const SLOW_FRAME_MS = 50;
   const MAX_MEASURED_GAP_MS = 500;
+  const WORLD_THROTTLE_MS = 1000;
+  const EMPTY_WORLD = { todos: [], events: [], reminders: [], matters: [], booksCount: 0 };
+  const STATION_ROUTES = {
+    tv: "/space/todos", todos: "/space/todos",
+    books: "/space/files", cabinet: "/space/matters", matters: "/space/matters",
+    reminders: "/more/reminders", calendar: "/more/calendar",
+  };
   const FLAT_LIMIT = 30;
   const NEXT_TIER = { high: "low", low: "flat", flat: "flat" };
   const SKIN_LABELS = { "builtin:courtyard": "stage_skin_courtyard", "builtin:control-center": "stage_skin_control_center" };
@@ -219,7 +226,17 @@
     schedule(view);
   }
 
-  /** 按当前状态（或天眼回放的状态）画：平铺档列文字；否则交给皮肤 cast / play / settle。fresh 时不补播旧动作。 */
+  /** 把当前已取到的世界状态（待办/日程/提醒/事项/资料数）同步给已挂载的皮肤。 */
+  function applyWorld(view) {
+    if (!view.scene || typeof view.scene.setWorld !== "function" || !view.world) return;
+    try {
+      view.scene.setWorld(view.world);
+    } catch (err) {
+      skinFailed(view, err);
+    }
+  }
+
+  /** 按当前状态（或天眼回放的状态）画：平铺档列文字；否则交给皮肤 cast / play / settle 并同步世界状态。fresh 时不补播旧动作。 */
   function drawNow(view, fresh) {
     const scene = view.replaying ? view.replayScene : XV1.stageModel.toScene(view.state, view.t);
     view.flat.hidden = view.tier !== "flat";
@@ -230,19 +247,26 @@
       for (const beat of unseen) view.played.add(beat.event_ref);
       if (!fresh && !view.replaying && view.tier === "high" && unseen.length && typeof view.scene.play === "function") view.scene.play(unseen);
       view.scene.settle(scene.poses);
+      if (typeof view.scene.setWorld === "function" && view.world) view.scene.setWorld(view.world);
     } catch (err) {
       skinFailed(view, err);
     }
   }
 
-  /** 给皮肤的宿主回调：角色外观用小院的画法（有就用），点击第一版不接。 */
-  function hostCallbacks() {
+  /** 点舞台上的看板/书架/档案柜或大屏按钮时跳到对应页面。 */
+  function openTarget(view, key) {
+    const path = STATION_ROUTES[key];
+    if (path && view.deps && typeof view.deps.navigate === "function") view.deps.navigate(path);
+  }
+
+  /** 给皮肤的宿主回调：角色外观用小院的画法（有就用），站点与大屏点击跳对应视图。 */
+  function hostCallbacks(view) {
     const art = root.Courtyard && root.Courtyard.art;
     return {
       look: key => (art ? art.resolveLook(art.loadLooks(), key) : {}),
       onSelect: () => {},
-      onStationClick: () => {},
-      open: () => {},
+      onStationClick: key => openTarget(view, key),
+      open: target => openTarget(view, target),
     };
   }
 
@@ -250,7 +274,7 @@
   function mountCourtyard(view) {
     const def = root.XuanpuPluginHost && root.XuanpuPluginHost.get(COURTYARD);
     if (!def || !def.skin || typeof def.skin.create !== "function") throw new Error("xv1: courtyard skin is not registered");
-    const scene = def.skin.create(view.canvas, hostCallbacks());
+    const scene = def.skin.create(view.canvas, hostCallbacks(view));
     if (!scene) throw new Error("xv1: courtyard skin returned no scene");
     view.activeId = COURTYARD;
     view.notes.skin = "";
@@ -297,7 +321,7 @@
       else if (!listed.available) reason = "stage_skin_unsupported";
       else if (view.broken.has(chosen)) reason = "stage_skin_failed";
     }
-    const scene = Stage.createScene(view.canvas, hostCallbacks());
+    const scene = Stage.createScene(view.canvas, hostCallbacks(view));
     if (!scene) throw new Error("xv1: no stage skin could be mounted");
     view.activeId = Stage.activeId();
     if (!reason && view.activeId !== chosen) reason = "stage_skin_failed";
@@ -393,13 +417,43 @@
     if (redraw) drawNow(view, false);
   }
 
-  /** 流帧：首批取回之前先攒着；之后只吃 seq 大于 last_seq 且带 stage 的。 */
+  /** 收到事务或资料变更事件后节流重拉舞台世界状态，让看板实时更新。 */
+  async function refreshWorld(view) {
+    if (view.disposed) return;
+    try {
+      const body = await view.deps.api.get("/v2/stage");
+      if (view.disposed) return;
+      view.world = body && body.world && typeof body.world === "object" ? body.world : EMPTY_WORLD;
+      applyWorld(view);
+    } catch (err) {
+      if (!view.disposed) root.console.warn("xv1: stage could not refresh world", err);
+    }
+  }
+
+  function queueWorldRefresh(view) {
+    if (view.disposed) return;
+    if (view.worldTimer) { view.worldPending = true; return; }
+    refreshWorld(view);
+    view.worldTimer = root.setTimeout(() => {
+      view.worldTimer = null;
+      if (view.worldPending && !view.disposed) {
+        view.worldPending = false;
+        refreshWorld(view);
+      }
+    }, WORLD_THROTTLE_MS);
+  }
+
+  /** 流帧：首批取回之前先攒着；之后只吃 seq 大于 last_seq 的（带 stage 的画动作，agenda/vault 刷新看板）。 */
   function onFrame(view, envelope) {
     if (!view.loaded) { view.pending.push(envelope); return; }
     const seq = Number(envelope && envelope.seq);
-    if (!(seq > view.lastSeq) || !envelope.stage) return;
+    if (!(seq > view.lastSeq)) return;
+    const type = typeof (envelope && envelope.type) === "string" ? envelope.type : "";
+    const worldChanged = type.startsWith("agenda.") || type.startsWith("vault.");
+    if (!envelope.stage && !worldChanged) return;
     view.lastSeq = seq;
-    accept(view, envelope.stage, true);
+    if (envelope.stage) accept(view, envelope.stage, true);
+    if (worldChanged) queueWorldRefresh(view);
   }
 
   /**
@@ -420,6 +474,7 @@
       const body = await view.deps.api.get("/v2/stage");
       if (view.disposed) return;
       for (const event of Array.isArray(body.events) ? body.events : []) accept(view, event, false);
+      if (body && body.world && typeof body.world === "object") view.world = body.world;
       view.lastSeq = Number(body.last_seq) || 0;
       head = view.lastSeq;
     } catch (err) {
@@ -558,6 +613,7 @@
     view.gen += 1;
     closeTianyan(view);
     if (view.unsubscribe) view.unsubscribe();
+    if (view.worldTimer) { root.clearTimeout(view.worldTimer); view.worldTimer = null; }
     if (view.offChange) view.offChange();
     if (view.offResize) view.offResize();
     destroyScene(view);
@@ -584,7 +640,7 @@
     const doc = deps.document || root.document;
     const view = {
       deps, doc, t: deps.t, el: rootEl, env: deviceEnv(doc), preferences: (deps.me && deps.me.preferences) || {},
-      state: XV1.stageModel.empty(), loaded: false, pending: [], lastSeq: 0, played: new Set(), broken: new Set(),
+      state: XV1.stageModel.empty(), world: null, worldTimer: null, worldPending: false, loaded: false, pending: [], lastSeq: 0, played: new Set(), broken: new Set(),
       hasWebgl2: true, tier: "high", notes: { tier: "", skin: "", data: "" }, scene: null, activeId: null, gen: 0,
       renderQueued: false, replaying: false, replayScene: null, tianyan: null, tianyanBox: null, tianyanGen: 0,
       disposed: false, unsubscribe: null, offChange: null, offResize: null, remoteSkins: [],

@@ -5,6 +5,9 @@ owner: L7
 commands:
   - memory.create_entity
   - memory.update_entity
+  - memory.reclassify_entity
+  - memory.deactivate_entity
+  - memory.reactivate_entity
   - memory.merge_entities
   - memory.unmerge_entities
   - memory.record

@@ -48,12 +48,27 @@ def _label(zh: str, en: str) -> JsonDict:
     return {"label": {"zh": zh, "en": en}}
 
 
+class CreateDocumentInput(BaseModel):
+    """动态新建一份 Markdown 文档的入参（供管家或项目匠人直接写入资料库）。"""
+
+    name: str = Field(min_length=1, max_length=200,
+                      json_schema_extra=_label("文档名", "Document name"))
+    content: str = Field("", max_length=200_000,
+                         json_schema_extra=_label("正文（Markdown）", "Content (Markdown)"))
+    matter_id: str | None = Field(None, json_schema_extra=_label("所属事项", "Matter"))
+    folder: str = Field("", max_length=200,
+                        json_schema_extra=_label("文件夹（可选，如 第一阶段）",
+                                                 "Folder (optional)"))
+
+
 class UploadInput(BaseModel):
     """上传一个新文件的入参（只新建，不动已有文件）。"""
 
     file: BlobRef = Field(json_schema_extra=_label("文件", "File"))
     name: str = Field(min_length=1, json_schema_extra=_label("文件名", "Name"))
     matter_id: str | None = Field(None, json_schema_extra=_label("所属事项", "Matter"))
+    folder: str = Field("", max_length=200,
+                        json_schema_extra=_label("文件夹（可选）", "Folder (optional)"))
 
 
 class ReplaceInput(BaseModel):
@@ -73,10 +88,13 @@ class RenameInput(BaseModel):
 
 
 class MoveInput(BaseModel):
-    """挪事项的入参。"""
+    """挪事项或文件夹的入参。"""
 
     file_id: str = Field(json_schema_extra=_label("文件", "File"))
     matter_id: str | None = Field(None, json_schema_extra=_label("挪到事项", "Matter"))
+    folder: str | None = Field(None, max_length=200,
+                               json_schema_extra=_label("挪到文件夹（空串为根目录）",
+                                                        "Folder (empty for root)"))
 
 
 class FileInput(BaseModel):
@@ -131,6 +149,23 @@ class _Handlers:
             raise InvalidRequestError(f"文件引用只能指向上传的文件（{UPLOADS_PREFIX}…）")
         return await self._storage().blobs.get(scope, ref)
 
+    async def create_document(self, scope: Scope, payload: BaseModel,
+                              ctx: CommandContext) -> CommandResult:
+        """新建一份 Markdown 文档直接存进资料库；反向是删除。"""
+        assert isinstance(payload, CreateDocumentInput)
+        cleaned = payload.name.strip()
+        if not cleaned:
+            raise InvalidRequestError("文档名不能为空")
+        filename = cleaned if cleaned.lower().endswith((".md", ".txt")) else f"{cleaned}.md"
+        label = strictest(ctx.labels) if ctx.labels else Label(scope.compartment, "owner")
+        ref = await self._vault().store(
+            scope, filename, payload.content.encode("utf-8"), "text/markdown",
+            label=label, matter_id=payload.matter_id, folder=payload.folder)
+        return await self._done(
+            scope, "vault.delete_file", {"file_id": ref.id}, "新建了一份文档",
+            {"file_id": ref.id, "name": ref.name, "version": ref.version,
+             "matter_id": payload.matter_id, "folder": ref.folder})
+
     async def upload(self, scope: Scope, payload: BaseModel,
                      ctx: CommandContext) -> CommandResult:
         """上传新文件：读出 uploads/ 的字节存进资料库，再删掉上传那份；反向是删除。"""
@@ -138,10 +173,12 @@ class _Handlers:
         label = strictest(ctx.labels) if ctx.labels else Label(scope.compartment, "owner")
         data = await self._read_upload(scope, payload.file)
         ref = await self._vault().store(scope, payload.name, data, payload.file.content_type,
-                                        label=label, matter_id=payload.matter_id)
+                                        label=label, matter_id=payload.matter_id,
+                                        folder=payload.folder)
         await self._storage().blobs.delete(scope, payload.file)
         return await self._done(scope, "vault.delete_file", {"file_id": ref.id},
-                                "上传了一个文件", {"file_id": ref.id, "version": ref.version})
+                                "上传了一个文件", {"file_id": ref.id, "version": ref.version,
+                                               "folder": ref.folder})
 
     async def replace(self, scope: Scope, payload: BaseModel,
                       ctx: CommandContext) -> CommandResult:
@@ -171,13 +208,16 @@ class _Handlers:
                                 {"file_id": ref.id, "name": ref.name})
 
     async def move(self, scope: Scope, payload: BaseModel, ctx: CommandContext) -> CommandResult:
-        """换事项；反向是挪回原事项。"""
+        """换事项或文件夹；反向是挪回原事项与原文件夹。"""
         assert isinstance(payload, MoveInput)
-        old = (await self._vault().info(scope, payload.file_id)).matter_id
-        ref = await self._vault().move(scope, payload.file_id, payload.matter_id)
-        return await self._done(scope, "vault.move_file",
-                                {"file_id": ref.id, "matter_id": old}, "挪了一个文件的事项",
-                                {"file_id": ref.id, "matter_id": payload.matter_id})
+        old = await self._vault().info(scope, payload.file_id)
+        ref = await self._vault().move(
+            scope, payload.file_id, payload.matter_id, folder=payload.folder)
+        return await self._done(
+            scope, "vault.move_file",
+            {"file_id": ref.id, "matter_id": old.matter_id, "folder": old.folder},
+            "挪了一个文件的位置",
+            {"file_id": ref.id, "matter_id": payload.matter_id, "folder": ref.folder})
 
     async def delete(self, scope: Scope, payload: BaseModel,
                      ctx: CommandContext) -> CommandResult:
@@ -220,9 +260,11 @@ def _spec(name: str, model: type[BaseModel], handler: object, change: Change,
 
 def command_specs(*, vault: Provider[VaultService], undo: Provider[UndoRegistry],
                   storage: Provider[Storage], purge: Provider[PurgePlanner]) -> list[CommandSpec]:
-    """资料库的七条命令。"""
+    """资料库的八条命令。"""
     h = _Handlers(vault, undo, storage, purge)
     return [
+        _spec("vault.create_document", CreateDocumentInput, h.create_document, "create",
+              "新建文档", "Create a document"),
         _spec("vault.upload_file", UploadInput, h.upload, "create", "上传文件", "Upload a file"),
         _spec("vault.replace_file", ReplaceInput, h.replace, "modify",
               "替换文件（加一个新版本）", "Replace file (new version)"),
@@ -251,6 +293,7 @@ def query_specs(*, vault: Provider[VaultService]) -> list[QuerySpec]:
             "content_type": i.ref.content_type,
             "size": i.ref.size,
             "matter_id": i.matter_id,
+            "folder": i.folder,
             "created_at": i.created_at.isoformat() if i.created_at is not None else None,
             "updated_at": i.updated_at.isoformat() if i.updated_at is not None else None,
             "created_by": i.created_by,

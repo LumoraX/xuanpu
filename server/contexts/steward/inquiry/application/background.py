@@ -80,7 +80,7 @@ class Reporter:
 
 
 class Background:
-    """「更多」开的一次性查证在后台跑。"""
+    """「更多」里主人开的一次性查证，以及管家主动发起的后台缺口补全。"""
 
     def __init__(self, deps: InquiryDeps, runner: OnceRunner, *, reporter: Reporter,
                  budget: Callable[[], UsageBudget], bus: Callable[[], CommandBus]) -> None:
@@ -92,18 +92,24 @@ class Background:
         self._bus = bus
 
     async def on_opened(self, envelope: EventEnvelope) -> None:
-        """只认主人在「更多」里开的一次性查证。"""
+        """执行主人填表开的查证，以及管家主动发起的后台档案补全（``trigger=gap`` 且 ``background=True``）。"""
         p = envelope.payload
-        if p["trigger"] != "owner_form" or p["kind"] != "once":
+        trigger = p["trigger"]
+        if p["kind"] != "once" or trigger not in ("owner_form", "gap"):
             return
         scope = (await self._d.system(envelope.owner_id)).as_actor(BUTLER)
         inquiry_id = str(p["inquiry_id"])
+        found = await store.load(self._d.storage().documents, scope, inquiry_id)
+        if found is None or found.value.state != "open":
+            return
+        if trigger == "gap" and not found.value.background:
+            return
         verdict = await self._budget().admit(scope, UsagePurpose.VERIFICATION)
         if not verdict.allowed:
-            await self._shelve_for_budget(scope, inquiry_id)
-            return
-        found = await store.load(self._d.storage().documents, scope, inquiry_id)
-        if found is None:
+            if trigger == "owner_form":
+                await self._shelve_for_budget(scope, inquiry_id)
+            else:
+                await self._shelve(scope, inquiry_id, "budget")
             return
         try:
             policy = await self._d.policies.policy(scope, found.value.source_text,
@@ -111,7 +117,7 @@ class Background:
         except ScrubIncomplete:
             _log.warning("查证 %s 的清洗依据取不全，不出网", inquiry_id)
             done = await self._shelve(scope, inquiry_id, "search_unavailable")
-            if done is not None:
+            if done is not None and trigger == "owner_form":
                 await self._reporter.report(
                     scope, done, f"「{done.question[:60]}」：记忆太多，没法确认搜索词不带别人的"
                     "私事，这次先没去外面查。")
@@ -121,7 +127,7 @@ class Background:
                        timeout=self._d.section.background_timeout_seconds,
                        record=bus_recorder(self._bus, scope, f"inquiry:{inquiry_id}"))
         out = await self._runner.run(scope, inquiry_id, policy, plan)
-        if out is not None:
+        if out is not None and (trigger == "owner_form" or out[0].findings):
             await self._reporter.report(scope, out[0], owner_text(out[0]))
 
     async def _shelve_for_budget(self, scope: Scope, inquiry_id: str) -> None:

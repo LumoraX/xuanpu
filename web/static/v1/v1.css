@@ -2106,6 +2106,131 @@ body.xp-is-dragging {
   border-bottom: 1px solid var(--xv1-line);
 }
 
+.xv1-sp-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.xv1-sp-detail-actions .xv1-select {
+  width: auto;
+  min-width: 128px;
+}
+
+.xv1-sp-aside-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px 8px;
+  flex-wrap: wrap;
+}
+
+.xv1-sp-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--xv1-ink-soft);
+  cursor: pointer;
+}
+
+.xv1-sp-list-btn.is-inactive {
+  opacity: 0.65;
+}
+
+.xv1-sp-badge-inactive {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+  border-radius: 999px;
+  background: var(--xv1-line);
+  color: var(--xv1-ink-soft);
+}
+
+.xv1-sp-reorg {
+  margin-bottom: 14px;
+  border-color: var(--xv1-accent);
+}
+
+.xv1-sp-reorg-textarea {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+}
+
+.xv1-sp-reorg-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.xv1-sp-reorg-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--xv1-radius-sm);
+  border: 1px solid var(--xv1-line);
+  background: var(--xv1-surface);
+}
+
+.xv1-sp-reorg-item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.xv1-sp-doc-attrs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.xv1-sp-folder-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.xv1-sp-folder-group {
+  border: 1px solid var(--xv1-line);
+  border-radius: var(--xv1-radius-sm);
+  background: var(--xv1-surface);
+  padding: 6px 8px;
+}
+
+.xv1-sp-folder-head {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--xv1-ink-soft);
+  padding: 2px 4px 6px;
+  user-select: none;
+}
+
+.xv1-sp-folder-move {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.xv1-sp-folder-input {
+  width: 150px;
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
 .xv1-sp-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

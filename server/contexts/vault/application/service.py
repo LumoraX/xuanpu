@@ -14,7 +14,13 @@ from ulid import ULID
 from server.contexts.vault import events
 from server.contexts.vault.adapters.documents import ArtifactDoc, VaultDocuments
 from server.contexts.vault.api import ArtifactInfo, FileContent, FileRef, VaultFileInfo
-from server.contexts.vault.domain.files import By, FileDoc, VersionEntry, strictest
+from server.contexts.vault.domain.files import (
+    By,
+    FileDoc,
+    VersionEntry,
+    normalize_folder,
+    strictest,
+)
 from server.kernel.errors import ConflictError, InvalidRequestError, NotFoundError
 from server.kernel.scope import OWNER_LABEL, Compartment, CompartmentClosedError
 from server.kernel.storage.ports import BlobRef, VersionConflict
@@ -59,7 +65,8 @@ def _by(scope: Scope) -> By:
 def _ref(f: FileDoc, n: int | None = None) -> FileRef:
     """文件某一版的 ``FileRef``（名字、类型、时间与操作者取该版的）。"""
     v = f.version(n)
-    return FileRef(f.id, v.name, v.n, v.content_type, v.size, created_at=v.at, by=v.by)
+    return FileRef(f.id, v.name, v.n, v.content_type, v.size, folder=f.folder,
+                   created_at=v.at, by=v.by)
 
 
 class VaultService:
@@ -182,11 +189,11 @@ class VaultService:
 
     @staticmethod
     def _info(f: FileDoc, doc: Document) -> VaultFileInfo:
-        """由文件与它的文档拼概况（含首个版本的创建时间与当前版本的更新时间）。"""
+        """由文件与它的文档拼概况（含相对文件夹、首个版本的创建时间与当前版本的更新时间）。"""
         first = f.versions[0]
         current = f.version()
         return VaultFileInfo(
-            _ref(f), f.matter_id, doc.label, f.deleted_at,
+            _ref(f), f.matter_id, doc.label, f.deleted_at, folder=f.folder,
             created_at=first.at, updated_at=current.at,
             created_by=first.by, updated_by=current.by)
 
@@ -209,7 +216,7 @@ class VaultService:
 
     async def store(self, scope: Scope, name: str, data: bytes, content_type: str, *,
                     label: Label, matter_id: str | None = None,
-                    file_id: str | None = None,
+                    file_id: str | None = None, folder: str | None = None,
                     origin_kind: OriginKind | None = None) -> FileRef:
         """存一个文件；给了 ``file_id`` 就为它加一个新版本，否则新建。
 
@@ -217,7 +224,7 @@ class VaultService:
         """
         await self._ensure_writable(scope)
         f = await self._add_version(scope, name, data, content_type, label=label,
-                                    matter_id=matter_id, file_id=file_id,
+                                    matter_id=matter_id, file_id=file_id, folder=folder,
                                     origin_kind=origin_kind)
         return _ref(f)
 
@@ -256,6 +263,7 @@ class VaultService:
 
     async def _add_version(self, scope: Scope, name: str, data: bytes, content_type: str, *,
                            label: Label, matter_id: str | None, file_id: str | None,
+                           folder: str | None = None,
                            job_id: str | None = None,
                            artifact: ArtifactDoc | None = None,
                            origin_kind: OriginKind | None = None) -> FileDoc:
@@ -263,7 +271,7 @@ class VaultService:
         for attempt in range(_RETRIES):
             try:
                 return await self._attempt(scope, name, data, content_type, label=label,
-                                           matter_id=matter_id, file_id=file_id,
+                                           matter_id=matter_id, file_id=file_id, folder=folder,
                                            job_id=job_id, artifact=artifact,
                                            origin_kind=origin_kind)
             except VersionConflict:
@@ -276,9 +284,11 @@ class VaultService:
 
     async def _attempt(self, scope: Scope, name: str, data: bytes, content_type: str, *,
                        label: Label, matter_id: str | None, file_id: str | None,
-                       job_id: str | None, artifact: ArtifactDoc | None,
+                       folder: str | None, job_id: str | None,
+                       artifact: ArtifactDoc | None,
                        origin_kind: OriginKind | None = None) -> FileDoc:
         """一次尝试：读链、写 blob、开事务写文档与事件；事务失败就删 blob。"""
+        normalized_folder = None if folder is None else normalize_folder(folder)
         old: tuple[FileDoc, Document] | None = None
         if artifact is not None:
             fid = artifact.file_id
@@ -297,8 +307,8 @@ class VaultService:
         ref = await self._storage.blobs.put(scope, entry.blob_key, data,
                                             content_type=content_type, label=merged)
         try:
-            doc = FileDoc.first(fid, entry, matter_id) if old is None \
-                else old[0].with_version(entry, matter_id)
+            doc = FileDoc.first(fid, entry, matter_id, folder=normalized_folder or "") if old is None \
+                else old[0].with_version(entry, matter_id, folder=normalized_folder)
             async with self._storage.unit_of_work(scope) as uow:
                 await _DOCS.put_file(uow, scope, doc, label=merged,
                                      expected_version=None if old is None else old[1].version)
@@ -370,9 +380,11 @@ class VaultService:
         """改名；已删的抛 ``ConflictError``。"""
         return _ref(await self._change(scope, file_id, "renamed", lambda f: f.renamed(name)))
 
-    async def move(self, scope: Scope, file_id: str, matter_id: str | None) -> FileRef:
-        """换事项；已删的抛 ``ConflictError``。"""
-        return _ref(await self._change(scope, file_id, "moved", lambda f: f.moved(matter_id)))
+    async def move(self, scope: Scope, file_id: str, matter_id: str | None, *,
+                   folder: str | None = None) -> FileRef:
+        """换事项或相对文件夹；已删的抛 ``ConflictError``。"""
+        return _ref(await self._change(
+            scope, file_id, "moved", lambda f: f.moved(matter_id, folder=folder)))
 
     async def delete(self, scope: Scope, file_id: str) -> datetime:
         """标记删除（可恢复），返回删除时刻。"""

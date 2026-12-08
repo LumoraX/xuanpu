@@ -29,13 +29,13 @@ from server.contexts.experience.overview.notifications import (
     NotificationProjection,
 )
 from server.contexts.experience.overview.service import OverviewService
-from server.contexts.experience.stage.service import StageService
+from server.contexts.experience.stage.service import StageService, load_stage_world
 from server.contexts.governance.api import GovernanceApi
 from server.contexts.steward.commission.api import CommissionApi
 from server.contexts.steward.commission.application.commands import commission_commands
 from server.contexts.steward.commission.application.overdue import OVERDUE_HANDLER, OverdueHandler
 from server.contexts.steward.commission.application.service import CommissionService
-from server.kernel.commands import QuerySpec
+from server.kernel.commands import CommandBus, QuerySpec
 from server.kernel.events.dispatcher import DurableDispatcher
 from server.kernel.events.ports import (
     EventHandlerRegistry,
@@ -180,7 +180,10 @@ def compose(composer: Composer) -> None:
         agenda=agenda.get, governance=governance.get,
         commissions=lambda: cast("CommissionApi", holder.need_commission()),
         notifications=projection, notifications_limit=section.overview_notifications_limit)
-    stage = StageService(reader.get, profiles.get, recent=section.stage_recent)
+    bus = lambda: cast("CommandBus", composer.port(CommandBus))  # noqa: E731
+    stage = StageService(
+        reader.get, profiles.get, recent=section.stage_recent,
+        world_loader=lambda scope: load_stage_world(scope, agenda=agenda.get, bus=bus, clock=now))
     _register_queries(composer, overview, stage)
 
 

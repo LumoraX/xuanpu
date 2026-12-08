@@ -86,7 +86,8 @@ class Parts:
         self.research = Research(self.deps, workshop=composer.require(WorkshopApi).get,
                                  vault=composer.require(VaultApi).get,
                                  artifacts=_optional(composer, VaultArtifacts), bus=self.bus)
-        self.judge = GapJudge(memory=memory, agenda=composer.require(AgendaApi).get, clock=now)
+        self.judge = GapJudge(memory=memory, agenda=composer.require(AgendaApi).get, clock=now,
+                              storage=self.deps.storage)
         self.workshop = composer.require(WorkshopApi).get
         self.notifier = composer.require(Notifier).get
 

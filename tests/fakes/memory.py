@@ -144,10 +144,11 @@ class FakeMemory:
                 if is_preference(a.predicate)]
 
     async def entities(self, scope: Scope, *, kind: str | None = None, q: str | None = None,
-                       limit: int = 20) -> list[Entity]:
+                       limit: int = 20, include_inactive: bool = False) -> list[Entity]:
         """按种类与名字（含别名）找实体。"""
         items = [e for e in await self._entities.all(scope)
-                 if (kind is None or e.kind == kind)
+                 if (include_inactive or e.state == "active")
+                 and (kind is None or e.kind == kind)
                  and (q is None or q in e.name or any(q in a for a in e.aliases))]
         return items[:limit]
 

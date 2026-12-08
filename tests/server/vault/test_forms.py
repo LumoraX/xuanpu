@@ -32,11 +32,11 @@ async def _undo(env: Env, result: CommandResult, scope: Any = A) -> None:
 
 
 async def test_every_command_has_form_and_effect() -> None:
-    """七条命令都登记进总线，带中英表单、栏 files 与列表查询。"""
+    """八条命令都登记进总线，带中英表单、栏 files 与列表查询。"""
     env = Env()
     assert {s.name for s in env.specs} == {
-        "vault.upload_file", "vault.replace_file", "vault.rename_file", "vault.move_file", "vault.delete_file",
-        "vault.restore_version", "vault.undelete_file"}
+        "vault.create_document", "vault.upload_file", "vault.replace_file", "vault.rename_file",
+        "vault.move_file", "vault.delete_file", "vault.restore_version", "vault.undelete_file"}
     for locale in ("zh", "en"):
         forms = {f.command: f for f in env.bus.forms(locale)}
         assert set(forms) == {s.name for s in env.specs}
@@ -64,6 +64,26 @@ async def test_upload_then_undo_deletes() -> None:
     assert await _files(env) == []
 
 
+async def test_create_document_then_undo_deletes() -> None:
+    """动态新建 Markdown 文档自动补 .md、绑定事项且支持撤回删除。"""
+    env = Env()
+    res = await env.bus.dispatch(A, "vault.create_document", {
+        "name": "03-需求规格说明书",
+        "content": "# 03-需求规格说明书\n\n- 阶段：第一阶段\n",
+        "matter_id": "mt_biren",
+    })
+    assert res.ok and res.undo is not None
+    fid = res.data["file_id"]
+    assert res.data["name"] == "03-需求规格说明书.md"
+    files = await _files(env)
+    assert [(f["id"], f["name"], f["matter_id"], f["content_type"]) for f in files] == [
+        (fid, "03-需求规格说明书.md", "mt_biren", "text/markdown")]
+    loaded = await env.vault.get(A, fid)
+    assert "第一阶段" in loaded.data.decode("utf-8")
+    await _undo(env, res)
+    assert await _files(env) == []
+
+
 async def test_upload_requires_name_and_has_no_file_id() -> None:
     """新上传的 name 必填、没有 file_id 字段：缺名字入参校验失败。"""
     env = Env()
@@ -71,7 +91,37 @@ async def test_upload_requires_name_and_has_no_file_id() -> None:
     assert not res.ok and "name" in (res.reason or "")
     fields = {f.name for f in next(f for f in env.bus.forms("zh")
                                    if f.command == "vault.upload_file").fields}
-    assert fields == {"file", "name", "matter_id"}
+    assert fields == {"file", "name", "matter_id", "folder"}
+
+
+async def test_document_and_move_folder_validation_and_undo() -> None:
+    """文档支持相对文件夹路径，拒绝越界路径（..），移动文件夹可撤回还原。"""
+    env = Env()
+    res = await env.bus.dispatch(A, "vault.create_document", {
+        "name": "03-需求规格",
+        "content": "# 03-需求规格\n",
+        "matter_id": "mt_biren",
+        "folder": "/第一阶段/交付物/",
+    })
+    assert res.ok
+    fid = res.data["file_id"]
+    assert res.data["folder"] == "第一阶段/交付物"
+
+    with pytest.raises(InvalidRequestError):
+        await env.bus.dispatch(A, "vault.create_document", {
+            "name": "非法", "content": "", "folder": "../secret",
+        })
+
+    moved = await env.bus.dispatch(A, "vault.move_file", {
+        "file_id": fid, "matter_id": "mt_biren", "folder": "第二阶段",
+    })
+    assert moved.ok and moved.data["folder"] == "第二阶段"
+    files = await _files(env)
+    assert files[0]["folder"] == "第二阶段"
+
+    await _undo(env, moved)
+    files_after = await _files(env)
+    assert files_after[0]["folder"] == "第一阶段/交付物"
 
 
 async def test_replace_keeps_name_and_undo_restores() -> None:

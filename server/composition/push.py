@@ -19,11 +19,14 @@ import logging
 from typing import TYPE_CHECKING, cast
 
 from server.composition._clock import clock_of
+from server.kernel.errors import ConflictError
 from server.kernel.notify.push.forms import commands, queries
 from server.kernel.notify.push.service import PushHandle, WebPush
 from server.kernel.notify.push.vapid import resolve_subject
 from server.kernel.owner.ports import OwnerProfiles
+from server.kernel.owner.tenancy import Tenant
 from server.kernel.secrets import SecretVault
+from server.kernel.storage.controlplane.store import ControlPlaneStore
 from server.kernel.storage.ports import Storage
 
 if TYPE_CHECKING:
@@ -68,7 +71,15 @@ def compose(composer: Composer) -> None:
         composer.register_query(query)
 
     async def load_keys(_: Composer) -> None:
-        """资源都打开之后：取（或生成）VAPID 密钥。"""
+        """资源都打开之后：确保 VAPID 租户行存在（Postgres 密钥表有外键），再取（或生成）VAPID 密钥。"""
+        control = composer.ports().get(ControlPlaneStore)
+        if control is not None:
+            try:
+                await cast("ControlPlaneStore", control).create_tenant(
+                    Tenant(tenant_id=section.vapid_tenant, name=section.vapid_tenant,
+                           created_at=now().timestamp()))
+            except ConflictError:
+                pass
         await handle.get().ensure_keys(vault.get())
 
     composer.on_ready(load_keys)

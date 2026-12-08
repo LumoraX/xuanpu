@@ -441,25 +441,37 @@
     // 1. 看板真实待办 / 日程 / 提醒渲染（纯 SVG 节点 + textContent，不拼 HTML）
     if (scene.boardLayer) {
       scene.boardLayer.replaceChildren();
-      const todos = (world.todos || []).filter(t => t && !t.done);
+      const nowMs = Date.now();
+      const isOverdue = t => Boolean(t && t.overdue) || (Boolean(t && t.due) && !Number.isNaN(Date.parse(t.due)) && Date.parse(t.due) < nowMs);
+      const rawTodos = (world.todos || []).filter(t => t && !t.done && t.status !== "done");
+      const todos = [...rawTodos.filter(isOverdue), ...rawTodos.filter(t => !isOverdue(t))];
+      const overdueCount = rawTodos.filter(isOverdue).length;
       const reminders = world.reminders || [];
       const events = world.events || [];
       const entries = [];
-      for (const t of todos) entries.push({ kind: "todo", title: t.title || "待办", color: "#f6dc7a" });
-      for (const r of reminders) entries.push({ kind: "reminder", title: "提醒·" + (r.title || "提醒"), color: "#f4a9a3" });
-      for (const ev of events) entries.push({ kind: "event", title: ev.title || "日程", color: "#7cc48f" });
+      for (const t of todos) {
+        const od = isOverdue(t);
+        entries.push({
+          kind: "todo",
+          title: (od ? "逾期·" : "") + (t.title || "待办"),
+          color: od ? "#f48771" : "#f6dc7a",
+          textFill: od ? "#ffd2c7" : "#f7f4ec",
+        });
+      }
+      for (const r of reminders) entries.push({ kind: "reminder", title: "提醒·" + (r.title || "提醒"), color: "#f4a9a3", textFill: "#f7f4ec" });
+      for (const ev of events) entries.push({ kind: "event", title: ev.title || "日程", color: "#7cc48f", textFill: "#f7f4ec" });
       const total = entries.length;
 
-      // 顶部标题条与角标：按实际内容准确显示标题，避免提醒被误标成“待办”
+      // 顶部标题条与角标：按实际内容准确显示标题，有逾期待办时高亮提醒
       const titleNode = make("text", { class: "board-hd", x: -41, y: -136, "font-size": "8.5", fill: "#d7e3ee" }, scene.boardLayer);
       titleNode.textContent = !total ? "今日看板"
-        : (todos.length && !reminders.length && !events.length) ? "今日待办"
+        : (todos.length && !reminders.length && !events.length) ? (overdueCount ? "待办·逾期" : "待办看板")
         : (reminders.length && !todos.length && !events.length) ? "今日提醒"
         : (events.length && !todos.length && !reminders.length) ? "今日日程"
-        : "今日看板";
+        : (overdueCount ? "看板·逾期" : "今日看板");
       make("rect", {
         x: 24, y: -146, width: 20, height: 13, rx: 6.5,
-        fill: total > 0 ? "#e5a93c" : "#5e9c76",
+        fill: overdueCount > 0 ? "#e06c55" : total > 0 ? "#e5a93c" : "#5e9c76",
       }, scene.boardLayer);
       const badge = make("text", {
         class: "board-badge", x: 34, y: -136.5, "text-anchor": "middle",
@@ -478,7 +490,7 @@
         shown.forEach((item, i) => {
           const y = -123 + i * 13;
           make("rect", { x: -42, y: y - 6.5, width: 6.5, height: 6.5, rx: 1.5, fill: "none", stroke: item.color, "stroke-width": 1.3 }, scene.boardLayer);
-          const line = make("text", { class: "board-line", x: -32, y: y - 0.5, "font-size": "8.8", fill: "#f7f4ec" }, scene.boardLayer);
+          const line = make("text", { class: "board-line", x: -32, y: y - 0.5, "font-size": "8.8", fill: item.textFill || "#f7f4ec" }, scene.boardLayer);
           line.textContent = clip(item.title, 9);
         });
       }

@@ -23,12 +23,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from server.api.v2._v2 import v2_active
 from server.api.v2.forms import ScopeDep, result_json
+from server.contexts.steward.api import ReorganizeAction, ReorganizeApi
 from server.kernel.commands import CommandBus
-from server.kernel.errors import InvalidRequestError
+from server.kernel.errors import InvalidRequestError, PlatformError
+from server.kernel.models.ports import ModelNotConfigured
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -48,6 +50,30 @@ class PatchBody(BaseModel):
 
     value: str | None = None
     state: Literal["verified", "retracted"] | None = None
+
+
+class ReorganizePlanBody(BaseModel):
+    """生成信息整理预览方案的请求体：允许主人输入自定义提示词，并可选限定单个目标实体。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    instruction: str = Field("", max_length=2000)
+    entity_id: str | None = None
+
+
+class ReorganizeApplyBody(BaseModel):
+    """确认执行选定整理动作的请求体。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    actions: list[ReorganizeAction] = Field(default_factory=list)
+
+
+class _ReorganizeUnavailable(PlatformError):
+    """整理服务未启用或模型未配置时返回 503。"""
+
+    code = "reorganize_unavailable"
+    status = 503
 
 
 def _patch_command(assertion_id: str, body: PatchBody) -> tuple[str, dict[str, Any]]:
@@ -104,6 +130,27 @@ def router(composer: Composer) -> APIRouter:
 
     if v2_active(composer, "relation_map") and "memory.related" in composer.queries():
         _relation_map_routes(api, bus)
+
+    def _reorganize() -> ReorganizeApi:
+        """取信息重新整理服务；未接入时明确报 503。"""
+        port = composer.ports().get(ReorganizeApi)
+        if port is None:
+            raise _ReorganizeUnavailable("信息重新整理服务未启用")
+        return cast("ReorganizeApi", port)
+
+    @api.post("/memory/reorganize/plan")
+    async def reorganize_plan(body: ReorganizePlanBody, scope: ScopeDep) -> dict[str, Any]:
+        """按主人可选的自定义提示词（及可选目标实体）生成整理预览方案。"""
+        try:
+            return await _reorganize().plan_view(
+                scope, instruction=body.instruction, entity_id=body.entity_id)
+        except ModelNotConfigured as exc:
+            raise _ReorganizeUnavailable("模型未配置，无法生成智能整理方案") from exc
+
+    @api.post("/memory/reorganize/apply")
+    async def reorganize_apply(body: ReorganizeApplyBody, scope: ScopeDep) -> dict[str, Any]:
+        """逐条执行主人勾选确认的整理动作（可撤回）。"""
+        return await _reorganize().apply(scope, body.actions)
 
     @api.get("/memory")
     async def find(scope: ScopeDep, subject: Annotated[str | None, Query()] = None,

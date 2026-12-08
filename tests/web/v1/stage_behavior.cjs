@@ -264,6 +264,25 @@ test("unmount on session loss destroys the skin and stops drawing", async () => 
   assert.equal(home.stage.children.length, 0);
 });
 
+test("stage world from GET /v2/stage is pushed via setWorld and refreshed on agenda SSE events", async () => {
+  let world = {
+    todos: [{ id: "td_1", title: "逾期任务", due: "2026-12-03T10:00:00+00:00", overdue: true, done: false }],
+    events: [], reminders: [], matters: [], booksCount: 2,
+  };
+  const home = await boot({ stage: () => ({ ...STAGE, world }) });
+  const scene = home.courtyard();
+  const initial = scene.calls.filter(c => c[0] === "setWorld");
+  assert.ok(initial.length >= 1, "initial world passed to setWorld");
+  assert.equal(initial[initial.length - 1][1][0].todos[0].id, "td_1");
+  // 待办完成后 SSE 推 agenda.TodoCompleted，舞台重拉并把空世界同步给看板
+  world = null;
+  frame(home.streams[0], 13, "agenda.TodoCompleted", { stage: null });
+  await home.env.flush();
+  const after = scene.calls.filter(c => c[0] === "setWorld");
+  assert.ok(after.length > initial.length, "agenda event refreshed world");
+  assert.deepEqual(h.plain(after[after.length - 1][1][0].todos), []);
+});
+
 (async () => {
   for (const [name, fn] of cases) {
     try {

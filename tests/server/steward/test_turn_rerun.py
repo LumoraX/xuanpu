@@ -30,7 +30,8 @@ def _script(text: str) -> list[Any]:
     return [
         model_reply(understand(
             literal=text, goal="整理老张的报表", matter_hint="老张的报表", is_commission=True,
-            facts=[{"subject": "老张", "predicate": "电话", "value": "13800000000"}],
+            facts=[{"subject": "老张", "subject_kind": "person",
+                    "predicate": "电话", "value": "13800000000"}],
             commitments=[{"title": "给老张回电", "due_at": "2026-12-09T18:00:00+08:00"}])),
         model_reply(tool_call(DISPATCH_ARTISAN, artisan_id="art_sheet", brief="整理报表")),
         model_reply(tool_call(REPLY, text="收好了，交给报表匠。", claims=[])),
@@ -74,8 +75,10 @@ async def test_fact_not_in_owner_words_is_not_owner_said() -> None:
     msg = await say(r, "老王的电话是 138-0000-0000。")
     r.w.model.script = [
         model_reply(understand(facts=[
-            {"subject": "老王", "predicate": "电话", "value": "13800000000"},
-            {"subject": "老王", "predicate": "爱好", "value": "喜欢喝茶"}])),
+            {"subject": "老王", "subject_kind": "person",
+             "predicate": "电话", "value": "13800000000"},
+            {"subject": "老王", "subject_kind": "person",
+             "predicate": "爱好", "value": "喜欢喝茶"}])),
         model_reply(tool_call(REPLY, text="记下了。", claims=[])),
     ]
     await r.runner.run(A, msg)
@@ -93,7 +96,8 @@ async def test_tainted_turn_never_owner_said() -> None:
     msg = await say(r, "老王的电话是 13800000000")
     filing = r.runner._tools._filing
     progress = TurnProgress(r.docs, A, msg.id)
-    ids = await filing.file_facts(A, msg, [FactDraft(subject="老王", predicate="电话",
+    ids = await filing.file_facts(A, msg, [FactDraft(subject="老王", subject_kind="person",
+                                                     predicate="电话",
                                                      value="13800000000")], tainted=True,
                                   progress=progress)
     assert ids == []  # 不算主人说的，不进出处核对的已知断言

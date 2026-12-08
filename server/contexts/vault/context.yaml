@@ -3,6 +3,7 @@
 name: vault
 owner: L9
 commands:
+  - vault.create_document
   - vault.upload_file
   - vault.replace_file
   - vault.rename_file

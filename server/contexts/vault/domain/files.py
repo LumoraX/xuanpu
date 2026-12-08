@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
-from server.kernel.errors import ConflictError, NotFoundError
+from server.kernel.errors import ConflictError, InvalidRequestError, NotFoundError
 from server.kernel.scope import Label
 
 if TYPE_CHECKING:
@@ -14,8 +14,27 @@ if TYPE_CHECKING:
 
 _TRUST_ORDER = ("owner", "verified", "inferred", "external")
 _SENSITIVITY_ORDER = ("normal", "private", "secret")
+_MAX_FOLDER_LEN = 200
 
 By = Literal["owner", "butler", "artisan", "system"]
+
+
+def normalize_folder(raw: str | None) -> str:
+    """规范化项目下的相对文件夹路径（空串表示根目录）；拒绝 ``..``、空段、控制字符与过长路径。"""
+    if raw is None:
+        return ""
+    text = raw.strip().replace("\\", "/").strip("/")
+    if not text:
+        return ""
+    if len(text) > _MAX_FOLDER_LEN:
+        raise InvalidRequestError(f"文件夹路径最长 {_MAX_FOLDER_LEN} 字")
+    parts: list[str] = []
+    for seg in text.split("/"):
+        cleaned = seg.strip()
+        if not cleaned or cleaned in (".", "..") or any(ord(ch) < 32 for ch in cleaned):
+            raise InvalidRequestError("文件夹路径不合法")
+        parts.append(cleaned)
+    return "/".join(parts)
 
 
 def strictest(labels: Iterable[Label]) -> Label:
@@ -67,7 +86,7 @@ class VersionEntry:
 
 @dataclass(frozen=True)
 class FileDoc:
-    """一个文件：名字、事项、当前版本、删除时刻与完整版本链。"""
+    """一个文件：名字、事项、相对文件夹、当前版本、删除时刻与完整版本链。"""
 
     id: str
     name: str
@@ -76,11 +95,14 @@ class FileDoc:
     current_version: int
     deleted_at: datetime | None
     versions: tuple[VersionEntry, ...]
+    folder: str = ""
 
     @classmethod
-    def first(cls, file_id: str, entry: VersionEntry, matter_id: str | None) -> FileDoc:
+    def first(cls, file_id: str, entry: VersionEntry, matter_id: str | None, *,
+              folder: str = "") -> FileDoc:
         """由第一个版本建一个新文件。"""
-        return cls(file_id, entry.name, entry.content_type, matter_id, entry.n, None, (entry,))
+        return cls(file_id, entry.name, entry.content_type, matter_id, entry.n, None, (entry,),
+                   folder=normalize_folder(folder))
 
     @property
     def next_number(self) -> int:
@@ -100,14 +122,17 @@ class FileDoc:
         if self.deleted_at is not None:
             raise ConflictError(f"文件 {self.id} 已删除，先恢复再改")
 
-    def with_version(self, entry: VersionEntry, matter_id: str | None) -> FileDoc:
-        """追加一个版本；事项沿用旧的，除非重给。"""
+    def with_version(self, entry: VersionEntry, matter_id: str | None, *,
+                     folder: str | None = None) -> FileDoc:
+        """追加一个版本；事项与文件夹沿用旧的，除非重给。"""
         self.ensure_live()
         if entry.n != self.next_number:
             raise ConflictError(f"文件 {self.id} 版本号应为 {self.next_number}，得到 {entry.n}")
+        next_folder = self.folder if folder is None else normalize_folder(folder)
         return replace(self, name=entry.name, content_type=entry.content_type,
                        matter_id=self.matter_id if matter_id is None else matter_id,
-                       current_version=entry.n, versions=(*self.versions, entry))
+                       current_version=entry.n, versions=(*self.versions, entry),
+                       folder=next_folder)
 
     def renamed(self, name: str) -> FileDoc:
         """改名：文件名与当前版本的名字一起改，旧版本保留当时的名字。"""
@@ -116,10 +141,11 @@ class FileDoc:
         chain = tuple(current if e.n == current.n else e for e in self.versions)
         return replace(self, name=name, versions=chain)
 
-    def moved(self, matter_id: str | None) -> FileDoc:
-        """换事项（``None`` 表示不属于任何事项）。"""
+    def moved(self, matter_id: str | None, *, folder: str | None = None) -> FileDoc:
+        """换事项或文件夹（``matter_id=None`` 表示不属于任何事项；``folder=None`` 沿用原文件夹）。"""
         self.ensure_live()
-        return replace(self, matter_id=matter_id)
+        next_folder = self.folder if folder is None else normalize_folder(folder)
+        return replace(self, matter_id=matter_id, folder=next_folder)
 
     def deleted(self, at: datetime) -> FileDoc:
         """标记已删；已删的再删仍抛 ``ConflictError``。"""
@@ -135,15 +161,17 @@ class FileDoc:
     def to_body(self) -> dict[str, Any]:
         """转成可存的字典。"""
         return {"name": self.name, "content_type": self.content_type,
-                "matter_id": self.matter_id, "current_version": self.current_version,
+                "matter_id": self.matter_id, "folder": self.folder,
+                "current_version": self.current_version,
                 "deleted_at": None if self.deleted_at is None else self.deleted_at.isoformat(),
                 "versions": [v.to_body() for v in self.versions]}
 
     @classmethod
     def from_body(cls, file_id: str, body: dict[str, Any]) -> FileDoc:
-        """从存着的字典还原。"""
+        """从存着的字典还原；旧数据缺 ``folder`` 时按根目录 ``""`` 读回。"""
         deleted = body["deleted_at"]
         return cls(file_id, body["name"], body["content_type"], body["matter_id"],
                    body["current_version"],
                    None if deleted is None else datetime.fromisoformat(deleted),
-                   tuple(VersionEntry.from_body(v) for v in body["versions"]))
+                   tuple(VersionEntry.from_body(v) for v in body["versions"]),
+                   folder=str(body.get("folder") or ""))

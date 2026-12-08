@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from server.contexts.steward.application.acting import BUTLER
+from server.contexts.steward.application.agenda_reading import AgendaReading
 from server.contexts.steward.application.butler_messages import post_butler_message
 from server.contexts.steward.application.external import (
     ExternalParser,
@@ -79,11 +80,13 @@ if TYPE_CHECKING:
     from server.contexts.steward.application.filing import Filing
     from server.contexts.steward.application.planner import PlanningContext
     from server.contexts.steward.application.ports import AttentionBudget, FollowUpSource
+    from server.contexts.steward.application.reorganize import ReorganizeService
     from server.contexts.steward.application.soul_service import SoulService
     from server.contexts.steward.commission.api import CommissionApi
     from server.contexts.steward.domain.soul import ButlerProfile
     from server.contexts.steward.extensions import StewardExtensions
     from server.contexts.workshop.api import WorkshopApi
+    from server.kernel.commands import CommandBus
     from server.kernel.config_sections.steward import StewardSection
     from server.kernel.connectors.sources import SourceDirectory, WebSearch
     from server.kernel.models.ports import ModelGateway
@@ -148,12 +151,15 @@ class TurnRunner:
                  profiles: Callable[[], OwnerProfiles],
                  section: StewardSection, clock: Callable[[], datetime],
                  sources: Callable[[], SourceDirectory | None] | None = None,
+                 bus: Callable[[], CommandBus] | None = None,
+                 reorganize: ReorganizeService | None = None,
                  extensions: Callable[[], StewardExtensions] | None = None,
-                 planner_rules: str = "", research: bool = False) -> None:
+                 research: bool = False, planner_rules: str = "") -> None:
         """注入各端口（延迟取的用函数）与配置段；``agenda``、``web_search``、``profiles`` 给撞车、
         搜索与「今天」用，``policies`` 是搜索词的清洗依据（与 N4 同一来源），``attention``、
         ``followups`` 给禀报与先放放用；``sources`` 给读主人
-        邮箱的 ``read_mail``（不给就没有这个工具）。
+        邮箱的 ``read_mail``（不给就没有这个工具）；``bus`` 给事务只读快照与 ``read_agenda``
+        （不给就没有这个工具）。
 
         第二版的三样（缺省时与第一版逐字相同）：``extensions`` 是登记好的管家扩展；
         ``planner_rules`` 是组合模块按开着的段拼好的、接在规划规则后面的几行；``research`` 是
@@ -166,6 +172,8 @@ class TurnRunner:
         self._memory = memory
         self._section = section
         self._clock = clock
+        self._agenda_reading = None if bus is None else AgendaReading(
+            bus=bus, docs=docs, clock=clock)
         self._loop = PlannerLoop(model, tier=section.model_tier, max_rounds=section.max_rounds)
         self._checks = TurnChecks(agenda=agenda, web_search=web_search, policies=policies,
                                   profiles=profiles, followups=followups)
@@ -176,8 +184,9 @@ class TurnRunner:
             docs=docs, filing=filing, actions=actions, catalog=catalog,
             parser=ExternalParser(model, tier=section.model_tier), commission=commission,
             workshop=workshop, checks=self._checks,
-            mail=None if sources is None else MailReading(sources), extensions=extensions,
-            research=research)
+            mail=None if sources is None else MailReading(sources),
+            agenda_reading=self._agenda_reading, reorganize=reorganize,
+            extensions=extensions, research=research)
 
     async def run(self, scope: Scope, message: Message) -> TurnOutcome:
         """办这一轮。"""
@@ -282,11 +291,14 @@ class TurnRunner:
             if a.state == "active" and a.label.trust == "external" \
                     and a.label.sensitivity != "secret":
                 handles.append(state.ledger.descriptor(state.ledger.add(_memory_observation(a))))
-        extra = [] if self._extensions is None \
-            else await self._extensions().context(scope, owner_text)
+        tz_name = await self._checks.timezone(scope)
+        extra = [] if self._agenda_reading is None \
+            else await self._agenda_reading.snapshot(scope, tz_name)
+        if self._extensions is not None:
+            extra.extend(await self._extensions().context(scope, owner_text))
         for block in extra:
             state.extension_known.update(block.assertion_ids)
-        zone = ZoneInfo(await self._checks.timezone(scope))
+        zone = ZoneInfo(tz_name)
         return planning_context(owner_text, messages=prior, assertions=assertions,
                                 handles=handles,
                                 today=self._clock().astimezone(zone).date().isoformat(),

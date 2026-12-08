@@ -122,7 +122,7 @@ def rig(*, section: StewardSection | None = None, bus: InMemoryCommandBus | None
         model=lambda: w.model, commission=lambda: w.commission, workshop=lambda: w.workshop,
         agenda=lambda: w.agenda, memory=lambda: w.memory, web_search=lambda: r.search,
         policies=policies, attention=attention, followups=followups, profiles=lambda: w.profiles,
-        section=section, clock=now, sources=lambda: w.directory, **runner)
+        section=section, clock=now, sources=lambda: w.directory, bus=lambda: w.bus, **runner)
     return r
 
 

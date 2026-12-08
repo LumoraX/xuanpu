@@ -173,12 +173,12 @@ class ReminderFired(_ReminderPayload):
 
 @event_type("agenda.MatterChanged")
 class MatterChanged(_Payload):
-    """事项新建、改动、归档或恢复。"""
+    """事项新建、改动、归档、恢复或删除。"""
 
     matter_id: str
     title: Summary
     status: Literal["active", "completed", "archived"]
-    change: Literal["created", "updated", "archived", "restored"]
+    change: Literal["created", "updated", "archived", "restored", "deleted"]
 
 
 # ---- 承诺 ----

@@ -116,6 +116,8 @@
   - [N7 调研匠人与会诊](superpowers/specs/2026-12-02-v2-n7-research.md)；实施计划：[N7 调研匠人与会诊实施计划](superpowers/plans/2026-12-04-v2-n7.md)（已合入主线）
   - [N8 第二版界面](superpowers/specs/2026-12-02-v2-n8-web.md)；实施计划：[N8 第二版界面实施计划](superpowers/plans/2026-12-04-v2-n8.md)（已合入主线）（现状见[极简入口](architecture/minimal-entry.md#第二版界面n8webstaticv1v2-等)）
   - C1 联网搜索的私事清洗收口（协调者开的收口线，收 N4 遗留 C12 与 N7-A7）：管家自带的 `web_search` 出网前走 N4 同一个 `scrub`，模型自带搜索套固定模板；实施计划：[C1 实施计划](superpowers/plans/2026-12-04-v2-c1-search-scrub.md)
+  - 管家事务闭环与记忆更正：开轮未完成待办/承诺快照、只读工具 `read_agenda`（CaMeL 被动句柄不误触发 Gate R1）、补齐可撤回事务收口命令与 `memory.correct`、修正回顾式自述转述误判；设计稿：[管家事务闭环与记忆更正设计](superpowers/specs/2026-12-07-steward-agenda-closure-design.md)
+  - 强实体分类、动态项目文档、生命周期与信息重新整理：取消 `person` 兜底、`EntityKind` 扩至 `document`、支持实体失效/恢复/改分类与项目删除、动态创建项目 Vault 文档、以及模型驱动的提示词重整理引擎（界面预览确认 + 对话共用）；设计稿：[强实体分类与信息重新整理设计](superpowers/specs/2026-12-07-entity-taxonomy-and-reorganize-design.md)
 
 ### 第三版（第 4 波）的设计稿与计划
 

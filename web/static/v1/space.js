@@ -102,6 +102,15 @@
     return [];
   }
 
+  /** 实体种类的展示文案（禁止把未知种类兜底成 Person）。 */
+  function entityKindLabel(t, kind) {
+    if (kind === "organization") return t("space_type_org");
+    if (kind === "matter") return t("space_type_matter");
+    if (kind === "document") return t("space_type_document");
+    if (kind === "person") return t("space_type_person");
+    return String(kind || "");
+  }
+
   /** 调 /v2/commands/{name}（JSON 或 FormData），自动带 Idempotency-Key。 */
   function runCommand(st, name, body, multipart) {
     const path = "/v2/commands/" + encodeURIComponent(name);
@@ -255,12 +264,13 @@
       root.console.warn("xv1: space query failed", query, err);
       return null;
     });
+    const entParams = st.showInactive ? { limit: 200, include_inactive: true } : { limit: 200 };
     const [filesRes, mattersRes, todosRes, remindersRes, entitiesRes, assertionsRes] = await Promise.all([
       safeGet("vault.files"),
       safeGet("agenda.list_matters"),
       safeGet("agenda.list_todos"),
       safeGet("agenda.list_reminders"),
-      safeGet("memory.entities", { limit: 200 }),
+      safeGet("memory.entities", entParams),
       safeGet("memory.find", { limit: 200 }),
     ]);
     if (!st.alive) return;
@@ -294,6 +304,7 @@
       formatDateTime: deps.formatDateTime,
       alive: true,
       tab: initialTab,
+      renderedTab: null,
       search: "",
       data: { files: [], matters: [], todos: [], reminders: [], entities: [], assertions: [] },
       fileMatterFilter: "",
@@ -321,9 +332,22 @@
       pendingLeave: null,
       currentSaveFn: null,
       selectedMatterId: null,
+      matterFilter: "active",
+      confirmDeleteMatterId: null,
       todoFilter: "all",
       kindFilter: "all",
+      showInactive: false,
       selectedEntityId: null,
+      confirmDeleteEntityId: null,
+      reorgOpen: false,
+      reorgAll: false,
+      reorgInstruction: "",
+      reorgLoading: false,
+      reorgApplying: false,
+      reorgPlan: null,
+      reorgSelected: {},
+      reorgMessage: "",
+      reorgError: "",
       graphFocusId: null,
       graphHandle: null,
       statusText: "",
@@ -568,7 +592,10 @@
 
       const visible = st.data.files.filter(f => {
         if (st.fileMatterFilter && f.matter_id !== st.fileMatterFilter) return false;
-        if (st.search && !String(f.name || "").toLowerCase().includes(st.search)) return false;
+        if (st.search) {
+          const hay = (String(f.folder || "") + "/" + String(f.name || "")).toLowerCase();
+          if (!hay.includes(st.search)) return false;
+        }
         return true;
       });
 
@@ -583,6 +610,7 @@
           item.setAttribute("data-file-id", f.id);
           const dateStr = safeFormatDateTime(st, f.updated_at || f.created_at);
           const metaParts = [];
+          if (f.folder) metaParts.push(f.folder);
           if (dateStr) metaParts.push(dateStr);
           metaParts.push(formatSize(f.size));
           const nameRow = el(doc, "span", "xv1-sp-list-title-row");
@@ -652,6 +680,12 @@
         matterSel.appendChild(o);
       }
 
+      const folderInput = el(doc, "input", "xv1-input");
+      folderInput.type = "text";
+      folderInput.setAttribute("name", "folder");
+      folderInput.setAttribute("data-role", "new-file-folder");
+      folderInput.setAttribute("placeholder", st.t("space_file_folder_placeholder"));
+
       const contentArea = el(doc, "textarea", "xv1-textarea xv1-sp-textarea");
       contentArea.rows = 12;
       contentArea.setAttribute("name", "content");
@@ -668,6 +702,7 @@
       form.append(
         el(doc, "label", "xv1-field-label", st.t("space_file_name")), nameInput,
         el(doc, "label", "xv1-field-label", st.t("space_matter_label")), matterSel,
+        el(doc, "label", "xv1-field-label", st.t("space_file_folder")), folderInput,
         el(doc, "label", "xv1-field-label", st.t("space_file_body")), contentArea,
         actions,
       );
@@ -680,6 +715,7 @@
         const fd = new root.FormData();
         fd.append("name", name);
         if (matterSel.value) fd.append("matter_id", matterSel.value);
+        if (folderInput.value.trim()) fd.append("folder", folderInput.value.trim());
         const filename = /\.[a-z0-9]+$/i.test(name) ? name : name + ".md";
         fd.append("file", makeTextFile(contentArea.value || "# " + name + "\n", filename, "text/markdown"), filename);
         report((async () => {
@@ -898,6 +934,40 @@
         matterWrap.appendChild(jumpBtn);
       }
       addRow(st.t("space_file_prop_matter"), matterWrap, "matter", "folder");
+
+      // 项目下相对文件夹（可随时调整归属目录）
+      const folderForm = el(doc, "form", "xv1-sp-folder-move");
+      const folderEdit = el(doc, "input", "xv1-input xv1-sp-folder-input");
+      folderEdit.type = "text";
+      folderEdit.value = String(file.folder || "");
+      folderEdit.setAttribute("data-role", "file-folder-input");
+      folderEdit.setAttribute("placeholder", st.t("space_file_folder"));
+      const folderSave = el(doc, "button", "xv1-button xv1-button--quiet", st.t("space_file_move_save"));
+      folderSave.type = "submit";
+      folderSave.setAttribute("data-role", "file-folder-save");
+      folderForm.append(folderEdit, folderSave);
+      folderForm.addEventListener("submit", ev => {
+        ev.preventDefault();
+        const nextFolder = folderEdit.value.trim();
+        if (nextFolder === String(file.folder || "")) return;
+        folderSave.disabled = true;
+        report((async () => {
+          try {
+            await runCommand(st, "vault.move_file", {
+              file_id: file.id,
+              matter_id: file.matter_id || null,
+              folder: nextFolder,
+            }, false);
+            await loadAllData(st);
+            if (!st.alive) return;
+            renderTabs();
+            renderBody();
+          } catch (err) {
+            if (st.alive) { folderSave.disabled = false; st.fileLoadError = errorText(st, err); renderBody(); }
+          }
+        })());
+      });
+      addRow(st.t("space_file_folder"), folderForm, "folder", "folder");
 
       // 文件类型
       const typeLabel = friendlyMime(st, mime);
@@ -1511,6 +1581,20 @@
 
       const outlineHostRef = { node: null };
 
+      const linkedDocEnt = st.data.entities.find(e => e.kind === "document" && e.file_ref === file.id);
+      if (linkedDocEnt) {
+        const docAssertions = st.data.assertions.filter(a => a.subject === linkedDocEnt.id);
+        const attrRow = el(doc, "div", "xv1-sp-doc-attrs");
+        attrRow.appendChild(el(doc, "span", "xv1-muted", st.t("space_doc_attributes") + ":"));
+        for (const a of docAssertions) {
+          attrRow.appendChild(el(doc, "span", "xv1-sp-pill", (a.predicate_text || a.predicate) + ": " + String(a.value || "")));
+        }
+        const entBtn = button(doc, "xv1-sp-pill", linkedDocEnt.name);
+        entBtn.addEventListener("click", () => jumpTo("people", linkedDocEnt.id));
+        attrRow.appendChild(entBtn);
+        content.appendChild(attrRow);
+      }
+
       if (st.fileLoading) {
         content.appendChild(el(doc, "p", "xv1-muted", st.t("loading")));
       } else if (st.fileLoadError) {
@@ -1606,56 +1690,166 @@
       });
       aside.appendChild(newForm);
 
-      const visible = st.data.matters.filter(m => !st.search || (String(m.title || "") + " " + String(m.description || "")).toLowerCase().includes(st.search));
+      const mFilters = el(doc, "div", "xv1-sp-chips xv1-sp-aside-chips");
+      for (const mk of ["active", "completed", "archived", "all"]) {
+        const fb = button(doc, "xv1-sp-pill" + (st.matterFilter === mk ? " is-active" : ""), st.t("space_matter_filter_" + mk));
+        fb.setAttribute("data-matter-filter", mk);
+        fb.addEventListener("click", () => { st.matterFilter = mk; st.confirmDeleteMatterId = null; renderBody(); });
+        mFilters.appendChild(fb);
+      }
+      aside.appendChild(mFilters);
+
+      const visible = st.data.matters.filter(m => {
+        const mStatus = m.status || "active";
+        if (st.matterFilter !== "all" && mStatus !== st.matterFilter) return false;
+        if (st.search && !(String(m.title || "") + " " + String(m.description || "")).toLowerCase().includes(st.search)) return false;
+        return true;
+      });
       const list = el(doc, "ul", "xv1-sp-list");
       for (const m of visible) {
         const openTodos = st.data.todos.filter(x => x.matter_id === m.id && x.status !== "done").length;
         const fCount = st.data.files.filter(x => x.matter_id === m.id).length;
+        const mStatus = m.status || "active";
         const li = el(doc, "li");
-        const btn = button(doc, "xv1-sp-list-btn" + (m.id === st.selectedMatterId ? " is-active" : ""));
+        const btn = button(doc, "xv1-sp-list-btn" + (m.id === st.selectedMatterId ? " is-active" : "") + (mStatus === "archived" ? " is-inactive" : ""));
         btn.setAttribute("data-matter-id", m.id);
+        const metaText = st.t("space_matter_counts", { todos: openTodos, files: fCount })
+          + (mStatus !== "active" ? " · " + st.t("space_matter_status_" + mStatus) : "");
         btn.append(
           el(doc, "span", "xv1-sp-list-name", m.title),
-          el(doc, "span", "xv1-sp-list-meta", st.t("space_matter_counts", { todos: openTodos, files: fCount })),
+          el(doc, "span", "xv1-sp-list-meta", metaText),
         );
-        btn.addEventListener("click", () => { st.selectedMatterId = m.id; renderBody(); });
+        btn.addEventListener("click", () => { st.selectedMatterId = m.id; st.confirmDeleteMatterId = null; renderBody(); });
         li.appendChild(btn);
         list.appendChild(li);
       }
       aside.appendChild(list);
 
       const main = el(doc, "div", "xv1-sp-main xv1-sp-pad");
-      const m = st.data.matters.find(x => x.id === st.selectedMatterId) || visible[0] || null;
+      const m = visible.find(x => x.id === st.selectedMatterId) || visible[0] || null;
       if (m) st.selectedMatterId = m.id;
       if (!m) {
         main.appendChild(el(doc, "p", "xv1-muted", st.t("space_matters_empty")));
       } else {
+        const mStatus = m.status || "active";
         const head = el(doc, "div", "xv1-sp-detail-head");
         const headLeft = el(doc, "div");
-        headLeft.append(el(doc, "h2", "xv1-sp-doc-title", m.title), el(doc, "p", "xv1-muted", m.description || st.t("space_no_description")));
+        const titleEl = el(doc, "h2", "xv1-sp-doc-title", m.title);
+        if (mStatus !== "active") {
+          titleEl.appendChild(el(doc, "span", "xv1-sp-badge-inactive", st.t("space_matter_status_" + mStatus)));
+        }
+        headLeft.append(titleEl, el(doc, "p", "xv1-muted", m.description || st.t("space_no_description")));
+
+        const headActions = el(doc, "div", "xv1-sp-detail-actions");
+        const toggleArchBtn = button(
+          doc, "xv1-button xv1-button--quiet",
+          st.t(mStatus === "archived" ? "space_matter_reactivate" : "space_matter_archive"),
+          "toggle-matter-archive",
+        );
+        toggleArchBtn.addEventListener("click", () => {
+          toggleArchBtn.disabled = true;
+          report((async () => {
+            try {
+              if (mStatus === "archived") {
+                await runCommand(st, "agenda.update_matter", { matter_id: m.id, status: "active" }, false);
+              } else {
+                await runCommand(st, "agenda.archive_matter", { matter_id: m.id }, false);
+              }
+              await loadAllData(st);
+              if (!st.alive) return;
+              st.confirmDeleteMatterId = null;
+              renderTabs();
+              renderBody();
+            } catch (err) {
+              if (st.alive) { toggleArchBtn.disabled = false; st.statusText = errorText(st, err); renderBody(); }
+            }
+          })());
+        });
+        headActions.appendChild(toggleArchBtn);
+
+        if (st.confirmDeleteMatterId === m.id) {
+          const confirmBtn = button(doc, "xv1-button xv1-button--danger", st.t("space_matter_delete_confirm"), "confirm-delete-matter");
+          confirmBtn.addEventListener("click", () => {
+            confirmBtn.disabled = true;
+            report((async () => {
+              try {
+                await runCommand(st, "agenda.delete_matter", { matter_id: m.id }, false);
+                await loadAllData(st);
+                if (!st.alive) return;
+                st.confirmDeleteMatterId = null;
+                st.selectedMatterId = null;
+                renderTabs();
+                renderBody();
+              } catch (err) {
+                if (st.alive) { confirmBtn.disabled = false; st.statusText = errorText(st, err); renderBody(); }
+              }
+            })());
+          });
+          const cancelBtn = button(doc, "xv1-button xv1-button--quiet", st.t("space_cancel"));
+          cancelBtn.addEventListener("click", () => { st.confirmDeleteMatterId = null; renderBody(); });
+          headActions.append(confirmBtn, cancelBtn);
+        } else {
+          const delBtn = button(doc, "xv1-button xv1-button--danger", st.t("space_matter_delete"), "delete-matter");
+          delBtn.addEventListener("click", () => { st.confirmDeleteMatterId = m.id; renderBody(); });
+          headActions.appendChild(delBtn);
+        }
+
         const gBtn = button(doc, "xv1-button xv1-button--quiet", st.t("space_locate_in_graph"));
         gBtn.addEventListener("click", () => jumpTo("graph", m.id));
-        head.append(headLeft, gBtn);
+        headActions.appendChild(gBtn);
+        head.append(headLeft, headActions);
         main.appendChild(head);
 
         const grid = el(doc, "div", "xv1-sp-grid-2");
 
-        // 关联文件
+        // 关联文件（有文件夹时按目录树分组展示，无文件夹保持平铺）
         const fCard = el(doc, "section", "xv1-card xv1-sp-card");
         const mFiles = st.data.files.filter(f => f.matter_id === m.id || (m.title && String(f.name || "").includes(m.title.replace(/\u9879\u76ee$/u, ""))));
         fCard.appendChild(el(doc, "h3", "xv1-sp-card-title", st.t("space_linked_files", { count: mFiles.length })));
-        if (!mFiles.length) fCard.appendChild(el(doc, "p", "xv1-muted", st.t("space_none")));
-        else {
-          const ul = el(doc, "ul", "xv1-sp-sublist");
-          for (const f of mFiles) {
-            const li = el(doc, "li");
-            const b = button(doc, "xv1-sp-row-link");
-            b.append(el(doc, "span", null, f.name), el(doc, "span", "xv1-muted xv1-sp-mono", "v" + String(f.version)));
-            b.addEventListener("click", () => jumpTo("files", f.id));
-            li.appendChild(b);
-            ul.appendChild(li);
+        const mkFileRow = f => {
+          const li = el(doc, "li");
+          const b = button(doc, "xv1-sp-row-link");
+          b.append(el(doc, "span", null, f.name), el(doc, "span", "xv1-muted xv1-sp-mono", "v" + String(f.version)));
+          b.addEventListener("click", () => jumpTo("files", f.id));
+          li.appendChild(b);
+          return li;
+        };
+        if (!mFiles.length) {
+          fCard.appendChild(el(doc, "p", "xv1-muted", st.t("space_none")));
+        } else {
+          const hasFolders = mFiles.some(f => Boolean(String(f.folder || "").trim()));
+          if (!hasFolders) {
+            const ul = el(doc, "ul", "xv1-sp-sublist");
+            for (const f of mFiles) ul.appendChild(mkFileRow(f));
+            fCard.appendChild(ul);
+          } else {
+            const groups = new Map();
+            for (const f of mFiles) {
+              const key = String(f.folder || "").trim();
+              if (!groups.has(key)) groups.set(key, []);
+              groups.get(key).push(f);
+            }
+            const tree = el(doc, "div", "xv1-sp-folder-tree");
+            tree.setAttribute("data-role", "matter-folder-tree");
+            const sortedKeys = [...groups.keys()].sort((a, b) => {
+              if (!a) return 1;
+              if (!b) return -1;
+              return a.localeCompare(b);
+            });
+            for (const key of sortedKeys) {
+              const details = el(doc, "details", "xv1-sp-folder-group");
+              details.open = true;
+              details.setAttribute("data-folder", key);
+              const label = key || st.t("space_file_root_folder");
+              const items = groups.get(key);
+              details.appendChild(el(doc, "summary", "xv1-sp-folder-head", label + " (" + String(items.length) + ")"));
+              const ul = el(doc, "ul", "xv1-sp-sublist");
+              for (const f of items) ul.appendChild(mkFileRow(f));
+              details.appendChild(ul);
+              tree.appendChild(details);
+            }
+            fCard.appendChild(tree);
           }
-          fCard.appendChild(ul);
         }
 
         // 关联待办（可直接勾选）
@@ -1840,21 +2034,203 @@
       body.replaceChildren(box);
     }
 
+    /** 渲染「信息重新整理」内联面板（在当前条目下展开：自定义提示词 -> 预览勾选 -> 可撤回执行）。 */
+    function renderReorganizePanel(main, targetEnt) {
+      const card = el(doc, "section", "xv1-card xv1-sp-card xv1-sp-reorg");
+      card.setAttribute("data-role", "reorganize-panel");
+
+      const top = el(doc, "div", "xv1-sp-detail-head");
+      const titleBox = el(doc, "div");
+      titleBox.append(
+        el(doc, "h3", "xv1-sp-card-title", st.t("space_reorganize_title")),
+        el(doc, "p", "xv1-muted", st.t("space_reorganize_desc")),
+      );
+      const closeBtn = button(doc, "xv1-button xv1-button--quiet", st.t("space_cancel"), "close-reorganize");
+      closeBtn.addEventListener("click", () => { st.reorgOpen = false; renderBody(); });
+      top.append(titleBox, closeBtn);
+      card.appendChild(top);
+
+      const promptBox = el(doc, "textarea", "xv1-input xv1-sp-reorg-textarea");
+      promptBox.setAttribute("data-role", "reorg-instruction");
+      promptBox.setAttribute("placeholder", st.t("space_reorganize_placeholder"));
+      promptBox.value = st.reorgInstruction;
+      promptBox.addEventListener("input", () => { st.reorgInstruction = promptBox.value; });
+      card.appendChild(promptBox);
+
+      const bar = el(doc, "div", "xv1-sp-detail-actions");
+      const planBtn = button(
+        doc, "xv1-button xv1-button--primary",
+        st.t(st.reorgLoading ? "space_reorganize_planning" : "space_reorganize_plan"),
+        "reorg-plan-btn",
+      );
+      planBtn.disabled = st.reorgLoading || st.reorgApplying;
+      planBtn.addEventListener("click", () => {
+        st.reorgLoading = true;
+        st.reorgError = "";
+        st.reorgMessage = "";
+        renderBody();
+        const bodyPayload = { instruction: st.reorgInstruction };
+        if (!st.reorgAll && targetEnt && targetEnt.id) bodyPayload.entity_id = targetEnt.id;
+        report((async () => {
+          try {
+            const res = await st.api.post("/v2/memory/reorganize/plan", bodyPayload);
+            if (!st.alive) return;
+            st.reorgPlan = res || { summary: "", actions: [] };
+            st.reorgSelected = {};
+            const list = Array.isArray(st.reorgPlan.actions) ? st.reorgPlan.actions : [];
+            for (let i = 0; i < list.length; i++) st.reorgSelected[i] = true;
+            st.reorgLoading = false;
+            renderBody();
+          } catch (err) {
+            if (!st.alive) return;
+            st.reorgLoading = false;
+            st.reorgError = errorText(st, err);
+            renderBody();
+          }
+        })());
+      });
+      bar.appendChild(planBtn);
+
+      const allLbl = el(doc, "label", "xv1-sp-toggle");
+      const allChk = el(doc, "input", "xv1-check");
+      allChk.type = "checkbox";
+      allChk.checked = st.reorgAll;
+      allChk.setAttribute("data-role", "reorg-all-toggle");
+      allChk.addEventListener("change", () => { st.reorgAll = allChk.checked; });
+      allLbl.append(allChk, el(doc, "span", null, st.t("space_reorganize_scope_all")));
+      bar.appendChild(allLbl);
+
+      if (st.reorgPlan && Array.isArray(st.reorgPlan.actions) && st.reorgPlan.actions.length) {
+        const pickedIndices = st.reorgPlan.actions
+          .map((_, i) => i)
+          .filter(i => st.reorgSelected[i]);
+        const applyBtn = button(
+          doc, "xv1-button xv1-button--primary",
+          st.t(st.reorgApplying ? "space_reorganize_applying" : "space_reorganize_apply", { count: pickedIndices.length }),
+          "reorg-apply-btn",
+        );
+        applyBtn.disabled = st.reorgApplying || !pickedIndices.length;
+        applyBtn.addEventListener("click", () => {
+          const actions = pickedIndices.map(i => {
+            const a = st.reorgPlan.actions[i];
+            const clean = {};
+            for (const k of ["kind", "entity_id", "new_kind", "new_name", "document_name", "matter_title", "folder", "attributes", "keep_id", "merge_id", "reason"]) {
+              if (a[k] !== undefined && a[k] !== null) clean[k] = a[k];
+            }
+            return clean;
+          });
+          st.reorgApplying = true;
+          st.reorgError = "";
+          st.reorgMessage = "";
+          renderBody();
+          report((async () => {
+            try {
+              const res = await st.api.post("/v2/memory/reorganize/apply", { actions });
+              await loadAllData(st);
+              if (!st.alive) return;
+              const okN = (res && Array.isArray(res.applied)) ? res.applied.length : 0;
+              const failN = (res && Array.isArray(res.failed)) ? res.failed.length : 0;
+              st.reorgApplying = false;
+              st.reorgPlan = null;
+              st.reorgSelected = {};
+              st.reorgMessage = failN
+                ? st.t("space_reorganize_done_partial", { applied: okN, failed: failN })
+                : st.t("space_reorganize_done", { applied: okN });
+              renderTabs();
+              renderBody();
+            } catch (err) {
+              if (!st.alive) return;
+              st.reorgApplying = false;
+              st.reorgError = errorText(st, err);
+              renderBody();
+            }
+          })());
+        });
+        bar.appendChild(applyBtn);
+      }
+      card.appendChild(bar);
+
+      if (st.reorgError) card.appendChild(el(doc, "p", "xv1-error", st.reorgError));
+      if (st.reorgMessage) card.appendChild(el(doc, "p", "xv1-muted", st.reorgMessage));
+
+      if (st.reorgPlan) {
+        if (st.reorgPlan.summary) card.appendChild(el(doc, "p", null, st.reorgPlan.summary));
+        const actions = Array.isArray(st.reorgPlan.actions) ? st.reorgPlan.actions : [];
+        if (!actions.length) {
+          card.appendChild(el(doc, "p", "xv1-muted", st.t("space_reorganize_empty")));
+        } else {
+          const ul = el(doc, "ul", "xv1-sp-reorg-list");
+          actions.forEach((a, idx) => {
+            const li = el(doc, "li", "xv1-sp-reorg-item");
+            const chk = el(doc, "input", "xv1-check");
+            chk.type = "checkbox";
+            chk.checked = !!st.reorgSelected[idx];
+            chk.setAttribute("data-role", "reorg-check");
+            chk.addEventListener("change", () => { st.reorgSelected[idx] = chk.checked; renderBody(); });
+
+            const info = el(doc, "div", "xv1-sp-reorg-item-body");
+            const actLabel = st.t("space_reorganize_act_" + a.kind);
+            const parts = [actLabel];
+            if (a.kind === "promote_to_document") {
+              const fromName = a.current_name || a.entity_id;
+              const destPath = a.matter_title + (a.folder ? " / " + a.folder : "") + " / " + a.document_name;
+              const attrPairs = a.attributes ? Object.entries(a.attributes).map(([k, v]) => k + "=" + v).join(", ") : "";
+              parts.push(fromName + " -> " + destPath + (attrPairs ? " [" + attrPairs + "]" : ""));
+            } else if (a.kind === "reclassify") {
+              const fromName = a.current_name || a.entity_id;
+              parts.push(fromName + " -> " + entityKindLabel(st.t, a.new_kind) + (a.new_name ? " (" + a.new_name + ")" : ""));
+            } else if (a.kind === "deactivate") {
+              parts.push(a.current_name || a.entity_id);
+            } else if (a.kind === "merge") {
+              parts.push((a.keep_name || a.keep_id) + " <- " + (a.merge_name || a.merge_id));
+            }
+            info.appendChild(el(doc, "strong", null, parts.join(" · ")));
+            if (a.reason) info.appendChild(el(doc, "span", "xv1-muted", a.reason));
+            li.append(chk, info);
+            ul.appendChild(li);
+          });
+          card.appendChild(ul);
+        }
+      }
+      main.appendChild(card);
+    }
+
     // ---- TAB: 人物与关系 ----
     function renderPeopleTab() {
       const split = el(doc, "div", "xv1-sp-split");
       const aside = el(doc, "aside", "xv1-sp-aside");
 
       const filters = el(doc, "div", "xv1-sp-chips xv1-sp-aside-chips");
-      for (const k of ["all", "person", "organization"]) {
+      for (const k of ["all", "person", "organization", "matter", "document"]) {
         const b = button(doc, "xv1-sp-pill" + (st.kindFilter === k ? " is-active" : ""), st.t("space_people_filter_" + k));
-        b.addEventListener("click", () => { st.kindFilter = k; renderBody(); });
+        b.setAttribute("data-kind-filter", k);
+        b.addEventListener("click", () => { st.kindFilter = k; st.confirmDeleteEntityId = null; renderBody(); });
         filters.appendChild(b);
       }
       aside.appendChild(filters);
 
+      const asideTools = el(doc, "div", "xv1-sp-aside-tools");
+      const inactiveLbl = el(doc, "label", "xv1-sp-toggle");
+      const inactiveChk = el(doc, "input", "xv1-check");
+      inactiveChk.type = "checkbox";
+      inactiveChk.checked = st.showInactive;
+      inactiveChk.setAttribute("data-role", "toggle-inactive");
+      inactiveChk.addEventListener("change", () => {
+        st.showInactive = inactiveChk.checked;
+        report((async () => {
+          await loadAllData(st);
+          if (!st.alive) return;
+          renderTabs();
+          renderBody();
+        })());
+      });
+      inactiveLbl.append(inactiveChk, el(doc, "span", null, st.t("space_show_inactive")));
+      asideTools.appendChild(inactiveLbl);
+      aside.appendChild(asideTools);
+
       const entities = st.data.entities.filter(e => {
         if (e.kind === "self") return false;
+        if (!st.showInactive && e.state === "inactive") return false;
         if (st.kindFilter !== "all" && e.kind !== st.kindFilter) return false;
         if (st.search && !String(e.name || "").toLowerCase().includes(st.search)) return false;
         return true;
@@ -1862,36 +2238,153 @@
 
       const list = el(doc, "ul", "xv1-sp-list");
       for (const e of entities) {
+        const isInactive = e.state === "inactive";
         const li = el(doc, "li");
-        const b = button(doc, "xv1-sp-list-btn" + (e.id === st.selectedEntityId ? " is-active" : ""));
+        const b = button(doc, "xv1-sp-list-btn" + (e.id === st.selectedEntityId ? " is-active" : "") + (isInactive ? " is-inactive" : ""));
         b.setAttribute("data-entity-id", e.id);
+        const meta = entityKindLabel(st.t, e.kind) + (isInactive ? " · " + st.t("space_state_inactive") : "");
         b.append(
           el(doc, "span", "xv1-sp-list-name", e.name),
-          el(doc, "span", "xv1-sp-list-meta", st.t(e.kind === "organization" ? "space_type_org" : "space_type_person")),
+          el(doc, "span", "xv1-sp-list-meta", meta),
         );
-        b.addEventListener("click", () => { st.selectedEntityId = e.id; renderBody(); });
+        b.addEventListener("click", () => {
+          if (st.selectedEntityId !== e.id) {
+            st.selectedEntityId = e.id;
+            st.confirmDeleteEntityId = null;
+            st.reorgOpen = false;
+            st.reorgPlan = null;
+            st.reorgSelected = {};
+            st.reorgError = "";
+            st.reorgMessage = "";
+          }
+          renderBody();
+        });
         li.appendChild(b);
         list.appendChild(li);
       }
       aside.appendChild(list);
 
       const main = el(doc, "div", "xv1-sp-main xv1-sp-pad");
-      const ent = st.data.entities.find(e => e.id === st.selectedEntityId) || entities[0] || null;
+      const ent = entities.find(e => e.id === st.selectedEntityId) || entities[0] || null;
       if (ent) st.selectedEntityId = ent.id;
       if (!ent) {
         main.appendChild(el(doc, "p", "xv1-muted", st.t("space_people_empty")));
       } else {
         const entityById = new Map(st.data.entities.map(e => [e.id, e]));
+        const isInactive = ent.state === "inactive";
         const head = el(doc, "div", "xv1-sp-detail-head");
         const left = el(doc, "div");
+        const titleNode = el(doc, "h2", "xv1-sp-doc-title", ent.name);
+        if (isInactive) titleNode.appendChild(el(doc, "span", "xv1-sp-badge-inactive", st.t("space_state_inactive")));
         left.append(
-          el(doc, "h2", "xv1-sp-doc-title", ent.name),
-          el(doc, "p", "xv1-muted", st.t(ent.kind === "organization" ? "space_type_org" : "space_type_person") + (ent.aliases && ent.aliases.length ? " · " + ent.aliases.join(" / ") : "")),
+          titleNode,
+          el(doc, "p", "xv1-muted", entityKindLabel(st.t, ent.kind) + (ent.aliases && ent.aliases.length ? " · " + ent.aliases.join(" / ") : "")),
         );
+        if (ent.matter_ref || ent.file_ref) {
+          const linksRow = el(doc, "div", "xv1-sp-chips");
+          if (ent.matter_ref) {
+            const linkedMatter = st.data.matters.find(x => x.id === ent.matter_ref);
+            const mb = button(doc, "xv1-sp-pill", linkedMatter ? linkedMatter.title : st.t("space_entity_open_matter"));
+            mb.addEventListener("click", () => jumpTo("matters", ent.matter_ref));
+            linksRow.appendChild(mb);
+          }
+          if (ent.file_ref) {
+            const fb = button(doc, "xv1-sp-pill", st.t("space_entity_open_file"));
+            fb.addEventListener("click", () => jumpTo("files", ent.file_ref));
+            linksRow.appendChild(fb);
+          }
+          left.appendChild(linksRow);
+        }
+
+        const actions = el(doc, "div", "xv1-sp-detail-actions");
+        const kindSel = el(doc, "select", "xv1-select");
+        kindSel.setAttribute("data-role", "reclassify-entity");
+        kindSel.setAttribute("aria-label", st.t("space_entity_reclassify"));
+        for (const kOpt of ["person", "organization", "matter", "document"]) {
+          const o = el(doc, "option", null, entityKindLabel(st.t, kOpt));
+          o.value = kOpt;
+          if (ent.kind === kOpt) o.selected = true;
+          kindSel.appendChild(o);
+        }
+        kindSel.addEventListener("change", () => {
+          const nextKind = kindSel.value;
+          if (nextKind === ent.kind) return;
+          kindSel.disabled = true;
+          report((async () => {
+            try {
+              await runCommand(st, "memory.reclassify_entity", { entity_id: ent.id, kind: nextKind }, false);
+              await loadAllData(st);
+              if (!st.alive) return;
+              renderTabs();
+              renderBody();
+            } catch (err) {
+              if (st.alive) { kindSel.disabled = false; kindSel.value = ent.kind; st.statusText = errorText(st, err); renderBody(); }
+            }
+          })());
+        });
+        actions.appendChild(kindSel);
+
+        const stateBtn = button(
+          doc, "xv1-button xv1-button--quiet",
+          st.t(isInactive ? "space_entity_reactivate" : "space_entity_deactivate"),
+          "toggle-entity-state",
+        );
+        stateBtn.addEventListener("click", () => {
+          stateBtn.disabled = true;
+          report((async () => {
+            try {
+              const cmd = isInactive ? "memory.reactivate_entity" : "memory.deactivate_entity";
+              await runCommand(st, cmd, { entity_id: ent.id }, false);
+              await loadAllData(st);
+              if (!st.alive) return;
+              st.confirmDeleteEntityId = null;
+              renderTabs();
+              renderBody();
+            } catch (err) {
+              if (st.alive) { stateBtn.disabled = false; st.statusText = errorText(st, err); renderBody(); }
+            }
+          })());
+        });
+        actions.appendChild(stateBtn);
+
+        if (st.confirmDeleteEntityId === ent.id) {
+          const confirmDel = button(doc, "xv1-button xv1-button--danger", st.t("space_entity_delete_confirm"), "confirm-delete-entity");
+          confirmDel.addEventListener("click", () => {
+            confirmDel.disabled = true;
+            report((async () => {
+              try {
+                await runCommand(st, "memory.forget_entity", { entity_id: ent.id }, false);
+                await loadAllData(st);
+                if (!st.alive) return;
+                st.confirmDeleteEntityId = null;
+                st.selectedEntityId = null;
+                renderTabs();
+                renderBody();
+              } catch (err) {
+                if (st.alive) { confirmDel.disabled = false; st.statusText = errorText(st, err); renderBody(); }
+              }
+            })());
+          });
+          const cancelDel = button(doc, "xv1-button xv1-button--quiet", st.t("space_cancel"));
+          cancelDel.addEventListener("click", () => { st.confirmDeleteEntityId = null; renderBody(); });
+          actions.append(confirmDel, cancelDel);
+        } else {
+          const delBtn = button(doc, "xv1-button xv1-button--danger", st.t("space_entity_delete"), "delete-entity");
+          delBtn.addEventListener("click", () => { st.confirmDeleteEntityId = ent.id; renderBody(); });
+          actions.appendChild(delBtn);
+        }
+
+        const reorgBtn = button(doc, "xv1-button xv1-button--quiet", st.t("space_reorganize_btn"), "open-reorganize");
+        reorgBtn.addEventListener("click", () => { st.reorgOpen = !st.reorgOpen; renderBody(); });
+        actions.appendChild(reorgBtn);
+
         const gBtn = button(doc, "xv1-button xv1-button--quiet", st.t("space_locate_in_graph"), "locate-in-graph");
         gBtn.addEventListener("click", () => jumpTo("graph", ent.id));
-        head.append(left, gBtn);
+        actions.appendChild(gBtn);
+        head.append(left, actions);
         main.appendChild(head);
+
+        if (st.reorgOpen) renderReorganizePanel(main, ent);
 
         const mine = st.data.assertions.filter(a => a.subject === ent.id);
         const rels = mine.filter(a => entityById.has(a.value));
@@ -2009,6 +2502,11 @@
 
     function renderBody() {
       if (!st.alive) return;
+      const sameTab = st.renderedTab === st.tab;
+      const prevAside = sameTab ? body.querySelector(".xv1-sp-aside") : null;
+      const prevAsideScroll = prevAside ? prevAside.scrollTop : 0;
+      const prevWinY = sameTab && typeof root.scrollY === "number" ? root.scrollY : null;
+      st.renderedTab = st.tab;
       if (st.tab !== "files") {
         destroyWysiwyg();
         st.guardHostEl = null;
@@ -2019,6 +2517,11 @@
       else if (st.tab === "todos") renderTodosTab();
       else if (st.tab === "people") renderPeopleTab();
       else renderGraphTab();
+      if (sameTab) {
+        const nextAside = body.querySelector(".xv1-sp-aside");
+        if (nextAside && prevAsideScroll > 0) nextAside.scrollTop = prevAsideScroll;
+        if (prevWinY !== null && typeof root.scrollTo === "function") root.scrollTo(0, prevWinY);
+      }
     }
 
     body.replaceChildren(el(doc, "p", "xv1-muted xv1-sp-pad", st.t("loading")));

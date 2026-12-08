@@ -212,22 +212,54 @@ async def _facts(text: str, *facts: FactDraft) -> dict[str, str]:
 async def test_i4_hearsay_about_self_is_inferred() -> None:
     """「张三说他下个月要辞职」不是主人说自己要辞职：记 inferred。"""
     got = await _facts("张三说他下个月要辞职",
-                       FactDraft(subject="self", predicate="plans", value="辞职"))
+                       FactDraft(subject="self", subject_kind="self",
+                                 predicate="plans", value="辞职"))
     assert got == {"辞职": "inferred"}
+
+
+async def test_i4_self_recall_is_owner_said_while_third_party_recall_stays_inferred() -> None:
+    """主人自述回顾（「4号的时候说过了」「之前说过」）不误判为转述；带第三方主语的仍判转述。"""
+    owner_recall = await _facts(
+        "壁仞项目第一阶段交付已经在 3号完成，4号的时候说过了。",
+        FactDraft(subject="壁仞项目第一阶段交付", subject_kind="matter",
+                  predicate="状态", value="3号完成"),
+    )
+    assert owner_recall == {"3号完成": "owner_said"}
+
+    self_recall = await _facts(
+        "之前说过，我下个月要去上海。",
+        FactDraft(subject="self", subject_kind="self", predicate="行程", value="去上海"),
+    )
+    assert self_recall == {"去上海": "owner_said"}
+
+    third_party = await _facts(
+        "张三之前说过他下个月要辞职",
+        FactDraft(subject="张三", subject_kind="person", predicate="计划", value="辞职"),
+    )
+    assert third_party == {"辞职": "inferred"}
+
+    boss_recall = await _facts(
+        "王总提过项目延期一周",
+        FactDraft(subject="项目", subject_kind="matter", predicate="状态", value="延期一周"),
+    )
+    assert boss_recall == {"延期一周": "inferred"}
 
 
 async def test_i4_first_person_self_is_owner_said() -> None:
     """「我下个月要辞职」：主语是主人自己，值逐字在，记 owner_said。"""
     got = await _facts("我下个月要辞职",
-                       FactDraft(subject="self", predicate="plans", value="辞职"))
+                       FactDraft(subject="self", subject_kind="self",
+                                 predicate="plans", value="辞职"))
     assert got == {"辞职": "owner_said"}
 
 
 async def test_i4_named_subject_must_be_verbatim() -> None:
     """具名主语要逐字出现：老张在原话里 → owner_said；原话没提老李 → inferred。"""
     got = await _facts("老张的电话是 138-0000-0000",
-                       FactDraft(subject="老张", predicate="电话", value="13800000000"),
-                       FactDraft(subject="老李", predicate="电话", value="138 0000 0000"))
+                       FactDraft(subject="老张", subject_kind="person",
+                                 predicate="电话", value="13800000000"),
+                       FactDraft(subject="老李", subject_kind="person",
+                                 predicate="电话", value="138 0000 0000"))
     assert sorted(got.values()) == ["inferred", "owner_said"]
     assert got["13800000000"] == "owner_said"
 

@@ -141,9 +141,10 @@ class MemoryService:
         return await self.ledger.preferences(scope)
 
     async def entities(self, scope: Scope, *, kind: str | None = None, q: str | None = None,
-                       limit: int = 20) -> list[Entity]:
-        """按种类与名字找实体（不含已合并的）。"""
-        found = await self.entities_svc.find(scope, kind=kind, q=q, limit=limit)
+                       limit: int = 20, include_inactive: bool = False) -> list[Entity]:
+        """按种类与名字找实体（不含已合并的；默认只看有效的）。"""
+        found = await self.entities_svc.find(
+            scope, kind=kind, q=q, limit=limit, include_inactive=include_inactive)
         return [to_api_entity(e) for e in found]
 
     async def entity(self, scope: Scope, entity_id: str) -> Entity | None:

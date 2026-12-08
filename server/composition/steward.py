@@ -30,7 +30,7 @@ from server.contexts.memory.api import MemoryApi
 from server.contexts.steward import events as _events  # noqa: F401 —— 导入即登记事件类型
 from server.contexts.steward.adapters.documents import StewardDocuments
 from server.contexts.steward.adapters.exportable import StewardExportable
-from server.contexts.steward.api import ConversationApi
+from server.contexts.steward.api import ConversationApi, ReorganizeApi
 from server.contexts.steward.application.acting import (
     ButlerActions,
     StewardOwnerWords,
@@ -44,6 +44,7 @@ from server.contexts.steward.application.filing import Filing
 from server.contexts.steward.application.followups import FollowUps
 from server.contexts.steward.application.heartbeat import HeartbeatService
 from server.contexts.steward.application.planner import planner_rules_v2
+from server.contexts.steward.application.reorganize import ReorganizeService
 from server.contexts.steward.application.soul_service import SoulService
 from server.contexts.steward.application.turn import TurnRunner
 from server.contexts.steward.commission.api import CommissionApi
@@ -233,9 +234,13 @@ def _turn_runner_factory(composer: Composer, section: StewardSection, *,
     catalog = ToolCatalog(composer.commands, allow=allow)
     actions = ButlerActions(bus, catalog, v2=True) if v2 else ButlerActions(bus, catalog)
     memory = composer.require(MemoryApi).get
-    filing = Filing(actions=actions, bus=bus, vault=composer.require(VaultApi).get,
+    vault = composer.require(VaultApi).get
+    filing = Filing(actions=actions, bus=bus, vault=vault,
                     memory=memory, storage=composer.require(Storage).get, docs=docs)
     model = composer.require(ModelGateway).get
+    reorganize = ReorganizeService(
+        model=model, memory=memory, bus=bus, vault=vault, tier=section.model_tier)
+    composer.provide(ReorganizeApi, reorganize)
     commission = composer.require(CommissionApi).get
     workshop = composer.require(WorkshopApi).get
     agenda = composer.require(AgendaApi).get
@@ -253,7 +258,8 @@ def _turn_runner_factory(composer: Composer, section: StewardSection, *,
             memory=memory, web_search=_optional_web_search(composer), policies=policies,
             attention=attention,
             followups=followups, profiles=profiles, section=section,
-            clock=clock_of(composer), sources=sources, **v2_kwargs)
+            clock=clock_of(composer), sources=sources, bus=bus, reorganize=reorganize,
+            **v2_kwargs)
 
     return build
 

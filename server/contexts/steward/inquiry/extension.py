@@ -32,6 +32,7 @@ from server.contexts.steward.inquiry.application.report import (
 )
 from server.contexts.steward.inquiry.application.run import RunPlan
 from server.contexts.steward.inquiry.domain import model as m
+from server.contexts.steward.inquiry.domain.gaps import ProfileGap
 from server.contexts.steward.inquiry.forms import OPEN, Term
 from server.kernel.errors import PlatformError
 from server.kernel.models.ports import UsagePurpose
@@ -86,8 +87,11 @@ class ResearchArgs(BaseModel):
 
 def _dump(v: GapVerdict) -> str:
     """判定 → 本轮进度里的一段 JSON。"""
-    return json.dumps({"kind": v.kind, "urgency": v.urgency, "subject": v.subject,
-                       "watch": v.watch, "rule": v.rule}, ensure_ascii=False)
+    return json.dumps({
+        "kind": v.kind, "urgency": v.urgency, "subject": v.subject,
+        "watch": v.watch, "rule": v.rule, "background": v.background,
+        "subject_kind": v.subject_kind,
+    }, ensure_ascii=False)
 
 
 def _verdict(turn: TurnHandle) -> dict[str, Any] | None:
@@ -97,8 +101,30 @@ def _verdict(turn: TurnHandle) -> dict[str, Any] | None:
 
 
 def _outside(v: dict[str, Any] | None) -> bool:
-    """判定说这句该到外面查、现在就查。"""
-    return v is not None and v["kind"] in ("owner_asked", "gap") and v["urgency"] == "now"
+    """判定说这句该在当轮到外面查（后台自动补全不走当轮同步工具）。"""
+    return (v is not None and v["kind"] in ("owner_asked", "gap")
+            and v["urgency"] == "now" and not v.get("background", False))
+
+
+def _profile_query(gap: ProfileGap) -> tuple[str, str, list[str]]:
+    """为空档案组织或带公开职业语境的人物构造问题、维度与基础检索词。"""
+    if gap.kind == "organization":
+        return (
+            f"了解{gap.subject}的基础信息与主营业务"[:120],
+            "简介",
+            [f"{gap.subject} 简介 主营业务"[:60], f"{gap.subject} 官网"[:60]],
+        )
+    if gap.context:
+        return (
+            f"了解{gap.context}{gap.subject}的公开背景与职务"[:120],
+            "背景",
+            [f"{gap.subject} {gap.context}"[:60]],
+        )
+    return (
+        f"了解{gap.subject}的公开职业背景"[:120],
+        "背景",
+        [f"{gap.subject} 简介 职位"[:60]],
+    )
 
 
 class InquiryExtension:
@@ -126,9 +152,13 @@ class InquiryExtension:
         text = turn.owner_text
         if not text.strip():
             return None
-        v = await self._judge.judge(turn.scope, text, people=intent.people, tainted=turn.tainted,
-                                    search_connected=await self._d.search.connected(turn.scope))
+        v = await self._judge.judge(
+            turn.scope, text, people=intent.people, organizations=intent.organizations,
+            tainted=turn.tainted, search_connected=await self._d.search.connected(turn.scope))
         await turn.remember("verdict", _dump(v))
+        if v.background:
+            turn.limit_outside()
+            return await self._launch_background(turn, intent, v)
         await self._permit(turn, intent, v)
         if not v.outside and v.kind != "no_outside":
             # 不该现在到外面查（不查、随口一提）：L8 的 web_search 也不给（安全评审 S1）。
@@ -147,6 +177,42 @@ class InquiryExtension:
             await self._note(turn, v, urgency="lead")
             return "查证判定：随口一提、不紧迫：记成线索了，不去查，回复里不用提。"
         return self._now_text(turn, v)
+
+    async def _launch_background(self, turn: TurnHandle, intent: Intent,
+                                 v: GapVerdict) -> str:
+        """管家主动为信息不全的公开组织/人物发起后台异步查证（用完即撤销本轮许可令牌）。"""
+        gaps: list[ProfileGap] = []
+        if v.subject and v.subject_kind in ("organization", "person"):
+            gaps.append(ProfileGap(v.subject, v.subject_kind, v.context))
+        gaps.extend(v.extra_gaps)
+        if not gaps:
+            await revoke(self._d.storage(), turn.scope)
+            return ""
+        storage = self._d.storage()
+        token = secrets.token_hex(8)
+        await grant(storage, turn.scope, Permit(
+            owner_text=turn.owner_text, people=tuple(intent.people), watch=False,
+            expires_at=self._d.clock() + PERMIT_TTL, message_id=turn.message_id, token=token))
+        opened: list[tuple[str, str]] = []
+        try:
+            for gap in gaps:
+                question, aspect, terms = _profile_query(gap)
+                payload: dict[str, Any] = {
+                    "question": question, "subject": gap.subject, "subject_kind": gap.kind,
+                    "aspect": aspect, "kind": "once", "urgency": "now", "terms": terms,
+                    "trigger": "gap", "background": token,
+                }
+                res = await turn.run(OPEN, payload, labels=turn.labels())
+                if res.ok and res.data.get("state") == "open":
+                    opened.append((gap.subject, str(res.data["id"])))
+        finally:
+            await revoke(storage, turn.scope)
+        if opened:
+            names = "、".join(name for name, _ in opened)
+            ids = "、".join(iid for _, iid in opened)
+            return (f"查证判定：记忆中尚无「{names}」的基础档案，已在后台自动发起公开资料补全"
+                    f"（{ids}），查到后会以待核实卡片回报并写入档案；本轮正常回复主人即可。")
+        return "查证判定：实体基础档案待补，因今日主动查证配额已满先记为线索；回复里不用提。"
 
     async def _permit(self, turn: TurnHandle, intent: Intent, v: GapVerdict) -> None:
         """判成现在要查就写本轮的出网许可（带主人原话与领会的人名），否则删掉旧的。"""
@@ -176,7 +242,8 @@ class InquiryExtension:
     async def _note(self, turn: TurnHandle, v: GapVerdict, *, urgency: str) -> None:
         """记一条线索（不急的、或没接搜索的）。"""
         payload: dict[str, Any] = {
-            "question": turn.owner_text[:120], "subject": v.subject, "kind": "once",
+            "question": turn.owner_text[:120], "subject": v.subject,
+            "subject_kind": v.subject_kind, "kind": "once",
             "urgency": urgency, "trigger": "owner_asked" if v.kind == "owner_asked" else "gap"}
         result = await turn.run(OPEN, payload, labels=turn.labels())
         if not result.ok:
@@ -223,6 +290,7 @@ class InquiryExtension:
         lead = await self._lead_for(turn.scope, turn.owner_text)
         payload: dict[str, Any] = {
             "question": args.question, "subject": args.subject or v["subject"],
+            "subject_kind": v.get("subject_kind", ""),
             "aspect": args.aspect, "kind": "once", "urgency": "now", "terms": args.terms,
             "trigger": v["kind"], "inline": turn.recall("token")}
         if lead is not None:

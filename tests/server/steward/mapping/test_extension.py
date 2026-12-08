@@ -124,7 +124,8 @@ async def test_contradiction_candidate_and_wording() -> None:
     await r.say(zhang, "works_at", "宁远")
     turn = Turn()
     text = await _ext(r).on_intent(turn, _intent(  # type: ignore[arg-type]
-        ["老张"], [FactDraft(subject="老张", predicate="公司", value="启明资本")]))
+        ["老张"], [FactDraft(subject="老张", subject_kind="person",
+                             predicate="公司", value="启明资本")]))
     (c,) = [c for c in turn.candidates if c.kind == "contradiction"]
     assert c.urgency == 0.6 and "华辰" in c.summary and "宁远" in c.summary
     assert text is not None and "口径" in text and "memory.correct" in text
@@ -181,7 +182,8 @@ async def test_wording_skips_secret_old_value() -> None:
     secret = Label(Compartment.private(), "owner", "secret")
     await r.say("张三", "birthday", "三月七日", label=secret)
     text = await _ext(r).on_intent(Turn(), _intent(  # type: ignore[arg-type]
-        ["张三"], [FactDraft(subject="张三", predicate="生日", value="五月一日")]))
+        ["张三"], [FactDraft(subject="张三", subject_kind="person",
+                             predicate="生日", value="五月一日")]))
     assert text is None or "三月七日" not in text
 
 

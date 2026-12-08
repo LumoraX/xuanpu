@@ -221,3 +221,44 @@ async def test_malformed_payload_maps_to_none(monkeypatch: pytest.MonkeyPatch,
     assert warnings and all("KeyError" in m for m in warnings)
     assert any("steward.CommissionStepRecorded" in m for m in warnings)
     assert "机密" not in caplog.text and "暗号" not in caplog.text
+
+
+async def test_stage_world_includes_all_open_todos_including_overdue_and_future() -> None:
+    """舞台世界返回全部未完成待办（含已逾期、未来与无期限，逾期排最前），为空时不带 world 键。"""
+    from datetime import timedelta
+
+    from server.contexts.experience.stage.service import load_stage_world
+    from server.kernel.commands import CommandNotFound
+    from tests.fakes.agenda import FakeAgenda
+
+    class _EmptyBus:
+        """未登记可选查询的假总线。"""
+
+        async def query(self, scope: Any, name: str, params: Any) -> Any:
+            """可选查询未登记时抛 CommandNotFound。"""
+            raise CommandNotFound(name)
+
+    storage = MemoryStorage(clock=lambda: T0)
+    profiles = FakeOwnerProfiles(locale="zh-CN")
+    agenda = FakeAgenda(clock=lambda: T0)
+    bus: Any = _EmptyBus()
+    svc = StageService(
+        lambda: storage, lambda: profiles,
+        world_loader=lambda scope: load_stage_world(
+            scope, agenda=lambda: agenda, bus=lambda: bus, clock=lambda: T0))
+    # 空世界时省略 world 键
+    empty = await svc.stage(A, after_seq=None)
+    assert empty == {"events": [], "last_seq": 0}
+
+    # 建一条已逾期、一条未来、一条无期限、一条已完成待办
+    overdue = await agenda.create_todo(A, "逾期交付", due=T0 - timedelta(days=2))
+    future = await agenda.create_todo(A, "下周复盘", due=T0 + timedelta(days=5))
+    nodue = await agenda.create_todo(A, "整理资料")
+    done = await agenda.create_todo(A, "已做完的事", due=T0 - timedelta(days=1))
+    await agenda.complete_todo(A, done.id)
+
+    loaded = await svc.stage(A, after_seq=None)
+    world = loaded["world"]
+    assert [t["id"] for t in world["todos"]] == [overdue.id, future.id, nodue.id]
+    assert [t["overdue"] for t in world["todos"]] == [True, False, False]
+    assert all(t["done"] is False for t in world["todos"])

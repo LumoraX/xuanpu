@@ -90,7 +90,7 @@ async def test_reply_to_value_ref_carries_message_id_and_label() -> None:
         fetched_at=o.r.w.clock.now, label=EXTERNAL_LABEL))
     # 解析器从那封里抽出了消息号（测试直接放进账本，等同 read_external 之后）
     refs = turn_._state.ledger.put_values(handle, ParsedExternal(facts=[FactDraft(
-        subject="那封邮件", predicate="message_id", value="m_42")]))
+        subject="那封邮件", subject_kind="document", predicate="message_id", value="m_42")]))
     ref = f"{handle}.facts.0.value"
     assert ref in refs
     unknown = await o.call(turn_, "outbound_send", channel="mail", to=["老张"], body="收到",

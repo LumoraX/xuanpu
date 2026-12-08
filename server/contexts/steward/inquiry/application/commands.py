@@ -180,7 +180,9 @@ class InquiryCommands:
             question=payload.question, subject=payload.subject, aspect=payload.aspect,
             terms=terms, state="open", opened_at=self._d.clock(),
             max_searches=self._d.section.max_searches, scrubbed=scrubbed,
-            watch=self._watch(payload), source_text=source_text, source_people=people)
+            watch=self._watch(payload), source_text=source_text, source_people=people,
+            subject_kind=payload.subject_kind,
+            background=bool(payload.background and trigger == "gap"))
 
     async def _clean(self, scope: Scope, owner_text: str, raw: list[str],
                      people: tuple[str, ...] = ()
@@ -228,7 +230,7 @@ class InquiryCommands:
         if not await self._d.search.connected(scope):
             return self._shelf(inq, "no_outside")
         if inq.trigger != "owner_form":
-            _require_inline(payload, permit)
+            _require_turn_token(payload, permit, allow_background=inq.trigger == "gap")
         if inq.trigger == "gap" and await self._gaps_today(scope) >= self._d.section.max_gap_per_day:
             return self._shelf(inq, "budget")
         return {}, [opened_event(inq)]
@@ -348,6 +350,17 @@ def _require_inline(payload: OpenInput, permit: Permit | None) -> None:
     """管家要现在查一次的只能由扩展当轮来跑：带对本轮许可里的令牌（模型经命令目录拿不到）。"""
     if permit is None or not payload.inline or payload.inline != permit.token:
         raise InvalidRequestError("管家要现在查一次的，当轮用 inquiry_check 查")
+
+
+def _require_turn_token(payload: OpenInput, permit: Permit | None, *,
+                        allow_background: bool) -> None:
+    """管家开一次性查证：须由扩展凭本轮许可令牌当轮直查或后台补全（模型经命令目录拿不到）。"""
+    if permit is not None and payload.inline and payload.inline == permit.token:
+        return
+    if allow_background and permit is not None and payload.background \
+            and payload.background == permit.token:
+        return
+    raise InvalidRequestError("管家要现在查一次的，当轮用 inquiry_check 查")
 
 
 def started(inq: m.Inquiry, *, purpose: m.Purpose, commission_id: str | None) -> m.Inquiry:

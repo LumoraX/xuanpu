@@ -147,7 +147,8 @@ async def test_search_with_external_input_carries_external_label() -> None:
     await turn(r, "X公司", [
         model_reply(understand(needs_outside="owner_asked")),
         model_reply(tool_call(READ_EXTERNAL, handle="ext:1", question="别名是什么")),
-        reply(json.dumps({"facts": [{"subject": "X公司", "predicate": "别名",
+        reply(json.dumps({"facts": [{"subject": "X公司", "subject_kind": "organization",
+                                     "predicate": "别名",
                                      "value": "XCorp"}]}, ensure_ascii=False)),
         model_reply(tool_call(WEB_SEARCH, query={"$ext": "ext:1.facts.0.value"})),
         answer("搜了。"),

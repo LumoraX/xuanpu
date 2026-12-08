@@ -289,6 +289,20 @@ async def delete_memory(request: Request) -> Response:
     return JSONResponse(command_result(True, {"assertion_id": item["id"], "forgotten": True}))
 
 
+async def reorganize_plan(request: Request) -> Response:
+    """信息重新整理预览假接口。"""
+    state = mock_of(request)
+    state.me(request)
+    return JSONResponse({"summary": "当前没有需要整理的条目。", "actions": []})
+
+
+async def reorganize_apply(request: Request) -> Response:
+    """信息重新整理执行假接口。"""
+    state = mock_of(request)
+    state.me(request)
+    return JSONResponse({"applied": [], "failed": [], "undo_ids": []})
+
+
 def routes() -> list[Route]:
     """这一组的路由。"""
     return [
@@ -297,6 +311,8 @@ def routes() -> list[Route]:
         Route("/v2/connections/{provider}/start", start_connection, methods=["POST"]),
         Route("/v2/connections/{provider}/callback", connection_callback, methods=["GET"]),
         Route("/v2/connections/{connection_id}", delete_connection, methods=["DELETE"]),
+        Route("/v2/memory/reorganize/plan", reorganize_plan, methods=["POST"]),
+        Route("/v2/memory/reorganize/apply", reorganize_apply, methods=["POST"]),
         Route("/v2/memory", list_memory, methods=["GET"]),
         Route("/v2/memory/{assertion_id}", patch_memory, methods=["PATCH"]),
         Route("/v2/memory/{assertion_id}", delete_memory, methods=["DELETE"]),

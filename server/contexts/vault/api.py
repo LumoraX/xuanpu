@@ -20,6 +20,7 @@ class FileRef:
     version: int
     content_type: str
     size: int
+    folder: str = ""
     created_at: datetime | None = None
     by: str | None = None
 
@@ -39,7 +40,7 @@ class VaultApi(Protocol):
 
     async def store(self, scope: Scope, name: str, data: bytes, content_type: str, *,
                     label: Label, matter_id: str | None = None,
-                    file_id: str | None = None) -> FileRef:
+                    file_id: str | None = None, folder: str | None = None) -> FileRef:
         """存一个文件；给了 ``file_id`` 就为它加一个新版本，否则新建。"""
         ...
 
@@ -76,12 +77,13 @@ class ArtifactInfo:
 
 @dataclass(frozen=True)
 class VaultFileInfo:
-    """一个文件的概况：最新版、事项、标签、是否已删与创建/更新时间及来源。"""
+    """一个文件的概况：最新版、事项、标签、删除时刻、项目下相对文件夹与创建/更新时间及来源。"""
 
     ref: FileRef
     matter_id: str | None
     label: Label
     deleted_at: datetime | None
+    folder: str = ""
     created_at: datetime | None = None
     updated_at: datetime | None = None
     created_by: str | None = None

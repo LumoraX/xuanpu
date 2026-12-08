@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import anyio
 
-from server.contexts.steward.inquiry.domain.gaps import ORG_SUFFIXES
+from server.contexts.steward.inquiry.domain.gaps import is_org_name
 from server.contexts.steward.inquiry.domain.model import Finding, Source
 from server.contexts.steward.inquiry.domain.sources import agreeing, domain_of
 from server.kernel.connectors.sources import SearchUnavailable
@@ -171,12 +171,14 @@ def _source(page: Observation) -> Source:
 
 
 def subject_fields(inq: Inquiry) -> dict[str, Any]:
-    """记忆的主语：像组织名的按组织；有对象按名字找（找不到记忆新建一个人）；没对象记成一件事。"""
+    """记忆的主语：优先采用查证明确的实体种类；像组织名的按组织；其余显式标明种类。"""
     if not inq.subject:
         return {"subject": inq.question[:40], "subject_kind": "matter"}
-    if inq.subject.endswith(ORG_SUFFIXES):
+    if inq.subject_kind:
+        return {"subject": inq.subject, "subject_kind": inq.subject_kind}
+    if is_org_name(inq.subject):
         return {"subject": inq.subject, "subject_kind": "organization"}
-    return {"subject": inq.subject}
+    return {"subject": inq.subject, "subject_kind": "person"}
 
 
 def record_payload(inq: Inquiry, url: str, statement: str) -> dict[str, Any]:

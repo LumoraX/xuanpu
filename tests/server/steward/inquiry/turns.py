@@ -103,7 +103,8 @@ def make_extension(r: Rig, spy: SpySearch | None, reader: FakeWebReader, model: 
     research = Research(deps, workshop=lambda: w.workshop, vault=lambda: w.vault,
                         artifacts=lambda: artifacts, bus=lambda: w.bus)  # type: ignore[arg-type,return-value]
     ext = InquiryExtension(deps=deps, judge=GapJudge(memory=lambda: w.memory,
-                                                     agenda=lambda: w.agenda, clock=now),
+                                                     agenda=lambda: w.agenda, clock=now,
+                                                     storage=deps.storage),
                            runner=OnceRunner(deps, checker), research=research,
                            budget=lambda: w.budget)
     return ext, deps, research
