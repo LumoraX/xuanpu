@@ -53,7 +53,13 @@ from server.kernel.workflow.ports import Scheduler
 
 if TYPE_CHECKING:
     from server.composition import Composer
-    from server.contexts.vault.api import ArtifactInfo, FileContent, FileRef, VaultFileInfo
+    from server.contexts.vault.api import (
+        ArtifactInfo,
+        FileContent,
+        FileRef,
+        OriginKind,
+        VaultFileInfo,
+    )
     from server.contexts.workshop.api import (
         ArtisanInfo,
         ConsultId,
@@ -289,10 +295,13 @@ class _VaultFacade:
 
     async def store(self, scope: Scope, name: str, data: bytes, content_type: str, *,
                     label: Label, matter_id: str | None = None,
-                    file_id: str | None = None) -> FileRef:
-        """存一个文件或给它加一个新版本。"""
-        return await self._built.get().vault.store(scope, name, data, content_type, label=label,
-                                                   matter_id=matter_id, file_id=file_id)
+                    file_id: str | None = None, folder: str | None = None,
+                    origin_kind: OriginKind | None = None) -> FileRef:
+        """存一个文件或给它加一个新版本（透传 ``folder`` 与组织隔间 ``origin_kind``）。"""
+        return await self._built.get().vault.store(
+            scope, name, data, content_type, label=label,
+            matter_id=matter_id, file_id=file_id, folder=folder, origin_kind=origin_kind,
+        )
 
     async def get(self, scope: Scope, file_id: str, *,
                   version: int | None = None) -> FileContent:

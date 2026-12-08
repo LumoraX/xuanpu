@@ -11,14 +11,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
+
+from server.contexts.organization.api import AcceptanceResult, ArtisanDecision
 
 if TYPE_CHECKING:
     from server.contexts.organization.api import AssignmentId, Seat
     from server.kernel.scope import Label
-
-ArtisanDecision = Literal["approved", "rejected", "deliverable"]
-"""匠人提交的结论类型：审批通过、审批拒绝或一般办事交付物。"""
 
 MAX_SUMMARY_LEN = 500
 """验收结论摘要上限。"""
@@ -39,15 +38,6 @@ class ArtisanSubmission:
     artifact_ids: tuple[str, ...] = ()
     amount: float | None = None
     labels: tuple[Label, ...] = ()
-
-
-@dataclass(frozen=True)
-class AcceptanceResult:
-    """``SeatAcceptance`` 代码验收结果。"""
-
-    accepted: bool
-    reasons: tuple[str, ...]
-    escalate_to_admin: bool
 
 
 def _is_tainted(labels: tuple[Label, ...]) -> bool:

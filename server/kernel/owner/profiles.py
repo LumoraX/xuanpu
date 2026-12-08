@@ -6,8 +6,9 @@
 
 from __future__ import annotations
 
+import json
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -31,17 +32,19 @@ DEFAULT_TIMEZONE = "Asia/Shanghai"
 DEFAULT_SKIN = "courtyard"
 
 _LOCALE = re.compile(r"^[a-z]{2}(-[A-Z]{2})?$")
-_SKIN = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
+_SKIN = re.compile(r"^[a-z][a-z0-9._:-]{0,62}$")
 _PROFILE_FIELDS = frozenset({"display_name", "email", "locale", "timezone"})
-_PREF_FIELDS = frozenset({"skin", "tianyan"})
+_PREF_FIELDS = frozenset({"skin", "tianyan", "skin_prefs"})
+_MAX_SKIN_PREFS_BYTES = 16384
 
 
 @dataclass(frozen=True)
 class Preferences:
-    """主人的偏好：界面皮肤、是否开天眼。"""
+    """主人的偏好：界面皮肤、是否开天眼、按皮肤存放的跨设备皮肤偏好。"""
 
     skin: str = DEFAULT_SKIN
     tianyan: bool = False
+    skin_prefs: dict[str, Any] = field(default_factory=dict)
 
 
 def validate_timezone(tz: str) -> str:
@@ -67,15 +70,32 @@ def validate_skin(s: str) -> str:
     return s
 
 
+def validate_skin_prefs(raw: object) -> dict[str, Any]:
+    """皮肤偏好必须是可 JSON 序列化、键为字符串、体积 ≤ 16 KiB 的字典。"""
+    if not isinstance(raw, dict) or not all(isinstance(k, str) for k in raw):
+        raise InvalidRequestError("skin_prefs 必须是字符串键字典")
+    try:
+        encoded = json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError) as e:
+        raise InvalidRequestError("skin_prefs 必须可 JSON 序列化") from e
+    if len(encoded) > _MAX_SKIN_PREFS_BYTES:
+        raise InvalidRequestError(f"skin_prefs 超过上限 {_MAX_SKIN_PREFS_BYTES} 字节")
+    return dict(raw)
+
+
 def _body(profile: OwnerProfile, prefs: Preferences) -> dict[str, Any]:
     """资料与偏好合成文档正文（主人 id 在作用域里，不入正文）。
 
     个人资料的正文不写 ``kind`` 键，与第一版逐字相同；只有组织资料写 ``kind: organization``。
+    ``skin_prefs`` 为空时不写入正文，保证第一版文档格式不变。
     """
+    pref_body: dict[str, Any] = {"skin": prefs.skin, "tianyan": prefs.tianyan}
+    if prefs.skin_prefs:
+        pref_body["skin_prefs"] = dict(prefs.skin_prefs)
     body: dict[str, Any] = {
         "display_name": profile.display_name, "email": profile.email,
         "locale": profile.locale, "timezone": profile.timezone,
-        "prefs": {"skin": prefs.skin, "tianyan": prefs.tianyan},
+        "prefs": pref_body,
     }
     if profile.kind != "person":
         body["kind"] = profile.kind
@@ -96,7 +116,9 @@ def _parse(scope: Scope, doc: Document) -> tuple[OwnerProfile, Preferences]:
                            email=b["email"], locale=b["locale"], timezone=b["timezone"],
                            kind=_kind(b))
     p = b["prefs"]
-    return profile, Preferences(skin=p["skin"], tianyan=p["tianyan"])
+    raw_skin_prefs = p.get("skin_prefs")
+    skin_prefs = dict(raw_skin_prefs) if isinstance(raw_skin_prefs, dict) else {}
+    return profile, Preferences(skin=p["skin"], tianyan=p["tianyan"], skin_prefs=skin_prefs)
 
 
 def _apply(profile: OwnerProfile, prefs: Preferences, changes: Mapping[str, Any],
@@ -109,11 +131,14 @@ def _apply(profile: OwnerProfile, prefs: Preferences, changes: Mapping[str, Any]
         validate_timezone(changes["timezone"])
     if "locale" in changes:
         validate_locale(changes["locale"])
-    if "skin" in pref_changes:
-        validate_skin(pref_changes["skin"])
-    if "tianyan" in pref_changes and not isinstance(pref_changes["tianyan"], bool):
+    normalized_prefs = dict(pref_changes)
+    if "skin" in normalized_prefs:
+        validate_skin(normalized_prefs["skin"])
+    if "tianyan" in normalized_prefs and not isinstance(normalized_prefs["tianyan"], bool):
         raise InvalidRequestError("tianyan 必须是布尔值")
-    return replace(profile, **changes), replace(prefs, **pref_changes)
+    if "skin_prefs" in normalized_prefs:
+        normalized_prefs["skin_prefs"] = validate_skin_prefs(normalized_prefs["skin_prefs"])
+    return replace(profile, **changes), replace(prefs, **normalized_prefs)
 
 
 class ProfileStore:

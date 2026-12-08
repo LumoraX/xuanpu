@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -35,12 +35,17 @@ class FileContent:
     label: Label | None = None
 
 
+OriginKind = Literal["personal_note", "org_cache"]
+"""组织隔间里文件的归属分类：本人笔记（保留并导出）或组织工作缓存（退出清理、不随个人导出）。"""
+
+
 class VaultApi(Protocol):
     """资料库的公开入口。"""
 
     async def store(self, scope: Scope, name: str, data: bytes, content_type: str, *,
                     label: Label, matter_id: str | None = None,
-                    file_id: str | None = None, folder: str | None = None) -> FileRef:
+                    file_id: str | None = None, folder: str | None = None,
+                    origin_kind: OriginKind | None = None) -> FileRef:
         """存一个文件；给了 ``file_id`` 就为它加一个新版本，否则新建。"""
         ...
 

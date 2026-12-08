@@ -324,7 +324,12 @@ class SkillProposer:
                 proactive=True,
             ),
         )
-        if outcome.status != "delivered":
+        # 真通知服务对 urgency="digest" 返回 status="deferred", reason="digest"（表示已受理攒进摘要）；
+        # 只有静默时段、每日上限或丢弃时才拦截发卡，避免真环境永远发不出提议卡。
+        accepted = outcome.status == "delivered" or (
+            outcome.status == "deferred" and outcome.reason == "digest"
+        )
+        if not accepted:
             return None
 
         card = _card_from_proposal(proposal)

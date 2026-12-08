@@ -92,6 +92,7 @@ class PreferencesBody(_Body):
 
     skin: str | None = None
     tianyan: bool | None = None
+    skin_prefs: dict[str, Any] | None = None
 
 
 class OAuthStartBody(_Body):
@@ -281,13 +282,16 @@ async def _me(composer: Composer, scope: Scope) -> dict[str, Any]:
     profile = await bus.query(scope, "owner.profile", {})
     methods = await bus.query(scope, "owner.login_methods", {})
     provider = await cast("ModelGateway", composer.port(ModelGateway)).provider(scope)
+    prefs: dict[str, Any] = {"skin": profile["skin"], "tianyan": profile["tianyan"]}
+    if profile.get("skin_prefs"):
+        prefs["skin_prefs"] = dict(profile["skin_prefs"])
     body: dict[str, Any] = {
         "owner_id": scope.owner_id, "email": profile["email"],
         "display_name": profile["display_name"], "locale": profile["locale"],
         "timezone": profile["timezone"], "model_configured": provider.configured,
         "login_methods": [{"kind": m["kind"], "email": m["email"], "verified": m["verified"]}
                           for m in methods],
-        "preferences": {"skin": profile["skin"], "tianyan": profile["tianyan"]},
+        "preferences": prefs,
     }
     if composer.v3_active():
         owner_profile = await cast("OwnerProfiles", composer.port(OwnerProfiles)).profile(scope)

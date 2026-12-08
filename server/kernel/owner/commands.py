@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from server.kernel.commands import CommandContext, CommandResult, CommandSpec, QuerySpec
 from server.kernel.errors import PlatformError
-from server.kernel.forms import form_from_model
+from server.kernel.forms import FormField, form_from_model
 from server.kernel.gate.ports import EffectClass, Origin
 from server.kernel.owner.command_models import (
     ChangePasswordInput,
@@ -98,11 +98,13 @@ def _guard(fn: _Handler) -> _Handler:
 
 
 def _spec(name: str, model: type[BaseModel], handler: _Handler, zh: str, en: str, *,
-          change: str, undoable: bool) -> CommandSpec:
+          change: str, undoable: bool,
+          overrides: dict[str, FormField] | None = None) -> CommandSpec:
     """一条设置命令的共同写法。"""
     return CommandSpec(
         name=name, input_model=model, handler=_guard(handler),
-        form=form_from_model(model, section="settings"), effect=EffectClass.OWNER_DOMAIN,
+        form=form_from_model(model, section="settings", overrides=overrides or {}),
+        effect=EffectClass.OWNER_DOMAIN,
         title={"zh": zh, "en": en}, change=change,  # type: ignore[arg-type]
         touches=frozenset({"setting"}), undoable=undoable)
 
@@ -122,7 +124,12 @@ def owner_commands(*, accounts: OwnerAccounts, profiles: ProfileStore,
         _spec("owner.update_profile", UpdateProfileInput, h.update_profile,
               "改资料", "Update profile", change="modify", undoable=True),
         _spec("owner.update_preferences", UpdatePreferencesInput, h.update_preferences,
-              "改偏好", "Update preferences", change="modify", undoable=True),
+              "改偏好", "Update preferences", change="modify", undoable=True, overrides={
+                  "skin_prefs": FormField(
+                      "skin_prefs", "textarea",
+                      {"zh": "皮肤偏好（JSON）", "en": "Skin preferences (JSON)"}, False,
+                  ),
+              }),
         _spec("owner.change_password", ChangePasswordInput, h.change_password,
               "改口令", "Change password", change="modify", undoable=False),
         _spec("owner.remove_login_method", RemoveLoginMethodInput, h.remove_login_method,
@@ -276,10 +283,15 @@ class _Queries:
         self._clock = clock
 
     async def profile(self, scope: Scope, params: BaseModel) -> dict[str, Any]:
-        """资料加偏好。"""
+        """资料加偏好；``skin_prefs`` 非空时一并返回以支持跨设备同步。"""
         p, prefs, _ = await self._profiles.read(scope)
-        return {"display_name": p.display_name, "email": p.email, "locale": p.locale,
-                "timezone": p.timezone, "skin": prefs.skin, "tianyan": prefs.tianyan}
+        out: dict[str, Any] = {
+            "display_name": p.display_name, "email": p.email, "locale": p.locale,
+            "timezone": p.timezone, "skin": prefs.skin, "tianyan": prefs.tianyan,
+        }
+        if prefs.skin_prefs:
+            out["skin_prefs"] = dict(prefs.skin_prefs)
+        return out
 
     async def login_methods(self, scope: Scope, params: BaseModel) -> list[dict[str, Any]]:
         """登录方式：种类、邮箱、是否已验证、建立时间。"""

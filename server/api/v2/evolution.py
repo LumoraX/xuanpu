@@ -79,6 +79,13 @@ def router(composer: Composer) -> APIRouter:
             await bus().dispatch(scope, "evolution.reject_proposal", {"proposal_id": proposal_id})
         )
 
+    @api.post("/evolution/capabilities/{plugin_id}/rollback")
+    async def rollback_capability(plugin_id: str, scope: ScopeDep) -> dict[str, Any]:
+        """主人本人将自造技能或匠人一键退回上一版（初版无旧版时停用卸载）。"""
+        return result_json(
+            await bus().dispatch(scope, "evolution.rollback_capability", {"plugin_id": plugin_id})
+        )
+
     @api.post("/evolution/shares/preview")
     async def preview_share(body: SharePreviewBody, scope: ScopeDep) -> dict[str, Any]:
         """对选定对话消息生成确定性脱敏后的分享预览（30 分钟有效，不落原文）。"""

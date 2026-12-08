@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+import json
+from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
@@ -30,6 +31,22 @@ class UpdatePreferencesInput(BaseModel):
 
     skin: str | None = Field(default=None, json_schema_extra=_label("界面皮肤", "Skin"))
     tianyan: bool | None = Field(default=None, json_schema_extra=_label("天眼", "Tianyan"))
+    skin_prefs: dict[str, Any] | None = Field(
+        default=None, json_schema_extra=_label("皮肤偏好", "Skin preferences"))
+
+    @field_validator("skin_prefs", mode="before")
+    @classmethod
+    def _parse_skin_prefs_json(cls, value: Any) -> Any:
+        """手动表单以 JSON 文本提交 ``skin_prefs`` 时自动解析为字典；空串视为未改。"""
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return None
+            parsed = json.loads(text)
+            if not isinstance(parsed, dict):
+                raise ValueError("skin_prefs 必须是 JSON 对象")
+            return parsed
+        return value
 
 
 class ChangePasswordInput(BaseModel):

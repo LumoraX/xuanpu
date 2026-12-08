@@ -12,11 +12,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, NewType, Protocol
 
+from server.kernel.scope import OWNER_LABEL
+
 if TYPE_CHECKING:
     from datetime import date, datetime
 
     from server.kernel.federation.ports import BindingId
-    from server.kernel.scope import OwnerId, Scope
+    from server.kernel.scope import Label, OwnerId, Scope
 
 SeatId = NewType("SeatId", str)
 """席位标识：``seat_`` 加 ULID。"""
@@ -33,6 +35,21 @@ SeatHolderKind = Literal["member", "artisan", "assisted"]
 AssignmentState = Literal["dispatched", "accepted", "declined", "reschedule_requested",
                           "draft_ready", "pending_acceptance", "completed", "cancelled"]
 """交办的状态。"""
+
+MemberUpdateState = Literal["accepted", "declined", "reschedule_requested"]
+"""成员经互联回传的交办进展状态。"""
+
+ArtisanDecision = Literal["approved", "rejected", "deliverable"]
+"""匠人提交的结论类型：审批通过、审批拒绝或一般办事交付物。"""
+
+
+@dataclass(frozen=True)
+class AcceptanceResult:
+    """``SeatAcceptance`` 代码验收结果。"""
+
+    accepted: bool
+    reasons: tuple[str, ...]
+    escalate_to_admin: bool
 
 MAX_ACTIVE_GOALS = 5
 """同时生效的目标最多几条（ADR 0032 第 15 条）。"""
@@ -145,8 +162,72 @@ class OrganizationApi(Protocol):
         """交办列表（可按席位筛），按派出先后。"""
         ...
 
+    async def record_member_update(
+        self,
+        org_scope: Scope,
+        assignment_id: AssignmentId,
+        *,
+        state: MemberUpdateState,
+        proposed_due_at: datetime | None = None,
+        note: str = "",
+    ) -> Assignment:
+        """记录成员经互联回传的接单、推辞或商量改期回执。"""
+        ...
+
+    async def record_member_delivery(
+        self,
+        org_scope: Scope,
+        assignment_id: AssignmentId,
+        *,
+        outcome_summary: str,
+        artifact_ids: tuple[str, ...] = (),
+    ) -> Assignment:
+        """记录成员交付成果并结案。"""
+        ...
+
+    async def submit_artisan_draft(
+        self,
+        org_scope: Scope,
+        assignment_id: AssignmentId,
+        *,
+        summary: str,
+        rationale: str,
+        artifact_ids: tuple[str, ...] = (),
+        labels: tuple[Label, ...] = (OWNER_LABEL,),
+    ) -> tuple[Assignment, AcceptanceResult]:
+        """``assisted`` 席位匠人提交初稿：过初验后转 ``draft_ready`` 并送复核成员。"""
+        ...
+
+    async def submit_artisan_outcome(
+        self,
+        org_scope: Scope,
+        assignment_id: AssignmentId,
+        *,
+        action_category: str,
+        decision: ArtisanDecision,
+        summary: str,
+        rationale: str,
+        artifact_ids: tuple[str, ...] = (),
+        amount: float | None = None,
+        labels: tuple[Label, ...] = (OWNER_LABEL,),
+    ) -> tuple[Assignment, AcceptanceResult]:
+        """匠人坐席提交结果，必须经 ``SeatAcceptance`` 代码验收通过才可 ``completed``。"""
+        ...
+
+    async def resolve_escalated_assignment(
+        self,
+        org_scope: Scope,
+        assignment_id: AssignmentId,
+        *,
+        approved: bool,
+        summary: str = "",
+    ) -> Assignment:
+        """组织唯一管理员亲手拍板被升级的 ``pending_acceptance`` 交办。"""
+        ...
+
 
 __all__ = [
-    "MAX_ACTIVE_GOALS", "Assignment", "AssignmentId", "AssignmentState", "Goal", "GoalId",
-    "OrganizationApi", "Seat", "SeatHolderKind", "SeatId",
+    "MAX_ACTIVE_GOALS", "AcceptanceResult", "ArtisanDecision", "Assignment", "AssignmentId",
+    "AssignmentState", "Goal", "GoalId", "MemberUpdateState", "OrganizationApi", "Seat",
+    "SeatHolderKind", "SeatId",
 ]

@@ -55,7 +55,9 @@ if TYPE_CHECKING:
     from server.kernel.federation.ports import BindingId, FederationOutbox
     from server.kernel.scope import Scope
 
-MemberUpdateState = Literal["accepted", "declined", "reschedule_requested"]
+from server.contexts.organization.api import MemberUpdateState
+
+__all_member_update = MemberUpdateState
 """成员经互联发回的交办状态更新。"""
 
 _ACTIVE_FOR_MEMBER = frozenset({"dispatched", "accepted", "draft_ready", "reschedule_requested"})

@@ -11,9 +11,16 @@ from typing import TYPE_CHECKING
 
 from ulid import ULID
 
-from server.contexts.organization.api import MAX_ACTIVE_GOALS, Assignment, AssignmentId
+from server.contexts.organization.api import (
+    MAX_ACTIVE_GOALS,
+    AcceptanceResult,
+    ArtisanDecision,
+    Assignment,
+    AssignmentId,
+    MemberUpdateState,
+)
 from server.kernel.errors import InvalidRequestError, NotFoundError, QuotaExceededError
-from server.kernel.scope import NotOrgAdminError, OwnerId
+from server.kernel.scope import OWNER_LABEL, NotOrgAdminError, OwnerId
 from tests.fakes.owner import FakeOwnerProfiles
 
 if TYPE_CHECKING:
@@ -21,7 +28,7 @@ if TYPE_CHECKING:
 
     from server.contexts.organization.api import Goal, GoalId, Seat, SeatHolderKind, SeatId
     from server.kernel.federation.ports import BindingId
-    from server.kernel.scope import Scope
+    from server.kernel.scope import Label, Scope
 
 
 @dataclass
@@ -165,3 +172,120 @@ class FakeOrganizationApi:
         """交办列表，按派出先后。"""
         org = await self._org(org_scope)
         return [a for a in org.assignments if seat_id is None or a.seat_id == seat_id]
+
+    def _replace_assignment(
+        self, org: _Org, assignment_id: AssignmentId, **changes: object,
+    ) -> Assignment:
+        """按号替换一条交办记录；不存在抛 ``NotFoundError``。"""
+        for idx, cur in enumerate(org.assignments):
+            if cur.assignment_id == assignment_id:
+                updated = replace(cur, **changes)  # type: ignore[arg-type]
+                org.assignments[idx] = updated
+                return updated
+        raise NotFoundError(f"交办 {assignment_id} 不存在")
+
+    async def record_member_update(
+        self,
+        org_scope: Scope,
+        assignment_id: AssignmentId,
+        *,
+        state: MemberUpdateState,
+        proposed_due_at: datetime | None = None,
+        note: str = "",
+    ) -> Assignment:
+        """记录成员经互联回传的接单、推辞或商量改期回执。"""
+        org = await self._org(org_scope)
+        due = proposed_due_at if state == "reschedule_requested" else None
+        cur = next((a for a in org.assignments if a.assignment_id == assignment_id), None)
+        if cur is None:
+            raise NotFoundError(f"交办 {assignment_id} 不存在")
+        return self._replace_assignment(
+            org, assignment_id, state=state,
+            due_at=due if due is not None else cur.due_at,
+            outcome_summary=note or cur.outcome_summary,
+        )
+
+    async def record_member_delivery(
+        self,
+        org_scope: Scope,
+        assignment_id: AssignmentId,
+        *,
+        outcome_summary: str,
+        artifact_ids: tuple[str, ...] = (),
+    ) -> Assignment:
+        """记录成员交付成果并结案。"""
+        org = await self._org(org_scope)
+        return self._replace_assignment(
+            org, assignment_id, state="completed",
+            outcome_summary=outcome_summary, artifact_ids=tuple(artifact_ids),
+        )
+
+    async def submit_artisan_draft(
+        self,
+        org_scope: Scope,
+        assignment_id: AssignmentId,
+        *,
+        summary: str,
+        rationale: str,
+        artifact_ids: tuple[str, ...] = (),
+        labels: tuple[Label, ...] = (OWNER_LABEL,),
+    ) -> tuple[Assignment, AcceptanceResult]:
+        """``assisted`` 席位匠人提交初稿：过初验后转 ``draft_ready``。"""
+        org = await self._org(org_scope)
+        tainted = any(lbl.trust == "external" for lbl in labels)
+        ok = bool(summary.strip()) and bool(rationale.strip()) and not tainted
+        result = AcceptanceResult(
+            accepted=ok, reasons=() if ok else ("初稿未通过验收",), escalate_to_admin=not ok,
+        )
+        updated = self._replace_assignment(
+            org, assignment_id,
+            state="draft_ready" if ok else "pending_acceptance",
+            outcome_summary=summary, artifact_ids=tuple(artifact_ids),
+        )
+        return updated, result
+
+    async def submit_artisan_outcome(
+        self,
+        org_scope: Scope,
+        assignment_id: AssignmentId,
+        *,
+        action_category: str,
+        decision: ArtisanDecision,
+        summary: str,
+        rationale: str,
+        artifact_ids: tuple[str, ...] = (),
+        amount: float | None = None,
+        labels: tuple[Label, ...] = (OWNER_LABEL,),
+    ) -> tuple[Assignment, AcceptanceResult]:
+        """匠人坐席提交结果：验收通过转 ``completed``，否则转 ``pending_acceptance``。"""
+        del action_category, decision, amount
+        org = await self._org(org_scope)
+        tainted = any(lbl.trust == "external" for lbl in labels)
+        ok = bool(summary.strip()) and bool(rationale.strip()) and not tainted
+        result = AcceptanceResult(
+            accepted=ok, reasons=() if ok else ("匠人产出未通过验收",), escalate_to_admin=not ok,
+        )
+        updated = self._replace_assignment(
+            org, assignment_id,
+            state="completed" if ok else "pending_acceptance",
+            outcome_summary=summary, artifact_ids=tuple(artifact_ids),
+        )
+        return updated, result
+
+    async def resolve_escalated_assignment(
+        self,
+        org_scope: Scope,
+        assignment_id: AssignmentId,
+        *,
+        approved: bool,
+        summary: str = "",
+    ) -> Assignment:
+        """组织唯一管理员亲手拍板被升级的 ``pending_acceptance`` 交办。"""
+        org = await self._org(org_scope)
+        if org_scope.actor.kind != "owner" or org_scope.actor.id != org.admin:
+            raise NotOrgAdminError("只有组织唯一管理员可以拍板升级交办")
+        return self._replace_assignment(
+            org, assignment_id,
+            state="completed" if approved else "cancelled",
+            outcome_summary=summary or ("管理员批准结案" if approved else "管理员驳回"),
+        )

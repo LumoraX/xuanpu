@@ -13,6 +13,7 @@ from server.kernel.storage.memory import MemoryStorage
 from tests.fakes.docbox import DocBox
 
 if TYPE_CHECKING:
+    from server.contexts.vault.api import OriginKind
     from server.kernel.scope import Label, Scope
 
 
@@ -43,8 +44,10 @@ class FakeVault:
 
     async def store(self, scope: Scope, name: str, data: bytes, content_type: str, *,
                     label: Label, matter_id: str | None = None,
-                    file_id: str | None = None, folder: str | None = None) -> FileRef:
+                    file_id: str | None = None, folder: str | None = None,
+                    origin_kind: OriginKind | None = None) -> FileRef:
         """给了 ``file_id`` 就加新版本（事项与文件夹沿用旧的，除非重给），否则新建。"""
+        del origin_kind
         chain = () if file_id is None else await self._chain(scope, file_id)
         fid = file_id or f"file_{next(self._ids)}"
         if chain and matter_id is None:

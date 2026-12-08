@@ -5,9 +5,20 @@
   "description": "互联交办载荷（assignment.dispatch / assignment.update / assignment.deliver）。",
   "type": "object",
   "additionalProperties": false,
-  "required": ["assignment_id"],
+  "anyOf": [
+    {"required": ["assignment_id"]},
+    {"required": ["action", "seat_id"]}
+  ],
   "properties": {
     "assignment_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "assignment_ids": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {"type": "string", "minLength": 1, "maxLength": 128}
+    },
+    "action": {"type": "string", "minLength": 1, "maxLength": 64},
+    "stage": {"enum": ["execute", "review"]},
+    "draft_summary": {"type": ["string", "null"], "maxLength": 2000},
     "seat_id": {"type": "string", "minLength": 1, "maxLength": 128},
     "seat_name": {"type": "string", "minLength": 1, "maxLength": 120},
     "commission_id": {"type": ["string", "null"], "maxLength": 128},

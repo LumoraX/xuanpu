@@ -134,6 +134,7 @@
   - [E1 进化流水线与 L0 裁判](superpowers/specs/2026-12-06-v3-e1-evolution.md)（[计划](superpowers/plans/2026-12-07-v3-e1-evolution.md)）
   - [E2 越用越懂与自己长本事](superpowers/specs/2026-12-06-v3-e2-learning.md)（[计划](superpowers/plans/2026-12-07-v3-e2-learning.md)）
   - [U1 第三版界面](superpowers/specs/2026-12-06-v3-u1-web.md)（[计划](superpowers/plans/2026-12-07-v3-u1-web.md)）
+- 第 4 波集成收口（不翻默认开关，等 J1 后执行正式 K1 翻开关与旧路径下线）：[K1a 契约收口、端到端套件与 L0 发版演练计划](superpowers/plans/2026-12-08-v3-k1a-integration.md)
 
 ### 内容工作台计划
 
