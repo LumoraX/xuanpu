@@ -167,3 +167,40 @@ docker compose exec -T platform python - < office_probe.py
 先停新流量并等待执行租约归零，停写备份PG、全部data、配置、Compose、rootless服务和旧镜像完整层归档，实际校验SHA。候选先在独立预发布库运行增量迁移与故障矩阵。上线以三个开关关闭开始，再对合成租户逐项启用tenant_ids名单；每次重建后复核UID、socket、idmapped共享和资源限制。
 
 关闭task_triggers与durable_execution的新认领后，保留R2兼容镜像提供查询、暂停、取消及成果下载；保留effect、usage、occurrence账本。已有正式写入时不可盲目恢复快照；数据库/文件恢复也不撤销外部业务效应。实际版本、备份、演练和未验项见发布验收记录。
+
+## 全服务一体化部署（第三版 + 静态插件市场 + Caddy）
+
+仓库根目录的 `docker-compose.yaml` 把开发与联调所需的全部服务收敛在同一份编排里，全部以独立 Docker 镜像运行：
+
+- **默认服务**：`postgres`（Postgres 16）、`db-init`（幂等建 `xuanpu_app` 非超级用户 RLS 角色）、`migrate`（执行迁移后退出）、`platform`（主服务，含 Web 界面与 v1+v2+v3 全部能力）、`market`（独立非特权 Nginx 静态插件市场镜像，提供已签名 `/v1/index.json` 与 `/v1/archives/<id>/<ver>.zip`）、`caddy`（统一 HTTPS 入口，自动签 TLS 并按域名路由到 `platform` 与 `market`）。
+- **可选 `federation` profile**：`org-postgres`、`org-db-init`、`org-migrate`、`org-platform`——库与数据卷完全独立的第二个玄圃实例（遵循红线 2），用于联调个人 ↔ 组织互联。
+- **可选 `trial` profile**：`trial-tickets` 示例工单侧车。
+
+### 一键构建与启动
+
+```bash
+# 1. 复制环境变量模板并填入镜像名、版本与域名（.env 不进仓库）
+cp .env.compose.example .env
+
+# 2. 构建主平台镜像与已签名市场镜像（OUTPUT_MODE=push 可直接推送镜像仓库；私钥留在宿主 .stack-data/keys/）
+OUTPUT_MODE=load ./docker/build-all.sh
+
+# 3. 生成密钥、目录与通过 ServerConfig 校验的 v1+v2+v3 配置
+uv run python docker/stack/init_stack.py \
+  --xuanpu-domain app.example.com \
+  --market-domain market.example.com \
+  --market-public-key .stack-data/keys/market.pub
+# Linux 宿主机需将数据卷属主设为 10001:10001：
+# sudo chown -R 10001:10001 .stack-data/volumes/data
+
+# 4. 启动全部默认服务（自动按序完成 db-init -> migrate -> platform / market / caddy）
+docker compose up -d
+
+# 如需同时拉起独立组织玄圃联调互联：
+# uv run python docker/stack/init_stack.py --xuanpu-domain app.example.com \
+#   --market-domain market.example.com --market-public-key .stack-data/keys/market.pub \
+#   --org-domain org.example.com --force
+# CADDYFILE=./docker/stack/Caddyfile.federation docker compose --profile federation up -d
+```
+
+注意：市场域名必须有公网 DNS 解析到公网 IP 且走有效 HTTPS（`MarketIndexClient` 拒绝 `http://` 与解析到内网/回环 IP 的地址）。如果主服务与市场容器部署在同一台云主机上，请确保宿主机支持公网 IP 回环访问（hairpin NAT），或将 `market` 镜像单独部署到市场域名所在服务器。

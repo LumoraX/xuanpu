@@ -1,0 +1,299 @@
+# 玄圃全服务一体化 Docker Compose 部署描述（v1 + v2 + v3 + 静态插件市场 + Caddy HTTPS 入口）。
+#
+# 包含服务：
+#   默认启动：
+#     - postgres   : 个人玄圃数据库（Postgres 16）
+#     - db-init    : 幂等建好非超级用户运行时角色 xuanpu_app（NOBYPASSRLS）
+#     - migrate    : 执行数据库迁移（完成后退出）
+#     - platform   : 个人玄圃主服务（含 Web 界面、API、管家、沙盒插件宿主、市场客户端）
+#     - market     : 静态插件市场服务（已签名 /v1/index.json 与 /v1/archives/*.zip）
+#     - caddy      : 统一 HTTPS 反向代理（自动签 TLS，路由主服务与市场域名）
+#   可选 profile：
+#     - federation : 独立组织玄圃实例（org-postgres / org-db-init / org-migrate / org-platform），
+#                    库与数据目录完全隔离（遵循红线 2），用于联调个人 <-> 组织互联
+#     - trial      : support-desk 示例工单侧车（trial-tickets）
+#
+# 使用方式：
+#   1. cp .env.compose.example .env  并填入镜像名、版本、域名
+#   2. ./docker/build-all.sh         打好主平台镜像与市场镜像
+#   3. uv run python docker/stack/init_stack.py --xuanpu-domain <主域名> --market-domain <市场域名> \
+#        --market-public-key .stack-data/keys/market.pub
+#   4. docker compose up -d
+#   5. （可选组织互联）CADDYFILE=./docker/stack/Caddyfile.federation docker compose --profile federation up -d
+
+name: xuanpu-stack
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-platform-base: &platform-base
+  image: ${IMAGE:?需要 IMAGE（平台镜像名，不含 tag）}:${VERSION:?需要 VERSION（镜像 tag）}
+  user: "10001:10001"
+  init: true
+  read_only: true
+  mem_limit: 4g
+  cpus: 2.0
+  pids_limit: 512
+  cap_drop: [ALL]
+  # bubblewrap 沙盒需要创建非特权 user/mount namespace；生产 Ubuntu/Debian 可把 PLATFORM_APPARMOR 设为 xuanpu-platform。
+  security_opt:
+    - no-new-privileges:true
+    - seccomp:unconfined
+    - apparmor:${PLATFORM_APPARMOR:-unconfined}
+    - systempaths=unconfined
+  tmpfs:
+    - /tmp:size=256m,mode=1777
+  logging: *default-logging
+
+services:
+  postgres:
+    image: postgres:16-bookworm
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
+    restart: unless-stopped
+    networks:
+      xuanpu:
+        aliases: [xuanpu-database]
+    environment:
+      POSTGRES_USER: xuanpu
+      POSTGRES_DB: xuanpu
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - ${STACK_DIR:-./.stack-data}/volumes/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U xuanpu -d xuanpu"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *default-logging
+
+  db-init:
+    image: postgres:16-bookworm
+    restart: "no"
+    networks: [xuanpu]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: xuanpu-database
+      PGUSER: xuanpu
+      PGDATABASE: xuanpu
+    secrets: [postgres_password, postgres_app_password]
+    volumes:
+      - ./docker/stack/ensure_app_role.sh:/usr/local/bin/ensure_app_role.sh:ro
+    entrypoint: [bash, /usr/local/bin/ensure_app_role.sh]
+    logging: *default-logging
+
+  migrate:
+    <<: *platform-base
+    restart: "no"
+    networks: [xuanpu]
+    command: [migrate, --config, /run/xuanpu/config.json]
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    volumes:
+      - ${STACK_DIR:-./.stack-data}/config/config.json:/run/xuanpu/config.json:ro
+      - ${STACK_DIR:-./.stack-data}/volumes/data:/var/lib/xuanpu
+
+  platform:
+    # 单实例副本：控制面启动锁禁止同数据目录双活
+    deploy:
+      replicas: 1
+    <<: *platform-base
+    restart: unless-stopped
+    stop_grace_period: 90s
+    networks:
+      xuanpu:
+        aliases: [xuanpu-platform]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${PLATFORM_PORT:-8420}:8420"
+    volumes:
+      - ${STACK_DIR:-./.stack-data}/config/config.json:/run/xuanpu/config.json:ro
+      - ${STACK_DIR:-./.stack-data}/volumes/data:/var/lib/xuanpu
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8420/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 6
+
+  market:
+    image: ${MARKET_IMAGE:?需要 MARKET_IMAGE（市场镜像名，不含 tag）}:${VERSION:?需要 VERSION（镜像 tag）}
+    user: "101:101"
+    init: true
+    read_only: true
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    networks:
+      xuanpu:
+        aliases: [xuanpu-market]
+    ports:
+      - "127.0.0.1:${MARKET_PORT:-8088}:8080"
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    logging: *default-logging
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    ports:
+      - "${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_HTTPS_PORT:-443}:443"
+    environment:
+      XUANPU_DOMAIN: ${XUANPU_DOMAIN:?需要 XUANPU_DOMAIN（主服务域名）}
+      MARKET_DOMAIN: ${MARKET_DOMAIN:?需要 MARKET_DOMAIN（插件市场域名）}
+      ORG_DOMAIN: ${ORG_DOMAIN:-org.example.com}
+    volumes:
+      - ${CADDYFILE:-./docker/stack/Caddyfile}:/etc/caddy/Caddyfile:ro
+      - ./deploy/legal:/srv/legal:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [xuanpu]
+    depends_on:
+      platform:
+        condition: service_healthy
+      market:
+        condition: service_healthy
+    logging: *default-logging
+
+  # === 可选 profile：federation（独立组织玄圃，独立库与独立数据目录，遵循红线 2） ===
+
+  org-postgres:
+    image: postgres:16-bookworm
+    profiles: [federation]
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
+    restart: unless-stopped
+    networks:
+      xuanpu:
+        aliases: [xuanpu-org-database]
+    environment:
+      POSTGRES_USER: xuanpu
+      POSTGRES_DB: xuanpu
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    volumes:
+      - ${STACK_DIR:-./.stack-data}/secrets/org_postgres_password:/run/secrets/postgres_password:ro
+      - ${STACK_DIR:-./.stack-data}/volumes/org-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U xuanpu -d xuanpu"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *default-logging
+
+  org-db-init:
+    image: postgres:16-bookworm
+    profiles: [federation]
+    restart: "no"
+    networks: [xuanpu]
+    depends_on:
+      org-postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: xuanpu-org-database
+      PGUSER: xuanpu
+      PGDATABASE: xuanpu
+    volumes:
+      - ./docker/stack/ensure_app_role.sh:/usr/local/bin/ensure_app_role.sh:ro
+      - ${STACK_DIR:-./.stack-data}/secrets/org_postgres_password:/run/secrets/postgres_password:ro
+      - ${STACK_DIR:-./.stack-data}/secrets/org_postgres_app_password:/run/secrets/postgres_app_password:ro
+    entrypoint: [bash, /usr/local/bin/ensure_app_role.sh]
+    logging: *default-logging
+
+  org-migrate:
+    <<: *platform-base
+    profiles: [federation]
+    restart: "no"
+    networks: [xuanpu]
+    command: [migrate, --config, /run/xuanpu/config.json]
+    depends_on:
+      org-db-init:
+        condition: service_completed_successfully
+    volumes:
+      - ${STACK_DIR:-./.stack-data}/config/org-config.json:/run/xuanpu/config.json:ro
+      - ${STACK_DIR:-./.stack-data}/volumes/org-data:/var/lib/xuanpu
+
+  org-platform:
+    deploy:
+      replicas: 1
+    <<: *platform-base
+    profiles: [federation]
+    restart: unless-stopped
+    stop_grace_period: 90s
+    networks:
+      xuanpu:
+        aliases: [xuanpu-org-platform]
+    depends_on:
+      org-migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${ORG_PLATFORM_PORT:-8421}:8420"
+    volumes:
+      - ${STACK_DIR:-./.stack-data}/config/org-config.json:/run/xuanpu/config.json:ro
+      - ${STACK_DIR:-./.stack-data}/volumes/org-data:/var/lib/xuanpu
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8420/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 6
+
+  # === 可选 profile：trial（support-desk 示例工单侧车） ===
+
+  trial-tickets:
+    image: ${IMAGE:?需要 IMAGE}:${VERSION:?需要 VERSION}
+    profiles: [trial]
+    user: "10001:10001"
+    init: true
+    entrypoint: [python, /opt/xuanpu/trial_tickets.py]
+    restart: unless-stopped
+    read_only: true
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    network_mode: service:platform
+    depends_on:
+      platform:
+        condition: service_healthy
+        restart: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ${STACK_DIR:-./.stack-data}/secrets/tickets_token:/run/xuanpu/tickets_token:ro
+    logging: *default-logging
+
+secrets:
+  postgres_password:
+    file: ${STACK_DIR:-./.stack-data}/secrets/postgres_password
+  postgres_app_password:
+    file: ${STACK_DIR:-./.stack-data}/secrets/postgres_app_password
+
+networks:
+  xuanpu:
+    driver: bridge
+
+volumes:
+  caddy_data: {}
+  caddy_config: {}

@@ -1,0 +1,28 @@
+# 玄圃一体化部署入口：自动签发 TLS，统一代理个人玄圃平台与插件市场。
+# 域名全部来自 .env（XUANPU_DOMAIN、MARKET_DOMAIN），不在仓库硬编码。
+
+{$XUANPU_DOMAIN} {
+	encode zstd gzip
+
+	handle_path /legal/* {
+		root * /srv/legal
+		header Content-Type "text/plain; charset=utf-8"
+		try_files {path} {path}.md
+		file_server
+	}
+
+	handle {
+		# 通知与实时流走 SSE，关闭响应缓冲
+		reverse_proxy xuanpu-platform:8420 {
+			flush_interval -1
+		}
+	}
+}
+
+{$MARKET_DOMAIN} {
+	encode zstd gzip
+
+	handle {
+		reverse_proxy xuanpu-market:8080
+	}
+}

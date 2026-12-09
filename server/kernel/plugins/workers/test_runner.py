@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import re
 import shlex
 import shutil
@@ -19,7 +20,6 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import pytest
 import taifeng
 
 from server.kernel.plugins.ports import SandboxTestResult
@@ -34,13 +34,14 @@ _MAX_SUMMARY_CHARS = 400
 
 def _python_runtime_roots() -> tuple[Path, ...]:
     """沙盒里跑 pytest 所需的只读 Python 解释器与依赖目录（不含宿主数据目录与用户目录）。"""
-    pytest_root = Path(pytest.__file__).resolve().parent.parent
     candidates = [
         Path(sys.executable).resolve().parent.parent,
         Path(sys.prefix).resolve(),
         Path(sys.base_prefix).resolve(),
-        pytest_root,
     ]
+    spec = importlib.util.find_spec("pytest")
+    if spec is not None and spec.origin is not None:
+        candidates.append(Path(spec.origin).resolve().parent.parent)
     roots: list[Path] = []
     for path in candidates:
         if path.exists() and path not in roots:

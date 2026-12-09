@@ -1,0 +1,36 @@
+# 玄圃一体化部署入口（含组织互联 federation profile）：个人玄圃 + 组织玄圃 + 插件市场。
+
+{$XUANPU_DOMAIN} {
+	encode zstd gzip
+
+	handle_path /legal/* {
+		root * /srv/legal
+		header Content-Type "text/plain; charset=utf-8"
+		try_files {path} {path}.md
+		file_server
+	}
+
+	handle {
+		reverse_proxy xuanpu-platform:8420 {
+			flush_interval -1
+		}
+	}
+}
+
+{$ORG_DOMAIN} {
+	encode zstd gzip
+
+	handle {
+		reverse_proxy xuanpu-org-platform:8420 {
+			flush_interval -1
+		}
+	}
+}
+
+{$MARKET_DOMAIN} {
+	encode zstd gzip
+
+	handle {
+		reverse_proxy xuanpu-market:8080
+	}
+}
