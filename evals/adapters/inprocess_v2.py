@@ -227,10 +227,28 @@ class InProcessV2:
         if not result.ok:
             raise NotSupported(f"写入模型密钥失败：{result.reason}")
 
+    async def _fill_subject_kind(self, command: str,
+                                 payload: Mapping[str, Any]) -> Mapping[str, Any]:
+        """兼容未写 ``subject_kind`` 的评测场景：新建未知实体时默认补 ``person``。"""
+        if command != "memory.record" or payload.get("subject_kind"):
+            return payload
+        raw_subject = payload.get("subject")
+        if not isinstance(raw_subject, str):
+            return payload
+        name = raw_subject.strip()
+        if not name or name.startswith("ent_") or name.lower() in {"self", "me", "我", "主人"}:
+            return payload
+        memory = self._composer.port(MemoryApi)
+        existing = await memory.entities(self._owner, q=name, limit=20)
+        if any(e.name == name or name in e.aliases for e in existing):
+            return payload
+        return {**payload, "subject_kind": "person"}
+
     async def _apply_world(self, world: Sequence[WorldStep]) -> None:
         """用「更多」的命令布置世界；哪一步不成功就是场景写错了，直接报错。"""
         for step in world:
-            result = await self._bus.dispatch(self._owner, step.command, self._resolve(step.input))
+            payload = await self._fill_subject_kind(step.command, self._resolve(step.input))
+            result = await self._bus.dispatch(self._owner, step.command, payload)
             if not result.ok:
                 raise RuntimeError(f"场景 {self._scenario.id} 布置世界失败：{step.command}："
                                    f"{result.reason}")

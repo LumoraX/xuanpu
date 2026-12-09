@@ -65,12 +65,13 @@ def test_compose_with_fakes() -> None:
 
 
 def test_change_kinds_never_create_over_existing() -> None:
-    """只有「上传新文件」是 create（只新建）；其余改已有记录的都是 modify / delete。"""
+    """只有「上传新文件 / 新建文档」是 create（只新建）；其余改已有记录的都是 modify / delete。"""
     composer = _compose(executor=ScriptedExecutor())
     kinds = {n: s.change for n, s in composer.commands().items()
              if n.startswith(("vault.", "workshop."))}
     assert kinds == {
-        "vault.upload_file": "create", "vault.replace_file": "modify",
+        "vault.upload_file": "create", "vault.create_document": "create",
+        "vault.replace_file": "modify",
         "vault.rename_file": "modify", "vault.move_file": "modify",
         "vault.delete_file": "delete", "vault.restore_version": "modify",
         "vault.undelete_file": "modify", "workshop.cancel_job": "modify"}

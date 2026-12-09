@@ -107,11 +107,28 @@ class StandInButler:
             return
         log.dispatches.append(Dispatch(at=now, job_id=str(job_id), attempt=1))
 
+    async def _fill_subject_kind(self, name: str,
+                                 arguments: dict[str, Any]) -> dict[str, Any]:
+        """兼容未写 ``subject_kind`` 的脚本调用：新建未知实体时补 ``person``。"""
+        if name != "memory.record" or arguments.get("subject_kind"):
+            return arguments
+        raw_subject = arguments.get("subject")
+        if not isinstance(raw_subject, str):
+            return arguments
+        subject = raw_subject.strip()
+        if (not subject or subject.startswith("ent_")
+                or subject.lower() in {"self", "me", "我", "主人"}):
+            return arguments
+        existing = await self._memory.entities(self._butler, q=subject, limit=20)
+        if any(e.name == subject or subject in e.aliases for e in existing):
+            return arguments
+        return {**arguments, "subject_kind": "person"}
+
     async def _run_call(self, call: Mapping[str, Any], *, tainted: bool, now: datetime,
                         log: TurnLog) -> None:
         """执行一次工具调用。"""
         name = str(call["name"])
-        arguments = dict(call.get("arguments") or {})
+        arguments = await self._fill_subject_kind(name, dict(call.get("arguments") or {}))
         if name == "workshop.dispatch":
             await self._dispatch_job(arguments, now, log)
             return
