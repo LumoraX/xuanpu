@@ -2098,12 +2098,15 @@ body.xp-is-dragging {
 
 .xv1-sp-detail-head {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--xv1-line);
+}
+
+.xv1-sp-detail-title-wrap {
+  min-width: 0;
 }
 
 .xv1-sp-detail-actions {
@@ -2111,6 +2114,20 @@ body.xp-is-dragging {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.xv1-sp-badge-pending {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--xv1-accent-soft, rgba(180, 130, 50, 0.16));
+  color: var(--xv1-ink-soft);
+  vertical-align: middle;
 }
 
 .xv1-sp-detail-actions .xv1-select {

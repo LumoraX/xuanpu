@@ -11,7 +11,7 @@
 
   const NODE_META = {
     person: { r: 22, tab: "people", badge: "P", cls: "is-person" },
-    organization: { r: 24, tab: "people", badge: "O", cls: "is-org" },
+    organization: { r: 24, tab: "organizations", badge: "O", cls: "is-org" },
     matter: { r: 26, tab: "matters", badge: "M", cls: "is-matter" },
     file: { r: 20, tab: "files", badge: "F", cls: "is-file" },
   };

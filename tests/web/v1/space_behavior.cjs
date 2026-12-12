@@ -224,14 +224,14 @@ async function boot(opts = {}) {
   };
 }
 
-test("topbar exposes /space and renders all five workbench tabs", async () => {
+test("topbar exposes /space and renders all six workbench tabs", async () => {
   const ctx = await boot();
   const navLink = ctx.env.document.querySelector('#xv1-topbar a[href="/space"]');
   assert.ok(navLink, "topbar should contain /space link");
   assert.equal(navLink.getAttribute("aria-current"), "page");
   assert.ok(ctx.env.scripts.some(s => s.includes("/space.js?v=")), "space.js should be lazy loaded");
   const tabs = [...ctx.$$('[data-space-tab]')].map(a => a.getAttribute("data-space-tab"));
-  assert.deepStrictEqual(tabs, ["files", "matters", "todos", "people", "graph"]);
+  assert.deepStrictEqual(tabs, ["files", "matters", "todos", "people", "organizations", "graph"]);
   const text = h.allText(ctx.page());
   assert.ok(text.includes("沟通纪要 v2"), "default file markdown should be loaded and rendered");
   assert.ok(text.includes("赵明"), "mention should appear in prose");
@@ -381,25 +381,42 @@ test("matters tab supports status filter, archive/reactivate, and two-click dele
   ctx.env.assertNoUnmatched();
 });
 
-test("people tab renders accurate kinds, supports reclassify/deactivate/delete and reorganize prompt flow", async () => {
+test("people and organizations tabs strictly separate kinds, support lifecycle, scroll preservation, and reorganize", async () => {
   const st = makeState();
+  st.entities.push({ id: "ent-p2", kind: "person", name: "李华", aliases: [], state: "active" });
   st.entities.push({ id: "ent-doc1", kind: "document", name: "03-需求规格", aliases: [], state: "active", matter_ref: "mat-1", file_ref: "file-1" });
   const ctx = await boot({ url: "/space/people", state: st });
 
-  // 文档实体正确显示「文档」而非「人物」
-  const docRow = ctx.$('[data-entity-id="ent-doc1"]');
-  assert.ok(docRow && h.allText(docRow).includes("文档"), "document entity must render as 文档");
-  assert.ok(!h.allText(docRow).includes("人物"), "document entity must never render as 人物");
+  // 人物页签仅展示 person，绝不混入 organization 或 document
+  assert.ok(ctx.$('[data-entity-id="ent-p1"]'), "person ent-p1 should appear in People tab");
+  assert.ok(ctx.$('[data-entity-id="ent-p2"]'), "person ent-p2 should appear in People tab");
+  assert.equal(ctx.$('[data-entity-id="ent-o1"]'), null, "organization must NOT appear in People tab");
+  assert.equal(ctx.$('[data-entity-id="ent-doc1"]'), null, "document must NOT appear in People tab");
 
-  // 调整实体分类
-  const sel = ctx.$('[data-role="reclassify-entity"]');
-  assert.ok(sel);
-  sel.value = "organization";
-  sel.dispatchEvent(new ctx.env.window.Event("change", { bubbles: true }));
+  // 切换到组织页签：仅展示 organization，且展示入边关系（赵明任职于壁仞科技），点击可跳回人物页签
+  ctx.$('[data-space-tab="organizations"]').click();
   await ctx.env.flush();
-  assert.ok(ctx.commands.some(c => c.name === "memory.reclassify_entity" && c.body.kind === "organization"));
+  assert.equal(ctx.$('[data-space-tab="organizations"]').getAttribute("aria-current"), "page");
+  assert.ok(ctx.$('[data-entity-id="ent-o1"]'), "organization ent-o1 should appear in Organizations tab");
+  assert.equal(ctx.$('[data-entity-id="ent-p1"]'), null, "person/document must NOT appear in Organizations tab");
+  assert.equal(ctx.$('[data-entity-id="ent-doc1"]'), null, "document must NOT appear in Organizations tab");
+  assert.ok(h.allText(ctx.$(".xv1-sp-main")).includes("赵明"), "incoming relation from person should appear on organization detail");
 
-  // 停用 -> 隐藏 -> 勾选显示已停用 -> 恢复 -> 两步删除
+  // 切回人物页签继续测试滚动保持、生命周期与重新整理
+  ctx.$('[data-space-tab="people"]').click();
+  await ctx.env.flush();
+
+  // 左侧列表滚动后选择其他人物，不应跳回顶部
+  const asideBefore = ctx.$(".xv1-sp-aside");
+  asideBefore.scrollTop = 240;
+  ctx.$('[data-entity-id="ent-p2"]').click();
+  await ctx.env.flush();
+  assert.equal(ctx.$(".xv1-sp-aside").scrollTop, 240, "selecting an item should preserve aside scrollTop");
+  ctx.$('[data-entity-id="ent-p1"]').click();
+  await ctx.env.flush();
+  assert.equal(ctx.$(".xv1-sp-aside").scrollTop, 240, "switching back should still preserve aside scrollTop");
+
+  // 停用 -> 隐藏 -> 勾选显示已停用 -> 恢复
   ctx.$('[data-role="toggle-entity-state"]').click();
   await ctx.env.flush();
   assert.ok(ctx.commands.some(c => c.name === "memory.deactivate_entity" && c.body.entity_id === "ent-p1"));
@@ -417,16 +434,6 @@ test("people tab renders accurate kinds, supports reclassify/deactivate/delete a
   ctx.$('[data-role="toggle-entity-state"]').click();
   await ctx.env.flush();
   assert.ok(ctx.commands.some(c => c.name === "memory.reactivate_entity" && c.body.entity_id === "ent-p1"));
-
-  // 左侧列表滚动后选择其他条目，不应跳回顶部
-  const asideBefore = ctx.$(".xv1-sp-aside");
-  asideBefore.scrollTop = 240;
-  ctx.$('[data-entity-id="ent-doc1"]').click();
-  await ctx.env.flush();
-  assert.equal(ctx.$(".xv1-sp-aside").scrollTop, 240, "selecting an item should preserve aside scrollTop");
-  ctx.$('[data-entity-id="ent-p1"]').click();
-  await ctx.env.flush();
-  assert.equal(ctx.$(".xv1-sp-aside").scrollTop, 240, "switching back should still preserve aside scrollTop");
 
   // 重新整理按钮位于当前条目详情内（不在左侧顶部），默认针对当前条目传 entity_id
   assert.equal(ctx.$('.xv1-sp-aside [data-role="open-reorganize"]'), null, "reorganize button should not be at sidebar top");
@@ -450,9 +457,24 @@ test("people tab renders accurate kinds, supports reclassify/deactivate/delete a
   await ctx.env.flush();
   assert.ok(ctx.commands.some(c => c.name === "reorganize.apply" && c.body.actions.length === 1));
 
-  // 两步永久删除实体
+  // 在人物页签把 ent-p2 改分类为 organization -> 自动切入组织页签
+  ctx.$('[data-entity-id="ent-p2"]').click();
+  await ctx.env.flush();
+  const sel = ctx.$('[data-role="reclassify-entity"]');
+  assert.ok(sel);
+  sel.value = "organization";
+  sel.dispatchEvent(new ctx.env.window.Event("change", { bubbles: true }));
+  await ctx.env.flush();
+  assert.ok(ctx.commands.some(c => c.name === "memory.reclassify_entity" && c.body.kind === "organization"));
+  assert.equal(ctx.$('[data-space-tab="organizations"]').getAttribute("aria-current"), "page");
+
+  // 自动切入组织页签后，可见新转入的 ent-p2 与原有 ent-o1；对 ent-o1 执行两步永久删除
+  assert.ok(ctx.$('[data-entity-id="ent-p2"]'), "reclassified ent-p2 should now appear in Organizations tab");
+  assert.ok(ctx.$('[data-entity-id="ent-o1"]'), "organization ent-o1 should appear in Organizations tab");
+  assert.equal(ctx.$('[data-entity-id="ent-p1"]'), null, "person/document must NOT appear in Organizations tab");
   ctx.$('[data-entity-id="ent-o1"]').click();
   await ctx.env.flush();
+
   ctx.$('[data-role="delete-entity"]').click();
   await ctx.env.flush();
   ctx.$('[data-role="confirm-delete-entity"]').click();

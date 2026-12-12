@@ -6,7 +6,7 @@
   const XV1 = root.XV1 = root.XV1 || {};
   XV1.pages = XV1.pages || {};
 
-  const TABS = ["files", "matters", "todos", "people", "graph"];
+  const TABS = ["files", "matters", "todos", "people", "organizations", "graph"];
   const TEXT_MIME = /^(text\/|application\/(json|xml|javascript|x-yaml))/i;
   const IMAGE_MIME = /^image\/(png|jpeg|jpg|gif|webp)$/i;
   const EDITOR_BUNDLE_URL = "/assets/vendor/editor/xuanpu-editor.min.js";
@@ -335,9 +335,9 @@
       matterFilter: "active",
       confirmDeleteMatterId: null,
       todoFilter: "all",
-      kindFilter: "all",
       showInactive: false,
-      selectedEntityId: null,
+      selectedPersonId: null,
+      selectedOrgId: null,
       confirmDeleteEntityId: null,
       reorgOpen: false,
       reorgAll: false,
@@ -464,29 +464,47 @@
       }
     }
 
+    function entityTabFor(ent) {
+      if (!ent) return "people";
+      if (ent.kind === "organization") return "organizations";
+      if (ent.kind === "matter") return "matters";
+      if (ent.kind === "document") return "files";
+      return "people";
+    }
+
     function jumpTo(tab, id) {
-      const targetTab = TABS.includes(tab) ? tab : "files";
+      let targetTab = TABS.includes(tab) ? tab : "files";
+      let targetId = id;
+      if ((targetTab === "people" || targetTab === "organizations") && id) {
+        const ent = st.data.entities.find(e => e.id === id);
+        if (ent) {
+          targetTab = entityTabFor(ent);
+          if (targetTab === "matters" && ent.matter_ref) targetId = ent.matter_ref;
+          if (targetTab === "files" && ent.file_ref) targetId = ent.file_ref;
+        }
+      }
       const doJump = () => {
         st.tab = targetTab;
         st.editingFile = false;
         st.creatingFile = false;
         let fileToLoad = null;
-        if (st.tab === "files" && id) {
-          st.selectedFileId = id;
+        if (st.tab === "files" && targetId) {
+          st.selectedFileId = targetId;
           st.selectedFileVersion = null;
           st.fileText = null;
-          fileToLoad = st.data.files.find(f => f.id === id) || null;
+          fileToLoad = st.data.files.find(f => f.id === targetId) || null;
           if (fileToLoad) st.selectedFileVersion = fileToLoad.version;
         }
-        if (st.tab === "matters" && id) st.selectedMatterId = id;
-        if (st.tab === "people" && id) st.selectedEntityId = id;
-        if (st.tab === "graph" && id) st.graphFocusId = id;
+        if (st.tab === "matters" && targetId) st.selectedMatterId = targetId;
+        if (st.tab === "people" && targetId) st.selectedPersonId = targetId;
+        if (st.tab === "organizations" && targetId) st.selectedOrgId = targetId;
+        if (st.tab === "graph" && targetId) st.graphFocusId = targetId;
         syncTabUrl(st.tab);
         renderTabs();
         if (fileToLoad) report(loadFileDetail(fileToLoad, fileToLoad.version));
         else renderBody();
       };
-      if (st.tab === "files" && (targetTab !== "files" || (id && id !== st.selectedFileId))) {
+      if (st.tab === "files" && (targetTab !== "files" || (targetId && targetId !== st.selectedFileId))) {
         guardDirty(doJump);
       } else {
         doJump();
@@ -498,7 +516,8 @@
         files: st.data.files.length,
         matters: st.data.matters.length,
         todos: st.data.todos.filter(x => x.status !== "done").length,
-        people: st.data.entities.filter(e => e.kind !== "self").length,
+        people: st.data.entities.filter(e => e.kind === "person" && (st.showInactive || e.state !== "inactive")).length,
+        organizations: st.data.entities.filter(e => e.kind === "organization" && (st.showInactive || e.state !== "inactive")).length,
         graph: st.data.entities.filter(e => e.kind !== "self").length + st.data.matters.length + st.data.files.length,
       };
       const items = TABS.map(tab => {
@@ -1866,14 +1885,37 @@
         grid.append(fCard, tCard);
         main.appendChild(grid);
 
-        // 相关人物
-        const pCard = el(doc, "section", "xv1-card xv1-sp-card");
-        const relPeople = st.data.entities.filter(e => {
-          if (e.kind === "self") return false;
+        // 关联组织与相关人物（按实体分类严格分开展示）
+        const matterEntityIds = new Set(
+          st.data.entities.filter(e => e.kind === "matter" && e.matter_ref === m.id).map(e => e.id),
+        );
+        const matchesMatter = e => {
           const hitDesc = (String(m.description || "") + " " + String(m.title || "")).includes(e.name);
-          const hitAssert = st.data.assertions.some(a => a.subject === e.id && String(a.value || "").includes(m.title));
+          const hitAssert = st.data.assertions.some(
+            a => a.subject === e.id && (String(a.value || "").includes(m.title) || matterEntityIds.has(a.value)),
+          );
           return hitDesc || hitAssert;
-        });
+        };
+
+        const relOrgs = st.data.entities.filter(e => e.kind === "organization" && e.state !== "inactive" && matchesMatter(e));
+        const relPeople = st.data.entities.filter(e => e.kind === "person" && e.state !== "inactive" && matchesMatter(e));
+        const relGrid = el(doc, "div", "xv1-sp-grid-2");
+
+        const oCard = el(doc, "section", "xv1-card xv1-sp-card");
+        oCard.appendChild(el(doc, "h3", "xv1-sp-card-title", st.t("space_linked_organizations", { count: relOrgs.length })));
+        if (!relOrgs.length) {
+          oCard.appendChild(el(doc, "p", "xv1-muted", st.t("space_none")));
+        } else {
+          const chips = el(doc, "div", "xv1-sp-chips");
+          for (const e of relOrgs) {
+            const c = button(doc, "xv1-sp-pill", e.name);
+            c.addEventListener("click", () => jumpTo("organizations", e.id));
+            chips.appendChild(c);
+          }
+          oCard.appendChild(chips);
+        }
+
+        const pCard = el(doc, "section", "xv1-card xv1-sp-card");
         pCard.appendChild(el(doc, "h3", "xv1-sp-card-title", st.t("space_linked_people", { count: relPeople.length })));
         if (!relPeople.length) {
           pCard.appendChild(el(doc, "p", "xv1-muted", st.t("space_none")));
@@ -1886,7 +1928,8 @@
           }
           pCard.appendChild(chips);
         }
-        main.appendChild(pCard);
+        relGrid.append(oCard, pCard);
+        main.appendChild(relGrid);
       }
 
       split.append(aside, main);
@@ -2195,19 +2238,12 @@
       main.appendChild(card);
     }
 
-    // ---- TAB: 人物与关系 ----
-    function renderPeopleTab() {
+    // ---- TAB: 人物 / 组织（按实体分类严格分离） ----
+    function renderEntityTab(entityKind) {
+      const isOrgTab = entityKind === "organization";
+      const selKey = isOrgTab ? "selectedOrgId" : "selectedPersonId";
       const split = el(doc, "div", "xv1-sp-split");
       const aside = el(doc, "aside", "xv1-sp-aside");
-
-      const filters = el(doc, "div", "xv1-sp-chips xv1-sp-aside-chips");
-      for (const k of ["all", "person", "organization", "matter", "document"]) {
-        const b = button(doc, "xv1-sp-pill" + (st.kindFilter === k ? " is-active" : ""), st.t("space_people_filter_" + k));
-        b.setAttribute("data-kind-filter", k);
-        b.addEventListener("click", () => { st.kindFilter = k; st.confirmDeleteEntityId = null; renderBody(); });
-        filters.appendChild(b);
-      }
-      aside.appendChild(filters);
 
       const asideTools = el(doc, "div", "xv1-sp-aside-tools");
       const inactiveLbl = el(doc, "label", "xv1-sp-toggle");
@@ -2229,10 +2265,12 @@
       aside.appendChild(asideTools);
 
       const entities = st.data.entities.filter(e => {
-        if (e.kind === "self") return false;
+        if (e.kind !== entityKind) return false;
         if (!st.showInactive && e.state === "inactive") return false;
-        if (st.kindFilter !== "all" && e.kind !== st.kindFilter) return false;
-        if (st.search && !String(e.name || "").toLowerCase().includes(st.search)) return false;
+        if (st.search) {
+          const hay = (String(e.name || "") + " " + (Array.isArray(e.aliases) ? e.aliases.join(" ") : "")).toLowerCase();
+          if (!hay.includes(st.search)) return false;
+        }
         return true;
       });
 
@@ -2240,16 +2278,17 @@
       for (const e of entities) {
         const isInactive = e.state === "inactive";
         const li = el(doc, "li");
-        const b = button(doc, "xv1-sp-list-btn" + (e.id === st.selectedEntityId ? " is-active" : "") + (isInactive ? " is-inactive" : ""));
+        const b = button(doc, "xv1-sp-list-btn" + (e.id === st[selKey] ? " is-active" : "") + (isInactive ? " is-inactive" : ""));
         b.setAttribute("data-entity-id", e.id);
-        const meta = entityKindLabel(st.t, e.kind) + (isInactive ? " · " + st.t("space_state_inactive") : "");
+        const metaParts = [entityKindLabel(st.t, e.kind)];
+        if (isInactive) metaParts.push(st.t("space_state_inactive"));
         b.append(
           el(doc, "span", "xv1-sp-list-name", e.name),
-          el(doc, "span", "xv1-sp-list-meta", meta),
+          el(doc, "span", "xv1-sp-list-meta", metaParts.join(" · ")),
         );
         b.addEventListener("click", () => {
-          if (st.selectedEntityId !== e.id) {
-            st.selectedEntityId = e.id;
+          if (st[selKey] !== e.id) {
+            st[selKey] = e.id;
             st.confirmDeleteEntityId = null;
             st.reorgOpen = false;
             st.reorgPlan = null;
@@ -2265,15 +2304,15 @@
       aside.appendChild(list);
 
       const main = el(doc, "div", "xv1-sp-main xv1-sp-pad");
-      const ent = entities.find(e => e.id === st.selectedEntityId) || entities[0] || null;
-      if (ent) st.selectedEntityId = ent.id;
+      const ent = entities.find(e => e.id === st[selKey]) || entities[0] || null;
+      if (ent) st[selKey] = ent.id;
       if (!ent) {
-        main.appendChild(el(doc, "p", "xv1-muted", st.t("space_people_empty")));
+        main.appendChild(el(doc, "p", "xv1-muted", st.t(isOrgTab ? "space_organizations_empty" : "space_people_empty")));
       } else {
         const entityById = new Map(st.data.entities.map(e => [e.id, e]));
         const isInactive = ent.state === "inactive";
         const head = el(doc, "div", "xv1-sp-detail-head");
-        const left = el(doc, "div");
+        const left = el(doc, "div", "xv1-sp-detail-title-wrap");
         const titleNode = el(doc, "h2", "xv1-sp-doc-title", ent.name);
         if (isInactive) titleNode.appendChild(el(doc, "span", "xv1-sp-badge-inactive", st.t("space_state_inactive")));
         left.append(
@@ -2315,8 +2354,14 @@
               await runCommand(st, "memory.reclassify_entity", { entity_id: ent.id, kind: nextKind }, false);
               await loadAllData(st);
               if (!st.alive) return;
-              renderTabs();
-              renderBody();
+              if (nextKind === "organization") {
+                jumpTo("organizations", ent.id);
+              } else if (nextKind === "person") {
+                jumpTo("people", ent.id);
+              } else {
+                renderTabs();
+                renderBody();
+              }
             } catch (err) {
               if (st.alive) { kindSel.disabled = false; kindSel.value = ent.kind; st.statusText = errorText(st, err); renderBody(); }
             }
@@ -2357,7 +2402,7 @@
                 await loadAllData(st);
                 if (!st.alive) return;
                 st.confirmDeleteEntityId = null;
-                st.selectedEntityId = null;
+                st[selKey] = null;
                 renderTabs();
                 renderBody();
               } catch (err) {
@@ -2387,7 +2432,8 @@
         if (st.reorgOpen) renderReorganizePanel(main, ent);
 
         const mine = st.data.assertions.filter(a => a.subject === ent.id);
-        const rels = mine.filter(a => entityById.has(a.value));
+        const outgoingRels = mine.filter(a => entityById.has(a.value));
+        const incomingRels = st.data.assertions.filter(a => a.value === ent.id && entityById.has(a.subject));
         const notes = mine.filter(a => !entityById.has(a.value) && String(a.predicate || "").startsWith("note."));
         const facts = mine.filter(a => !entityById.has(a.value) && !String(a.predicate || "").startsWith("note."));
 
@@ -2398,26 +2444,37 @@
         else {
           const dl = el(doc, "dl", "xv1-sp-kv");
           for (const a of facts) {
+            const valEl = el(doc, "dd", null, String(a.value || ""));
+            if (a.provenance === "pending") {
+              valEl.appendChild(el(doc, "span", "xv1-sp-badge-pending", st.t("space_fact_pending")));
+            }
             dl.append(
               el(doc, "dt", "xv1-muted", a.predicate_text || a.predicate),
-              el(doc, "dd", null, String(a.value || "")),
+              valEl,
             );
           }
           fSec.appendChild(dl);
         }
         main.appendChild(fSec);
 
-        // 关系连接
+        // 关系连接（同时展示出边与入边，并按目标实体分类直达对应页签）
         const rSec = el(doc, "section", "xv1-card xv1-sp-card");
         rSec.appendChild(el(doc, "h3", "xv1-sp-card-title", st.t("space_person_relations")));
-        if (!rels.length) rSec.appendChild(el(doc, "p", "xv1-muted", st.t("space_none")));
+        if (!outgoingRels.length && !incomingRels.length) rSec.appendChild(el(doc, "p", "xv1-muted", st.t("space_none")));
         else {
           const chips = el(doc, "div", "xv1-sp-chips");
-          for (const a of rels) {
+          for (const a of outgoingRels) {
             const target = entityById.get(a.value);
             if (!target) continue;
             const c = button(doc, "xv1-sp-pill", (a.predicate_text || a.predicate) + ": " + target.name);
-            c.addEventListener("click", () => { st.selectedEntityId = target.id; renderBody(); });
+            c.addEventListener("click", () => jumpTo(entityTabFor(target), target.id));
+            chips.appendChild(c);
+          }
+          for (const a of incomingRels) {
+            const source = entityById.get(a.subject);
+            if (!source || source.kind === "self") continue;
+            const c = button(doc, "xv1-sp-pill", source.name + " · " + (a.predicate_text || a.predicate));
+            c.addEventListener("click", () => jumpTo(entityTabFor(source), source.id));
             chips.appendChild(c);
           }
           rSec.appendChild(chips);
@@ -2515,7 +2572,8 @@
       if (st.tab === "files") renderFilesTab();
       else if (st.tab === "matters") renderMattersTab();
       else if (st.tab === "todos") renderTodosTab();
-      else if (st.tab === "people") renderPeopleTab();
+      else if (st.tab === "people") renderEntityTab("person");
+      else if (st.tab === "organizations") renderEntityTab("organization");
       else renderGraphTab();
       if (sameTab) {
         const nextAside = body.querySelector(".xv1-sp-aside");
