@@ -147,7 +147,11 @@ async function boot(opts = {}) {
       }
       if (name === "agenda.update_matter") {
         const m = st.matters.find(x => x.id === req.body.matter_id);
-        if (m && req.body.status) m.status = req.body.status;
+        if (m) {
+          if (req.body.status !== undefined) m.status = req.body.status;
+          if (req.body.title !== undefined) m.title = req.body.title;
+          if (req.body.description !== undefined) m.description = req.body.description;
+        }
         return { ok: true, data: {} };
       }
       if (name === "agenda.delete_matter") {
@@ -662,6 +666,73 @@ test("files tab renders rich markdown, keeps versions inside properties, and dis
   ctx.$('[data-role="editor-mode-preview"]').click();
   await ctx.env.flush();
   assert.equal(ctx.$('[data-role="file-editor-preview"] strong').textContent, "实时预览", "draft should survive switching editor modes");
+  ctx.env.assertNoUnmatched();
+});
+
+test("matters tab supports double-click inline editing for project title and description", async () => {
+  const ctx = await boot({ url: "/space/matters" });
+
+  // 双击标题进入编辑 -> Esc 取消不发请求
+  const titleEl = ctx.$('[data-role="matter-title"]');
+  assert.ok(titleEl, "matter title should be rendered");
+  titleEl.dispatchEvent(new ctx.env.window.Event("dblclick", { bubbles: true }));
+  await ctx.env.flush();
+  let titleInput = ctx.$('[data-role="matter-title-input"]');
+  assert.ok(titleInput, "double-clicking matter title should open inline input");
+  assert.equal(titleInput.value, "壁仞理想合作项目");
+
+  titleInput.value = "临时草稿";
+  const escEv = new ctx.env.window.Event("keydown", { bubbles: true, cancelable: true });
+  escEv.key = "Escape";
+  titleInput.dispatchEvent(escEv);
+  await ctx.env.flush();
+  assert.equal(ctx.$('[data-role="matter-title-input"]'), null, "Escape should exit inline editing");
+  assert.equal(ctx.$('[data-role="matter-title"]').textContent, "壁仞理想合作项目");
+  assert.equal(ctx.commands.filter(c => c.name === "agenda.update_matter").length, 0);
+
+  // 双击标题 -> IME 组合态回车不提交 -> 正常回车提交并同步左侧列表与详情标题
+  ctx.$('[data-role="matter-title"]').dispatchEvent(new ctx.env.window.Event("dblclick", { bubbles: true }));
+  await ctx.env.flush();
+  titleInput = ctx.$('[data-role="matter-title-input"]');
+  titleInput.value = "壁仞科技｜金融科技智能体";
+  const imeEv = new ctx.env.window.Event("keydown", { bubbles: true, cancelable: true });
+  imeEv.key = "Enter";
+  imeEv.isComposing = true;
+  titleInput.dispatchEvent(imeEv);
+  await ctx.env.flush();
+  assert.ok(ctx.$('[data-role="matter-title-input"]'), "IME Enter must not commit prematurely");
+
+  const enterEv = new ctx.env.window.Event("keydown", { bubbles: true, cancelable: true });
+  enterEv.key = "Enter";
+  titleInput.dispatchEvent(enterEv);
+  await ctx.env.flush();
+  const renameCmd = ctx.commands.find(c => c.name === "agenda.update_matter" && c.body.title === "壁仞科技｜金融科技智能体");
+  assert.ok(renameCmd, "Enter should submit agenda.update_matter with trimmed title");
+  assert.equal(ctx.$('[data-role="matter-title"]').textContent, "壁仞科技｜金融科技智能体");
+  assert.ok(h.allText(ctx.$('[data-matter-id="mat-1"]')).includes("壁仞科技｜金融科技智能体"));
+
+  // 清空标题失焦时自动还原，不发无效请求
+  const beforeCount = ctx.commands.length;
+  ctx.$('[data-matter-id="mat-1"]').dispatchEvent(new ctx.env.window.Event("dblclick", { bubbles: true }));
+  await ctx.env.flush();
+  titleInput = ctx.$('[data-role="matter-title-input"]');
+  assert.ok(titleInput, "double-clicking sidebar matter item should also enter title edit mode");
+  titleInput.value = "   ";
+  titleInput.dispatchEvent(new ctx.env.window.Event("blur"));
+  await ctx.env.flush();
+  assert.equal(ctx.commands.length, beforeCount, "empty title must not trigger update_matter");
+  assert.equal(ctx.$('[data-role="matter-title"]').textContent, "壁仞科技｜金融科技智能体");
+
+  // 双击说明 -> 修改并失焦保存
+  ctx.$('[data-role="matter-description"]').dispatchEvent(new ctx.env.window.Event("dblclick", { bubbles: true }));
+  await ctx.env.flush();
+  const descInput = ctx.$('[data-role="matter-description-input"]');
+  assert.ok(descInput, "double-clicking description should open textarea");
+  descInput.value = "金融科技智能体第一阶段交付";
+  descInput.dispatchEvent(new ctx.env.window.Event("blur"));
+  await ctx.env.flush();
+  assert.ok(ctx.commands.some(c => c.name === "agenda.update_matter" && c.body.description === "金融科技智能体第一阶段交付"));
+  assert.equal(ctx.$('[data-role="matter-description"]').textContent, "金融科技智能体第一阶段交付");
   ctx.env.assertNoUnmatched();
 });
 

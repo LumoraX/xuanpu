@@ -334,6 +334,8 @@
       selectedMatterId: null,
       matterFilter: "active",
       confirmDeleteMatterId: null,
+      editingMatterId: null,
+      editingMatterField: null,
       todoFilter: "all",
       showInactive: false,
       selectedPersonId: null,
@@ -1713,7 +1715,13 @@
       for (const mk of ["active", "completed", "archived", "all"]) {
         const fb = button(doc, "xv1-sp-pill" + (st.matterFilter === mk ? " is-active" : ""), st.t("space_matter_filter_" + mk));
         fb.setAttribute("data-matter-filter", mk);
-        fb.addEventListener("click", () => { st.matterFilter = mk; st.confirmDeleteMatterId = null; renderBody(); });
+        fb.addEventListener("click", () => {
+          st.matterFilter = mk;
+          st.confirmDeleteMatterId = null;
+          st.editingMatterId = null;
+          st.editingMatterField = null;
+          renderBody();
+        });
         mFilters.appendChild(fb);
       }
       aside.appendChild(mFilters);
@@ -1724,6 +1732,14 @@
         if (st.search && !(String(m.title || "") + " " + String(m.description || "")).toLowerCase().includes(st.search)) return false;
         return true;
       });
+      const startEditMatter = (matterId, field) => {
+        st.selectedMatterId = matterId;
+        st.confirmDeleteMatterId = null;
+        st.editingMatterId = matterId;
+        st.editingMatterField = field;
+        st.statusText = "";
+        renderBody();
+      };
       const list = el(doc, "ul", "xv1-sp-list");
       for (const m of visible) {
         const openTodos = st.data.todos.filter(x => x.matter_id === m.id && x.status !== "done").length;
@@ -1738,13 +1754,22 @@
           el(doc, "span", "xv1-sp-list-name", m.title),
           el(doc, "span", "xv1-sp-list-meta", metaText),
         );
-        btn.addEventListener("click", () => { st.selectedMatterId = m.id; st.confirmDeleteMatterId = null; renderBody(); });
+        btn.addEventListener("click", () => {
+          if (st.selectedMatterId === m.id && !st.confirmDeleteMatterId && !st.editingMatterId) return;
+          st.selectedMatterId = m.id;
+          st.confirmDeleteMatterId = null;
+          st.editingMatterId = null;
+          st.editingMatterField = null;
+          renderBody();
+        });
+        btn.addEventListener("dblclick", () => startEditMatter(m.id, "title"));
         li.appendChild(btn);
         list.appendChild(li);
       }
       aside.appendChild(list);
 
       const main = el(doc, "div", "xv1-sp-main xv1-sp-pad");
+      let pendingFocus = null;
       const m = visible.find(x => x.id === st.selectedMatterId) || visible[0] || null;
       if (m) st.selectedMatterId = m.id;
       if (!m) {
@@ -1752,12 +1777,128 @@
       } else {
         const mStatus = m.status || "active";
         const head = el(doc, "div", "xv1-sp-detail-head");
-        const headLeft = el(doc, "div");
-        const titleEl = el(doc, "h2", "xv1-sp-doc-title", m.title);
-        if (mStatus !== "active") {
-          titleEl.appendChild(el(doc, "span", "xv1-sp-badge-inactive", st.t("space_matter_status_" + mStatus)));
+        const headLeft = el(doc, "div", "xv1-sp-detail-title-wrap");
+
+        if (st.editingMatterId === m.id && st.editingMatterField === "title") {
+          const titleInput = el(doc, "input", "xv1-input xv1-sp-inline-title-input");
+          titleInput.type = "text";
+          titleInput.maxLength = 500;
+          titleInput.value = m.title || "";
+          titleInput.setAttribute("data-role", "matter-title-input");
+          titleInput.setAttribute("aria-label", st.t("space_matter_edit_title_hint"));
+          let finished = false;
+          const cancelTitle = () => {
+            if (finished) return;
+            finished = true;
+            if (st.editingMatterId === m.id) { st.editingMatterId = null; st.editingMatterField = null; }
+            renderBody();
+          };
+          const commitTitle = () => {
+            if (finished) return;
+            finished = true;
+            const nextTitle = titleInput.value.trim();
+            if (!nextTitle || nextTitle === String(m.title || "").trim()) {
+              if (st.editingMatterId === m.id) { st.editingMatterId = null; st.editingMatterField = null; }
+              renderBody();
+              return;
+            }
+            titleInput.disabled = true;
+            report((async () => {
+              try {
+                await runCommand(st, "agenda.update_matter", { matter_id: m.id, title: nextTitle }, false);
+                await loadAllData(st);
+                if (!st.alive) return;
+                st.statusText = "";
+                if (st.editingMatterId === m.id) { st.editingMatterId = null; st.editingMatterField = null; }
+                renderTabs();
+                renderBody();
+              } catch (err) {
+                if (st.alive) {
+                  if (st.editingMatterId === m.id) { st.editingMatterId = null; st.editingMatterField = null; }
+                  st.statusText = errorText(st, err);
+                  renderBody();
+                }
+              }
+            })());
+          };
+          titleInput.addEventListener("keydown", ev => {
+            if (ev.key === "Escape") { ev.preventDefault(); cancelTitle(); }
+            else if (ev.key === "Enter" && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); commitTitle(); }
+          });
+          titleInput.addEventListener("blur", commitTitle);
+          headLeft.appendChild(titleInput);
+          pendingFocus = titleInput;
+        } else {
+          const titleEl = el(doc, "h2", "xv1-sp-doc-title xv1-sp-editable", m.title);
+          titleEl.setAttribute("data-role", "matter-title");
+          titleEl.setAttribute("title", st.t("space_matter_edit_title_hint"));
+          if (mStatus !== "active") {
+            titleEl.appendChild(el(doc, "span", "xv1-sp-badge-inactive", st.t("space_matter_status_" + mStatus)));
+          }
+          titleEl.addEventListener("dblclick", () => startEditMatter(m.id, "title"));
+          headLeft.appendChild(titleEl);
         }
-        headLeft.append(titleEl, el(doc, "p", "xv1-muted", m.description || st.t("space_no_description")));
+
+        if (st.editingMatterId === m.id && st.editingMatterField === "description") {
+          const descInput = el(doc, "textarea", "xv1-textarea xv1-sp-inline-desc-input");
+          descInput.maxLength = 20000;
+          descInput.rows = Math.min(6, Math.max(2, String(m.description || "").split("\n").length));
+          descInput.value = m.description || "";
+          descInput.setAttribute("data-role", "matter-description-input");
+          descInput.setAttribute("placeholder", st.t("space_matter_desc_placeholder"));
+          descInput.setAttribute("aria-label", st.t("space_matter_edit_desc_hint"));
+          let finished = false;
+          const cancelDesc = () => {
+            if (finished) return;
+            finished = true;
+            if (st.editingMatterId === m.id) { st.editingMatterId = null; st.editingMatterField = null; }
+            renderBody();
+          };
+          const commitDesc = () => {
+            if (finished) return;
+            finished = true;
+            const nextDesc = descInput.value.trim();
+            if (nextDesc === String(m.description || "").trim()) {
+              if (st.editingMatterId === m.id) { st.editingMatterId = null; st.editingMatterField = null; }
+              renderBody();
+              return;
+            }
+            descInput.disabled = true;
+            report((async () => {
+              try {
+                await runCommand(st, "agenda.update_matter", { matter_id: m.id, description: nextDesc }, false);
+                await loadAllData(st);
+                if (!st.alive) return;
+                st.statusText = "";
+                if (st.editingMatterId === m.id) { st.editingMatterId = null; st.editingMatterField = null; }
+                renderTabs();
+                renderBody();
+              } catch (err) {
+                if (st.alive) {
+                  if (st.editingMatterId === m.id) { st.editingMatterId = null; st.editingMatterField = null; }
+                  st.statusText = errorText(st, err);
+                  renderBody();
+                }
+              }
+            })());
+          };
+          descInput.addEventListener("keydown", ev => {
+            if (ev.key === "Escape") { ev.preventDefault(); cancelDesc(); }
+            else if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey) && !ev.isComposing && ev.keyCode !== 229) {
+              ev.preventDefault();
+              commitDesc();
+            }
+          });
+          descInput.addEventListener("blur", commitDesc);
+          headLeft.appendChild(descInput);
+          pendingFocus = descInput;
+        } else {
+          const descEl = el(doc, "p", "xv1-muted xv1-sp-matter-desc xv1-sp-editable", m.description || st.t("space_no_description"));
+          descEl.setAttribute("data-role", "matter-description");
+          descEl.setAttribute("title", st.t("space_matter_edit_desc_hint"));
+          descEl.addEventListener("dblclick", () => startEditMatter(m.id, "description"));
+          headLeft.appendChild(descEl);
+        }
 
         const headActions = el(doc, "div", "xv1-sp-detail-actions");
         const toggleArchBtn = button(
@@ -1818,6 +1959,7 @@
         headActions.appendChild(gBtn);
         head.append(headLeft, headActions);
         main.appendChild(head);
+        if (st.statusText) main.appendChild(el(doc, "p", "xv1-error", st.statusText));
 
         const grid = el(doc, "div", "xv1-sp-grid-2");
 
@@ -1934,6 +2076,10 @@
 
       split.append(aside, main);
       body.replaceChildren(split);
+      if (pendingFocus) {
+        if (typeof pendingFocus.focus === "function") pendingFocus.focus();
+        if (typeof pendingFocus.select === "function") pendingFocus.select();
+      }
     }
 
     /** 单条待办（带复选框直连 agenda.complete_todo / agenda.reopen_todo）。 */
@@ -2567,6 +2713,10 @@
       if (st.tab !== "files") {
         destroyWysiwyg();
         st.guardHostEl = null;
+      }
+      if (st.tab !== "matters") {
+        st.editingMatterId = null;
+        st.editingMatterField = null;
       }
       if (st.tab !== "graph" && st.graphHandle) { st.graphHandle.destroy(); st.graphHandle = null; }
       if (st.tab === "files") renderFilesTab();
